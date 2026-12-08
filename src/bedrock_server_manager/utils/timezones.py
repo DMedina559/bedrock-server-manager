@@ -3,9 +3,8 @@
 from datetime import timezone, tzinfo
 from functools import lru_cache
 from importlib import resources
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 from zoneinfo import ZoneInfo as FileZoneInfo
-from zoneinfo import ZoneInfoNotFoundError, available_timezones
 
 
 @lru_cache(maxsize=512)
