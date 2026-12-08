@@ -37,7 +37,7 @@ dependencies = [
     "click >=8.2.0,<8.6",
     "questionary >=2.1.0,<2.2",
     "fastapi >=0.115.0,<0.166",
-    "uvicorn[standard] >=0.35.0,<0.55",
+    "uvicorn[standard] >=0.35.0,<0.56",
     "python-jose[cryptography] >=3.5.0,<3.6",
     "python_multipart >=0.0.20,<0.1",
     "bcrypt >=5.0.0,<5.1",
@@ -46,7 +46,7 @@ dependencies = [
     "alembic >=1.16,<1.21",
     "aiohttp >=3.14.0,<3.15",
     "aiofiles >=25.1.0,<25.2",
-    "httpx2 >=2.5.0,<2.17",
+    "httpx2 >=2.5.0,<2.19",
     "aiosqlite >=0.22.0,<0.23",
     "argon2-cffi >=23.1,<26",
 
