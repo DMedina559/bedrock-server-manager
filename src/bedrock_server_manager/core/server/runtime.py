@@ -394,7 +394,7 @@ class OwnedBDSRun:
                 and (line == text if exact else text in line)
             ):
                 future.set_result(record)
-        message = _PREFIX.sub("", line).strip()
+        message = _PREFIX.sub("", line.lstrip("\x00")).strip()
         if (
             message.lower() in {"server started.", "server started"}
             and self.phase == "STARTING"
