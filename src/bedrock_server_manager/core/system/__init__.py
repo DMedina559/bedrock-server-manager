@@ -8,9 +8,9 @@ from .base import (
     check_internet_connectivity,
     delete_path_robustly,
     find_files,
+    set_server_folder_permissions,
 )
 from .base import is_server_running as is_bedrock_server_running
-from .base import set_server_folder_permissions
 from .process import (
     GuardedProcess,
     ProcessRecoveryState,
