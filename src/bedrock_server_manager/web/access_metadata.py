@@ -7,9 +7,7 @@ from fastapi.routing import APIRoute
 from .access_policy import ROLE_GRANTS, AccessPolicy
 from .authorization import NON_DELEGATABLE, STEP_UP_PERMISSIONS
 from .deps.auth import (
-    get_admin_user,
     get_current_user,
-    get_moderator_user,
     require_permissions,
 )
 
@@ -50,14 +48,6 @@ def dependency_tree(dependant):
         yield from dependency_tree(child)
 
 
-def uses_legacy_role(route) -> bool:
-    """Inspect dependencies independently of permission/custom classification."""
-    return any(
-        node.call in (get_admin_user, get_moderator_user)
-        for node in dependency_tree(route.dependant)
-    )
-
-
 def api_routes(app):
     # FastAPI 0.162 retains included routers as contexts; earlier releases
     # flatten them into APIRoutes. Use effective dependencies in both cases.
@@ -89,25 +79,15 @@ def access_for(route: APIRoute, policy: AccessPolicy) -> dict:
             )
         }
     )
-    legacy_roles = None
-    if get_admin_user in calls:
-        legacy_roles = {"admin"}
-    elif get_moderator_user in calls:
-        legacy_roles = {"moderator", "admin"}
     classification = "unknown"
     roles = []
     authentication = "unknown"
     if require_permissions in calls:
         classification, authentication = "permission", "required"
         roles = [role for role in ROLE_GRANTS if set(required) <= policy.resolve(role)]
-    elif legacy_roles is not None:
-        classification, authentication = "legacy-role", "required"
-        roles = [role for role in ROLE_GRANTS if role in legacy_roles]
     elif get_current_user in calls:
         classification, authentication = "authenticated", "required"
         roles = list(ROLE_GRANTS)
-    if legacy_roles is not None:
-        roles = [role for role in roles if role in legacy_roles]
     metadata: dict = {
         "version": 1,
         "classification": classification,
@@ -224,8 +204,4 @@ def validate_core_access(app: FastAPI, policy: AccessPolicy) -> None:
         if metadata["classification"] == "unknown":
             raise ValueError(
                 f"Core operation lacks access policy: {route.operation_id}"
-            )
-        if uses_legacy_role(route):
-            raise ValueError(
-                f"Core operation uses deprecated legacy role dependency instead of permission scopes: {route.operation_id}"
             )

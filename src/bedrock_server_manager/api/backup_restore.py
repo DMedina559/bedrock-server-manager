@@ -3,21 +3,17 @@
 
 import asyncio
 import logging
-import os
 
 import aiofiles.ospath
 
 from ..backups.models import BackupCreated
 from ..context import AppContext
 from ..error import (
-    AppFileNotFoundError,
     BackupRestoreError,
-    BSMError,
     IncompleteOperationError,
 )
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
-from ..logging import log_operation_error
 from ..models.backup_restore import (
     BackupHealthResponse,
     CleanupBackupDestinationRequest,
@@ -27,8 +23,6 @@ from ..models.backup_restore import (
     DeleteSnapshotRequest,
     InspectSnapshotRequest,
     InspectSnapshotResponse,
-    ListBackupFilesRequest,
-    ListBackupFilesResponse,
     ListSnapshotsRequest,
     ListSnapshotsResponse,
     ManageSnapshotRequest,
@@ -40,275 +34,16 @@ from ..models.backup_restore import (
     PruneOldBackupsRequest,
     PruneOldBackupsResponse,
     RecoveryReportResponse,
-    RestoreAllRequest,
-    RestoreAllResponse,
-    RestoreConfigFileRequest,
-    RestoreConfigFileResponse,
     RestoreRecoveryResponse,
     RestoreSnapshotRequest,
     RestoreSnapshotResponse,
-    RestoreWorldRequest,
-    RestoreWorldResponse,
     SnapshotReuseRequest,
     SnapshotReuseResponse,
 )
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
-from ..utils.threads import run_in_thread
-from .server import server_lifecycle_manager
 
 logger = logging.getLogger(__name__)
-
-
-@api_method("list_backup_files", required_scope=PluginScope.BACKUPS_READ)
-async def list_backup_files(
-    request: ListBackupFilesRequest, *, app_context: AppContext
-) -> ListBackupFilesResponse:
-    """Lists available backup files for a given server and type."""
-    server_name = request.server_name
-    backup_type = request.backup_type
-    try:
-        server = app_context.get_server(server_name, require_installation=False)
-        backup_data = await server.backups.list_backups(backup_type)
-        return ListBackupFilesResponse.model_validate(
-            {"status": "success", "backups": backup_data}
-        )
-    except BSMError as e:
-        logger.warning(
-            "Client error listing backups for server '%s': %s", server_name, e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error listing backups for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
-
-
-@api_method("restore_all", required_scope=PluginScope.BACKUPS_RESTORE)
-@track_operation(OperationName.BACKUP_RESTORE)
-@trigger_event(
-    before="before_restore",
-    after="after_restore",
-    identity_keys=("server_name",),
-)
-async def restore_all(
-    request: RestoreAllRequest, *, app_context: AppContext
-) -> RestoreAllResponse:
-    """Restores the server from the latest available backups."""
-    server_name = request.server_name
-    stop_start_server = request.stop_start_server
-    server = app_context.get_server(server_name, require_installation=False)
-    try:
-        await server.operation_lock.acquire(timeout=300)
-    except asyncio.TimeoutError:
-        logger.warning(
-            "An operation for '%s' is already in progress. Skipping concurrent restore.",
-            server_name,
-        )
-        return RestoreAllResponse(
-            server_name=server_name,
-            status="skipped",
-            message="Backup/restore operation already in progress.",
-        )
-    try:
-        logger.debug(
-            "Initiating restore_all for server '%s'. Stop/Start: %s",
-            server_name,
-            stop_start_server,
-        )
-        try:
-            async with server_lifecycle_manager(
-                server_name,
-                stop_before=stop_start_server,
-                restart_on_success_only=True,
-                app_context=app_context,
-            ):
-                restore_results = await server.backups.restore_all_data_from_latest()
-            return RestoreAllResponse(
-                server_name=server_name,
-                status="skipped" if restore_results.outcome == "noop" else "success",
-                message=f"Restore for '{server_name}' {restore_results.outcome}.",
-                details=restore_results,
-            )
-        except BSMError as e:
-            log_operation_error(
-                logger, "Restore_all failed for '%s': %s", server_name, e, error=e
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error during restore_all for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
-    finally:
-        server.operation_lock.release()
-
-
-@api_method("restore_world", required_scope=PluginScope.BACKUPS_RESTORE)
-@track_operation(OperationName.BACKUP_RESTORE)
-@trigger_event(
-    before="before_restore",
-    after="after_restore",
-    identity_keys=("server_name",),
-)
-async def restore_world(
-    request: RestoreWorldRequest, *, app_context: AppContext
-) -> RestoreWorldResponse:
-    """Restores a server's world from a specific backup file."""
-    server_name = request.server_name
-    backup_file_path = request.backup_file_path
-    stop_start_server = request.stop_start_server
-    server = app_context.get_server(server_name, require_installation=False)
-    try:
-        await server.operation_lock.acquire(timeout=300)
-    except asyncio.TimeoutError:
-        logger.warning(
-            "An operation for '%s' is already in progress. Skipping concurrent world restore.",
-            server_name,
-        )
-        return RestoreWorldResponse(
-            server_name=server_name,
-            status="skipped",
-            message="Backup/restore operation already in progress.",
-        )
-    try:
-        backup_filename = os.path.basename(backup_file_path)
-        logger.debug(
-            "Initiating world restore for '%s' from '%s'. Stop/Start: %s",
-            server_name,
-            backup_filename,
-            stop_start_server,
-        )
-        try:
-            import aiofiles.ospath
-
-            if not await aiofiles.ospath.isfile(backup_file_path):
-                raise AppFileNotFoundError(backup_file_path, "Backup file")
-            async with server_lifecycle_manager(
-                server_name,
-                stop_before=stop_start_server,
-                restart_on_success_only=True,
-                app_context=app_context,
-            ):
-                if backup_file_path.endswith(".bsmbackup"):
-                    identifier = os.path.basename(backup_file_path)
-                    if await run_in_thread(
-                        lambda: os.path.realpath(backup_file_path)
-                        != str(server.backups.resolve_backup(identifier))
-                    ):
-                        raise ValueError("Backup must belong to this server.")
-                    plan = await server.backups.plan_restore(identifier, ["world"])
-                    await server.backups.restore_snapshot(
-                        identifier, ["world"], plan.token
-                    )
-                else:
-                    await server.worlds.import_world(backup_file_path)
-            return RestoreWorldResponse(
-                server_name=server_name,
-                status="success",
-                message=f"World restore from '{backup_filename}' completed successfully for server '{server_name}'.",
-            )
-        except (BSMError, FileNotFoundError) as e:
-            log_operation_error(
-                logger, "World restore failed for '%s': %s", server_name, e, error=e
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error during world restore for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
-    finally:
-        server.operation_lock.release()
-
-
-@api_method("restore_config_file", required_scope=PluginScope.BACKUPS_RESTORE)
-@track_operation(OperationName.BACKUP_RESTORE)
-@trigger_event(
-    before="before_restore",
-    after="after_restore",
-    identity_keys=("server_name",),
-)
-async def restore_config_file(
-    request: RestoreConfigFileRequest, *, app_context: AppContext
-) -> RestoreConfigFileResponse:
-    """Restores a specific config file from a backup."""
-    server_name = request.server_name
-    backup_file_path = request.backup_file_path
-    stop_start_server = request.stop_start_server
-    server = app_context.get_server(server_name, require_installation=False)
-    try:
-        await server.operation_lock.acquire(timeout=300)
-    except asyncio.TimeoutError:
-        logger.warning(
-            "An operation for '%s' is already in progress. Skipping concurrent config restore.",
-            server_name,
-        )
-        return RestoreConfigFileResponse(
-            server_name=server_name,
-            status="skipped",
-            message="Backup/restore operation already in progress.",
-        )
-    try:
-        backup_filename = os.path.basename(backup_file_path)
-        logger.debug(
-            "Initiating config restore for '%s' from '%s'. Stop/Start: %s",
-            server_name,
-            backup_filename,
-            stop_start_server,
-        )
-        try:
-            import aiofiles.ospath
-
-            if not await aiofiles.ospath.isfile(backup_file_path):
-                raise AppFileNotFoundError(backup_file_path, "Backup file")
-            async with server_lifecycle_manager(
-                server_name,
-                stop_before=stop_start_server,
-                restart_on_success_only=True,
-                app_context=app_context,
-            ):
-                restored_file = await server.backups.restore_config(
-                    backup_file_path, component=request.component
-                )
-            return RestoreConfigFileResponse(
-                server_name=server_name,
-                status="success",
-                message=f"Config file '{os.path.basename(str(restored_file))}' restored successfully from '{backup_filename}'.",
-            )
-        except (BSMError, FileNotFoundError) as e:
-            log_operation_error(
-                logger,
-                "Config file restore failed for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error during config file restore for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
-    finally:
-        server.operation_lock.release()
 
 
 @api_method("prune_old_backups", required_scope=PluginScope.BACKUPS_PRUNE)

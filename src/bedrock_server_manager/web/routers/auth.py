@@ -256,9 +256,6 @@ async def reauth(
 
 # --- Logout Route ---
 @router.post("/logout", operation_id="logout", response_model=BaseApiResponse)
-@router.get(
-    "/logout", operation_id="logout_legacy", deprecated=True, include_in_schema=False
-)
 @assigned_session
 async def logout(
     request: Request,

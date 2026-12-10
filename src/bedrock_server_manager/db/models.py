@@ -258,7 +258,6 @@ class Schedule(Base):
     schedule_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     configuration: Mapped[dict] = mapped_column(JSON, nullable=False)
     state: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    legacy_server: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
 class ScheduleRun(Base):

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from bedrock_server_manager.api.models.settings import (
+from bedrock_server_manager.models.settings import (
     GetGlobalSettingRequest,
     SetCustomGlobalSettingRequest,
 )
@@ -68,8 +68,8 @@ async def test_plugin_api_delivers_actual_events(app_context, plugin_factory):
         key: str
 
     api.events.define("listener:integration_event", Payload)
-    api.listen_for_event("listener:integration_event", listener)
-    await api.send_event("listener:integration_event", key="value")
+    api.events.listen("listener:integration_event", listener)
+    await api.events.emit("listener:integration_event", key="value")
     assert len(received) == 1
     assert received[0][0] == ()
     assert received[0][1]["key"] == "value"
@@ -170,32 +170,20 @@ async def test_plugin_task_bridge_runs_actual_server_api(
     assert await app_context.task_manager.get_task(task_id, username="other") is None
 
 
-async def test_unscoped_api_access_is_backward_compatible_and_logs_deprecation(
-    app_context, caplog, plugin_factory
-):
-    import logging
-
+async def test_unscoped_api_access_raises_attribute_error(app_context, plugin_factory):
     plugin = await plugin_factory(
         "legacy_caller",
         "from bedrock_server_manager import PluginBase\nclass Probe(PluginBase):\n    version = '1.0'\n",
     )
     api = plugin.api
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        response = await api.set_custom_global_setting(
-            SetCustomGlobalSettingRequest(key="unscoped_test", value={"ok": 1})
-        )
-        assert response.status == "success"
-        data_dir = await api.get_plugin_data_path()
-        assert data_dir.name == "legacy_caller"
-
-    messages = "\n".join(record.getMessage() for record in caplog.records)
-    assert "deprecated unscoped API 'self.api.set_custom_global_setting'" in messages
-    assert "use 'self.api.settings.set_custom_global_setting' instead" in messages
-    assert (
-        "deprecated unscoped runtime capability 'self.api.get_plugin_data_path'"
-        in messages
-    )
+    for name in (
+        "set_custom_global_setting",
+        "get_plugin_data_path",
+        "listen_for_event",
+        "send_event",
+    ):
+        with pytest.raises(AttributeError):
+            getattr(api, name)
 
 
 async def test_plugin_path_permissions_and_blacklist(app_context, plugin_factory):
@@ -270,7 +258,7 @@ class DeniedPlugin(PluginBase):
 async def test_scoped_server_lifecycle_and_command_permissions(
     app_context, plugin_factory
 ):
-    from bedrock_server_manager.api.models import SendCommandRequest, StartServerRequest
+    from bedrock_server_manager.models import SendCommandRequest, StartServerRequest
 
     plugin = await plugin_factory(
         "restricted_plugin",
@@ -328,7 +316,7 @@ class ProbePlugin(PluginBase):
 
 
 async def test_granular_capability_scopes(app_context, plugin_factory):
-    from bedrock_server_manager.api.models import (
+    from bedrock_server_manager.models import (
         AddPlayersManuallyRequest,
         AddServerBanRequest,
         AddToAllowlistRequest,

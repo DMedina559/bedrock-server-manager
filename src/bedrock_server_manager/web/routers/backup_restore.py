@@ -1,10 +1,7 @@
 """FastAPI router for server backup, restore, and pruning operations."""
 
 import logging
-import os
-from typing import Any, Callable
 
-import aiofiles.ospath
 from fastapi import (
     APIRouter,
     Depends,
@@ -20,10 +17,8 @@ from fastapi.responses import Response, StreamingResponse
 
 from ...api import backup_restore as backup_restore_api
 from ...backups import transfer as backup_transfer
-from ...backups.models import ConfigComponent
 from ...context import AppContext
 from ...models import (
-    APIRequest,
     BackupHealthResponse,
     BackupKeyInfo,
     BackupKeysInfo,
@@ -32,8 +27,6 @@ from ...models import (
     DeleteSnapshotRequest,
     DestinationCleanupPayload,
     InspectSnapshotRequest,
-    ListBackupFilesRequest,
-    ListBackupFilesResponse,
     ListSnapshotsRequest,
     ListSnapshotsResponse,
     ManageSnapshotRequest,
@@ -42,12 +35,8 @@ from ...models import (
     PrepareBackupCopyRequest,
     PruneOldBackupsRequest,
     RecoveryReportResponse,
-    RestoreActionPayload,
-    RestoreAllRequest,
-    RestoreConfigFileRequest,
     RestoreRecoveryResponse,
     RestoreSnapshotRequest,
-    RestoreWorldRequest,
     SnapshotCopyPayload,
     SnapshotCreatePayload,
     SnapshotInspectPayload,
@@ -69,11 +58,6 @@ from ..schemas import UserResponse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Backup & Restore"])
-LEGACY_COMPONENTS: dict[str, ConfigComponent] = {
-    "properties": "server.properties",
-    "allowlist": "allowlist.json",
-    "permissions": "permissions.json",
-}
 
 
 # --- API Routes ---
@@ -113,183 +97,7 @@ async def put_prune_backups(
     )
 
 
-@router.get(
-    "/api/server/{server_name}/backup/list/{backup_type}",
-    operation_id="list_server_backups",
-    response_model=ListBackupFilesResponse,
-)
-async def get_list_server_backups(
-    backup_type: str,
-    current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.BACKUPS_READ]
-    ),
-    server_name: str = Depends(validate_server_registered),
-    app_context: AppContext = Depends(get_app_context),
-) -> ListBackupFilesResponse:
-    """
-    Lists available backup files for a specific server and backup type.
-    """
-    identity = current_user.username
-    logger.debug(
-        "Request to list '%s' backups for server '%s' by user '%s'.",
-        backup_type,
-        server_name,
-        identity,
-    )
-    api_result = await backup_restore_api.list_backup_files(
-        request=ListBackupFilesRequest.model_validate(
-            {"server_name": server_name, "backup_type": backup_type}
-        ),
-        app_context=app_context,
-    )
-    backup_data = api_result.backups
-
-    if backup_type.lower() == "all" and isinstance(backup_data, dict):
-        # For 'all', backup_data is Dict[str, List[str (full paths)]]
-        # We need to convert full paths to basenames for each list in the dict
-        processed_all_backups = {
-            key: [os.path.basename(p) for p in path_list]
-            for key, path_list in backup_data.items()
-        }
-        return ListBackupFilesResponse(
-            status="success",
-            message="All backup types listed successfully.",
-            backups=processed_all_backups,
-        )
-    elif isinstance(backup_data, list):
-        basenames = [os.path.basename(p) for p in backup_data]
-        return ListBackupFilesResponse(
-            status="success",
-            message="Backups listed successfully.",
-            backups=basenames,
-        )
-    else:
-        logger.error(
-            "Invalid backup listing format for type '%s'.",
-            backup_type,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Unexpected backup data format.",
-        )
-
-
-@router.post(
-    "/api/server/{server_name}/restore/action",
-    operation_id="restore_backup",
-    response_model=TaskAcceptedResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-async def post_restore_action(  # noqa: C901
-    payload: RestoreActionPayload,
-    current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.BACKUPS_RESTORE]
-    ),
-    server_name: str = Depends(validate_server_registered),
-    app_context: AppContext = Depends(get_app_context),
-) -> TaskAcceptedResponse:
-    """Initiates a background task to perform a restore action for a specific server.
-
-    Valid restore types include "all", "world", "properties", "allowlist", and
-    "permissions". If not restoring "all", a ``backup_file`` (basename) must be
-    provided in the payload.
-    """
-    identity = current_user.username
-    logger.info(
-        "Restore action '%s' requested for server '%s' by user '%s'.",
-        payload.restore_type,
-        server_name,
-        identity,
-    )
-    valid_types = ["world", "properties", "allowlist", "permissions", "all"]
-    restore_type_lower = payload.restore_type.lower()
-
-    if restore_type_lower not in valid_types:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid 'restore_type'. Must be one of: {valid_types}.",
-        )
-
-    if restore_type_lower != "all" and (
-        not payload.backup_file or not isinstance(payload.backup_file, str)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing or invalid 'backup_file' for this restore type.",
-        )
-
-    if payload.backup_file and (
-        ".." in payload.backup_file or payload.backup_file.startswith(("/", "\\"))
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid 'backup_file' path.",
-        )
-
-    # Re-assert for mypy that payload.backup_file is str if we continue
-    backup_file_name: str = payload.backup_file if payload.backup_file else ""
-
-    target_func: Callable[..., Any]
-    request: APIRequest
-
-    if restore_type_lower == "all":
-        target_func = backup_restore_api.restore_all
-        request = RestoreAllRequest(server_name=server_name)
-    else:
-        backup_base_dir = app_context.settings.get("paths.backups")
-        if not backup_base_dir:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="BACKUP_DIR not configured.",
-            )
-
-        server_backup_dir = os.path.join(backup_base_dir, server_name)
-        full_backup_path = os.path.normpath(
-            os.path.join(server_backup_dir, backup_file_name)
-        )
-
-        if not os.path.abspath(full_backup_path).startswith(
-            os.path.abspath(server_backup_dir) + os.sep
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Security violation - Invalid backup path '{backup_file_name}'.",
-            )
-
-        if not await aiofiles.ospath.isfile(full_backup_path):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Backup file not found: {full_backup_path}",
-            )
-
-        if restore_type_lower == "world":
-            target_func = backup_restore_api.restore_world
-            request = RestoreWorldRequest(
-                server_name=server_name, backup_file_path=full_backup_path
-            )
-        else:
-            target_func = backup_restore_api.restore_config_file
-            request = RestoreConfigFileRequest(
-                server_name=server_name,
-                backup_file_path=full_backup_path,
-                component=LEGACY_COMPONENTS[restore_type_lower],
-            )
-
-    task_id = await app_context.task_manager.run_task(
-        target_func,
-        username=current_user.username,
-        request=request,
-        app_context=app_context,
-    )
-
-    return TaskAcceptedResponse(
-        status="accepted",
-        message=f"Restore action '{payload.restore_type}' for server '{server_name}' initiated in background.",
-        task_id=task_id,
-    )
-
-
-# Portable archive endpoints. Existing category endpoints are legacy adapters.
+# Portable archive endpoints.
 
 
 def _request(payload, model, server_name, **extra):

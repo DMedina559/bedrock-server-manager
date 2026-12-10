@@ -100,8 +100,6 @@ from bedrock_server_manager.models import (
     ListAvailableAddonsResponse,
     ListAvailableWorldsRequest,
     ListAvailableWorldsResponse,
-    ListBackupFilesRequest,
-    ListBackupFilesResponse,
     ListInstalledAddonsRequest,
     ListInstalledAddonsResponse,
     ListSchedulesRequest,
@@ -137,15 +135,9 @@ from bedrock_server_manager.models import (
     ResetWorldResponse,
     RestartServerRequest,
     RestartServerResponse,
-    RestoreAllRequest,
-    RestoreAllResponse,
-    RestoreConfigFileRequest,
-    RestoreConfigFileResponse,
     RestoreRecoveryResponse,
     RestoreSnapshotRequest,
     RestoreSnapshotResponse,
-    RestoreWorldRequest,
-    RestoreWorldResponse,
     SaveScheduleRequest,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
@@ -308,10 +300,6 @@ class BackupRestoreAPI(Protocol):
         self, request: InspectSnapshotRequest | Mapping[str, object]
     ) -> InspectSnapshotResponse: ...
 
-    async def list_backup_files(
-        self, request: ListBackupFilesRequest | Mapping[str, object]
-    ) -> ListBackupFilesResponse: ...
-
     async def list_server_snapshots(
         self, request: ListSnapshotsRequest | Mapping[str, object]
     ) -> ListSnapshotsResponse: ...
@@ -336,21 +324,9 @@ class BackupRestoreAPI(Protocol):
         self, request: ListSnapshotsRequest | Mapping[str, object]
     ) -> RestoreRecoveryResponse: ...
 
-    async def restore_all(
-        self, request: RestoreAllRequest | Mapping[str, object]
-    ) -> RestoreAllResponse: ...
-
-    async def restore_config_file(
-        self, request: RestoreConfigFileRequest | Mapping[str, object]
-    ) -> RestoreConfigFileResponse: ...
-
     async def restore_server_snapshot(
         self, request: RestoreSnapshotRequest | Mapping[str, object]
     ) -> RestoreSnapshotResponse: ...
-
-    async def restore_world(
-        self, request: RestoreWorldRequest | Mapping[str, object]
-    ) -> RestoreWorldResponse: ...
 
 
 class BanAPI(Protocol):
@@ -654,22 +630,6 @@ class WorldAPI(Protocol):
 
 
 class RuntimeAPI(Protocol):
-    def register_http_permission(
-        self, permission: str, description: str, roles: list[str]
-    ) -> None: ...
-
-    def register_scheduled_task(
-        self,
-        name: str,
-        handler: Callable[..., Any],
-        *,
-        options_model: Any = None,
-        timeout_seconds: float = 300,
-        requires_server_lock: bool = True,
-        with_context: bool = False,
-        description: str = "",
-    ) -> Any: ...
-
     def register_api_task(
         self,
         name: str,
@@ -698,14 +658,6 @@ class RuntimeAPI(Protocol):
         start_after: bool = True,
         restart_on_success_only: bool = False,
     ) -> AsyncContextManager[None]: ...
-
-    async def register_data_provider(
-        self, topic: str, handler: Callable[..., Any]
-    ) -> None: ...
-
-    async def register_diagnostic_provider(
-        self, name: str, handler: Callable[..., Any]
-    ) -> None: ...
 
     async def report_task_progress(self, percent: float) -> None: ...
     async def report_task_stage(self, message: str) -> None: ...
@@ -768,17 +720,13 @@ API_METHODS: dict[str, dict[str, str]] = {
         "get_backup_health": "get_backup_health",
         "get_restore_recovery": "get_restore_recovery",
         "inspect_server_backup": "inspect_server_backup",
-        "list_backup_files": "list_backup_files",
         "list_server_snapshots": "list_server_snapshots",
         "manage_server_snapshot": "manage_server_snapshot",
         "plan_server_restore": "plan_server_restore",
         "prepare_backup_copy": "prepare_backup_copy",
         "prune_old_backups": "prune_old_backups",
         "recover_server_backup": "recover_server_backup",
-        "restore_all": "restore_all",
-        "restore_config_file": "restore_config_file",
         "restore_server_snapshot": "restore_server_snapshot",
-        "restore_world": "restore_world",
     },
     "ban": {
         "add_server_ban": "add_server_ban",

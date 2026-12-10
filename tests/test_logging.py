@@ -323,8 +323,8 @@ async def test_server_polling_is_quiet_and_lifecycle_remains_visible(
 
 
 async def test_setting_write_does_not_log_value(app_context, caplog):
-    from bedrock_server_manager.api.models.settings import SetGlobalSettingRequest
     from bedrock_server_manager.api.settings import set_global_setting
+    from bedrock_server_manager.models.settings import SetGlobalSettingRequest
 
     setup_logging(config_dir=app_context.settings.config_dir, log_level="DEBUG")
     secret = "sensitive-setting-test-value"

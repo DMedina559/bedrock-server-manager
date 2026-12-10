@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from bedrock_server_manager.db.models import IntegrationToken, Server, User
 from bedrock_server_manager.state.updates import AccountPatch
 from bedrock_server_manager.web.access_policy import Permission
-from bedrock_server_manager.web.deps.auth import get_admin_user, require_permissions
+from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
 from tests.web.helpers import issue_token
 
@@ -44,7 +44,7 @@ def scoped_test_routes(test_app):
         return {"server": server_name}
 
     @test_app.get("/_legacy")
-    async def legacy(user=Security(get_admin_user)):
+    async def legacy(user=Security(get_current_user)):
         return {"username": user.username}
 
 

@@ -4,7 +4,7 @@ Use `self.api` to access supported operations. Each data operation accepts one
 request model or mapping and returns a Pydantic response model.
 
 ```python
-from bedrock_server_manager.api.models import StartServerRequest
+from bedrock_server_manager.models import StartServerRequest
 
 result = await self.api.server.start(StartServerRequest(server_name="example"))
 self.logger.info(result.message)
@@ -16,11 +16,10 @@ The same call can use a mapping:
 result = await self.api.server.start({"server_name": "example"})
 ```
 
-Use domain names such as `server`, `settings`, and `websocket` (unscoped calls
-like `self.api.start(...)` are deprecated and log a warning). See
+Use domain names such as `server`, `settings`, and `websocket`. See
 [Available APIs](../../plugins/plugin_apis.md) for request fields, response
 fields, and available operations. Import request models from
-`bedrock_server_manager.api.models`.
+`bedrock_server_manager.models`.
 
 Read response attributes directly. Use `result.model_dump(mode="json")` when you
 need JSON data. Do not pass `app_context` or caller `plugin_name`; the bridge
@@ -96,7 +95,7 @@ result status before assuming work completed.
 
 ```python
 from bedrock_server_manager import app_event
-from bedrock_server_manager.api.models import StartServerRequest, StartServerResponse
+from bedrock_server_manager.models import StartServerRequest, StartServerResponse
 
 @app_event("after_server_start")
 async def server_started(self, request: StartServerRequest,
@@ -131,7 +130,7 @@ async with self.api.runtime.server_lifecycle_manager(
     await perform_operation()
 ```
 
-Declare WebSocket data providers, diagnostic providers, and custom scheduled task methods with the `@data_provider` / `@websocket_provider`, `@diagnostic_provider`, and `@scheduled_task` decorators on `PluginBase`. Await server start, stop, and restart directly. Use background tasks for operations whose progress must outlive an HTTP request. See [Scheduled tasks](scheduled_tasks.md) and [Background tasks](task_manager.md). Use `get_plugin_setting` and `set_plugin_setting` for persistent plugin settings, and `read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` for plugin-owned files on disk; see [Plugin settings and storage](settings.md).
+Declare WebSocket data providers, diagnostic providers, and custom scheduled task methods with the `@data_provider`, `@diagnostic_provider`, and `@scheduled_task` decorators on `PluginBase`. Await server start, stop, and restart directly. Use background tasks for operations whose progress must outlive an HTTP request. See [Scheduled tasks](scheduled_tasks.md) and [Background tasks](task_manager.md). Use `get_plugin_setting` and `set_plugin_setting` for persistent plugin settings, and `read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` for plugin-owned files on disk; see [Plugin settings and storage](settings.md).
 
 ## Operation context
 
@@ -196,7 +195,7 @@ for complete examples, visibility rules, and deadlines.
 
 ### Backups, snapshots, and component settings
 
-Prefer the unified `.bsmbackup` snapshot APIs on `self.api.backup_restore` (`create_server_backup`, `list_server_snapshots`, `plan_server_restore`, and `restore_server_snapshot`) when building new backup or restore integrations. Legacy backup creation functions have been removed. Legacy listing and restore methods (`list_backup_files`, `restore_all`, `restore_world`, `restore_config_file`) remain available for existing backups. Creation returns a compact receipt with included components, file count, size, encryption status, and warnings. Use `inspect_server_backup` to retrieve the full manifest and file inventory.
+Use the unified `.bsmbackup` snapshot APIs on `self.api.backup_restore` (`create_server_backup`, `list_server_snapshots`, `plan_server_restore`, and `restore_server_snapshot`) for backup and restore integrations. Legacy backup creation, listing, and restore functions have been removed. Creation returns a compact receipt with included components, file count, size, encryption status, and warnings. Use `inspect_server_backup` to retrieve the full manifest and file inventory.
 
 Use the shared validated `BackupComponents` type instead of copying component names into a plugin:
 

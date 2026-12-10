@@ -216,7 +216,7 @@ async def test_login_refresh_logout_proxy_cookie_policy(
         client.cookies.set("access_token_cookie", token)
         headers["X-CSRF-Token"] = login.headers["X-BSM-CSRF-Token"]
         refresh = await client.post("/auth/reauth", headers=headers)
-        logout = await client.get("/auth/logout", headers=headers)
+        logout = await client.post("/auth/logout", headers=headers)
         for response in (login, refresh, logout):
             assert response.status_code == 200
             cookie = response.headers["set-cookie"]

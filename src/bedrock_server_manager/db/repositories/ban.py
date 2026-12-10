@@ -7,8 +7,8 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from ...contracts import BanMutation
 from ...error import ResourceNotFoundError
+from ...models.common import BanMutation
 from ...state.models import BanItem
 from ..models import Server, ServerBan
 

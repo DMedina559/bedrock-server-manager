@@ -463,23 +463,20 @@ async def some_function(self, request, xuid, server_name, result, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("after_restore")
-async def some_function(self, *, request, server_name, stop_start_server=None, result, backup_file_path=None, component=None, backup_id=None, components=None, token=None, restart=None, stop_running=None, **kwargs):
+async def some_function(self, *, request, server_name, backup_id=None, components=None, token=None, restart=None, stop_running=None, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `request` | `RestoreAllRequest | RestoreWorldRequest | RestoreConfigFileRequest | RestoreSnapshotRequest | ListSnapshotsRequest` |
+| `request` | `RestoreSnapshotRequest | ListSnapshotsRequest` |
 | `server_name` | `str` |
-| `stop_start_server` | `bool` |
-| `result` | `RestoreAllResponse | RestoreWorldResponse | RestoreConfigFileResponse | RestoreSnapshotResponse | RestoreRecoveryResponse` |
-| `backup_file_path` | `str` |
-| `component` | `Literal['server.properties', 'allowlist.json', 'permissions.json'] | None` |
 | `backup_id` | `str` |
 | `components` | `list[Literal['server_directory', 'world', 'server.properties', 'allowlist.json', 'permissions.json', 'script_config', 'bsm_settings', 'behavior_packs', 'resource_packs', 'development_behavior_packs', 'development_resource_packs']]` |
 | `token` | `str` |
 | `restart` | `bool` |
 | `stop_running` | `bool` |
+| `result` | `RestoreSnapshotResponse | RestoreRecoveryResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -1343,17 +1340,14 @@ async def some_function(self, request, xuid, server_name, event, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("before_restore")
-async def some_function(self, *, request, server_name, stop_start_server=None, backup_file_path=None, component=None, backup_id=None, components=None, token=None, restart=None, stop_running=None, event, **kwargs):
+async def some_function(self, *, request, server_name, backup_id=None, components=None, token=None, restart=None, stop_running=None, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `request` | `RestoreAllRequest | RestoreWorldRequest | RestoreConfigFileRequest | RestoreSnapshotRequest | ListSnapshotsRequest` |
+| `request` | `RestoreSnapshotRequest | ListSnapshotsRequest` |
 | `server_name` | `str` |
-| `stop_start_server` | `bool` |
-| `backup_file_path` | `str` |
-| `component` | `Literal['server.properties', 'allowlist.json', 'permissions.json'] | None` |
 | `backup_id` | `str` |
 | `components` | `list[Literal['server_directory', 'world', 'server.properties', 'allowlist.json', 'permissions.json', 'script_config', 'bsm_settings', 'behavior_packs', 'resource_packs', 'development_behavior_packs', 'development_resource_packs']]` |
 | `token` | `str` |

@@ -18,6 +18,7 @@ class Own(BaseModel):
     enabled: bool = True
 class TestPlugin(PluginBase):
     version = "1.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     settings_model = Own
     global_settings_model = Profile
     server_settings_model = Profile

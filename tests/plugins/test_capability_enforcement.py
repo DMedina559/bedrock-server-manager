@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from bedrock_server_manager.api.models import GetPluginStatusesRequest
 from bedrock_server_manager.api.plugins import get_plugin_statuses
+from bedrock_server_manager.models import GetPluginStatusesRequest
 from bedrock_server_manager.plugins.api_bridge import _api_registry, create_app_api
 from bedrock_server_manager.plugins.scopes import (
     VALID_PERMISSION_SCOPES,
@@ -16,13 +16,14 @@ from bedrock_server_manager.plugins.scopes import (
 
 
 async def make_plugin(plugin_factory, name="capability_probe", permissions=None):
+    perms = [] if permissions is None else permissions
     return await plugin_factory(
         name,
         f"""
 from bedrock_server_manager import PluginBase
 class Probe(PluginBase):
     version = "1.0"
-    permissions = {permissions!r}
+    permissions = {perms!r}
 """,
     )
 
@@ -43,6 +44,7 @@ def spy_api(monkeypatch, name):
 @pytest.mark.parametrize(
     "value",
     [
+        None,
         "servers:command",
         {"servers:command": True},
         [None],
@@ -114,9 +116,7 @@ class Probe(PluginBase):
 @pytest.mark.parametrize(
     "name",
     [
-        "restore_all",
-        "restore_world",
-        "restore_config_file",
+        "restore_server_snapshot",
         "prune_old_backups",
         "prune_download_cache",
         "websocket_broadcast",
@@ -229,8 +229,6 @@ async def test_websocket_provider_removal_checks_owner(app_context, plugin_facto
     manager.register_data_provider("core", lambda: {})
     for topic in ("foreign", "core"):
         with pytest.raises(PermissionError, match="own"):
-            await plugin.api.runtime.register_data_provider(topic, lambda: {})
-        with pytest.raises(PermissionError, match="own"):
             await plugin.api.websocket.websocket_unregister_data_provider(
                 {"topic": topic}
             )
@@ -251,7 +249,7 @@ async def test_plugin_cleanup_is_confined_to_download_cache(
 ):
     from unittest.mock import AsyncMock
 
-    from bedrock_server_manager.contracts import CleanupResult
+    from bedrock_server_manager.models.common import CleanupResult
 
     plugin = await make_plugin(plugin_factory, permissions=["downloads:prune"])
     cleaner = AsyncMock(return_value=CleanupResult())
@@ -358,8 +356,7 @@ async def test_path_permission_checks_share_the_load_time_snapshot(plugin_factor
 @pytest.mark.parametrize(
     "declaration,allowed",
     [
-        ("omitted", True),
-        (None, True),
+        ("omitted", False),
         ([], False),
         (
             [
@@ -372,7 +369,7 @@ async def test_path_permission_checks_share_the_load_time_snapshot(plugin_factor
         ),
     ],
 )
-async def test_legacy_and_explicit_permission_modes_match_all_dispatch_paths(
+async def test_permission_modes_match_all_dispatch_paths(
     app_context, plugin_factory, monkeypatch, declaration, allowed
 ):
     from pathlib import Path
@@ -429,12 +426,14 @@ async def test_legacy_and_explicit_permission_modes_match_all_dispatch_paths(
                 pass
 
 
-@pytest.mark.parametrize("declaration,allowed", [(None, True), ([], False)])
-async def test_legacy_mode_is_snapshotted_until_reload(
+@pytest.mark.parametrize(
+    "declaration,allowed", [(["servers:command"], True), ([], False)]
+)
+async def test_permissions_are_snapshotted_until_reload(
     plugin_factory, monkeypatch, declaration, allowed
 ):
     plugin = await make_plugin(plugin_factory, permissions=declaration)
-    plugin.permissions = [] if declaration is None else None
+    plugin.permissions = [] if allowed else ["servers:command"]
     _, calls = spy_api(monkeypatch, "send_command")
     if allowed:
         await plugin.api.server.send_command({"server_name": "test", "command": "list"})
@@ -446,31 +445,39 @@ async def test_legacy_mode_is_snapshotted_until_reload(
     assert len(calls) == int(allowed)
 
 
-def test_absent_plugin_is_not_treated_as_legacy():
+def test_absent_plugin_and_none_permissions_are_rejected():
     from bedrock_server_manager.plugins.scopes import plugin_has_permission
 
     assert not plugin_has_permission(None, "servers:command")
-    assert normalize_permissions(None) is None
+    with pytest.raises(TypeError):
+        normalize_permissions(None)
     assert normalize_permissions([]) == frozenset()
 
 
-@pytest.mark.parametrize("explicit_none", [False, True])
-async def test_legacy_mode_survives_metadata_sync_and_reload(
-    app_context, plugin_factory, monkeypatch, explicit_none
+async def test_omitted_permissions_enforces_empty_scopes_and_none_is_error(
+    app_context, plugin_factory, monkeypatch
 ):
-    source = 'from bedrock_server_manager import PluginBase\nclass Legacy(PluginBase):\n    version = "1.0"\n'
-    if explicit_none:
-        source += "    permissions = None\n"
-    plugin = await plugin_factory("legacy_probe", source)
+    source = 'from bedrock_server_manager import PluginBase\nclass Scoped(PluginBase):\n    version = "1.0"\n'
+    plugin = await plugin_factory("scoped_probe", source)
     _, calls = spy_api(monkeypatch, "send_command")
     old_call = plugin.api.server.send_command
     status = await get_plugin_statuses(
         GetPluginStatusesRequest(), app_context=app_context
     )
-    assert status.plugins["legacy_probe"].permissions == []
-    assert await app_context.plugin_manager.reload_plugin("legacy_probe")
-    reloaded = app_context.plugin_manager.get_plugin("legacy_probe")
-    await reloaded.api.server.send_command({"server_name": "test", "command": "list"})
-    assert len(calls) == 1
+    assert status.plugins["scoped_probe"].permissions == []
+    assert await app_context.plugin_manager.reload_plugin("scoped_probe")
+    reloaded = app_context.plugin_manager.get_plugin("scoped_probe")
+    with pytest.raises(PermissionError, match="servers:command"):
+        await reloaded.api.server.send_command(
+            {"server_name": "test", "command": "list"}
+        )
+    assert len(calls) == 0
     with pytest.raises(RuntimeError, match="owner"):
         await old_call({"server_name": "test", "command": "list"})
+
+    directory = app_context.plugin_manager.plugin_dirs[0]
+    (directory / "none_perms.py").write_text(
+        'from bedrock_server_manager import PluginBase\nclass NonePerms(PluginBase):\n    version = "1.0"\n    permissions = None\n'
+    )
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    assert app_context.plugin_manager.get_plugin_status("none_perms") == "ERROR"

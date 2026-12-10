@@ -10,9 +10,9 @@ from pydantic import ValidationError
 
 from bedrock_server_manager import api
 from bedrock_server_manager.api.contract import get_contract
-from bedrock_server_manager.api.models import APIRequest, APIResponse
-from bedrock_server_manager.api.models.settings import SetGlobalSettingRequest
-from bedrock_server_manager.api.models.web import CreateWebUiServiceRequest
+from bedrock_server_manager.models import APIRequest, APIResponse
+from bedrock_server_manager.models.settings import SetGlobalSettingRequest
+from bedrock_server_manager.models.web import CreateWebUiServiceRequest
 from bedrock_server_manager.plugins.api_bridge import create_app_api
 
 
@@ -102,10 +102,9 @@ async def test_unknown_fields_fail_before_runtime_access():
 
 
 def test_json_contracts_and_defaults_validation():
-    from bedrock_server_manager.api.models import UpdateServerPlayerStatsRequest
-    from bedrock_server_manager.api.models.common import ServerSummary
-    from bedrock_server_manager.api.models.settings import GetGlobalSettingResponse
-    from bedrock_server_manager.contracts import PlayerScanDetails
+    from bedrock_server_manager.models import UpdateServerPlayerStatsRequest
+    from bedrock_server_manager.models.common import PlayerScanDetails, ServerSummary
+    from bedrock_server_manager.models.settings import GetGlobalSettingResponse
 
     with pytest.raises(ValidationError):
         SetGlobalSettingRequest(key="runtime", value=lambda: None)
@@ -194,22 +193,24 @@ async def test_runtime_task_preserves_positional_arguments_and_trusted_context(
 async def test_runtime_provider_registration_and_unload(app_context, plugin_factory):
     plugin = await plugin_factory(
         "provider",
-        "from bedrock_server_manager import PluginBase\nclass Provider(PluginBase):\n    version = '1.0'\n",
-    )
-
-    def provider():
+        """
+from bedrock_server_manager import PluginBase, data_provider
+class Provider(PluginBase):
+    version = '1.0'
+    @data_provider("topic")
+    def provider(self):
         return 42
-
-    await plugin.api.runtime.register_data_provider("topic", provider)
+""",
+    )
     record = app_context.connection_manager.data_providers["topic"]
-    assert record.handler is provider
+    assert record.handler == plugin.provider
     assert record.plugin_name == "provider"
     await app_context.plugin_manager.unload_plugin_by_name("provider")
     assert "topic" not in app_context.connection_manager.data_providers
 
 
 def test_success_data_requirements_are_reflected_in_schema():
-    from bedrock_server_manager.api.models import ExportWorldResponse
+    from bedrock_server_manager.models import ExportWorldResponse
 
     assert (
         ExportWorldResponse(
@@ -226,8 +227,8 @@ def test_success_data_requirements_are_reflected_in_schema():
 async def test_plugin_target_event_retains_listener_fields_and_identity(
     app_context, plugin_factory
 ):
-    from bedrock_server_manager.api.models import SetPluginStatusRequest
     from bedrock_server_manager.api.plugins import set_plugin_status
+    from bedrock_server_manager.models import SetPluginStatusRequest
 
     plugin = await plugin_factory(
         "observer",
@@ -238,7 +239,7 @@ async def test_plugin_target_event_retains_listener_fields_and_identity(
     async def listener(**kwargs):
         received.append(kwargs)
 
-    plugin.api.listen_for_event("before_set_plugin_status", listener)
+    plugin.api.events.listen("before_set_plugin_status", listener)
     await set_plugin_status(
         SetPluginStatusRequest(target_plugin_name="observer", enabled=False),
         app_context=app_context,

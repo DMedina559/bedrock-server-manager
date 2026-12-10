@@ -14,7 +14,6 @@ import sys
 import threading
 import time
 import types
-import warnings
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import (
@@ -172,7 +171,7 @@ class PluginManager:
         self._web_startup_handlers: list[Callable[..., Any]] = []
         self._web_shutdown_handlers: list[Callable[..., Any]] = []
         self._router_lifespans: dict[str, RouterLifespan] = {}
-        self.ui_render_tags = {"json": "plugin-json-ui", "legacy": "plugin-ui-native"}
+        self.ui_render_tags = {"json": "plugin-json-ui"}
         self.plugin_static_mounts: List[Tuple[str, Path, str]] = []
         self.plugin_tasks: Dict[str, List[asyncio.Task[Any]]] = {}
 
@@ -375,17 +374,7 @@ class PluginManager:
                 if not tags:
                     continue
 
-                is_legacy = self.ui_render_tags["legacy"] in tags
-                is_json = self.ui_render_tags["json"] in tags
-
-                if is_legacy:
-                    warnings.warn(
-                        f"Route '{route.path}' uses legacy UI tag. Please migrate to JSON UI.",
-                        DeprecationWarning,
-                        stacklevel=2,
-                    )
-
-                if is_json or is_legacy:
+                if self.ui_render_tags["json"] in tags:
                     route_name = route.name or getattr(route, "summary", route.path)
                     ui_routes.append(
                         {"name": route_name, "path": route.path, "type": "json"}
@@ -1396,7 +1385,7 @@ class PluginManager:
                         generation=generation,
                     )
 
-        # 4. FastAPI routers (declarative router / routers + deprecated get_fastapi_routers)
+        # 4. FastAPI routers (declarative router / routers)
         collected_routers: list[APIRouter] = []
         seen_router_ids: set[int] = set()
 
@@ -1413,47 +1402,14 @@ class PluginManager:
             for r in multi_routers:
                 _add_router(r)
 
-        has_legacy_routers = (
-            "get_fastapi_routers" in instance.__dict__
-            or getattr(type(instance), "get_fastapi_routers", None)
-            is not PluginBase.get_fastapi_routers
-        )
-        if has_legacy_routers and callable(
-            getattr(instance, "get_fastapi_routers", None)
-        ):
-            logger.warning(
-                "Plugin '%s' uses deprecated 'get_fastapi_routers()'; assign 'router' or 'routers' on the plugin class/instance instead. 'get_fastapi_routers()' will be removed in a future version.",
-                plugin_name,
-            )
-            legacy_routers = instance.get_fastapi_routers()
-            if isinstance(legacy_routers, list):
-                for r in legacy_routers:
-                    _add_router(r)
-
         if collected_routers:
             await self._register_routers(plugin_name, collected_routers)
 
-        # 5. Static mounts (declarative static_mounts + deprecated get_static_mounts)
+        # 5. Static mounts (declarative static_mounts)
         collected_mounts: list[Tuple[str, Path, str]] = []
         decl_mounts = getattr(instance, "static_mounts", None)
         if isinstance(decl_mounts, list) and decl_mounts:
             collected_mounts.extend(decl_mounts)
-
-        has_legacy_mounts = (
-            "get_static_mounts" in instance.__dict__
-            or getattr(type(instance), "get_static_mounts", None)
-            is not PluginBase.get_static_mounts
-        )
-        if has_legacy_mounts and callable(getattr(instance, "get_static_mounts", None)):
-            logger.warning(
-                "Plugin '%s' uses deprecated 'get_static_mounts()'; assign 'static_mounts' on the plugin class/instance instead. 'get_static_mounts()' will be removed in a future version.",
-                plugin_name,
-            )
-            legacy_mounts = instance.get_static_mounts()
-            if isinstance(legacy_mounts, list):
-                for m in legacy_mounts:
-                    if m not in collected_mounts:
-                        collected_mounts.append(m)
 
         if collected_mounts:
             valid_mounts = await run_in_thread(

@@ -36,7 +36,7 @@ def status(backups, value=None, moment=None):
     records = getattr(getattr(state, "scheduler", None), "records", {}) or {}
     matching = [
         (config, record)
-        for config, record, _ in records.values()
+        for config, record in records.values()
         if config.get("server_name") == backups.server.server_name
         and config.get("task") == "backup:create"
     ]

@@ -12,7 +12,7 @@ suppresses the corresponding after-event.
 
 ```python
 from bedrock_server_manager import PluginBase, app_event
-from bedrock_server_manager.api.models import StartServerRequest
+from bedrock_server_manager.models import StartServerRequest
 
 class MaintenancePlugin(PluginBase):
     version = "4.0.0"
@@ -83,10 +83,8 @@ class DashboardPlugin(PluginBase):
 that subscription. Listeners and definitions are removed automatically on unload.
 A saved API from an unloaded plugin cannot register or emit after reload.
 Plugins and external callers may emit custom events; core before, after, and
-lifecycle events are reserved for the application. Unscoped `self.api.send_event()`
-and `self.api.listen_for_event()` remain supported for backward compatibility
-(and require a declaration owned by the emitting plugin), but they are deprecated
-and log warnings—prefer `self.api.events.emit()` and `@app_event` / `self.api.events.listen()`.
+lifecycle events are reserved for the application. Use `self.api.events.emit()`
+and `@app_event` / `self.api.events.listen()`.
 
 For a private custom event, pass `public=False` to `events.define()`. Public
 events keep the WebSocket topic `event:<name>` and the existing `type`, `topic`,
@@ -95,8 +93,7 @@ The before/after pair shares a correlation ID; nested dispatches also identify
 their parent event internally.
 
 For transport-only topic data and live dashboards, use
-`self.api.websocket.websocket_broadcast` and the `@data_provider` (or
-`@websocket_provider`) decorator; see the
+`self.api.websocket.websocket_broadcast` and the `@data_provider` decorator; see the
 [plugin introduction](introduction.md) and [Native JSON UI](native_json_ui.md).
 
 ## Diagnostics and limits

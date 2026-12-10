@@ -152,10 +152,8 @@ def plugin_setting_permission(request, *, write: bool = False) -> str | None:
 
 def normalize_permissions(
     value: object, *, validate_known: bool = False
-) -> frozenset[str] | None:
+) -> frozenset[str]:
     """Validate plugin declarations without treating strings as collections of scopes."""
-    if value is None:
-        return None
     if not isinstance(value, (list, tuple, set, frozenset)):
         raise TypeError("Plugin permissions must be a collection of scope strings")
     if any(
@@ -177,15 +175,15 @@ def normalize_permissions(
 
 def plugin_permission_declaration(
     plugin: object, *, validate_known: bool = False
-) -> frozenset[str] | None:
-    """Preserve legacy None separately from an explicit empty declaration."""
+) -> frozenset[str]:
+    """Return normalized capability permissions declared on a plugin class or instance."""
     if hasattr(plugin, "_capability_permissions"):
         return normalize_permissions(
             getattr(plugin, "_capability_permissions"),
             validate_known=validate_known,
         )
     return normalize_permissions(
-        getattr(plugin, "permissions", None),
+        getattr(plugin, "permissions", ()),
         validate_known=validate_known,
     )
 
@@ -193,23 +191,19 @@ def plugin_permission_declaration(
 def plugin_permissions(
     plugin: object | None, *, validate_known: bool = False
 ) -> frozenset[str]:
-    """Return declared scopes for reporting; legacy plugins declare none."""
+    """Return declared scopes for reporting."""
     return (
-        (
-            plugin_permission_declaration(plugin, validate_known=validate_known)
-            or frozenset()
-        )
+        plugin_permission_declaration(plugin, validate_known=validate_known)
         if plugin is not None
         else frozenset()
     )
 
 
 def plugin_has_permission(plugin: object | None, scope: str) -> bool:
-    """Legacy instances keep access; explicit declarations opt into enforcement."""
+    """Enforce declared capability permissions for all plugin instances."""
     if plugin is None:
         return False
-    declared = plugin_permission_declaration(plugin)
-    return declared is None or scope in declared
+    return scope in plugin_permission_declaration(plugin)
 
 
 def require_plugin_permission(

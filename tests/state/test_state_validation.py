@@ -7,10 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.contract import APIResponseValidationError
-from bedrock_server_manager.api.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.api.settings import get_all_global_settings
 from bedrock_server_manager.config import bcm_config
 from bedrock_server_manager.core.data import ALLOWLIST, PERMISSIONS, ManifestRecord
+from bedrock_server_manager.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.services.plugin_service import PluginService
 from bedrock_server_manager.services.settings_service import SettingsService
 from bedrock_server_manager.services.task_service import TaskManager

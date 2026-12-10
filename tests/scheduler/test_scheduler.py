@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from bedrock_server_manager.api.models.scheduler import SaveScheduleRequest
+from bedrock_server_manager.models.scheduler import SaveScheduleRequest
 from bedrock_server_manager.scheduler.runner import run_schedule
 from bedrock_server_manager.state.settings import BackupSettings, ScheduledTask
 
@@ -265,10 +265,25 @@ async def test_verification_job_continues_after_a_corrupt_archive(
 async def test_save_complete_browser_backup_schedule(
     admin_auth_client, populated_server
 ):
+    legacy = await admin_auth_client.put(
+        "/api/scheduler/schedules/backup-legacy",
+        json={
+            "task": "backup",
+            "server_name": populated_server.server_name,
+            "enabled": True,
+            "time": "03:00",
+            "timezone": "UTC",
+            "weekdays": [0, 1, 2, 3, 4, 5, 6],
+            "catch_up": False,
+            "stagger_minutes": 15,
+            "options": {},
+        },
+    )
+    assert legacy.status_code == 422
     response = await admin_auth_client.put(
         "/api/scheduler/schedules/backup-test",
         json={
-            "task": "backup",
+            "task": "backup:create",
             "server_name": populated_server.server_name,
             "enabled": True,
             "time": "03:00",
@@ -296,7 +311,7 @@ async def test_browser_schedule_works_without_iana_database(
 
     monkeypatch.setattr(timezones, "ZoneInfo", unavailable)
     payload = {
-        "task": "backup",
+        "task": "backup:create",
         "server_name": populated_server.server_name,
         "enabled": False,
         "time": "03:00",

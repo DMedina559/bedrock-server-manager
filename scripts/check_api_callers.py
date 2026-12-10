@@ -111,8 +111,7 @@ def check_source(source, package, signatures):
             continue
         names = resolve(node.func)
         if isinstance(parents.get(node), ast.Expr) and (
-            names & async_names
-            or any(name.endswith((".api.send_event", ".run_task")) for name in names)
+            names & async_names or any(name.endswith(".run_task") for name in names)
         ):
             errors.append(
                 f"line {node.lineno}: asynchronous operation must be awaited or scheduled"

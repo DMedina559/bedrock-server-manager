@@ -1,8 +1,8 @@
 import click
 import pytest
 
-from bedrock_server_manager.api.models.common import ActionResponse, SuccessResponse
 from bedrock_server_manager.cli.utils import handle_api_response
+from bedrock_server_manager.models.common import ActionResponse, SuccessResponse
 
 
 @pytest.mark.parametrize(
