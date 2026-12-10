@@ -385,14 +385,6 @@ class PluginManager:
                     )
         return ui_routes
 
-    def register_app_event_listener(
-        self, event_name: str, callback: Callable[..., Any], listening_plugin_name: str
-    ) -> None:
-        """Register a listener owned by the plugin's lifecycle."""
-        self.events.subscribe(
-            event_name, callback, owner=f"plugin:{listening_plugin_name}", active=False
-        )
-
     @staticmethod
     def _event_owners(plugin: PluginBase) -> set[str]:
         return {

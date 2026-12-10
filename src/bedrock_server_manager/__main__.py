@@ -105,7 +105,6 @@ def create_cli_app():
                 data_dir=data_dir,
                 db_url=db_url,
                 log_level=log_level,
-                logger=logger,
             )
 
             # --- Event Handling and Shutdown ---

@@ -17,7 +17,7 @@ def create_event_capabilities(
     *,
     is_core: bool = False,
     require_diagnostics: Callable[[], None] | None = None,
-) -> tuple[Callable[..., Any], Callable[..., Any], Callable[..., Any]]:
+) -> Callable[..., Any]:
     event_owner = "application" if is_core else f"plugin:{plugin_name}"
     event_generation = bus.owner_generation(event_owner) if bus else 0
 
@@ -297,4 +297,4 @@ def create_event_capabilities(
             return bus.registry.definition(name)
         raise ValueError(f"Unknown event capability: {action}")
 
-    return event_listener, event_sender, event_dispatcher
+    return event_dispatcher

@@ -75,11 +75,6 @@ def is_link(source: Path) -> bool:
     )
 
 
-def _close_copy_stream(stream, work, phase):
-    with work.phase(phase):
-        stream.close()
-
-
 def copy_source(
     source: Path,
     target: Path,
