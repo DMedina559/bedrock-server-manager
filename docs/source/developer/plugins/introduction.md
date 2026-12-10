@@ -194,22 +194,22 @@ another plugin's providers. Registration also rejects replacing a provider owned
 by core or another plugin. Registration and provider cleanup use the injected
 plugin identifier, not its display name.
 
-#### APIs without a required capability declaration
+#### Public and conditionally scoped APIs
 
-These methods retain their availability without a scope declaration. The bridge
-still injects identity and enforces its lifetime. Owner-scoped settings operations
-retain their namespace checks; global path settings additionally check the relevant
-`path:*` capability. Shared custom-value setters (`settings.set_custom_global_setting`
-and `server.set_custom_value`) remain unscoped so groups of plugins can share
-`custom.*` settings when needed.
+Public methods require no capability declaration. Conditionally scoped methods
+check capabilities based on the requested scope or key (own `scope="plugin"`
+settings require no capability; `scope="global"` and `scope="server"` check
+`settings:*` / `servers:*`, and `settings.get_global_setting` checks `path:*`
+for `paths.*` keys and `settings:read` otherwise). Shared custom-value setters
+(`settings.set_custom_global_setting` and `server.set_custom_value`) require
+`settings:manage` and `servers:configure`, respectively.
 
-| Domain | Methods |
-|---|---|
-| application | `application.get_system_and_app_info` |
-| plugins | `plugins.get_plugin_setting`, `plugins.set_plugin_setting` |
-| properties | `properties.validate_property_value` |
-| server | `server.set_custom_value` |
-| settings | `settings.get_all_global_settings`, `settings.get_global_setting`, `settings.set_custom_global_setting` |
+| Domain | Methods | Access |
+|---|---|---|
+| application | `application.get_system_and_app_info` | Public (no capability required) |
+| properties | `properties.validate_property_value` | Public (no capability required) |
+| plugins | `plugins.get_plugin_setting`, `plugins.set_plugin_setting` | Conditional (`scope="plugin"` unscoped; `global`/`server` require `settings:*` / `servers:*`) |
+| settings | `settings.get_global_setting` | Conditional (`path:*` for `paths.*` keys; `settings:read` otherwise) |
 
 Reading and writing the caller's private plugin files or the shared public plugin
 directory uses the file scope (`private` or `public`) and requires no `path:*`

@@ -104,7 +104,6 @@ async def test_storage_plugin_and_user_persistence(db, test_admin_user):
         enabled=True,
         version="2.1.0",
         author="BSM",
-        description="Discord bot bridge",
     )
     state.plugins.set(plugin)
 

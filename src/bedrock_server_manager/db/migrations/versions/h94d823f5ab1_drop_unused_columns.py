@@ -1,4 +1,4 @@
-"""Drop unused schedules.legacy_server and users.last_seen columns.
+"""Drop unused schedules.legacy_server, users.last_seen, and plugins.description columns.
 
 Revision ID: h94d823f5ab1
 Revises: g83c712e49a0
@@ -18,9 +18,13 @@ def upgrade():
         batch_op.drop_column("legacy_server")
     with op.batch_alter_table("users") as batch_op:
         batch_op.drop_column("last_seen")
+    with op.batch_alter_table("plugins") as batch_op:
+        batch_op.drop_column("description")
 
 
 def downgrade():
+    with op.batch_alter_table("plugins") as batch_op:
+        batch_op.add_column(sa.Column("description", sa.Text(), nullable=True))
     with op.batch_alter_table("users") as batch_op:
         batch_op.add_column(sa.Column("last_seen", sa.DateTime(), nullable=True))
     with op.batch_alter_table("schedules") as batch_op:
