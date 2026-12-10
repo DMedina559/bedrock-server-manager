@@ -323,12 +323,6 @@ class SettingsState(BaseModel):
         if key:
             self._dirty_keys.add(key)
 
-    def remove_dirty_key(self, key: str) -> None:
-        self._dirty_keys.discard(key)
-        if not self._dirty_keys:
-            self._dirty = False
-            self._dirty_since = None
-
     def clear_dirty(self) -> None:
         self._dirty = False
         self._dirty_since = None

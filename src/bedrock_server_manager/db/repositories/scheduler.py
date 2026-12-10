@@ -39,12 +39,6 @@ class SchedulerRepository:
                     state.scheduler.update_loaded(names, rows)
                 else:
                     state.scheduler.replace_loaded(rows)
-        if state is not None:
-            from ...state.changeset import ChangeSet
-
-            await storage._notify_listeners(
-                state, ChangeSet(schedules_changed=set(names))
-            )
 
     @staticmethod
     def _rows(rows):

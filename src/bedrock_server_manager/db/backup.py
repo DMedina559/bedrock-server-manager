@@ -53,14 +53,6 @@ async def get_current_db_revision(engine: Optional[AsyncEngine]) -> Optional[str
         return cast(Optional[str], await connection.run_sync(_get_rev))
 
 
-async def get_backup_metadata(input_path: str) -> Dict[str, Any]:
-    """Reads the metadata from a backup JSON file asynchronously."""
-    async with aiofiles.open(input_path, "r") as f:
-        content = await f.read()
-        backup_data = json.loads(content)
-        return dict(backup_data.get("_metadata", {}))
-
-
 async def backup_database(db: Database, output_path: str) -> None:
     """Backups all database records to a JSON file asynchronously."""
     backup_data: Dict[str, Any] = {}

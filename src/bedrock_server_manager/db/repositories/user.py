@@ -153,16 +153,6 @@ class UserRepository:
         """Delete a RegistrationToken record from the database."""
         await session.delete(token_record)
 
-    async def update_password(
-        self, session: AsyncSession, username: str, hashed_password: str
-    ) -> bool:
-        """Updates hashed password for a user by username."""
-        user = await self.get_user_by_username(session, username)
-        if user:
-            setattr(user, "hashed_password", hashed_password)
-            return True
-        return False
-
     async def count_active_admins(self, session: AsyncSession) -> int:
         """Counts active admin users in the database."""
         result = await session.execute(

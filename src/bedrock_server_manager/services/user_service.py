@@ -4,7 +4,7 @@ Service managing user domain state mutations and user account operations.
 """
 
 import time
-from typing import TYPE_CHECKING, Awaitable, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable, Literal
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from sqlalchemy.exc import IntegrityError
@@ -12,9 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from ..error import IncompleteOperationError, StorageError, UserInputError
 from ..failures import classify_failure
 from ..models.common import CommittedMutationResult, NewPassword
-from ..state.changeset import ChangeSet
 from ..state.models import UserInfoState
-from ..state.updates import UNSET, AccountPatch, Unset, UserUpdate
+from ..state.updates import AccountPatch, UserUpdate
 
 if TYPE_CHECKING:
     from ..db.storage import Storage
@@ -37,14 +36,6 @@ class UserService:
         self.revoke_connections = revoke_connections
         self.credentials_changed = credentials_changed
         self.security_event = security_event
-
-    def get_user_state(self, username: str) -> Optional[UserInfoState]:
-        """Return a user state snapshot."""
-        user = self.state.users.get(username)
-        if user:
-            res: UserInfoState = user.model_copy()
-            return res
-        return None
 
     async def list_users(self) -> list[UserInfoState]:
         """Return all users from persistent storage."""
@@ -210,56 +201,6 @@ class UserService:
                 and registration_token.expires >= int(time.time())
             )
 
-    async def register_or_update_user(
-        self,
-        username: str,
-        role: Optional[str] = None,
-        theme: Optional[str] = None,
-        is_active: Optional[bool] = None,
-        full_name: str | None | Unset = UNSET,
-        email: str | None | Unset = UNSET,
-        user_id: Optional[int] = None,
-    ) -> UserInfoState:
-        """Register or updates a user state record and marks dirty state."""
-        values: dict[str, object] = {"username": username}
-        for name, value in (
-            ("role", role),
-            ("theme", theme),
-            ("is_active", is_active),
-            ("id", user_id),
-        ):
-            if value is not None:
-                values[name] = value
-        for nullable_name, nullable_value in (
-            ("full_name", full_name),
-            ("email", email),
-        ):
-            if nullable_value is not UNSET:
-                values[nullable_name] = nullable_value
-        return await self.apply_update(UserUpdate.model_validate(values))
-
-    async def apply_update(self, request: UserUpdate) -> UserInfoState:
-        request = UserUpdate.model_validate(request)
-
-        def build(existing: UserInfoState | None) -> UserInfoState:
-            data = existing.model_dump() if existing else {}
-            data.update(request.model_dump(exclude_unset=True))
-            return UserInfoState.model_validate(data)
-
-        changeset = ChangeSet()
-        changeset.add_user(request.username)
-        return await self.storage.commit_record(
-            self.state,
-            changeset,
-            request.username,
-            get_lock=self.state.users.get_lock,
-            get=self.state.users.get,
-            build=build,
-            save=self.storage.user_repo.save_user,
-            publish=self.state.users.set,
-            acknowledge=self.state.users.remove_dirty_user,
-        )
-
     async def update_account(
         self,
         *,
@@ -406,9 +347,9 @@ class UserService:
                         data.update(patch)
                         data["id"] = record.id
                         record = UserInfoState.model_validate(data)
-                    self.state.users.set(record)
-                    if not dirty:
-                        self.state.users.remove_dirty_user(name)
+                        self.state.users.set(record)
+                    else:
+                        self.state.users.publish(record)
         if action in {"disable", "enable", "role"} and self.security_event:
             await self.security_event(
                 user.access_id,
@@ -481,8 +422,7 @@ class UserService:
                             await self.storage.user_repo.delete_registration_token(
                                 session, registration
                             )
-                    self.state.users.set(record)
-                    self.state.users.remove_dirty_user(username)
+                    self.state.users.publish(record)
                     return record
         except StorageError as error:
             if isinstance(error.__cause__, IntegrityError):

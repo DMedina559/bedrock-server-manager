@@ -226,13 +226,13 @@ async def test_websocket_provider_removal_checks_owner(app_context):
     manager.register_data_provider("foreign", lambda: {}, plugin_name="other")
     manager.register_data_provider("mine", lambda: {}, plugin_name="capability_probe")
     manager.register_data_provider("core", lambda: {})
-    for topic in ("foreign", "core"):
-        with pytest.raises(PermissionError, match="own"):
-            manager.unregister_data_provider(topic, plugin_name="capability_probe")
-        assert topic in manager.data_providers
-    assert manager.unregister_data_provider("mine", plugin_name="capability_probe")
-    assert manager.unregister_data_provider("foreign")
-    assert manager.unregister_data_provider("core")
+    manager.unregister_plugin_providers("capability_probe")
+    assert "mine" not in manager.data_providers
+    assert "foreign" in manager.data_providers
+    assert "core" in manager.data_providers
+    manager.unregister_plugin_providers("other")
+    assert "foreign" not in manager.data_providers
+    assert "core" in manager.data_providers
 
 
 async def test_plugin_cleanup_is_confined_to_download_cache(

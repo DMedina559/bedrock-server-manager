@@ -296,15 +296,11 @@ async def _cleanup_orphaned_plugins_async(
                     # Publish and acknowledge changes only after a successful commit.
                     for name in orphaned_db_names:
                         app_context.state.plugins.remove(name)
-                        app_context.state.plugins.remove_dirty_plugin(name)
                     if settings_changed:
                         candidate.clear_dirty()
                         app_context.state.settings = candidate
                     for updated in updated_servers:
-                        app_context.state.servers.set(updated)
-                        app_context.state.servers.remove_dirty_server(
-                            updated.server_name
-                        )
+                        app_context.state.servers.publish(updated)
 
                 for name in orphaned_db_names:
                     deleted.append(f"db:plugin:{name}")
@@ -374,7 +370,7 @@ async def _cleanup_orphaned_servers_async(
                             )
                     for s_name in orphaned_db_servers:
                         app_context.state.servers.remove(s_name)
-                        app_context.state.servers.remove_dirty_server(s_name)
+                        app_context.state.runtime.remove_server_runtime(s_name)
                 for s_name in orphaned_db_servers:
                     deleted.append(f"db:server:{s_name}")
             except Exception as error:

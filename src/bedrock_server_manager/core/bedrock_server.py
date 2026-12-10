@@ -108,11 +108,6 @@ class BedrockServer(ServerResources):
     async def set_target_version(self, version_string: str) -> None:
         await self.configuration.update("settings.target_version", version_string)
 
-    async def get_custom_config_value(self, key: str) -> JsonValue:
-        if not isinstance(key, str) or not key.strip():
-            raise UserInputError("Custom configuration key must be a non-empty string.")
-        return self.configuration.read(f"custom.{key}")
-
     async def set_custom_config_value(self, key: str, value: JsonValue) -> None:
         if not isinstance(key, str) or not key.strip():
             raise UserInputError("Custom configuration key must be a non-empty string.")
@@ -163,14 +158,6 @@ class BedrockServer(ServerResources):
         if status != self.configuration.snapshot().status:
             await self.set_status_in_config(status, cancellable=False)
         return status
-
-    async def ensure_stopped(self) -> None:
-        from ..error import ServerRunningError
-
-        if await self.is_running(force_scan=True):
-            raise ServerRunningError(
-                f"Server '{self.server_name}' must be stopped for this operation."
-            )
 
     async def get_summary_info(self) -> SummaryRecord:
         status = await self.get_status()

@@ -96,7 +96,7 @@ async def test_websocket_disconnect_on_send_error(
 
 
 async def test_data_provider_registration_and_unregistration(connection_manager):
-    """Test registering and unregistering topic data providers."""
+    """Test registering and unregistering topic data providers by plugin."""
 
     def dummy_handler(topic, data):
         return {"status": "ok"}
@@ -106,7 +106,7 @@ async def test_data_provider_registration_and_unregistration(connection_manager)
     )
     assert connection_manager.get_data_provider("server-status") == dummy_handler
 
-    connection_manager.unregister_data_provider("server-status")
+    connection_manager.unregister_plugin_providers("plugin_a")
     assert connection_manager.get_data_provider("server-status") is None
 
 

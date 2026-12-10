@@ -340,10 +340,6 @@ async def test_scheduler_writes_publish_committed_state_and_storage_metrics(
     app_context, populated_server
 ):
     service = app_context.scheduler
-    observed = []
-    app_context.storage.subscribe(
-        lambda state, changes: observed.append(changes.schedules_changed)
-    )
     before = app_context.storage.diagnostic_snapshot().successes
     await service.save(
         SaveScheduleRequest(
@@ -355,7 +351,6 @@ async def test_scheduler_writes_publish_committed_state_and_storage_metrics(
     )
     assert app_context.state.scheduler.count == 1
     assert app_context.storage.diagnostic_snapshot().successes > before
-    assert {"state-test"} in observed
     copied = app_context.state.scheduler.records
     copied["state-test"][0]["task"] = "verify"
     assert (

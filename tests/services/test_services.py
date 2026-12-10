@@ -4,6 +4,7 @@ from bedrock_server_manager.services.server_service import ServerService
 from bedrock_server_manager.services.settings_service import SettingsService
 from bedrock_server_manager.services.user_service import UserService
 from bedrock_server_manager.state.app_state import AppState
+from bedrock_server_manager.state.updates import AccountPatch
 
 
 async def test_settings_service_get_and_update(app_context):
@@ -22,7 +23,7 @@ async def test_server_service_mutations(app_context):
     assert config.server_name == "srv1"
     assert config.autostart is True
 
-    snapshot = service.get_server_state("srv1")
+    snapshot = app_context.state.servers.get("srv1")
     assert snapshot is not None
     assert snapshot.autostart is True
 
@@ -38,17 +39,22 @@ async def test_plugin_service_mutations(app_context):
     assert plugin.plugin_name == "test_plugin"
     assert plugin.enabled is True
 
-    await service.set_enabled("test_plugin", False)
+    await service.register_or_update_plugin("test_plugin", enabled=False)
     assert app_context.state.plugins.get("test_plugin").enabled is False
 
 
 async def test_user_service_mutations(app_context):
     service = app_context.user_service
-    user = await service.register_or_update_user(
-        "john_doe", role="admin", full_name="John Doe"
-    )
+    user = await service.create_account("john_doe", "hashed-pw", first_admin=True)
+    assert user is not None
     assert user.username == "john_doe"
     assert user.role == "admin"
+    updated = await service.update_account(
+        action="profile",
+        username="john_doe",
+        values=AccountPatch(full_name="John Doe"),
+    )
+    assert updated is not None
     assert app_context.state.users.get("john_doe").full_name == "John Doe"
 
 
@@ -72,7 +78,8 @@ async def test_explicit_di_services(db, tmp_path):
     assert state.plugins.get("di_plugin").enabled is True
 
     # User mutation
-    u = await user_svc.register_or_update_user("di_user", role="admin")
+    u = await user_svc.create_account("di_user", "hashed-pw", first_admin=True)
+    assert u is not None
     assert u.username == "di_user"
     assert state.users.get("di_user").role == "admin"
 
@@ -88,8 +95,9 @@ async def test_invalid_plugin_settings_do_not_publish_metadata(app_context):
     from bedrock_server_manager.state.models import PluginInfoState
 
     service = app_context.plugin_service
-    app_context.state.plugins.set(PluginInfoState(plugin_name="sample", enabled=False))
-    app_context.state.plugins.clear_dirty()
+    app_context.state.plugins.publish(
+        PluginInfoState(plugin_name="sample", enabled=False)
+    )
     with pytest.raises(ValidationError):
         await service.register_or_update_plugin(
             "sample", enabled=True, settings={"invalid": object()}
@@ -122,10 +130,13 @@ async def test_partial_updates_preserve_existing_fields(state, storage):
     await servers.register_or_update_server("example")
     assert state.servers.get("example").installed_version == "1.2"
     assert state.servers.get("example").status == "RUNNING"
-    await users.register_or_update_user(
-        "owner", role="admin", theme="dark", is_active=False
+    await users.create_account("owner", "hashed-pw", first_admin=True)
+    await users.update_account(
+        action="theme", username="owner", values=AccountPatch(theme="dark")
     )
-    await users.register_or_update_user("owner")
+    await users.update_account(
+        action="profile", username="owner", values=AccountPatch(full_name="Owner")
+    )
     assert state.users.get("owner").role == "admin"
     assert state.users.get("owner").theme == "dark"
-    assert state.users.get("owner").is_active is False
+    assert state.users.get("owner").full_name == "Owner"

@@ -256,6 +256,16 @@ class OwnedBDSRun:
             ban_error=self.ban_error,
         )
 
+    def set_players(self, players: list[dict[str, str]]) -> None:
+        """Replace tracked online players and project the update into RuntimeState."""
+        self.players = {item["xuid"]: item["name"] for item in players}
+        self.sessions = {
+            xuid: self.sessions.get(xuid, self.sequence) for xuid in self.players
+        }
+        self.server._runtime_state.update_server_runtime(
+            self.server.server_name, players=players, players_online=len(players)
+        )
+
     async def send(
         self, command: str, *, shutdown: bool = False, timeout: float | None = None
     ) -> None:

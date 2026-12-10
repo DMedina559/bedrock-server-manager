@@ -132,6 +132,14 @@ class EntityStateMap(Generic[T]):
         self._items[key] = validated
         self.mark_dirty(key)
 
+    def publish(self, item: T) -> None:
+        """Publish an already-committed record without marking it dirty."""
+        model_cls = cast(type[T], self._model_type)
+        validated = model_cls.model_validate(item).model_copy(deep=True)
+        key = str(getattr(validated, self._key_field))
+        self._items[key] = validated
+        self.remove_dirty(key)
+
 
 class ServerConfigState(PersistentRecord):
     server_name: str

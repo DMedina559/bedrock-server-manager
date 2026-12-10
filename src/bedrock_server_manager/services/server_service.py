@@ -9,7 +9,6 @@ from pydantic import JsonValue
 
 from ..error import ConfigParseError
 from ..models.common import BanMutation
-from ..state.changeset import ChangeSet
 from ..state.models import BanItem, ServerConfigState
 from ..state.updates import ServerUpdate
 
@@ -30,14 +29,6 @@ class ServerService:
         self.state = state
         self.storage = storage
         self._ban_changed = ban_changed
-
-    def get_server_state(self, server_name: str) -> Optional[ServerConfigState]:
-        """Return a server configuration state model snapshot."""
-        cfg = self.state.servers.get(server_name)
-        if cfg:
-            res: ServerConfigState = cfg.model_copy()
-            return res
-        return None
 
     async def register_or_update_server(
         self,
@@ -77,18 +68,13 @@ class ServerService:
             data.update(request.model_dump(exclude_unset=True))
             return ServerConfigState.model_validate(data)
 
-        changeset = ChangeSet()
-        changeset.add_server(request.server_name)
         return await self.storage.commit_record(
-            self.state,
-            changeset,
             request.server_name,
             get_lock=self.state.servers.get_lock,
             get=self.state.servers.get,
             build=build,
             save=self.storage.server_repo.save_server,
-            publish=self.state.servers.set,
-            acknowledge=self.state.servers.remove_dirty_server,
+            publish=self.state.servers.publish,
             before_publish=before_publish,
         )
 
@@ -123,18 +109,13 @@ class ServerService:
                 )
             return ServerConfigState.model_validate(data)
 
-        changeset = ChangeSet()
-        changeset.add_server(server_name)
         await self.storage.commit_record(
-            self.state,
-            changeset,
             server_name,
             get_lock=self.state.servers.get_lock,
             get=self.state.servers.get,
             build=build,
             save=self.storage.server_repo.save_server,
-            publish=self.state.servers.set,
-            acknowledge=self.state.servers.remove_dirty_server,
+            publish=self.state.servers.publish,
         )
 
     async def set_autostart(self, server_name: str, enabled: bool) -> None:

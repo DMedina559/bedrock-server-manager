@@ -616,32 +616,6 @@ class BedrockDownloader:
         """
         return self.actual_version
 
-    def get_zip_file_path(self) -> Optional[str]:
-        """Return the absolute path to the downloaded (or identified) server ZIP file.
-
-        This value is populated after :meth:`.prepare_download_assets` has
-        successfully identified or downloaded the ZIP file.
-
-        :returns: The full path to the server ZIP file, or ``None`` if
-                  not yet determined.
-        """
-        return self.zip_file_path
-
-    def get_specific_download_dir(self) -> Optional[str]:
-        """Return the selected cache directory, or ``None`` before preparation."""
-        return self.specific_download_dir
-
-    def get_resolved_download_url(self) -> Optional[str]:
-        """Return the fully resolved download URL for the server archive.
-
-        This value is populated after :meth:`.get_version_for_target_spec` or
-        :meth:`.prepare_download_assets` (which calls the former) has successfully
-        resolved the URL.
-
-        :returns: The complete download URL, or ``None`` if not yet resolved.
-        """
-        return self.resolved_download_url
-
     async def extract_server_files(self, is_update: bool):
         """Extracts server files asynchronously."""
         if not self.zip_file_path:

@@ -18,7 +18,6 @@ from ..backups.credentials import (
 )
 from ..db.models import LoginSession
 from ..error import ConfigurationError
-from ..state.changeset import ChangeSet
 from ..utils.threads import run_in_thread
 
 if TYPE_CHECKING:
@@ -135,8 +134,6 @@ async def signing_key(settings: "Settings", *, create: bool = True) -> str | Non
             ) from None
         if key is None:
             return None
-        changes = ChangeSet()
-        changes.add_setting("web.jwt_key_initialized")
 
         def migrate(candidate):
             if candidate.web.jwt_secret_key not in (None, legacy):
@@ -147,6 +144,6 @@ async def signing_key(settings: "Settings", *, create: bool = True) -> str | Non
             candidate.set("web.jwt_key_initialized", True)
 
         # Only remove the old DB value after a durable, protected file was read back.
-        await settings.storage.commit_settings(settings.state, changes, migrate)
+        await settings.storage.commit_settings(settings.state, migrate)
         settings._jwt_signing_credential = key
         return key

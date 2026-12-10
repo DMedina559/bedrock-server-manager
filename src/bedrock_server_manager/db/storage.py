@@ -4,18 +4,15 @@ Persistence Storage Layer providing state persistence operations between AppStat
 """
 
 import asyncio
-import inspect
 import logging
 import time
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import (
     TYPE_CHECKING,
-    Any,
     AsyncGenerator,
     Awaitable,
     Callable,
-    List,
     Optional,
     TypeVar,
 )
@@ -26,7 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..diagnostics.models import StorageDiagnostics
 from ..error import BSMError, StorageError
-from ..logging import log_operation_error
 from ..state.app_state import AppState
 from ..state.changeset import ChangeSet
 from ..state.models import ServerConfigState, json_equal
@@ -69,7 +65,6 @@ class Storage:
         self.ban_repo = ServerBanRepository()
         self.player_repo = PlayerRepository()
         self.audit_log_repo = AuditLogRepository()
-        self._listeners: List[Callable[[AppState, ChangeSet], Any]] = []
         self._flush_lock = asyncio.Lock()
         self.diagnostics: Diagnostics | None = None
         self.telemetry = StorageDiagnostics()
@@ -104,36 +99,6 @@ class Storage:
     def write_lock(self) -> asyncio.Lock:
         """Serialize domain transactions with state flushes and reloads."""
         return self._flush_lock
-
-    def subscribe(self, listener: Callable[[AppState, ChangeSet], Any]) -> None:
-        """Register a callback to receive state change notifications when changesets are
-        persisted.
-        """
-        if listener not in self._listeners:
-            self._listeners.append(listener)
-
-    def unsubscribe(self, listener: Callable[[AppState, ChangeSet], Any]) -> None:
-        """Unregisters a state change listener."""
-        if listener in self._listeners:
-            self._listeners.remove(listener)
-
-    async def _notify_listeners(self, state: AppState, changeset: ChangeSet) -> None:
-        """Invokes registered state change listeners safely."""
-        if changeset.is_empty():
-            return
-        for listener in list(self._listeners):
-            try:
-                res = listener(state, deepcopy(changeset))
-                if inspect.isawaitable(res):
-                    await res
-            except Exception as e:
-                log_operation_error(
-                    logger,
-                    "Error in state change listener %s: %s",
-                    listener,
-                    e,
-                    error=e,
-                )
 
     @asynccontextmanager
     async def transaction(self) -> AsyncGenerator[AsyncSession, None]:
@@ -190,8 +155,6 @@ class Storage:
 
     async def commit_record(
         self,
-        state: AppState,
-        changeset: ChangeSet,
         name: str,
         *,
         get_lock: Callable[[str], asyncio.Lock],
@@ -199,7 +162,6 @@ class Storage:
         build: Callable[[Record | None], Record],
         save: Callable[[AsyncSession, Record], Awaitable[None]],
         publish: Callable[[Record], None],
-        acknowledge: Callable[[str], None],
         before_publish: Callable[[], Awaitable[None]] | None = None,
     ) -> Record:
         """Publish a service mutation only after its transaction commits."""
@@ -227,14 +189,11 @@ class Storage:
                 if before_publish is not None:
                     await before_publish()
                 publish(record)
-                acknowledge(name)
-        await self._notify_listeners(state, changeset)
         return record
 
     async def commit_settings(
         self,
         state: AppState,
-        changeset: ChangeSet,
         mutate: Callable[[SettingsState], None],
     ) -> None:
         async with self._write_scope():
@@ -253,7 +212,6 @@ class Storage:
                     await self.settings_repo.save_settings(session, candidate.to_dict())
                 candidate.clear_dirty()
                 state.settings = candidate
-        await self._notify_listeners(state, changeset)
 
     async def apply_changeset(self, state: AppState, changeset: ChangeSet) -> None:
         """Retry the complete unit of work, never a commit after a rollback."""
@@ -328,8 +286,6 @@ class Storage:
                 state.users.get,
                 state.users.remove_dirty_user,
             )
-        # Listeners may initiate another write; never invoke them under the flush lock.
-        await self._notify_listeners(state, changeset)
 
     @staticmethod
     async def _save_records(
@@ -417,39 +373,38 @@ class Storage:
             plugins = await self.plugin_repo.get_all_plugins(session)
             users = await self.user_repo.get_all_users(session)
 
-        async with state.lock:
-            # Mutations made while reads were pending must survive a reload.
-            if not state.settings.is_dirty:
-                state.settings = loaded_settings
-            loaded_servers = {item.server_name: item for item in servers}
-            loaded_plugins = {item.plugin_name: item for item in plugins}
-            loaded_users = {item.username: item for item in users}
-            loaded_servers.update(
-                {
-                    name: state.servers.servers[name]
-                    for name in state.servers.dirty_servers
-                    if name in state.servers.servers
-                }
-            )
-            loaded_plugins.update(
-                {
-                    name: state.plugins.plugins[name]
-                    for name in state.plugins.dirty_plugins
-                    if name in state.plugins.plugins
-                }
-            )
-            loaded_users.update(
-                {
-                    name: state.users.users[name]
-                    for name in state.users.dirty_users
-                    if name in state.users.users
-                }
-            )
-            state.servers.replace_loaded(loaded_servers)
-            state.plugins.replace_loaded(loaded_plugins)
-            state.users.replace_loaded(loaded_users)
-            state.scheduler.replace_loaded(await self.scheduler_repo.list())
-            self._scheduler_state = state
+        # Mutations made while reads were pending must survive a reload.
+        if not state.settings.is_dirty:
+            state.settings = loaded_settings
+        loaded_servers = {item.server_name: item for item in servers}
+        loaded_plugins = {item.plugin_name: item for item in plugins}
+        loaded_users = {item.username: item for item in users}
+        loaded_servers.update(
+            {
+                name: state.servers.servers[name]
+                for name in state.servers.dirty_servers
+                if name in state.servers.servers
+            }
+        )
+        loaded_plugins.update(
+            {
+                name: state.plugins.plugins[name]
+                for name in state.plugins.dirty_plugins
+                if name in state.plugins.plugins
+            }
+        )
+        loaded_users.update(
+            {
+                name: state.users.users[name]
+                for name in state.users.dirty_users
+                if name in state.users.users
+            }
+        )
+        state.servers.replace_loaded(loaded_servers)
+        state.plugins.replace_loaded(loaded_plugins)
+        state.users.replace_loaded(loaded_users)
+        state.scheduler.replace_loaded(await self.scheduler_repo.list())
+        self._scheduler_state = state
         return state
 
     async def save_players(self, players_data: list[dict[str, str]]) -> int:
@@ -465,10 +420,6 @@ class Storage:
         async with self.transaction() as session:
             res = await self.player_repo.get_all_players(session)
             return list(res)
-
-    async def save_state(self, state: AppState) -> None:
-        """Flushes and saves all unpersisted changes from AppState to the database."""
-        await self.flush(state)
 
     async def delete_server(self, state: AppState, server_name: str) -> None:
         """Serialize deletion with reload/flush and acknowledge only after commit."""

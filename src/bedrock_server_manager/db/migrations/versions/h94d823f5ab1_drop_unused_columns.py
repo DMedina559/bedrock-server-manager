@@ -1,4 +1,4 @@
-"""Drop unused legacy_server column from schedules table.
+"""Drop unused schedules.legacy_server and users.last_seen columns.
 
 Revision ID: h94d823f5ab1
 Revises: g83c712e49a0
@@ -16,8 +16,12 @@ depends_on = None
 def upgrade():
     with op.batch_alter_table("schedules") as batch_op:
         batch_op.drop_column("legacy_server")
+    with op.batch_alter_table("users") as batch_op:
+        batch_op.drop_column("last_seen")
 
 
 def downgrade():
+    with op.batch_alter_table("users") as batch_op:
+        batch_op.add_column(sa.Column("last_seen", sa.DateTime(), nullable=True))
     with op.batch_alter_table("schedules") as batch_op:
         batch_op.add_column(sa.Column("legacy_server", sa.String(160), nullable=True))

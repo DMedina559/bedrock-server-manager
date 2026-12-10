@@ -6,7 +6,6 @@ import pytest
 
 from bedrock_server_manager.core.server.removal import (
     delete_all_data,
-    delete_server_files,
     set_filesystem_permissions,
 )
 from bedrock_server_manager.error import AppFileNotFoundError
@@ -40,12 +39,9 @@ async def test_installation_validation_permissions_and_deletion(real_bedrock_ser
         await server.validate_installation()
     executable.write_bytes(exe_bytes)
 
-    # Delete server files and then delete all data (including config and DB record)
+    # Delete all data (including server files, config, logs, and DB record)
     world_dir = os.path.join(server.paths.server_dir, "worlds")
     os.makedirs(world_dir, exist_ok=True)
-    await delete_server_files(server)
-    assert not os.path.exists(server.paths.server_dir)
-
     os.makedirs(server.paths.server_config_dir, exist_ok=True)
     with open(
         os.path.join(server.paths.server_config_dir, "runtime.pid"), "w"

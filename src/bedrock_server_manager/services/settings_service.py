@@ -6,8 +6,6 @@ Service managing application setting mutations and read operations.
 import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional, cast
 
-from ..state.changeset import ChangeSet
-
 if TYPE_CHECKING:
     from ..config.settings import Settings
     from ..db.storage import Storage
@@ -55,7 +53,7 @@ class SettingsService:
         return self.state.settings.get(key, default)
 
     async def update_setting(self, key: str, value: Any) -> None:
-        """Updates a setting value in AppState and registers dirty state for persistence."""
+        """Updates a setting value in AppState and commits it to storage."""
 
         from ..error import UserInputError
         from .jwt_credentials import PRIVATE_FIELDS
@@ -88,10 +86,7 @@ class SettingsService:
             if not candidate.set(local_key, local_value):
                 return
 
-        changeset = ChangeSet()
-        changeset.add_setting(key)
-
-        await self.storage.commit_settings(self.state, changeset, mutate)
+        await self.storage.commit_settings(self.state, mutate)
 
     async def get_all_settings(self) -> Dict[str, Any]:
         """Return all configuration settings as a dictionary snapshot."""

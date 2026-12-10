@@ -138,12 +138,23 @@ async def test_plugin_updates_appear_in_bulk_settings(app_context):
 
 
 async def test_nullable_entity_fields_can_be_cleared(storage):
+    from bedrock_server_manager.state.updates import AccountPatch
+
     state = await storage.load_state()
     user_service = UserService(state, storage)
-    await user_service.register_or_update_user("example", email="example@example.com")
-    await user_service.register_or_update_user("example", theme="dark")
+    await user_service.create_account("example", "hashed-pw", first_admin=True)
+    await user_service.update_account(
+        action="profile",
+        username="example",
+        values=AccountPatch(email="example@example.com"),
+    )
+    await user_service.update_account(
+        action="theme", username="example", values=AccountPatch(theme="dark")
+    )
     assert state.users.get("example").email == "example@example.com"
-    await user_service.register_or_update_user("example", email=None)
+    await user_service.update_account(
+        action="profile", username="example", values=AccountPatch(email=None)
+    )
 
     plugin_service = PluginService(state, storage)
     await plugin_service.register_or_update_plugin("example", author="Author")
