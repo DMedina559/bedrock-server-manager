@@ -147,3 +147,49 @@ async def test_restore_review_validates_declared_server_settings(
             backup.backup_id, ["bsm_settings"], dry_run=True
         )
     assert app_context.state.servers.get(name).custom["profiles"]["a"] == 6
+
+
+async def test_shared_custom_settings_helpers_across_plugins(
+    populated_server, plugin_factory, app_context
+):
+    writer_src = """
+from bedrock_server_manager import PluginBase
+
+class Writer(PluginBase):
+    version = "1.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
+"""
+    reader_src = """
+from bedrock_server_manager import PluginBase
+
+class Reader(PluginBase):
+    version = "1.0"
+    permissions = ["settings:read", "servers:read"]
+"""
+    writer = await plugin_factory("writer_plugin", writer_src)
+    reader = await plugin_factory("reader_plugin", reader_src)
+    srv = populated_server.server_name
+
+    # Global shared custom.* (nested dot-path, without plugin prefix)
+    assert await reader.get_custom_setting("shared.feature.enabled", False) is False
+    await writer.set_custom_setting("shared.feature.enabled", True)
+    assert await reader.get_custom_setting("shared.feature.enabled") is True
+    assert await reader.get_custom_setting("custom.shared.feature.enabled") is True
+    assert app_context.state.settings.custom["shared"]["feature"]["enabled"] is True
+
+    # Per-server shared custom.* (nested dot-path, without plugin prefix)
+    assert (
+        await reader.get_custom_setting("shared.world.tag", "none", server_name=srv)
+        == "none"
+    )
+    await writer.set_custom_setting("custom.shared.world.tag", "pvp", server_name=srv)
+    assert await reader.get_custom_setting("shared.world.tag", server_name=srv) == "pvp"
+    assert app_context.state.servers.get(srv).custom["shared"]["world"]["tag"] == "pvp"
+
+    # Empty key rejected; reader cannot write without manage/configure scopes
+    with pytest.raises(UserInputError):
+        await writer.get_custom_setting("custom.")
+    with pytest.raises(PermissionError):
+        await reader.set_custom_setting("shared.feature.enabled", False)
+    with pytest.raises(PermissionError):
+        await reader.set_custom_setting("shared.world.tag", "pve", server_name=srv)

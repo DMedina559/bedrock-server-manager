@@ -215,6 +215,10 @@ Reading and writing the caller's private plugin files or the shared public plugi
 directory uses the file scope (`private` or `public`) and requires no `path:*`
 declaration. Plugin, global, and server **settings scopes** describe where the
 plugin's own settings are stored; they are separate from capability permissions.
+When multiple plugins need to share settings without a plugin-name prefix, use
+`self.get_custom_setting()` and `self.set_custom_setting()` (which wrap
+`settings.set_custom_global_setting` / `server.set_custom_value` under global or
+per-server `custom.*`).
 
 ## Call typed capabilities
 

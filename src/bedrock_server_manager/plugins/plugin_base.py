@@ -8,12 +8,19 @@ from typing import Any, ClassVar, List, cast
 
 from pydantic import BaseModel
 
+from ..error import UserInputError
 from ..logging import log_operation_error
 from ..models import (
+    GetGlobalSettingRequest,
     GetPluginSettingRequest,
     GetServerRunningStatusRequest,
+    GetServerSettingRequest,
+    SetCustomGlobalSettingRequest,
+    SetCustomGlobalSettingResponse,
     SetPluginSettingRequest,
     SetPluginSettingResponse,
+    SetServerCustomValueRequest,
+    SetServerCustomValueResponse,
 )
 from .api_bridge import AppAPI
 
@@ -153,6 +160,69 @@ class PluginBase(ABC):
                 request=SetPluginSettingRequest(
                     value=values, scope=scope, server_name=server_name
                 )
+            ),
+        )
+
+    async def get_custom_setting(
+        self,
+        key: str,
+        default: Any = None,
+        *,
+        server_name: str | None = None,
+    ) -> Any:
+        """Read a shared value from global or per-server ``custom.*`` settings.
+
+        Unlike :meth:`get_plugin_setting`, keys are not prefixed with this
+        plugin's name so plugins can share settings under a common namespace.
+        Requires ``settings:read`` for global settings or ``servers:read``
+        when ``server_name`` is provided.
+        """
+        normalized = key.strip().removeprefix("custom.")
+        if not normalized:
+            raise UserInputError("Custom setting key must be a non-empty string.")
+        full_key = f"custom.{normalized}"
+        if server_name is not None:
+            result: Any = await self.api.server.get_setting(
+                request=GetServerSettingRequest(server_name=server_name, key=full_key)
+            )
+        else:
+            result = await self.api.settings.get_global_setting(
+                request=GetGlobalSettingRequest(key=full_key)
+            )
+        if result and result.status == "success" and result.value is not None:
+            return result.value
+        return default
+
+    async def set_custom_setting(
+        self,
+        key: str,
+        value: Any,
+        *,
+        server_name: str | None = None,
+    ) -> SetCustomGlobalSettingResponse | SetServerCustomValueResponse:
+        """Save a shared value under global or per-server ``custom.*`` settings.
+
+        Unlike :meth:`set_plugin_setting`, keys are not prefixed with this
+        plugin's name so plugins can share settings under a common namespace.
+        Requires ``settings:manage`` for global settings or ``servers:configure``
+        when ``server_name`` is provided.
+        """
+        normalized = key.strip().removeprefix("custom.")
+        if not normalized:
+            raise UserInputError("Custom setting key must be a non-empty string.")
+        if server_name is not None:
+            return cast(
+                SetServerCustomValueResponse,
+                await self.api.server.set_custom_value(
+                    request=SetServerCustomValueRequest(
+                        server_name=server_name, key=normalized, value=value
+                    )
+                ),
+            )
+        return cast(
+            SetCustomGlobalSettingResponse,
+            await self.api.settings.set_custom_global_setting(
+                request=SetCustomGlobalSettingRequest(key=normalized, value=value)
             ),
         )
 
