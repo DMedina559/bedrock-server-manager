@@ -45,7 +45,7 @@ async def test_plugin_websocket_api_delivers_real_frames(
 async def test_plugin_provider_registration_serves_actual_requests(
     websocket_client, app_context, test_user, plugin_factory
 ):
-    plugin = await plugin_factory(
+    await plugin_factory(
         "provider",
         """
 from bedrock_server_manager import PluginBase, data_provider
@@ -65,9 +65,7 @@ class Provider(PluginBase):
         )
         frame = json.loads(await socket.recv())
         assert frame["data"] == {"value": 7}
-        await plugin.api.websocket.websocket_unregister_data_provider(
-            {"topic": "integration"}
-        )
+        assert await app_context.plugin_manager.unload_plugin_by_name("provider")
         await socket.send(
             json.dumps({"action": "request_data", "topic": "integration"})
         )

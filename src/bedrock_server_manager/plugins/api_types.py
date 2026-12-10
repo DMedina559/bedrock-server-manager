@@ -176,8 +176,6 @@ from bedrock_server_manager.models import (
     TriggerExternalAppEventResponse,
     UninstallAddonRequest,
     UninstallAddonResponse,
-    UnregisterDataProviderRequest,
-    UnregisterDataProviderResponse,
     UpdatePluginSettingsRequest,
     UpdateServerPlayerStatsRequest,
     UpdateServerPlayerStatsResponse,
@@ -606,10 +604,6 @@ class WebsocketAPI(Protocol):
         self, request: SendToUserRequest | Mapping[str, object]
     ) -> SendToUserResponse: ...
 
-    async def websocket_unregister_data_provider(
-        self, request: UnregisterDataProviderRequest | Mapping[str, object]
-    ) -> UnregisterDataProviderResponse: ...
-
 
 class WorldAPI(Protocol):
     async def export_world(
@@ -814,7 +808,6 @@ API_METHODS: dict[str, dict[str, str]] = {
         "websocket_publish_ws_event": "websocket_publish_ws_event",
         "websocket_send_to_client": "websocket_send_to_client",
         "websocket_send_to_user": "websocket_send_to_user",
-        "websocket_unregister_data_provider": "websocket_unregister_data_provider",
     },
     "world": {
         "export_world": "export_world",

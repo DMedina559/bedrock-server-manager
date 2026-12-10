@@ -417,16 +417,29 @@ def verify_staging(
 
 
 class UnifiedServerBackups(ManagedBackups):
-    """Share one capture implementation between manual and automatic callers."""
+    """Create and restore unified .bsmbackup snapshots for a server."""
 
     server: "BedrockServer"
     logger: logging.LoggerAdapter
 
-    def _directory(self) -> str:
+    def __init__(self, server: "BedrockServer") -> None:
+        self.server = server
+        self.logger = logging.LoggerAdapter(
+            logging.getLogger(__name__), {"server_name": server.server_name}
+        )
+
+    @property
+    def server_backup_directory(self) -> str | None:
         root = self.server.settings.get("paths.backups")
-        if not root:
-            raise ConfigurationError("Backup directory is not configured.")
-        return str(Path(root) / self.server.server_name)
+        return os.path.join(root, self.server.server_name) if root else None
+
+    def _directory(self) -> str:
+        directory = self.server_backup_directory
+        if not directory:
+            raise ConfigurationError(
+                f"Backup directory is not configured for '{self.server.server_name}'."
+            )
+        return directory
 
     async def recovery_state(self) -> RestoreRecoveryState:
         journal = RestoreJournal(self.server)

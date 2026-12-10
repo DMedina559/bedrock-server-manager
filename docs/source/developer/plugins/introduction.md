@@ -210,7 +210,6 @@ and `server.set_custom_value`) remain unscoped so groups of plugins can share
 | properties | `properties.validate_property_value` |
 | server | `server.set_custom_value` |
 | settings | `settings.get_all_global_settings`, `settings.get_global_setting`, `settings.set_custom_global_setting` |
-| websocket | `websocket.websocket_unregister_data_provider` |
 
 Reading and writing the caller's private plugin files or the shared public plugin
 directory uses the file scope (`private` or `public`) and requires no `path:*`

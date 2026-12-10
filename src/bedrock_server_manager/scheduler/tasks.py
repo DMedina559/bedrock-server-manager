@@ -361,10 +361,13 @@ class TaskRegistry:
 
         if target_callable is not None:
             unwrapped = getattr(target_callable, "__wrapped__", target_callable)
-            try:
-                contract = get_contract(unwrapped) or get_contract(target_callable)
-            except (TypeError, NameError):
-                contract = None
+            contract = None
+            for candidate in (unwrapped, target_callable):
+                try:
+                    contract = get_contract(candidate)
+                    break
+                except (TypeError, NameError):
+                    continue
             if contract is not None:
                 request_cls = contract[0]
             else:

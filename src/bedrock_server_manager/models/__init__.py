@@ -313,8 +313,6 @@ from .websocket import (
     SendToClientResponse,
     SendToUserRequest,
     SendToUserResponse,
-    UnregisterDataProviderRequest,
-    UnregisterDataProviderResponse,
 )
 from .world import (
     ExportWorldRequest,
@@ -595,8 +593,6 @@ __all__ = [
     "TriggerExternalAppEventResponse",
     "UninstallAddonRequest",
     "UninstallAddonResponse",
-    "UnregisterDataProviderRequest",
-    "UnregisterDataProviderResponse",
     "UpdatePluginSettingsRequest",
     "UpdateServerPlayerStatsRequest",
     "UpdateServerPlayerStatsResponse",
