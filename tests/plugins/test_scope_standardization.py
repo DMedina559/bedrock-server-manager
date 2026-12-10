@@ -33,7 +33,6 @@ class Probe(PluginBase):
 @pytest.mark.parametrize(
     "permissions",
     [
-        None,
         [],
         ["settings:read"],
         ["settings:manage"],
@@ -57,12 +56,12 @@ async def test_plugin_settings_scopes_are_enforced_on_helpers_and_bridge(
         ("global", "settings:read", "settings:manage", {}),
         ("server", "servers:read", "servers:configure", {"server_name": "one"}),
     ):
-        if permissions is None or read in permissions:
+        if read in permissions:
             assert await plugin.get_plugin_setting("value", scope=scope, **extra) == 1
         else:
             with pytest.raises(PermissionError, match=read):
                 await plugin.get_plugin_setting("value", scope=scope, **extra)
-        if permissions is None or write in permissions:
+        if write in permissions:
             await plugin.set_plugin_setting("value", 3, scope=scope, **extra)
             assert (
                 app_context.plugin_service.get_setting(
@@ -92,7 +91,7 @@ async def test_path_grant_is_not_global_settings_access(plugin_factory, app_cont
         await plugin.api.settings.get_all_global_settings({})
 
 
-@pytest.mark.parametrize("permissions", [None, [], ["diagnostics:read"]])
+@pytest.mark.parametrize("permissions", [[], ["diagnostics:read"]])
 async def test_global_event_and_operation_history_requires_diagnostics(
     plugin_factory, permissions
 ):
@@ -100,7 +99,7 @@ async def test_global_event_and_operation_history_requires_diagnostics(
         "diagnostic_probe", SOURCE.replace("PERMISSIONS", repr(permissions))
     )
     for read in (plugin.api.events.diagnostics, plugin.api.operations.activity):
-        if permissions is None or "diagnostics:read" in permissions:
+        if "diagnostics:read" in permissions:
             assert read() is not None
         else:
             with pytest.raises(PermissionError, match="diagnostics:read"):

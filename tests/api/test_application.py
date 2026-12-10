@@ -7,7 +7,7 @@ from bedrock_server_manager.api.application import (
     list_available_worlds,
     update_server_statuses,
 )
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.models import (
     GetAllServersDataRequest,
     GetSystemAndAppInfoRequest,
     ListAvailableWorldsRequest,

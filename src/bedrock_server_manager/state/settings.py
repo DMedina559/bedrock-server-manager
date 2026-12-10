@@ -239,9 +239,7 @@ class BackupSchedule(SettingsRecord):
 
 
 class ScheduledTask(BackupSchedule):
-    task: str = Field(
-        pattern=r"^(backup|verify|[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+)$", max_length=160
-    )
+    task: str = Field(pattern=r"^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$", max_length=160)
     server_name: str = Field(min_length=1, max_length=160)
     options: dict[str, JsonValue] = Field(default_factory=dict)
 

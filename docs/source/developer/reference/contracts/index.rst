@@ -25,7 +25,6 @@ Internal contributor reference. Plugins should use supported capabilities.
    scheduler
    server
    settings
-   shared_contracts
    system
    tasks
    web

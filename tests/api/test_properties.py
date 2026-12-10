@@ -2,17 +2,17 @@ from pathlib import Path
 
 import pytest
 
-from bedrock_server_manager.api.models import (
-    GetPropertiesRequest,
-    SetPropertiesRequest,
-    ValidatePropertyValueRequest,
-)
 from bedrock_server_manager.api.properties import (
     get_properties,
     set_properties,
     validate_property_value,
 )
 from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.models import (
+    GetPropertiesRequest,
+    SetPropertiesRequest,
+    ValidatePropertyValueRequest,
+)
 
 
 async def test_property_api_updates_and_validates_before_writing(

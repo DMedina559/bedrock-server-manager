@@ -248,11 +248,13 @@ async def test_failed_load_removes_partial_instance_and_provider(app_context):
     manager = app_context.plugin_manager
     path = manager.plugin_dirs[0] / "sample.py"
     path.write_text("""
-from bedrock_server_manager.plugins import PluginBase
+from bedrock_server_manager import PluginBase, data_provider
 class FailingPlugin(PluginBase):
     version = "1.0.0"
+    @data_provider("partial")
+    def partial(self):
+        return 1
     async def on_load(self):
-        await self.api.runtime.register_data_provider("partial", lambda: 1)
         raise RuntimeError("load failed")
 """)
     await app_context.plugin_service.register_or_update_plugin("sample", enabled=True)
@@ -268,11 +270,12 @@ async def test_full_unload_removes_plugin_providers(app_context, plugin_factory)
     await plugin_factory(
         "sample",
         """
-from bedrock_server_manager.plugins import PluginBase
+from bedrock_server_manager import PluginBase, data_provider
 class Provider(PluginBase):
     version = "1.0.0"
-    async def on_load(self):
-        await self.api.runtime.register_data_provider("sample", lambda: 1)
+    @data_provider("sample")
+    def sample(self):
+        return 1
 """,
     )
     assert app_context.connection_manager.get_data_provider("sample") is not None
@@ -310,10 +313,10 @@ from fastapi import APIRouter
 from bedrock_server_manager.plugins import PluginBase
 class WebPlugin(PluginBase):
     version = "1.0.0"
-    def get_fastapi_routers(self):
+    def on_load(self):
         router = APIRouter()
         router.add_api_route("/sample", lambda: {"ok": True}, operation_id="sample")
-        return [router]
+        self.router = router
 """,
     )
     for _ in range(2):
@@ -515,56 +518,44 @@ class ModernPlugin(PluginBase):
     assert app_context.connection_manager.get_data_provider("modern_topic") is None
 
 
-async def test_deprecated_plugin_registrations_log_warnings(
-    app_context, plugin_factory, caplog
+async def test_removed_legacy_plugin_registrations_are_not_available(
+    app_context, plugin_factory
 ):
-    import logging
+    import pytest
 
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        await plugin_factory(
-            "legacy_plugin",
-            """
+    from bedrock_server_manager import PluginBase
+
+    assert not hasattr(PluginBase, "get_fastapi_routers")
+    assert not hasattr(PluginBase, "get_static_mounts")
+
+    plugin = await plugin_factory(
+        "legacy_plugin",
+        """
 from fastapi import APIRouter
-from bedrock_server_manager import PluginBase, app_event
+from bedrock_server_manager import PluginBase
 
 
 class LegacyPlugin(PluginBase):
     version = "1.0.0"
 
-    @app_event("on_load")
-    async def setup(self):
-        self._router = APIRouter()
-        self._router.add_api_route(
+    def get_fastapi_routers(self):
+        router = APIRouter()
+        router.add_api_route(
             "/legacy-plugin", lambda: {"legacy": True}, operation_id="legacy_plugin_route"
         )
-        async def old_diag():
-            return {"v": 1}
-
-        async def old_topic():
-            return 1
-
-        self.api.runtime.register_http_permission("view", "View legacy", ["admin"])
-        await self.api.runtime.register_diagnostic_provider("old_diag", old_diag)
-        await self.api.runtime.register_data_provider("old_topic", old_topic)
-
-        async def old_task(server_name: str, options: dict):
-            return None
-
-        self.api.runtime.register_scheduled_task("legacy_plugin:old_task", old_task)
-
-    def get_fastapi_routers(self):
-        return [self._router]
+        return [router]
 """,
-        )
+    )
 
-    messages = "\n".join(record.getMessage() for record in caplog.records)
-    assert "deprecated 'get_fastapi_routers()'" in messages
-    assert "deprecated 'api.runtime.register_http_permission()'" in messages
-    assert "deprecated 'api.runtime.register_diagnostic_provider()'" in messages
-    assert "deprecated 'api.runtime.register_data_provider()'" in messages
-    assert "deprecated 'api.runtime.register_scheduled_task()'" in messages
-    assert app_context.scheduler.tasks.available("legacy_plugin:old_task")
+    assert not app_context.plugin_manager.plugin_fastapi_routers
+    for name in (
+        "register_http_permission",
+        "register_diagnostic_provider",
+        "register_data_provider",
+        "register_scheduled_task",
+    ):
+        with pytest.raises(AttributeError):
+            getattr(plugin.api.runtime, name)
 
 
 async def test_plugin_declaring_unrecognized_permission_is_rejected(
@@ -609,6 +600,7 @@ class Profile(BaseModel):
 
 class PluginV1(PluginBase):
     version = "1.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     settings_model = Profile
     global_settings_model = Profile
     server_settings_model = Profile
@@ -653,6 +645,7 @@ class ProfileV2(BaseModel):
 
 class PluginV1(PluginBase):
     version = "2.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     settings_model = ProfileV2
     global_settings_model = ProfileV2
     server_settings_model = ProfileV2
@@ -697,6 +690,7 @@ class Profile(BaseModel):
 
 class DropScopePlugin(PluginBase):
     version = "1.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     global_settings_model = Profile
     server_settings_model = Profile
 """

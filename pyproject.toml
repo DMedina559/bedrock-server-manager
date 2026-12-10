@@ -31,7 +31,6 @@ dependencies = [
     "securetar >=2026.10.0,<2027",
     "tzdata >=2025.1",
     "bsm-frontend >=1.4.0,<1.5",
-    "requests >=2.32.3,<2.35",
     "psutil >=7.0.0,<7.3",
     'pywin32 >=310,<313; sys_platform == "win32"',
     "click >=8.2.0,<8.6",
@@ -67,7 +66,6 @@ dev = [
     "pytest-mock >=3.14.0,<3.18",
     "pytest-cov >=6.0.0,<8.0",
     "pytest-asyncio >=1.1.0,<1.6",
-    "types-requests >=2.32.0,<2.34",
     "types-aiofiles >=24.1.0,<25.2",
     "black >=25.1.0,<26.11",
     "flake8 >=7.3.0,<7.6",
@@ -173,7 +171,7 @@ warn_unused_configs = true
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["bedrock_server_manager.api.models.*"]
+module = ["bedrock_server_manager.models.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true

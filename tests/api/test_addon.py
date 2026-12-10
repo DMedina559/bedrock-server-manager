@@ -13,7 +13,8 @@ from bedrock_server_manager.api.addon import (
     uninstall_addon,
     update_subpack,
 )
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.error import BSMError
+from bedrock_server_manager.models import (
     DisableAddonRequest,
     EnableAddonRequest,
     ImportAddonRequest,
@@ -22,7 +23,6 @@ from bedrock_server_manager.api.models import (
     UninstallAddonRequest,
     UpdateSubpackRequest,
 )
-from bedrock_server_manager.error import BSMError
 
 
 async def test_addon_api_lifecycle_and_error_preservation(

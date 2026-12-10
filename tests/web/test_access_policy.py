@@ -241,8 +241,6 @@ ROLE_BASELINE = {
     "get_properties": ["moderator", "admin"],
     "get_raw_properties": ["moderator", "admin"],
     "prune_backups": ["moderator", "admin"],
-    "list_server_backups": ["moderator", "admin"],
-    "restore_backup": ["moderator", "admin"],
     "list_server_snapshots": ["moderator", "admin"],
     "create_server_snapshot": ["moderator", "admin"],
     "delete_server_snapshot": ["moderator", "admin"],
@@ -339,10 +337,9 @@ async def test_plugin_permission_lifecycle(app_context, test_app, plugin_factory
 from bedrock_server_manager.plugins.plugin_base import PluginBase
 class Plugin(PluginBase):
     version = "1.0.0"
-    def on_load(self):
-        self.api.runtime.register_http_permission(
-            "plugin:permission_example:jobs:run", "Run jobs", ["moderator"]
-        )
+    http_permissions = [
+        ("plugin:permission_example:jobs:run", "Run jobs", ["moderator"]),
+    ]
 """,
     )
     policy = app_context.plugin_manager.access_policy
@@ -351,7 +348,5 @@ class Plugin(PluginBase):
     assert test_app.openapi() is not schema
     assert await app_context.plugin_manager.unload_plugin_by_name("permission_example")
     assert "plugin:permission_example:jobs:run" not in policy.descriptions
-    with pytest.raises(Exception):
-        plugin.api.runtime.register_http_permission(
-            "plugin:permission_example:jobs:run", "Stale", ["admin"]
-        )
+    with pytest.raises(AttributeError):
+        _ = plugin.api.runtime.register_http_permission

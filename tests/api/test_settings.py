@@ -1,12 +1,5 @@
 import pytest
 
-from bedrock_server_manager.api.models import (
-    GetAllGlobalSettingsRequest,
-    GetGlobalSettingRequest,
-    ReloadGlobalSettingsRequest,
-    SetCustomGlobalSettingRequest,
-    SetGlobalSettingRequest,
-)
 from bedrock_server_manager.api.settings import (
     get_all_global_settings,
     get_global_setting,
@@ -15,6 +8,13 @@ from bedrock_server_manager.api.settings import (
     set_global_setting,
 )
 from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.models import (
+    GetAllGlobalSettingsRequest,
+    GetGlobalSettingRequest,
+    ReloadGlobalSettingsRequest,
+    SetCustomGlobalSettingRequest,
+    SetGlobalSettingRequest,
+)
 
 
 async def test_global_settings_round_trip_monitoring_and_validation(app_context):

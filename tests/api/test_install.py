@@ -3,11 +3,11 @@ from pathlib import Path
 import pytest
 
 from bedrock_server_manager.api.install import install_new_server, update_server
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.error import BSMError, UserInputError
+from bedrock_server_manager.models import (
     InstallNewServerRequest,
     UpdateServerRequest,
 )
-from bedrock_server_manager.error import BSMError, UserInputError
 
 
 async def test_custom_install_creates_runnable_persisted_server(

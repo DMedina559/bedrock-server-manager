@@ -1,11 +1,5 @@
 import pytest
 
-from bedrock_server_manager.api.models import (
-    GetPluginStatusesRequest,
-    ReloadPluginsRequest,
-    SetPluginStatusRequest,
-    TriggerExternalAppEventRequest,
-)
 from bedrock_server_manager.api.plugins import (
     get_plugin_statuses,
     reload_plugins,
@@ -13,6 +7,12 @@ from bedrock_server_manager.api.plugins import (
     trigger_external_app_event,
 )
 from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.models import (
+    GetPluginStatusesRequest,
+    ReloadPluginsRequest,
+    SetPluginStatusRequest,
+    TriggerExternalAppEventRequest,
+)
 
 
 async def test_plugin_api_status_events_and_validation(app_context, plugin_factory):
@@ -33,7 +33,7 @@ async def test_plugin_api_status_events_and_validation(app_context, plugin_facto
     async def listener(*args, **kwargs):
         received.append(kwargs)
 
-    plugin.api.listen_for_event("integration_event", listener)
+    plugin.api.events.listen("integration_event", listener)
     response = await trigger_external_app_event(
         TriggerExternalAppEventRequest(
             event_name="integration_event", payload={"saved": True}

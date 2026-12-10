@@ -339,7 +339,7 @@ async def test_scheduled_capture_uses_backup_hooks(
     app_context, populated_server, monkeypatch
 ):
     from bedrock_server_manager.api.backup_restore import create_server_backup
-    from bedrock_server_manager.api.models.backup_restore import CreateSnapshotRequest
+    from bedrock_server_manager.models.backup_restore import CreateSnapshotRequest
 
     name = populated_server.server_name
     service = app_context.scheduler

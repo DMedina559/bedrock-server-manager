@@ -4,13 +4,6 @@ from unittest.mock import patch
 import pytest
 
 from bedrock_server_manager.api import web
-from bedrock_server_manager.api.models import (
-    CreateWebUiServiceRequest,
-    DisableWebUiServiceRequest,
-    EnableWebUiServiceRequest,
-    GetWebUiServiceStatusRequest,
-    RemoveWebUiServiceRequest,
-)
 from bedrock_server_manager.api.web import (
     create_web_ui_service,
     disable_web_ui_service,
@@ -21,6 +14,13 @@ from bedrock_server_manager.api.web import (
 from bedrock_server_manager.context import AppContext
 from bedrock_server_manager.core import service
 from bedrock_server_manager.error import BSMError, DependencyUnavailableError
+from bedrock_server_manager.models import (
+    CreateWebUiServiceRequest,
+    DisableWebUiServiceRequest,
+    EnableWebUiServiceRequest,
+    GetWebUiServiceStatusRequest,
+    RemoveWebUiServiceRequest,
+)
 
 
 def test_web_ui_service_api_operations(app_context: AppContext, monkeypatch):

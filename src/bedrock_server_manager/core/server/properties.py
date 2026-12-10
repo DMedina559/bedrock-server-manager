@@ -7,16 +7,16 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import aiofiles.ospath
 
-from ...api.models.properties import (
-    ValidatePropertyValueRequest,
-    ValidatePropertyValueResponse,
-)
 from ...error import (
     AppFileNotFoundError,
     ConfigParseError,
     FileOperationError,
     MissingArgumentError,
     UserInputError,
+)
+from ...models.properties import (
+    ValidatePropertyValueRequest,
+    ValidatePropertyValueResponse,
 )
 from ...utils.io import load_lines, save_lines
 

@@ -7,9 +7,9 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from bedrock_server_manager.api.models.common import StateRevision
 from bedrock_server_manager.db.models import Server
 from bedrock_server_manager.error import ConfigurationError
+from bedrock_server_manager.models.common import StateRevision
 from bedrock_server_manager.state import (
     AppState,
     PluginInfoState,

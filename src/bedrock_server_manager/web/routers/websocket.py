@@ -266,7 +266,7 @@ async def websocket_endpoint(  # noqa: C901
                 elif topic in {"health", "application-health"}:
                     try:
                         from ...api import system as system_api
-                        from ...api.models.system import GetApplicationHealthRequest
+                        from ...models.system import GetApplicationHealthRequest
 
                         health = await system_api.get_application_health(
                             GetApplicationHealthRequest(), app_context=app_context

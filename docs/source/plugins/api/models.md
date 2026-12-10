@@ -1655,94 +1655,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
-## CompletedItem
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "error": {
-      "default": null,
-      "title": "Error",
-      "type": "null"
-    },
-    "outcome": {
-      "const": "completed",
-      "default": "completed",
-      "title": "Outcome",
-      "type": "string"
-    },
-    "path": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Path"
-    },
-    "reason": {
-      "default": null,
-      "title": "Reason",
-      "type": "null"
-    }
-  },
-  "title": "CompletedItem",
-  "type": "object"
-}
-```
-
-## ComponentResults
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "components": {
-      "additionalProperties": {
-        "discriminator": {
-          "mapping": {
-            "completed": "#/$defs/CompletedItem",
-            "failed": "#/$defs/FailedItem",
-            "skipped": "#/$defs/SkippedItem"
-          },
-          "propertyName": "outcome"
-        },
-        "oneOf": [
-          {
-            "$ref": "#/$defs/CompletedItem"
-          },
-          {
-            "$ref": "#/$defs/SkippedItem"
-          },
-          {
-            "$ref": "#/$defs/FailedItem"
-          }
-        ]
-      },
-      "title": "Components",
-      "type": "object"
-    },
-    "outcome": {
-      "default": "noop",
-      "enum": [
-        "completed",
-        "partial",
-        "failed",
-        "noop"
-      ],
-      "title": "Outcome",
-      "type": "string"
-    }
-  },
-  "title": "ComponentResults",
-  "type": "object"
-}
-```
-
 ## CreateSnapshotRequest
 
 ```json
@@ -3825,47 +3737,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "ExportWorldResponse",
-  "type": "object"
-}
-```
-
-## FailedItem
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "error": {
-      "$ref": "#/$defs/FailureInfo"
-    },
-    "outcome": {
-      "const": "failed",
-      "default": "failed",
-      "title": "Outcome",
-      "type": "string"
-    },
-    "path": {
-      "default": null,
-      "title": "Path",
-      "type": "null"
-    },
-    "reason": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Reason"
-    }
-  },
-  "required": [
-    "error"
-  ],
-  "title": "FailedItem",
   "type": "object"
 }
 ```
@@ -6775,95 +6646,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "files"
   ],
   "title": "ListAvailableWorldsResponse",
-  "type": "object"
-}
-```
-
-## ListBackupFilesRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "backup_type": {
-      "enum": [
-        "world",
-        "properties",
-        "allowlist",
-        "permissions",
-        "all"
-      ],
-      "title": "Backup Type",
-      "type": "string"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    }
-  },
-  "required": [
-    "server_name",
-    "backup_type"
-  ],
-  "title": "ListBackupFilesRequest",
-  "type": "object"
-}
-```
-
-## ListBackupFilesResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "backups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "additionalProperties": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "type": "object"
-        }
-      ],
-      "title": "Backups"
-    },
-    "message": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Message"
-    },
-    "status": {
-      "const": "success",
-      "default": "success",
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "backups"
-  ],
-  "title": "ListBackupFilesResponse",
   "type": "object"
 }
 ```
@@ -10070,169 +9852,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
-## RestoreAllRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "stop_start_server": {
-      "default": true,
-      "title": "Stop Start Server",
-      "type": "boolean"
-    }
-  },
-  "required": [
-    "server_name"
-  ],
-  "title": "RestoreAllRequest",
-  "type": "object"
-}
-```
-
-## RestoreAllResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "details": {
-      "$ref": "#/$defs/ComponentResults"
-    },
-    "message": {
-      "title": "Message",
-      "type": "string"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "status": {
-      "default": "success",
-      "enum": [
-        "success",
-        "skipped",
-        "partial"
-      ],
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "message",
-    "server_name"
-  ],
-  "title": "RestoreAllResponse",
-  "type": "object"
-}
-```
-
-## RestoreConfigFileRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "backup_file_path": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Backup File Path",
-      "type": "string"
-    },
-    "component": {
-      "anyOf": [
-        {
-          "enum": [
-            "server.properties",
-            "allowlist.json",
-            "permissions.json"
-          ],
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Component"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "stop_start_server": {
-      "default": true,
-      "title": "Stop Start Server",
-      "type": "boolean"
-    }
-  },
-  "required": [
-    "server_name",
-    "backup_file_path"
-  ],
-  "title": "RestoreConfigFileRequest",
-  "type": "object"
-}
-```
-
-## RestoreConfigFileResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "message": {
-      "title": "Message",
-      "type": "string"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "status": {
-      "default": "success",
-      "enum": [
-        "success",
-        "skipped",
-        "partial"
-      ],
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "message",
-    "server_name"
-  ],
-  "title": "RestoreConfigFileResponse",
-  "type": "object"
-}
-```
-
 ## RestoreFileChange
 
 ```json
@@ -10799,81 +10418,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
-## RestoreWorldRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "backup_file_path": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Backup File Path",
-      "type": "string"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "stop_start_server": {
-      "default": true,
-      "title": "Stop Start Server",
-      "type": "boolean"
-    }
-  },
-  "required": [
-    "server_name",
-    "backup_file_path"
-  ],
-  "title": "RestoreWorldRequest",
-  "type": "object"
-}
-```
-
-## RestoreWorldResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "message": {
-      "title": "Message",
-      "type": "string"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "status": {
-      "default": "success",
-      "enum": [
-        "success",
-        "skipped",
-        "partial"
-      ],
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "message",
-    "server_name"
-  ],
-  "title": "RestoreWorldResponse",
-  "type": "object"
-}
-```
-
 ## RuntimeDiagnostics
 
 ```json
@@ -11119,7 +10663,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     },
     "task": {
       "maxLength": 160,
-      "pattern": "^(backup|verify|[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+)$",
+      "pattern": "^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$",
       "title": "Task",
       "type": "string"
     },
@@ -11230,11 +10774,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Last Success At"
-    },
-    "legacy": {
-      "default": false,
-      "title": "Legacy",
-      "type": "boolean"
     },
     "next_attempt_at": {
       "anyOf": [
@@ -12103,41 +11642,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "SetServerCustomValueResponse",
-  "type": "object"
-}
-```
-
-## SkippedItem
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "error": {
-      "default": null,
-      "title": "Error",
-      "type": "null"
-    },
-    "outcome": {
-      "const": "skipped",
-      "default": "skipped",
-      "title": "Outcome",
-      "type": "string"
-    },
-    "path": {
-      "default": null,
-      "title": "Path",
-      "type": "null"
-    },
-    "reason": {
-      "title": "Reason",
-      "type": "string"
-    }
-  },
-  "required": [
-    "reason"
-  ],
-  "title": "SkippedItem",
   "type": "object"
 }
 ```

@@ -73,7 +73,7 @@ The server invokes the provider registered for `topic` and replies directly to t
 }
 ```
 
-Plugin authors register custom topic providers with `@data_provider("my_plugin:status")` (or `@websocket_provider`) on `PluginBase` and broadcast messages with `self.api.websocket.websocket_broadcast` or `websocket_send_to_user`. Because `@data_provider` registers the topic string verbatim, prefix plugin topics with `<plugin_name>:`. See [Write a plugin](../developer/plugins/introduction.md#diagnostic-and-websocket-data-providers) and the [WebSocket API reference](../plugins/api/websocket.md).
+Plugin authors register custom topic providers with `@data_provider("my_plugin:status")` on `PluginBase` and broadcast messages with `self.api.websocket.websocket_broadcast` or `websocket_send_to_user`. Because `@data_provider` registers the topic string verbatim, prefix plugin topics with `<plugin_name>:`. See [Write a plugin](../developer/plugins/introduction.md#diagnostic-and-websocket-data-providers) and the [WebSocket API reference](../plugins/api/websocket.md).
 
 ### Task Manager Topics
 

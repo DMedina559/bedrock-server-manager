@@ -349,10 +349,6 @@ PackType = Annotated[
     Literal["behavior", "resource"],
     BeforeValidator(lambda value: value.lower() if isinstance(value, str) else value),
 ]
-BackupType = Annotated[
-    Literal["world", "properties", "allowlist", "permissions", "all"],
-    BeforeValidator(lambda value: value.lower() if isinstance(value, str) else value),
-]
 
 
 class SuccessResponse(APIResponse):
@@ -453,7 +449,6 @@ __all__ = [
     "ServerName",
     "PermissionLevel",
     "PackType",
-    "BackupType",
     "SuccessResponse",
     "ActionResponse",
     "PlayerInfo",

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pydantic import BaseModel, Field
 
-from bedrock_server_manager.api.models.scheduler import (
+from bedrock_server_manager.models.scheduler import (
     ControlScheduleRequest,
 )
 from bedrock_server_manager.scheduler.engine import occurrences

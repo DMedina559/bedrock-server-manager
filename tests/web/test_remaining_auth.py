@@ -15,7 +15,6 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select, update
 
-from bedrock_server_manager.contracts import NewPassword
 from bedrock_server_manager.db.models import (
     AccountSecurity,
     AuthSecurityEvent,
@@ -24,6 +23,7 @@ from bedrock_server_manager.db.models import (
     TrustedDevice,
     User,
 )
+from bedrock_server_manager.models.common import NewPassword
 
 
 async def owner_id(context):

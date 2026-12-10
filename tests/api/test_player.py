@@ -3,17 +3,17 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.models import (
-    AddPlayersManuallyRequest,
-    GetAllKnownPlayersRequest,
-    ScanAndUpdatePlayerDbRequest,
-)
 from bedrock_server_manager.api.player import (
     add_players_manually,
     get_all_known_players,
     scan_and_update_player_db,
 )
 from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.models import (
+    AddPlayersManuallyRequest,
+    GetAllKnownPlayersRequest,
+    ScanAndUpdatePlayerDbRequest,
+)
 
 
 async def test_player_api_manual_and_log_scan(app_context, real_bedrock_server):

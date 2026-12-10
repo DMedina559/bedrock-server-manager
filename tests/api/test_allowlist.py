@@ -8,12 +8,12 @@ from bedrock_server_manager.api.allowlist import (
     get_allowlist,
     remove_from_allowlist,
 )
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.error import BSMError
+from bedrock_server_manager.models import (
     AddToAllowlistRequest,
     GetAllowlistRequest,
     RemoveFromAllowlistRequest,
 )
-from bedrock_server_manager.error import BSMError
 
 
 async def test_allowlist_api_persists_and_reports_missing_players(

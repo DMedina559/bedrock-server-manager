@@ -106,12 +106,12 @@ async def test_monitor_restarts_crashed_child_and_isolates_failures(
             await manager.quiesce()
 
     # Supervision no longer invokes the historical player scanner.
-    async def forbidden_scan():
+    async def forbidden_scan(*args, **kwargs):
         raise AssertionError("Owned player presence must not poll log files")
 
     with monkeypatch.context() as fault:
         fault.setattr(
-            real_bedrock_server.player_tracker, "update_online_players", forbidden_scan
+            real_bedrock_server.player_tracker, "scan_log_for_players", forbidden_scan
         )
         await manager._observe_server(
             real_bedrock_server.server_name, real_bedrock_server

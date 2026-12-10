@@ -7,13 +7,13 @@ from bedrock_server_manager.api.ban import (
     get_server_bans,
     remove_server_ban,
 )
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.db.models import Server, ServerBan
+from bedrock_server_manager.error import BSMError
+from bedrock_server_manager.models import (
     AddServerBanRequest,
     GetServerBansRequest,
     RemoveServerBanRequest,
 )
-from bedrock_server_manager.db.models import Server, ServerBan
-from bedrock_server_manager.error import BSMError
 
 
 async def test_add_server_ban_success(app_context, db_session):

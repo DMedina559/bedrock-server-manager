@@ -3,19 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from bedrock_server_manager.api.models import (
-    DeleteServerDataRequest,
-    GetAllServerSettingsRequest,
-    GetServerSettingRequest,
-    RestartServerRequest,
-    SendCommandRequest,
-    SetServerCustomValueRequest,
-    SetServerSettingRequest,
-    SetServerStatusRequest,
-    StartServerRequest,
-    StopServerRequest,
-    UpdateServerPlayerStatsRequest,
-)
 from bedrock_server_manager.api.server import (
     delete_server_data,
     get_all_server_settings,
@@ -31,6 +18,19 @@ from bedrock_server_manager.api.server import (
     update_server_player_stats,
 )
 from bedrock_server_manager.error import BlockedCommandError, ServerRunningError
+from bedrock_server_manager.models import (
+    DeleteServerDataRequest,
+    GetAllServerSettingsRequest,
+    GetServerSettingRequest,
+    RestartServerRequest,
+    SendCommandRequest,
+    SetServerCustomValueRequest,
+    SetServerSettingRequest,
+    SetServerStatusRequest,
+    StartServerRequest,
+    StopServerRequest,
+    UpdateServerPlayerStatsRequest,
+)
 
 
 async def test_server_api_lifecycle_settings_commands_and_deletion(
@@ -147,11 +147,11 @@ async def test_server_api_lifecycle_settings_commands_and_deletion(
 async def test_process_status_is_separate_from_summary(
     app_context, real_bedrock_server
 ):
-    from bedrock_server_manager.api.models import (
+    from bedrock_server_manager.api.server import get_server_process, get_server_summary
+    from bedrock_server_manager.models import (
         GetServerProcessRequest,
         GetServerSummaryRequest,
     )
-    from bedrock_server_manager.api.server import get_server_process, get_server_summary
 
     name = real_bedrock_server.server_name
     await start_server({"server_name": name}, app_context=app_context)

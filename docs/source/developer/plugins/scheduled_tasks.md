@@ -182,7 +182,7 @@ Scheduled task registrations are bound to your plugin's `(owner, generation)`. W
 Plugins can read configured schedules, task availability, and recent run history through `self.api.scheduler.list_schedules`:
 
 ```python
-from bedrock_server_manager.api.models import ListSchedulesRequest
+from bedrock_server_manager.models import ListSchedulesRequest
 
 response = await self.api.scheduler.list_schedules(
     ListSchedulesRequest(server_name="survival")

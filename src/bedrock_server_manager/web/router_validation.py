@@ -1,11 +1,8 @@
 """Validate the effective route contract before publishing plugin routes."""
 
-import logging
 import re
 
 from fastapi import FastAPI
-
-logger = logging.getLogger(__name__)
 
 
 def validate_route_contract(app):
@@ -27,13 +24,10 @@ def validate_route_contract(app):
 
 
 def validate_plugin_routes(base_routes, routers, policy=None):
-    from .access_metadata import access_for, api_routes, uses_legacy_role
+    from .access_metadata import access_for, api_routes
 
     candidate = FastAPI()
     candidate.router.routes[:] = list(base_routes)
-    base_bindings = {
-        (route.path, frozenset(route.methods)) for route in api_routes(candidate)
-    }
     for router in routers:
         candidate.include_router(router)
     validate_route_contract(candidate)
@@ -43,11 +37,3 @@ def validate_plugin_routes(base_routes, routers, policy=None):
             policy.validate(metadata["required_permissions"])
             for alternative in metadata.get("credential_alternatives", []):
                 policy.validate(alternative["permissions"])
-            if (
-                uses_legacy_role(route)
-                and (route.path, frozenset(route.methods)) not in base_bindings
-            ):
-                logger.warning(
-                    "Plugin route '%s' uses deprecated legacy role dependencies (get_admin_user / get_moderator_user); use 'Security(require_permissions, scopes=[...])' instead.",
-                    route.path,
-                )

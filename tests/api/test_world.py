@@ -4,13 +4,13 @@ from zipfile import ZipFile
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.api.world import export_world, import_world, reset_world
+from bedrock_server_manager.error import BSMError
+from bedrock_server_manager.models import (
     ExportWorldRequest,
     ImportWorldRequest,
     ResetWorldRequest,
 )
-from bedrock_server_manager.api.world import export_world, import_world, reset_world
-from bedrock_server_manager.error import BSMError
 
 
 async def test_world_api_exports_imports_resets_and_preserves_on_error(

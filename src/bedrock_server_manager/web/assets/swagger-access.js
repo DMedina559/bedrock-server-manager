@@ -8,7 +8,6 @@ function SwaggerAccessPlugin(system) {
     public: "Public endpoint",
     authenticated: "Sign-in required",
     permission: "Permission required",
-    "legacy-role": "Role restriction",
     custom: "Contextual access",
     unknown: "Access unknown",
   };

@@ -5,17 +5,15 @@ async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     auth_client, admin_auth_client, real_bedrock_server
 ):
     name = real_bedrock_server.server_name
-    for filename in (
-        "../outside.properties",
-        "/outside.properties",
-        "missing.properties",
-    ):
-        response = await admin_auth_client.post(
+    assert (
+        await admin_auth_client.post(
             f"/api/server/{name}/restore/action",
-            json={"restore_type": "properties", "backup_file": filename},
+            json={"restore_type": "properties", "backup_file": "backup.properties"},
         )
-        assert response.status_code in {400, 404, 422}
-
+    ).status_code == 404
+    assert (
+        await admin_auth_client.get(f"/api/server/{name}/backup/list/all")
+    ).status_code == 404
     assert (
         await auth_client.post(
             f"/api/server/{name}/backup/action",

@@ -69,6 +69,3 @@ def data_provider(topic: str | None = None) -> Callable[[F], F]:
         return func
 
     return decorator
-
-
-websocket_provider = data_provider

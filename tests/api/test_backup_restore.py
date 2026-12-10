@@ -8,8 +8,8 @@ from bedrock_server_manager.api.backup_restore import (
     prune_old_backups,
     restore_server_snapshot,
 )
-from bedrock_server_manager.api.models import PruneOldBackupsRequest
-from bedrock_server_manager.api.models.backup_restore import (
+from bedrock_server_manager.models import PruneOldBackupsRequest
+from bedrock_server_manager.models.backup_restore import (
     CreateSnapshotRequest,
     InspectSnapshotRequest,
     ListSnapshotsRequest,

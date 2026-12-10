@@ -37,7 +37,7 @@ bsm-cli scheduler delete daily-backup --yes
 
 ## Built-in scheduled tasks
 
-All built-in tasks use a `<domain>:<action>` identifier. Legacy task names `"backup"` and `"verify"` are normalized to `backup:create` and `backup:verify` with a deprecation warning.
+All built-in tasks use a `<domain>:<action>` identifier.
 
 | Task | Options | Server Lock | Behavior |
 |---|---|---|---|

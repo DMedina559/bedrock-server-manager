@@ -47,13 +47,15 @@ async def test_plugin_provider_registration_serves_actual_requests(
 ):
     plugin = await plugin_factory(
         "provider",
-        "from bedrock_server_manager import PluginBase\nclass Provider(PluginBase):\n    version = '1.0'\n",
-    )
-
-    def provider():
+        """
+from bedrock_server_manager import PluginBase, data_provider
+class Provider(PluginBase):
+    version = '1.0'
+    @data_provider("integration")
+    def provider(self):
         return {"value": 7}
-
-    await plugin.api.runtime.register_data_provider("integration", provider)
+""",
+    )
     token = await create_access_token(app_context, {"sub": test_user.username})
     async with websocket_client() as socket:
         await socket.send(json.dumps({"action": "authenticate", "token": token}))

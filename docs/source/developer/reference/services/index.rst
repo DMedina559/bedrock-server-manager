@@ -7,7 +7,6 @@ Internal contributor reference. Plugins should use supported capabilities.
    :maxdepth: 1
 
    lifecycle
-   metrics_models
    metrics_service
    plugin_service
    server_service

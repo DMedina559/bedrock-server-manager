@@ -2,9 +2,9 @@
 
 from fastapi.responses import JSONResponse
 
-from ...api.models.common import APIErrorResponse, ErrorEnvelope
 from ...error import DependencyUnavailableError
 from ...failures import classify_failure
+from ...models.common import APIErrorResponse, ErrorEnvelope
 from ...services.lifecycle import LifecyclePhase
 from ..runtime import WebRuntime
 from .ingress import route_path

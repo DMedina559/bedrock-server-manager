@@ -261,7 +261,7 @@ async def test_prepare_new_server_remaps_ports_without_restoring_source(
 ):
     from bedrock_server_manager.api import install
     from bedrock_server_manager.api.backup_restore import prepare_backup_copy
-    from bedrock_server_manager.api.models.backup_restore import (
+    from bedrock_server_manager.models.backup_restore import (
         PrepareBackupCopyRequest,
     )
 

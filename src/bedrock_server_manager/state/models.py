@@ -226,7 +226,7 @@ class UserState(EntityStateMap[UserInfoState]):
 class SchedulerState:
     """Committed scheduler read model; all writes go through Storage transactions."""
 
-    _records: dict[str, tuple[dict[str, Any], dict[str, Any], str | None]] = field(
+    _records: dict[str, tuple[dict[str, Any], dict[str, Any]]] = field(
         default_factory=dict, repr=False
     )
 
@@ -240,18 +240,15 @@ class SchedulerState:
 
     def replace_loaded(self, rows) -> None:
         self._records = {
-            name: deepcopy((configuration, state, legacy))
-            for name, configuration, state, legacy in rows
+            name: deepcopy((configuration, state))
+            for name, configuration, state in rows
         }
 
     def update_loaded(self, names, rows):
         for name in names:
             self._records.pop(name, None)
         self._records.update(
-            {
-                name: deepcopy((config, state, legacy))
-                for name, config, state, legacy in rows
-            }
+            {name: deepcopy((config, state)) for name, config, state in rows}
         )
 
 

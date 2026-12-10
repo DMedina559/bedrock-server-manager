@@ -6,18 +6,16 @@ and `operation_id` values so clients can discover them through OpenAPI. Define
 Pydantic input and output models for your own data.
 
 Use the authentication dependencies exported by `bedrock_server_manager`:
-`get_current_user` for authenticated users, `get_moderator_user` for moderators
-and admins, `get_admin_user` for admins, and `require_permissions` for
+`get_current_user` for authenticated users and `require_permissions` for
 permission-scoped routes. Import these directly; an import failure must not
 silently remove authentication.
 
 ```python
-from fastapi import APIRouter, Depends, Security
+from fastapi import APIRouter, Security
 from pydantic import BaseModel, ConfigDict
 from bedrock_server_manager import (
     PluginBase,
     app_event,
-    get_admin_user,
     require_permissions,
 )
 
@@ -37,7 +35,6 @@ class MyWebPlugin(PluginBase):
         self.router = APIRouter(
             prefix="/my_web_plugin",
             tags=["My Web Plugin"],
-            dependencies=[Depends(get_admin_user)],
         )
 
         @self.router.get(
@@ -68,8 +65,6 @@ Declare static asset directories with `static_mounts = [(mount_prefix, local_dir
   2. `<config_dir>/plugins/<plugin_name>/...` — your plugin's private data directory (resolved via `await self.api.runtime.get_plugin_data_path(..., scope="private")`).
   3. `<config_dir>/plugins/public/...` — the shared public plugin data directory (resolved via `await self.api.runtime.get_plugin_data_path(..., scope="public")`).
 - **No symlinks:** Symbolic links anywhere in the mounted directory chain are rejected.
-
-The legacy imperative methods `get_fastapi_routers()`, `get_static_mounts()`, and `self.api.runtime.register_http_permission()` remain supported for compatibility but log deprecation warnings.
 
 Use `self.api` inside route closures for supported server operations. Do not
 reach into application context or database sessions.

@@ -1,7 +1,7 @@
 import asyncio
 
-from bedrock_server_manager.api.models import GetGlobalSettingRequest
 from bedrock_server_manager.api.settings import get_global_setting
+from bedrock_server_manager.models import GetGlobalSettingRequest
 
 
 async def test_task_lifecycle_visibility_and_auth(

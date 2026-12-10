@@ -23,8 +23,7 @@ class PluginBase(ABC):
 
     Declare event handlers with ``@app_event``, periodic tasks with ``@task_loop``,
     scheduled tasks with ``@scheduled_task``, diagnostic providers with
-    ``@diagnostic_provider``, and WebSocket data providers with ``@data_provider``
-    or ``@websocket_provider``.
+    ``@diagnostic_provider``, and WebSocket data providers with ``@data_provider``.
 
     Declarative extension attributes (``router``, ``routers``, ``static_mounts``,
     ``http_permissions``, ``scheduled_apis``) are discovered and registered
@@ -54,7 +53,7 @@ class PluginBase(ABC):
     )  # Optional list of optional plugin names (strings) to load before this plugin, if they are enabled.
 
     # Standardized declarative extension attributes:
-    permissions: ClassVar[list[str] | None] = None
+    permissions: ClassVar[list[str]] = []
     router: Any = None
     routers: List[Any] = []
     static_mounts: List[tuple[str, "Path", str]] = []
@@ -183,23 +182,3 @@ class PluginBase(ABC):
                 error=e,
             )
         return False
-
-    # --- Plugin Extension Hooks ---
-
-    def get_fastapi_routers(self) -> List[Any]:
-        """Deprecated extension hook returning custom FastAPI routers.
-
-        Prefer setting ``self.router`` or ``self.routers`` (or declaring them on
-        the plugin class) instead of overriding ``get_fastapi_routers()``.
-
-        :returns: A list of ``fastapi.APIRouter`` objects. Defaults to an empty list.
-        """
-        return []
-
-    def get_static_mounts(self) -> List[tuple[str, "Path", str]]:
-        """Deprecated extension hook returning static mounts as ``(URL prefix, directory, name)`` tuples.
-
-        Prefer setting ``self.static_mounts`` (or declaring it on the plugin class)
-        instead of overriding ``get_static_mounts()``.
-        """
-        return []

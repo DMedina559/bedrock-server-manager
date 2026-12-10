@@ -18,17 +18,20 @@ another caller after the task finishes.
 
 ```python
 import asyncio
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Security
 from bedrock_server_manager import (
     PluginBase,
     TaskAcceptedResponse,
     UserResponse,
     app_event,
-    get_admin_user,
+    require_permissions,
 )
 
 class MyTaskPlugin(PluginBase):
     version = "4.0.0"
+    http_permissions = [
+        ("collect", "Run collection task", ["admin"]),
+    ]
 
     async def collect(self):
         await asyncio.sleep(5)
@@ -43,7 +46,11 @@ class MyTaskPlugin(PluginBase):
             operation_id="my_task_plugin_collect",
             response_model=TaskAcceptedResponse,
         )
-        async def collect(current_user: UserResponse = Depends(get_admin_user)):
+        async def collect(
+            current_user: UserResponse = Security(
+                require_permissions, scopes=["plugin:my_task_plugin:collect"]
+            ),
+        ):
             task_id = await self.api.runtime.run_task(
                 self.collect, username=current_user.username
             )

@@ -151,14 +151,14 @@ async def test_plugin_provider_and_typed_api_follow_real_load_unload(
     plugin = await plugin_factory(
         "diagnostic_probe",
         """
-from bedrock_server_manager.plugins import PluginBase
+from bedrock_server_manager import PluginBase, diagnostic_provider
 from bedrock_server_manager.diagnostics import PluginValues
 
 class Probe(PluginBase):
     name = "Diagnostic probe"
     version = "1.0"
-    async def on_load(self):
-        await self.api.runtime.register_diagnostic_provider("queue", self.observe)
+    permissions = ["diagnostics:read"]
+    @diagnostic_provider("queue")
     async def observe(self):
         return PluginValues(values={"pending": 3})
 """,
