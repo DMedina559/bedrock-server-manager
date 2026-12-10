@@ -19,8 +19,6 @@ from ..models.websocket import (
     SendToClientResponse,
     SendToUserRequest,
     SendToUserResponse,
-    UnregisterDataProviderRequest,
-    UnregisterDataProviderResponse,
 )
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
@@ -107,35 +105,6 @@ async def send_to_client(
     except Exception as e:
         log_operation_error(
             logger, "Failed to send to client '%s': %s", client_id, e, error=e
-        )
-        raise
-
-
-@api_method("websocket_unregister_data_provider")
-async def unregister_data_provider(
-    request: UnregisterDataProviderRequest,
-    *,
-    app_context: AppContext,
-    plugin_name: str | None = None,
-) -> UnregisterDataProviderResponse:
-    """Unregisters a data provider handler for a WebSocket topic."""
-    topic = request.topic
-    try:
-        removed = app_context.connection_manager.unregister_data_provider(
-            topic, plugin_name=plugin_name
-        )
-        return UnregisterDataProviderResponse(
-            status="success" if removed else "skipped",
-            outcome="removed" if removed else "already_absent",
-            message=f"Provider '{topic}' {'removed' if removed else 'already absent'}.",
-        )
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Failed to unregister data provider for topic '%s': %s",
-            topic,
-            e,
-            error=e,
         )
         raise
 

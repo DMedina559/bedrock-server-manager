@@ -88,8 +88,11 @@ async def test_load_plugins(app_context, plugin_factory):
 
 async def test_custom_event_system(app_context, plugin_factory):
     plugin = await plugin_factory("listener", EVENT_PLUGIN)
-    await app_context.plugin_manager.trigger_event(
-        "test:event", "arg1", kw="val", _triggering_plugin="sender_plugin"
+    await app_context.events.emit(
+        "test:event",
+        {"kw": "val", "_triggering_plugin": "sender_plugin"},
+        "arg1",
+        public=False,
     )
     assert plugin.received == [
         (("arg1",), {"kw": "val", "_triggering_plugin": "sender_plugin"})
@@ -103,7 +106,7 @@ async def test_reload_plugins(app_context, plugin_factory):
     assert manager.get_plugin_status("listener") == "LOADED"
     new_plugin = next(p for p in manager.plugins if p.api._plugin_name == "listener")
     assert new_plugin is not old_plugin
-    await manager.trigger_event("test:event", payload="reloaded")
+    await manager.events.emit("test:event", {"payload": "reloaded"}, public=False)
     assert new_plugin.received == [((), {"payload": "reloaded"})]
     assert old_plugin.received == []
 

@@ -9,7 +9,6 @@ import copy
 import importlib.util
 import inspect
 import logging
-import os
 import sys
 import threading
 import time
@@ -42,7 +41,6 @@ if TYPE_CHECKING:
     from ..db.storage import Storage
     from ..config.settings import Settings
 
-from ..config import GUARD_VARIABLE
 from ..config.const import DEFAULT_ENABLED_PLUGINS
 from ..events import EventBus
 from ..logging import log_operation_error
@@ -431,21 +429,6 @@ class PluginManager:
         finally:
             if temporary is not None:
                 self.events.unsubscribe(temporary)
-
-    async def trigger_event(self, event_name: str, *args: Any, **kwargs: Any) -> None:
-        """Compatibility entry point for local plugin notifications."""
-        owners = set().union(*(self._event_owners(plugin) for plugin in self.plugins))
-        await self.events.emit(
-            event_name, kwargs, *args, target_owners=owners, public=False
-        )
-
-    async def trigger_guarded_event(
-        self, event: str, *args: Any, **kwargs: Any
-    ) -> None:
-        """Triggers an event only if the guard variable is not set in the environment."""
-        if os.environ.get(GUARD_VARIABLE):
-            return
-        await self.trigger_event(event, *args, **kwargs)
 
     def _start_plugin_task_loops(self, plugin_key: str, instance: PluginBase) -> None:
         """Create and register @task_loop tasks for a single plugin instance."""
@@ -1268,7 +1251,7 @@ class PluginManager:
         *,
         warn_invalid_mounts: bool = True,
     ) -> None:
-        """Discover and register standardized declarative attributes, decorators, and legacy hooks."""
+        """Discover and register standardized declarative attributes and decorators."""
         owner = f"plugin:{plugin_name}"
         generation = self.events.owner_generation(owner)
 

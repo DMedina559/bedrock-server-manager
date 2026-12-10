@@ -1,7 +1,5 @@
 """Serializable websocket API request and response contracts."""
 
-from typing import Literal
-
 from pydantic import Field, JsonValue
 
 from .common import ActionResponse, APIRequest, DeliveryResult, NonEmptyStr
@@ -32,14 +30,6 @@ class SendToClientRequest(APIRequest):
 
 class SendToClientResponse(ActionResponse):
     delivery: DeliveryResult = Field(default_factory=DeliveryResult)
-
-
-class UnregisterDataProviderRequest(APIRequest):
-    topic: NonEmptyStr
-
-
-class UnregisterDataProviderResponse(ActionResponse):
-    outcome: Literal["removed", "already_absent"]
 
 
 class PublishWsEventRequest(APIRequest):

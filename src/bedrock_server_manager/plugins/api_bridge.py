@@ -324,11 +324,11 @@ def create_app_api(
                     from ..api.contract import get_contract
                     from .scopes import require_plugin_permission
 
-                    contract = get_contract(api_function)
-                    if contract is None or app_context is None:
+                    if app_context is None:
                         raise RuntimeError(
                             "Conditional permissions require a typed contract and context"
                         )
+                    contract = get_contract(api_function)
                     request = contract[0].model_validate(
                         bound.arguments.get("request", {})
                     )
@@ -658,23 +658,17 @@ class AppAPI:
                         "required_scope": required_scope,
                         "access": deepcopy(getattr(func, "__bsm_plugin_access__", {})),
                         "is_async": inspect.iscoroutinefunction(func),
-                        "contract_version": 2 if contract else 1,
-                        "request_model": contract[0].__name__ if contract else None,
-                        "request_schema": (
-                            contract[0].model_json_schema(mode="validation")
-                            if contract
-                            else None
+                        "contract_version": 2,
+                        "request_model": contract[0].__name__,
+                        "request_schema": contract[0].model_json_schema(
+                            mode="validation"
                         ),
-                        "response_model": contract[1].__name__ if contract else None,
-                        "response_schema": (
-                            contract[1].model_json_schema(mode="serialization")
-                            if contract
-                            else None
+                        "response_model": contract[1].__name__,
+                        "response_schema": contract[1].model_json_schema(
+                            mode="serialization"
                         ),
-                        "error_schema": (
-                            APIErrorResponse.model_json_schema(mode="serialization")
-                            if contract
-                            else None
+                        "error_schema": APIErrorResponse.model_json_schema(
+                            mode="serialization"
                         ),
                     }
                 )

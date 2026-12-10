@@ -63,6 +63,7 @@ def test_all_registered_data_apis_expose_version_two_contracts():
         "run_task",
         "server_lifecycle_manager",
         "websocket_register_data_provider",
+        "websocket_unregister_data_provider",
     } & {item["name"] for item in metadata}
     json.dumps(
         [
@@ -70,6 +71,14 @@ def test_all_registered_data_apis_expose_version_two_contracts():
             for item in metadata
         ]
     )
+
+
+def test_get_contract_rejects_operations_without_request_model():
+    async def legacy_like(name: str) -> dict[str, str]:
+        return {"name": name}
+
+    with pytest.raises(TypeError, match="needs a request model"):
+        get_contract(legacy_like)
 
 
 async def test_unknown_fields_fail_before_runtime_access():

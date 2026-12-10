@@ -126,34 +126,3 @@ result = await self.api.websocket.websocket_send_to_user(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.websocket.SendToUserRequest` | `REQUIRED` |
-
----
-
-
-## `websocket.websocket_unregister_data_provider`
-```python
-await self.api.websocket.websocket_unregister_data_provider(request: bedrock_server_manager.models.websocket.UnregisterDataProviderRequest)
-```
-- **Async (Requires await):** Yes
-
-- **Description:** Unregisters a data provider handler for a WebSocket topic.
-
-- **Authorization:** Calling plugin's own resources only.
-
-- **Returns:** `UnregisterDataProviderResponse`
-
-Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
-
-```python
-from bedrock_server_manager.models import UnregisterDataProviderRequest
-request = UnregisterDataProviderRequest(topic=...)
-result = await self.api.websocket.websocket_unregister_data_provider(request)
-```
-- **Request schema:** [UnregisterDataProviderRequest](models.md#unregisterdataproviderrequest)
-- **Response schema:** [UnregisterDataProviderResponse](models.md#unregisterdataproviderresponse)
-- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
-**Parameters:**
-
-| Name | Type | Default |
-|------|------|---------|
-| `request` | `bedrock_server_manager.models.websocket.UnregisterDataProviderRequest` | `REQUIRED` |

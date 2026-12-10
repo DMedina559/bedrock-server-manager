@@ -132,7 +132,7 @@ def test_discovery_distinguishes_conditional_owner_public_and_internal():
         "path:themes",
     }
     assert operations["get_plugin_setting"]["access"]["mode"] == "conditional"
-    assert operations["websocket_unregister_data_provider"]["access"]["mode"] == "owner"
+    assert "websocket_unregister_data_provider" not in operations
     assert operations["validate_property_value"]["access"]["mode"] == "public"
     assert "set_global_setting" not in operations
     internal = {

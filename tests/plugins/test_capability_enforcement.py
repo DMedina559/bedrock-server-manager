@@ -221,27 +221,18 @@ async def test_lifecycle_runtime_requires_scope_before_touching_server(
     get_server.assert_not_called()
 
 
-async def test_websocket_provider_removal_checks_owner(app_context, plugin_factory):
-    plugin = await make_plugin(plugin_factory)
+async def test_websocket_provider_removal_checks_owner(app_context):
     manager = app_context.connection_manager
     manager.register_data_provider("foreign", lambda: {}, plugin_name="other")
     manager.register_data_provider("mine", lambda: {}, plugin_name="capability_probe")
     manager.register_data_provider("core", lambda: {})
     for topic in ("foreign", "core"):
         with pytest.raises(PermissionError, match="own"):
-            await plugin.api.websocket.websocket_unregister_data_provider(
-                {"topic": topic}
-            )
+            manager.unregister_data_provider(topic, plugin_name="capability_probe")
         assert topic in manager.data_providers
-    result = await plugin.api.websocket.websocket_unregister_data_provider(
-        {"topic": "mine"}
-    )
-    assert result.outcome == "removed"
+    assert manager.unregister_data_provider("mine", plugin_name="capability_probe")
     assert manager.unregister_data_provider("foreign")
-    result = await app_context.api.websocket.websocket_unregister_data_provider(
-        {"topic": "core"}
-    )
-    assert result.outcome == "removed"
+    assert manager.unregister_data_provider("core")
 
 
 async def test_plugin_cleanup_is_confined_to_download_cache(

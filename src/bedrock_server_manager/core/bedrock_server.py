@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
+from ..backups.server import UnifiedServerBackups
 from ..error import ConfigParseError, UserInputError
 from .data import PlayerRecord, SummaryRecord
 from .server.addon import ServerAddons
 from .server.allowlist import ServerAllowlist
-from .server.backup_restore import ServerBackups
 from .server.configuration import ServerConfiguration
 from .server.installation import ServerInstallation
 from .server.permissions import ServerPermissions
@@ -59,7 +59,7 @@ class BedrockServer(ServerResources):
         self.addons = ServerAddons(self)
         self.allowlist = ServerAllowlist(self)
         self.permissions = ServerPermissions(self)
-        self.backups = ServerBackups(self)
+        self.backups = UnifiedServerBackups(self)
 
     async def is_installed(self) -> bool:
         return await self.installation.is_installed()

@@ -12459,65 +12459,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
-## UnregisterDataProviderRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "topic": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Topic",
-      "type": "string"
-    }
-  },
-  "required": [
-    "topic"
-  ],
-  "title": "UnregisterDataProviderRequest",
-  "type": "object"
-}
-```
-
-## UnregisterDataProviderResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "message": {
-      "title": "Message",
-      "type": "string"
-    },
-    "outcome": {
-      "enum": [
-        "removed",
-        "already_absent"
-      ],
-      "title": "Outcome",
-      "type": "string"
-    },
-    "status": {
-      "default": "success",
-      "enum": [
-        "success",
-        "skipped",
-        "partial"
-      ],
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "message",
-    "outcome"
-  ],
-  "title": "UnregisterDataProviderResponse",
-  "type": "object"
-}
-```
-
 ## UpdateServerRequest
 
 ```json
