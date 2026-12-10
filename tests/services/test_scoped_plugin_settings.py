@@ -101,7 +101,9 @@ async def test_unregistered_scopes_are_rejected_and_models_survive_disable(
 ):
     plugin = await plugin_factory("profiles", SOURCE)
     await plugin.set_plugin_setting("a", 2, scope="global")
-    await app_context.plugin_service.set_enabled("profiles", False)
+    await app_context.plugin_service.register_or_update_plugin(
+        "profiles", enabled=False
+    )
     assert (
         app_context.plugin_service.get_settings_schema("profiles", "global") is not None
     )

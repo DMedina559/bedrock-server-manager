@@ -195,9 +195,6 @@ class ConnectionManager:
         client.user = UserResponse.model_validate(user, from_attributes=True)
         return True
 
-    async def can_access_topic(self, client_id: str, topic: str) -> bool:
-        return await self.authorize_frame(client_id, topic)
-
     async def authorize_frame(self, client_id: str, topic: str | None) -> bool:
         """Refresh once per received frame, including unsubscribe/invalid frames.
 
@@ -285,23 +282,6 @@ class ConnectionManager:
             topic,
             plugin_name or "core",
         )
-
-    def unregister_data_provider(
-        self, topic: str, *, plugin_name: str | None = None
-    ) -> bool:
-        """Unregisters a data provider for a given topic."""
-        if topic in self.data_providers:
-            if (
-                plugin_name is not None
-                and self.data_providers[topic].plugin_name != plugin_name
-            ):
-                raise PermissionError(
-                    "Plugins may only remove their own WebSocket providers"
-                )
-            del self.data_providers[topic]
-            logger.debug("Unregistered data provider for topic '%s'", topic)
-            return True
-        return False
 
     def unregister_plugin_providers(self, plugin_name: str):
         """Unregisters all data providers associated with a specific plugin."""

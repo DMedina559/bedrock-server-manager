@@ -77,11 +77,6 @@ def private_directory(path: Path) -> Path:
     return path
 
 
-def credentials_directory(config_dir: str | Path) -> Path:
-    """Return the canonical private directory for all host secret `.key` files."""
-    return private_directory(Path(config_dir) / CREDENTIALS_DIR_NAME)
-
-
 def atomic_bytes(path: Path, data: bytes) -> None:
     """Durably replace a private credential file without following its symlink."""
     if path.is_symlink():

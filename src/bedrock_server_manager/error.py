@@ -70,15 +70,6 @@ class UserInputError(BSMError, ValueError):
     pass
 
 
-class UserExitError(KeyboardInterrupt):
-    """Raised for graceful exits initiated by the user (e.g., answering 'no' to a
-    prompt). Inherits from ``KeyboardInterrupt`` so it's not caught by a broad
-    ``except Exception``.
-    """
-
-    pass
-
-
 class ResourceNotFoundError(BSMError, LookupError):
     """A requested domain resource does not exist."""
 

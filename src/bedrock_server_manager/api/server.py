@@ -512,13 +512,11 @@ async def update_server_player_stats(
     players = request.model_dump(mode="python")["players"]
     run = app_context.get_server(server_name).process.run
     if run is not None:
-        run.players = {item["xuid"]: item["name"] for item in players}
-        run.sessions = {
-            xuid: run.sessions.get(xuid, run.sequence) for xuid in run.players
-        }
-    app_context.state.runtime.update_server_runtime(
-        server_name, players=players, players_online=player_count
-    )
+        run.set_players(players)
+    else:
+        app_context.state.runtime.update_server_runtime(
+            server_name, players=players, players_online=player_count
+        )
     return UpdateServerPlayerStatsResponse.model_validate(
         {
             "status": "success",

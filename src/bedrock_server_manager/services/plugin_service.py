@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, Dict, Optional, cast
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 from pydantic_core import PydanticUndefined, to_jsonable_python
 
-from ..state.changeset import ChangeSet
 from ..state.models import PluginInfoState
 from ..state.updates import UNSET, PluginUpdate, Unset
 from ..utils.server import valid_server_names
@@ -201,9 +200,7 @@ class PluginService:
             values[name] = self.validate_settings(name, settings)
             candidate.set("plugin_settings", values)
 
-        changeset = ChangeSet()
-        changeset.add_setting("plugin_settings")
-        await self.storage.commit_settings(self.state, changeset, mutate)
+        await self.storage.commit_settings(self.state, mutate)
 
     def get_plugin_state(self, plugin_name: str) -> Optional[PluginInfoState]:
         """Return a plugin state model snapshot."""
@@ -222,7 +219,7 @@ class PluginService:
         description: str | None | Unset = UNSET,
         settings: Optional[Dict[str, JsonValue]] = None,
     ) -> PluginInfoState:
-        """Register or updates a plugin state record and marks dirty state."""
+        """Register or updates a plugin state record and commits it to storage."""
         values: dict[str, object] = {"plugin_name": plugin_name}
         if enabled is not None:
             values["enabled"] = enabled
@@ -242,8 +239,6 @@ class PluginService:
     ) -> PluginInfoState:
         request = PluginUpdate.model_validate(request)
         name = request.plugin_name
-        changeset = ChangeSet()
-        changeset.add_plugin(name)
         async with self.storage.write_lock:
             async with self.state.plugins.get_lock(name):
                 async with self.state.settings.get_lock("global"):
@@ -259,24 +254,17 @@ class PluginService:
                         values = candidate.plugin_settings
                         values[name] = self.validate_settings(name, settings)
                         candidate.set("plugin_settings", values)
-                        changeset.add_setting("plugin_settings")
                     async with self.storage.transaction() as session:
                         await self.storage.plugin_repo.save_plugin(session, plugin)
                         if candidate is not None:
                             await self.storage.settings_repo.save_settings(
                                 session, candidate.to_dict()
                             )
-                    self.state.plugins.set(plugin)
-                    self.state.plugins.remove_dirty_plugin(name)
+                    self.state.plugins.publish(plugin)
                     if candidate is not None:
                         candidate.clear_dirty()
                         self.state.settings = candidate
-        await self.storage._notify_listeners(self.state, changeset)
         return plugin
-
-    async def set_enabled(self, plugin_name: str, enabled: bool) -> None:
-        """Enables or disables a plugin state."""
-        await self.register_or_update_plugin(plugin_name, enabled=enabled)
 
     def get_setting(
         self, plugin_name: str, key: str | None, scope="plugin", server_name=None
@@ -342,6 +330,4 @@ class PluginService:
             )
             candidate.set("plugin_settings", values)
 
-        changeset = ChangeSet()
-        changeset.add_setting("plugin_settings")
-        await self.storage.commit_settings(self.state, changeset, mutate)
+        await self.storage.commit_settings(self.state, mutate)

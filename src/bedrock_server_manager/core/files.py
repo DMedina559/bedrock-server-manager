@@ -180,18 +180,6 @@ async def file_transaction(parent: str | Path) -> AsyncIterator[FileTransaction]
         await run_in_thread(shutil.rmtree, journal)
 
 
-def atomic_copy_file(source: str, target: str) -> None:
-    destination = Path(target)
-    descriptor, name = tempfile.mkstemp(prefix="bsm-copy-", dir=destination.parent)
-    os.close(descriptor)
-    temporary = Path(name)
-    try:
-        shutil.copy2(source, temporary)
-        os.replace(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def atomic_world_archive(source: str, target: str) -> None:
     destination = Path(target)
     with tempfile.TemporaryDirectory(

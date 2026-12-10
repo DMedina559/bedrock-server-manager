@@ -48,7 +48,7 @@ async def add_user_to_request(request: Request, call_next):
         csrf = hmac.new(
             secret.encode(), ("csrf:" + session_id).encode(), hashlib.sha256
         ).hexdigest()
-    unsafe = request.method not in {"GET", "HEAD", "OPTIONS"} or path == "/auth/logout"
+    unsafe = request.method not in {"GET", "HEAD", "OPTIONS"}
     if unsafe:
         origin = request.headers.get("origin")
         allowed = request.app.state.app_context.settings.get("web.cors_origins", ())

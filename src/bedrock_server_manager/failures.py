@@ -168,9 +168,5 @@ def classify_failure(error: Exception) -> ClassifiedFailure:
     )
 
 
-def error_status_code(error: Exception) -> int:
-    return classify_failure(error).status_code
-
-
 def error_response(error: Exception) -> APIErrorResponse:
     return APIErrorResponse.model_validate(classify_failure(error).error.model_dump())

@@ -46,12 +46,6 @@ class User(Base):
     )
     hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str | None] = mapped_column(String(50), nullable=True, default="user")
-    last_seen: Mapped[datetime | None] = mapped_column(
-        DateTime,
-        nullable=True,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
-    )
     theme: Mapped[str | None] = mapped_column(
         String(50), nullable=True, default="default"
     )

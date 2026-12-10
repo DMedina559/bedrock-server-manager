@@ -4,7 +4,6 @@ from sqlalchemy import delete, func, select
 
 from bedrock_server_manager.db.backup import (
     backup_database,
-    get_backup_metadata,
     get_current_db_revision,
     restore_database,
 )
@@ -28,7 +27,7 @@ async def test_backup_and_restore_database(app_context, tmp_path):
     assert backup_file.exists()
 
     # Check metadata
-    metadata = await get_backup_metadata(str(backup_file))
+    metadata = json.loads(backup_file.read_text()).get("_metadata", {})
     assert isinstance(metadata, dict)
     assert "alembic_version" in metadata or len(metadata) == 0
 
