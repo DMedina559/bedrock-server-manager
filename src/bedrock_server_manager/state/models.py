@@ -180,7 +180,6 @@ class PluginInfoState(PersistentRecord):
     enabled: bool = False
     version: Optional[str] = None
     author: Optional[str] = None
-    description: Optional[str] = None
     permissions: list[str] = Field(default_factory=list)
 
 

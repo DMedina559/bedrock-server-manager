@@ -203,7 +203,7 @@ class PluginManager:
                 "enabled": p.enabled,
                 "version": p.version,
                 "author": p.author,
-                "description": p.description,
+                "description": "",
                 "permissions": list(p.permissions),
             }
             for name, p in self.state.plugins.plugins.items()
@@ -219,7 +219,6 @@ class PluginManager:
                 enabled=bool(config.get("enabled", False)),
                 version=str(config.get("version") or ""),
                 author=str(config.get("author") or ""),
-                description=str(config.get("description") or ""),
                 permissions=list(config.get("permissions") or []),
             )
             for plugin_name, config in self.plugin_config.items()

@@ -40,7 +40,6 @@ class PluginUpdate(PersistentRecord):
     enabled: bool | None = None
     version: str | None = None
     author: str | None = None
-    description: str | None = None
 
 
 class AccountPatch(PersistentRecord):

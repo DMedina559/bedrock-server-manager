@@ -158,7 +158,6 @@ class Plugin(Base):
     enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     author: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class RegistrationToken(Base):

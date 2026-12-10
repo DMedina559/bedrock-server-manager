@@ -216,7 +216,6 @@ class PluginService:
         enabled: Optional[bool] = None,
         version: str | None | Unset = UNSET,
         author: str | None | Unset = UNSET,
-        description: str | None | Unset = UNSET,
         settings: Optional[Dict[str, JsonValue]] = None,
     ) -> PluginInfoState:
         """Register or updates a plugin state record and commits it to storage."""
@@ -226,7 +225,6 @@ class PluginService:
         for name, value in (
             ("version", version),
             ("author", author),
-            ("description", description),
         ):
             if value is not UNSET:
                 values[name] = value
