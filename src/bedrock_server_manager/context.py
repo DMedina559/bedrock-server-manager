@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from logging import Logger, getLogger
+from logging import getLogger
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from sqlalchemy import inspect, select
@@ -47,7 +47,6 @@ class AppContext:
         data_dir: Optional[str] = None,
         db_url: Optional[str] = None,
         log_level: Optional[str] = None,
-        logger: Optional[Logger] = None,
     ):
         """Initialize the AppContext."""
 
@@ -56,7 +55,6 @@ class AppContext:
         self._log_dir: Optional[str] = None
         self._db_url: Optional[str] = db_url
         self._log_level: Optional[str] = log_level
-        self._logger: Optional[Logger] = logger
         self._settings: Optional["Settings"] = None
         self._db: Optional["Database"] = None
         self._state: Optional["AppState"] = None
@@ -476,17 +474,6 @@ class AppContext:
 
             self._pre_app_config_cache = bcm_config.load_config()
         return self._pre_app_config_cache
-
-    def get_pre_app_config(self, key: str, default: Any = None) -> Any:
-        """Read a dotted key from cached bootstrap configuration or return its default."""
-        keys = key.split(".")
-        value = self.pre_app_config
-        for k in keys:
-            if isinstance(value, dict) and k in value:
-                value = value[k]
-            else:
-                return default
-        return value
 
     @property
     def config_dir(self) -> str:

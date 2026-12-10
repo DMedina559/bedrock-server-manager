@@ -63,7 +63,7 @@ at HTTP, WebSocket, and background-task boundaries.
 
 ## Capability permissions
 
-Operations that read or modify server lifecycle, state, configurations, or storage require explicit capability permissions when a plugin opts into capability enforcement. Declare these permissions on your `PluginBase` subclass:
+Operations that read or modify server lifecycle, state, configurations, or storage require explicit capability permissions. Declare these permissions on your `PluginBase` subclass:
 
 ```python
 from bedrock_server_manager import PluginBase

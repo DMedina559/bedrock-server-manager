@@ -306,7 +306,7 @@ async def test_native_custom_emission_requires_own_declaration():
 
     bus = EventBus()
     bus.open_owner("plugin:owner")
-    _, legacy, dispatch = create_event_capabilities("owner", bus)
+    dispatch = create_event_capabilities("owner", bus)
     for name in ("owner:undeclared", "other:undeclared", "undeclared"):
         with pytest.raises(ValueError, match="own declared"):
             dispatch("emit", name)
@@ -315,6 +315,3 @@ async def test_native_custom_emission_requires_own_declaration():
     bus.define(EventDefinition(name="other:changed", owner="plugin:other"), Payload)
     with pytest.raises(ValueError, match="own declared"):
         dispatch("emit", "other:changed", count=1)
-    with pytest.raises(ValueError, match="own declared"):
-        await legacy("legacy_event", count=1)
-    assert (await legacy("owner:changed", count=1)).status == "completed"

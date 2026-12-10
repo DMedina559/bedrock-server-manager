@@ -11,7 +11,6 @@ from copy import deepcopy
 from typing import (
     TYPE_CHECKING,
     Any,
-    Awaitable,
     Callable,
     Dict,
     List,
@@ -400,7 +399,7 @@ def create_app_api(
             app_context, plugin_name, PluginScope.DIAGNOSTICS_READ
         )
 
-    event_listener, event_sender, event_dispatcher = create_event_capabilities(
+    event_dispatcher = create_event_capabilities(
         plugin_name,
         (
             events
@@ -414,8 +413,6 @@ def create_app_api(
     return AppAPI(
         plugin_name,
         api_dispatcher,
-        event_listener,
-        event_sender,
         is_core,
         runtime_dispatcher,
         event_dispatcher,
@@ -558,16 +555,12 @@ class AppAPI:
         self,
         plugin_name: str,
         api_dispatcher: Callable[[str], Callable[..., Any]],
-        event_listener: Callable[..., Any],
-        event_sender: Callable[..., Awaitable[Any]],
         is_core: bool = False,
         runtime_dispatcher: Optional[Callable[[str], Callable[..., Any]]] = None,
         event_dispatcher: Optional[Callable[..., Any]] = None,
     ):
         self._plugin_name: str = plugin_name
         self._api_dispatcher = api_dispatcher
-        self._event_listener = event_listener
-        self._event_sender = event_sender
         self._event_dispatcher = event_dispatcher
         self._is_core: bool = is_core
         self._runtime_dispatcher = runtime_dispatcher
