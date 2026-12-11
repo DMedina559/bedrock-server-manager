@@ -1,8 +1,7 @@
 from fastapi import APIRouter, Depends, Security
 
-from ...api.ban import add_server_ban
+from ...api.ban import add_server_ban, remove_server_ban
 from ...api.ban import get_server_bans as get_server_bans_api
-from ...api.ban import remove_server_ban
 from ...context import AppContext
 from ...models import (
     AddServerBanRequest,

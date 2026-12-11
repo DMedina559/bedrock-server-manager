@@ -109,6 +109,25 @@ async def test_parser_orders_presence_waits_and_complete_save_frames(tmp_path):
         run.log_file.close()
 
 
+async def test_save_frame_accepts_nul_prefixed_query_header(tmp_path):
+    run = make_run(tmp_path)
+    try:
+        future = asyncio.get_running_loop().create_future()
+        run._save_future = future
+        header = b"[INFO] Data saved. Files are now ready to be copied.\n"
+        files = b"Bedrock level/db/one:1, Bedrock level/level.dat:3\n"
+        run.feed(header + files)
+        assert not future.done()
+        run.feed(b"\x00" + header + files)
+        assert future.done()
+        assert future.result() == [
+            ("Bedrock level/db/one", 1),
+            ("Bedrock level/level.dat", 3),
+        ]
+    finally:
+        run.log_file.close()
+
+
 async def test_wait_cancellation_exit_and_generation_boundaries(tmp_path):
     run = make_run(tmp_path)
     try:
