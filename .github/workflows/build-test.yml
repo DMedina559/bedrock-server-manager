@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.11', '3.15']
         os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout repository
