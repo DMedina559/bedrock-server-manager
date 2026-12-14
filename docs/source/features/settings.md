@@ -94,7 +94,7 @@ drains; a deadline does not imply that an underlying disk write has disappeared.
 | `web.host` | `"127.0.0.1"` | Host/IP string | Default bind host saved by `bedrock-server-manager setup` |
 | `web.port` | `11325` | `1–65535` | Default bind port saved by `bedrock-server-manager setup` |
 | `web.cors_origins` | `[]` | Origin URLs (`http://` or `https://`) | Allowed cross-origin browser origins (`[]` disables CORS; `["*"]` allows any origin) |
-| `web.forwarded_allow_ips` | `"127.0.0.1"` | IP/CIDR list or `"*"` | Trusted reverse-proxy peers allowed to supply `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `web.forwarded_allow_ips` | `"127.0.0.1"` | IP/CIDR list or `"*"` | Trusted reverse-proxy peers allowed to supply `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`, and legacy `X-Ingress-Path` |
 | `web.outbound_queue_limit` | `64` | `1–10000` | Maximum pending outbound WebSocket messages buffered per client connection |
 | `web.token_expires_weeks` | `4` | `> 0` | Lifetime in weeks for `"remember_me"` bearer tokens |
 | `web.frame_ancestors` | `null` (unset) | Optional CSP source string | When set (e.g., `"'self' https://home.example.com"`), emits `Content-Security-Policy: frame-ancestors ...`. Leave unset (`null`) to allow cross-origin framing such as Home Assistant dashboards |
