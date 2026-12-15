@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import platform
 import subprocess
 import time
@@ -24,6 +23,7 @@ from ...error import (
     ServerStopError,
 )
 from ...logging import log_operation_error, prepare_server_log_path
+from ...utils.io import read_text_file, remove_file
 from ...utils.threads import run_in_thread
 from ..data import ProcessRecord
 from ..system import base as system_base
@@ -196,13 +196,14 @@ class ServerProcess:
     async def _remove_identity(self, run: OwnedBDSRun) -> None:
         def remove() -> None:
             try:
-                with open(self._record_path(), encoding="utf-8") as file:
-                    record = json.load(file)
+                record = json.loads(
+                    read_text_file(self._record_path(), encoding="utf-8")
+                )
                 if record.get("generation") != run.generation:
                     return
-                os.remove(self._record_path())
+                remove_file(self._record_path(), missing_ok=True)
                 with contextlib.suppress(OSError):
-                    os.remove(self.server.get_pid_file_path())
+                    remove_file(self.server.get_pid_file_path(), missing_ok=True)
             except (FileNotFoundError, ValueError, OSError):
                 return
 
@@ -516,13 +517,15 @@ class ServerProcess:
             ):
                 return
             if record is not None:
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(self._record_path())
+                remove_file(self._record_path(), missing_ok=True)
             try:
-                with open(self.server.get_pid_file_path(), encoding="utf-8") as file:
-                    pid = int(file.read().strip())
+                pid = int(
+                    read_text_file(
+                        self.server.get_pid_file_path(), encoding="utf-8"
+                    ).strip()
+                )
                 if pid == process.pid:
-                    os.remove(self.server.get_pid_file_path())
+                    remove_file(self.server.get_pid_file_path(), missing_ok=True)
             except (FileNotFoundError, ValueError):
                 pass
 

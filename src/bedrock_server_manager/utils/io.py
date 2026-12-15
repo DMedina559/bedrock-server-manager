@@ -13,23 +13,70 @@ from typing import Any, List
 
 from .threads import run_in_thread
 
-# A fixed lock pool bounds memory while serializing replacements of the same path.
+# A fixed lock pool bounds memory while serializing operations on the same path.
 _replacement_locks = tuple(threading.Lock() for _ in range(64))
+_WINDOWS_SHARING_WINERRORS = {5, 32, 33}
 
 
-def _replace_file(source: str, target: str) -> None:
+def _path_lock(path: str) -> threading.Lock:
+    key = os.path.normcase(os.path.realpath(path))
+    return _replacement_locks[hash(key) % len(_replacement_locks)]
+
+
+def replace_file(source: str, target: str) -> None:
     """Serialize local writers and retry brief external Windows sharing conflicts."""
-    key = os.path.normcase(os.path.realpath(target))
-    lock = _replacement_locks[hash(key) % len(_replacement_locks)]
-    with lock:
+    with _path_lock(target):
         for attempt in range(8):
             try:
                 os.replace(source, target)
                 return
             except PermissionError as error:
-                if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 7:
+                if (
+                    getattr(error, "winerror", None) not in _WINDOWS_SHARING_WINERRORS
+                    or attempt == 7
+                ):
                     raise
                 time.sleep(min(0.005 * 2**attempt, 0.1))
+
+
+_replace_file = replace_file
+
+
+def remove_file(path: str, *, missing_ok: bool = True) -> None:
+    """Serialize local removals and retry brief external Windows sharing conflicts."""
+    with _path_lock(path):
+        for attempt in range(8):
+            try:
+                os.remove(path)
+                return
+            except FileNotFoundError:
+                if missing_ok:
+                    return
+                raise
+            except PermissionError as error:
+                if (
+                    getattr(error, "winerror", None) not in _WINDOWS_SHARING_WINERRORS
+                    or attempt == 7
+                ):
+                    raise
+                time.sleep(min(0.005 * 2**attempt, 0.1))
+
+
+def read_text_file(path: str, *, encoding: str = "utf-8") -> str:
+    """Serialize local reads and retry brief external Windows sharing conflicts."""
+    with _path_lock(path):
+        for attempt in range(8):
+            try:
+                with open(path, encoding=encoding) as file:
+                    return file.read()
+            except PermissionError as error:
+                if (
+                    getattr(error, "winerror", None) not in _WINDOWS_SHARING_WINERRORS
+                    or attempt == 7
+                ):
+                    raise
+                time.sleep(min(0.005 * 2**attempt, 0.1))
+        raise AssertionError("unreachable")
 
 
 def _sync_atomic_json_dump(data: Any, filepath: str, indent: int = 4) -> None:
