@@ -27,7 +27,8 @@ class AssetParser(HTMLParser):
                 self.assets.append(url)
 
 
-async def test_frontend_assets_through_proxy(app_context):
+@pytest.mark.parametrize("header_name", ["X-Forwarded-Prefix", "X-Ingress-Path"])
+async def test_frontend_assets_through_proxy(app_context, header_name):
     app = create_web_app(app_context)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://bsm.test"
@@ -39,7 +40,7 @@ async def test_frontend_assets_through_proxy(app_context):
             "/proxy/app/token",
             "/proxy/%C3%A9",
         ):
-            headers = {"X-Ingress-Path": prefix, "X-Forwarded-Proto": "https"}
+            headers = {header_name: prefix, "X-Forwarded-Proto": "https"}
             response = await client.get("/app/settings/account", headers=headers)
             assert response.status_code == 200
             assert response.headers["cache-control"] == "no-store"
@@ -60,6 +61,51 @@ async def test_frontend_assets_through_proxy(app_context):
             location = urlsplit(redirect.headers["location"])
             assert location.scheme == "https"
             assert location.path == prefix + "/app"
+
+
+async def test_forwarded_prefix_and_legacy_ingress_precedence(app_context):
+    app = create_web_app(app_context)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://bsm.test"
+    ) as client:
+        # HA 2026.12+ sends both headers with the same value; apply prefix once.
+        both_same = await client.get(
+            "/",
+            headers={
+                "X-Forwarded-Prefix": "/api/hassio_ingress/token",
+                "X-Ingress-Path": "/api/hassio_ingress/token",
+                "X-Forwarded-Proto": "https",
+            },
+            follow_redirects=False,
+        )
+        assert (
+            both_same.headers["location"]
+            == "https://bsm.test/api/hassio_ingress/token/app"
+        )
+
+        # Standard X-Forwarded-Prefix takes precedence over legacy X-Ingress-Path.
+        prefer_standard = await client.get(
+            "/",
+            headers={
+                "X-Forwarded-Prefix": "/standard",
+                "X-Ingress-Path": "/legacy",
+                "X-Forwarded-Proto": "https",
+            },
+            follow_redirects=False,
+        )
+        assert prefer_standard.headers["location"] == "https://bsm.test/standard/app"
+
+        # Empty X-Forwarded-Prefix falls back to legacy X-Ingress-Path.
+        empty_standard = await client.get(
+            "/",
+            headers={
+                "X-Forwarded-Prefix": "",
+                "X-Ingress-Path": "/legacy",
+                "X-Forwarded-Proto": "https",
+            },
+            follow_redirects=False,
+        )
+        assert empty_standard.headers["location"] == "https://bsm.test/legacy/app"
 
 
 async def test_static_cache_policy(app_context, tmp_path, monkeypatch):
@@ -91,7 +137,8 @@ async def test_static_cache_policy(app_context, tmp_path, monkeypatch):
         assert cached.headers["cache-control"] == bundle.headers["cache-control"]
 
 
-async def test_reject_invalid_trusted_ingress(app_context):
+@pytest.mark.parametrize("header_name", ["X-Forwarded-Prefix", "X-Ingress-Path"])
+async def test_reject_invalid_trusted_ingress(app_context, header_name):
     async with AsyncClient(
         transport=ASGITransport(app=create_web_app(app_context)),
         base_url="http://bsm.test",
@@ -104,18 +151,19 @@ async def test_reject_invalid_trusted_ingress(app_context):
             "/prefix?x=1",
             "/prefix%5cescape",
         ):
-            response = await client.get("/app/", headers={"X-Ingress-Path": prefix})
+            response = await client.get("/app/", headers={header_name: prefix})
             assert response.status_code == 400
 
 
-async def test_untrusted_headers_do_not_change_urls(app_context):
+@pytest.mark.parametrize("header_name", ["X-Forwarded-Prefix", "X-Ingress-Path"])
+async def test_untrusted_headers_do_not_change_urls(app_context, header_name):
     transport = ASGITransport(
         app=create_web_app(app_context), client=("192.0.2.5", 1234)
     )
     async with AsyncClient(transport=transport, base_url="http://bsm.test") as client:
         response = await client.get(
             "/",
-            headers={"X-Ingress-Path": "/evil", "X-Forwarded-Proto": "https"},
+            headers={header_name: "/evil", "X-Forwarded-Proto": "https"},
             follow_redirects=False,
         )
         assert response.headers["location"] == "http://bsm.test/app"
@@ -144,10 +192,13 @@ async def test_setup_https_cookie_policy(app_context, trusted):
         assert ("Path=/ingress/token" if trusted else "Path=/;") in cookie
 
 
-async def test_login_refresh_logout_proxy_cookie_policy(app_context, test_user):
+@pytest.mark.parametrize("header_name", ["X-Forwarded-Prefix", "X-Ingress-Path"])
+async def test_login_refresh_logout_proxy_cookie_policy(
+    app_context, test_user, header_name
+):
     transport = ASGITransport(app=create_web_app(app_context))
     headers = {
-        "X-Ingress-Path": "/ingress/token",
+        header_name: "/ingress/token",
         "X-Forwarded-Proto": "https",
         "X-BSM-Auth-Mode": "cookie",
     }
@@ -174,8 +225,9 @@ async def test_login_refresh_logout_proxy_cookie_policy(app_context, test_user):
         assert "Max-Age=0" in logout.headers["set-cookie"]
 
 
+@pytest.mark.parametrize("header_name", ["X-Forwarded-Prefix", "X-Ingress-Path"])
 async def test_websocket_authentication_behind_ingress(
-    websocket_client, app_context, test_user
+    websocket_client, app_context, test_user, header_name
 ):
     import json
 
@@ -183,7 +235,7 @@ async def test_websocket_authentication_behind_ingress(
 
     token = await create_access_token(app_context, {"sub": test_user.username})
     async with websocket_client(
-        additional_headers={"X-Ingress-Path": "/app", "X-Forwarded-Proto": "https"}
+        additional_headers={header_name: "/app", "X-Forwarded-Proto": "https"}
     ) as socket:
         await socket.send(json.dumps({"action": "authenticate", "token": token}))
         result = json.loads(await socket.recv())
