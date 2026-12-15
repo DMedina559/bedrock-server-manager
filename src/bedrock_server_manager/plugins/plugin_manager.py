@@ -36,12 +36,12 @@ from starlette.routing import BaseRoute, Route
 from starlette.types import Lifespan
 
 if TYPE_CHECKING:
-    from .api_bridge import AppAPI
-    from ..services.task_service import TaskManager
-    from ..web.websocket_manager import ConnectionManager
-    from ..state.app_state import AppState
-    from ..db.storage import Storage
     from ..config.settings import Settings
+    from ..db.storage import Storage
+    from ..services.task_service import TaskManager
+    from ..state.app_state import AppState
+    from ..web.websocket_manager import ConnectionManager
+    from .api_bridge import AppAPI
 
 from ..config import GUARD_VARIABLE
 from ..config.const import DEFAULT_ENABLED_PLUGINS
