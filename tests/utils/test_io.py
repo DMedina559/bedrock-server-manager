@@ -156,3 +156,53 @@ async def test_atomic_save_windows_sharing_retries_and_serialization(
     assert len(attempts) == 8
     assert locked_path.read_bytes() == orig_locked
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_remove_file_and_read_text_file_windows_sharing_retries(tmp_path, monkeypatch):
+    real_remove = io.os.remove
+    real_open = open
+
+    for winerror in (5, 32, 33):
+        path = tmp_path / f"remove_{winerror}.json"
+        path.write_text('{"pid": 123}', encoding="utf-8")
+        attempts = []
+
+        def flaky_remove(target, att=attempts, we=winerror):
+            att.append(target)
+            if len(att) < 3:
+                error = PermissionError("Windows sharing conflict")
+                error.winerror = we
+                raise error
+            real_remove(target)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(io.os, "remove", flaky_remove)
+            fault.setattr(io.time, "sleep", lambda delay: None)
+            io.remove_file(str(path))
+        assert len(attempts) == 3
+        assert not path.exists()
+
+    # missing_ok=True ignores absent files; missing_ok=False propagates FileNotFoundError
+    missing = tmp_path / "does_not_exist.json"
+    io.remove_file(str(missing), missing_ok=True)
+    with pytest.raises(FileNotFoundError):
+        io.remove_file(str(missing), missing_ok=False)
+
+    # read_text_file retries Windows sharing conflicts
+    read_path = tmp_path / "read_retry.json"
+    read_path.write_text('{"ok": true}', encoding="utf-8")
+    read_attempts = []
+
+    def flaky_open(file, *args, **kwargs):
+        read_attempts.append(file)
+        if len(read_attempts) < 3:
+            error = PermissionError("Windows sharing conflict")
+            error.winerror = 32
+            raise error
+        return real_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr("builtins.open", flaky_open)
+        fault.setattr(io.time, "sleep", lambda delay: None)
+        assert io.read_text_file(str(read_path)) == '{"ok": true}'
+    assert len(read_attempts) == 3

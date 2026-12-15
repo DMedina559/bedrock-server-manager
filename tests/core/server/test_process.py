@@ -232,3 +232,38 @@ async def test_recovered_process_emits_status_change_event(
         app_context.events.unsubscribe(sub)
         await server.stop()
         await asyncio.wait_for(child.wait(), 5)
+
+
+async def test_stop_survivor_retries_windows_sharing_conflict_on_record_removal(
+    real_bedrock_server, app_context, monkeypatch
+):
+    from bedrock_server_manager.utils import io
+
+    server = real_bedrock_server
+    await server.start()
+    child = server.process._process
+    manager = app_context.bedrock_process_manager
+    await manager.remove_server(server.server_name)
+    server.process._process = None
+    assert await server.is_running()
+
+    record_path = server.process._record_path()
+    real_remove = io.os.remove
+    attempts = []
+
+    def flaky_remove(path):
+        if path == record_path:
+            attempts.append(path)
+            if len(attempts) < 3:
+                error = PermissionError("File in use by another process")
+                error.winerror = 32
+                raise error
+        real_remove(path)
+
+    monkeypatch.setattr(io.os, "remove", flaky_remove)
+    monkeypatch.setattr(io.time, "sleep", lambda delay: None)
+
+    await server.stop()
+    await asyncio.wait_for(child.wait(), 5)
+    assert len(attempts) >= 3
+    assert not io.os.path.exists(record_path)
