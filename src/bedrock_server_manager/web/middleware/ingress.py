@@ -59,7 +59,8 @@ class IngressMiddleware:
 
     async def dispatch(self, scope, receive, send):
         headers = dict(scope.get("headers", []))
-        value = headers.get(b"x-ingress-path")
+        # Prefer standard X-Forwarded-Prefix; fall back to legacy X-Ingress-Path.
+        value = headers.get(b"x-forwarded-prefix") or headers.get(b"x-ingress-path")
         if value is not None and scope["bsm.trusted_proxy"]:
             try:
                 prefix = normalize_ingress_path(value.decode("ascii"))
