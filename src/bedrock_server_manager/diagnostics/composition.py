@@ -88,36 +88,35 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
 
     async def state():
         current = context.state
-        async with current.lock:
-            stamp = revision_clock.capture()
-            ages = [
-                group.dirty_age_seconds
-                for group in (
-                    current.settings,
-                    current.servers,
-                    current.plugins,
-                    current.users,
-                )
-            ]
-            pending_ages = [age for age in ages if age is not None]
-            return StateDiagnostics(
-                epoch=stamp["epoch"],
-                observation_revision=stamp["revision"],
-                counts={
-                    "schedules": current.scheduler.count,
-                    "servers": current.servers.count,
-                    "plugins": current.plugins.count,
-                    "users": current.users.count,
-                },
-                oldest_pending_age_seconds=max(pending_ages) if pending_ages else None,
-                pending_changes={
-                    "servers": len(current.servers.dirty_servers),
-                    "plugins": len(current.plugins.dirty_plugins),
-                    "users": len(current.users.dirty_users),
-                    "schedules": 0,  # Schedules publish only committed state.
-                    "settings": int(current.settings.is_dirty),
-                },
+        stamp = revision_clock.capture()
+        ages = [
+            group.dirty_age_seconds
+            for group in (
+                current.settings,
+                current.servers,
+                current.plugins,
+                current.users,
             )
+        ]
+        pending_ages = [age for age in ages if age is not None]
+        return StateDiagnostics(
+            epoch=stamp["epoch"],
+            observation_revision=stamp["revision"],
+            counts={
+                "schedules": current.scheduler.count,
+                "servers": current.servers.count,
+                "plugins": current.plugins.count,
+                "users": current.users.count,
+            },
+            oldest_pending_age_seconds=max(pending_ages) if pending_ages else None,
+            pending_changes={
+                "servers": len(current.servers.dirty_servers),
+                "plugins": len(current.plugins.dirty_plugins),
+                "users": len(current.users.dirty_users),
+                "schedules": 0,  # Schedules publish only committed state.
+                "settings": int(current.settings.is_dirty),
+            },
+        )
 
     async def storage():
         return context.storage.diagnostic_snapshot()
@@ -309,8 +308,7 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
             except Exception as error:
                 service._log_failures.report(
                     f"backup-health:{name}",
-                    "Failed to check backup health for %s: %s",
-                    name,
+                    "Failed to check %s: %s",
                     error,
                 )
         return BackupsDiagnostics(
@@ -390,7 +388,7 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
             except Exception as error:
                 service._log_failures.report(
                     "notify-subscribers-diagnostics",
-                    "Diagnostics WebSocket notification failed: %s",
+                    "Diagnostics WebSocket notification (%s) failed: %s",
                     error,
                 )
 
@@ -424,7 +422,7 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
             except Exception as error:
                 service._log_failures.report(
                     "notify-subscribers",
-                    "Health WebSocket notification failed: %s",
+                    "Health WebSocket notification (%s) failed: %s",
                     error,
                 )
 

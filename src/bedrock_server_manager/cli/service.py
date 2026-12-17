@@ -434,10 +434,14 @@ def status_web_service_cli(ctx: click.Context, system_flag: bool):
 
 # --- Windows Service Support ---
 if platform.system() == "Windows":
-    import servicemanager
-    import win32serviceutil
-
     from ..web.windows_service import PYWIN32_AVAILABLE, WebServerWindowsService
+
+    if PYWIN32_AVAILABLE:
+        import servicemanager
+        import win32serviceutil
+    else:
+        servicemanager = None
+        win32serviceutil = None
 
     @service.command(
         "_run-web",

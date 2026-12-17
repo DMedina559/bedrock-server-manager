@@ -378,8 +378,13 @@ class ProcessResourceMonitor:
                 self._cleanup_stale_processes()
                 self._last_cleanup = time.monotonic()
             cached = self._processes.get(process.pid)
-            if cached is not None and cached.create_time() != process.create_time():
-                self._processes.pop(process.pid, None)
+            if cached is not None:
+                try:
+                    if cached.create_time() != process.create_time():
+                        self._processes.pop(process.pid, None)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    self._processes.pop(process.pid, None)
+                    return None
             return self._get_stats(process)
 
     def _get_stats(self, process: "psutil.Process") -> Optional[Dict[str, Any]]:

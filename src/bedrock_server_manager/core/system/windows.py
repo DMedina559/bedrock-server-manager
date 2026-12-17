@@ -128,7 +128,15 @@ def create_windows_service(
                 None,
                 0,
                 None,
-                f".\\{username}" if username else None,
+                (
+                    (
+                        username
+                        if "\\" in username or "@" in username
+                        else f".\\{username}"
+                    )
+                    if username
+                    else None
+                ),
                 password,
             )
             logger.info("Service '%s' created successfully.", service_name)
@@ -147,7 +155,15 @@ def create_windows_service(
                 None,  # LoadOrderGroup
                 0,  # TagId
                 None,  # Dependencies
-                f".\\{username}" if username else None,  # ServiceStartName
+                (
+                    (
+                        username
+                        if "\\" in username or "@" in username
+                        else f".\\{username}"
+                    )
+                    if username
+                    else None
+                ),  # ServiceStartName
                 password,  # Password
                 display_name,  # DisplayName
             )

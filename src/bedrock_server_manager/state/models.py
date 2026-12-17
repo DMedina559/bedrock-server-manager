@@ -326,7 +326,7 @@ class RuntimeState:
 
     def get_server_runtime(self, server_name: str) -> ServerRuntimeInfo:
         if server_name not in self._servers:
-            self._servers[server_name] = ServerRuntimeInfo()
+            return ServerRuntimeInfo()
         return cast(ServerRuntimeInfo, self._servers[server_name].model_copy(deep=True))
 
     def set_server_runtime(self, server_name: str, runtime: ServerRuntimeInfo) -> None:

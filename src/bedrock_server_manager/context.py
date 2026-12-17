@@ -495,7 +495,12 @@ class AppContext:
     def db_url(self) -> str:
         """str: The application's configured database URL."""
         if self._db_url is None:
-            self._db_url = str(self.pre_app_config.get("db_url"))
+            raw_db_url = self.pre_app_config.get("db_url")
+            if not raw_db_url:
+                from .error import ConfigurationError
+
+                raise ConfigurationError("Database URL ('db_url') is not configured.")
+            self._db_url = str(raw_db_url)
         return self._db_url
 
     @property
@@ -524,7 +529,7 @@ class AppContext:
         if self._needs_setup is False:
             return False
 
-        if not self._db:
+        if not self._db and not self.pre_app_config.get("db_url"):
             return True
 
         from .db.models import User

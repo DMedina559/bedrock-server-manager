@@ -410,7 +410,8 @@ class ServerProcess:
             if process is not None:
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
-                await asyncio.wait_for(process.wait(), 5)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(process.wait(), 5)
             if self._log_file_handle is not None:
                 await run_in_thread(self._log_file_handle.close)
                 self._log_file_handle = None

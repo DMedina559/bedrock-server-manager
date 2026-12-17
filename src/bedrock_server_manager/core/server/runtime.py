@@ -982,12 +982,17 @@ class OwnedBDSRun:
             self.phase = "ERROR"
             self.players.clear()
             self.sessions.clear()
-            self.publish()
+            try:
+                self.publish()
+            except Exception:
+                logger.debug(
+                    "Could not publish finalization error phase", exc_info=True
+                )
             self._fail_waiters(self.failure)
+            logger.exception("Process finalization failed")
+        finally:
             for task in self.tasks:
                 if not task.done():
                     task.cancel()
-            logger.exception("Process finalization failed")
-        finally:
             self.on_exit(self)
             self.closed.set()

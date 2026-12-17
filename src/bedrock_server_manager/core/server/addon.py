@@ -988,8 +988,9 @@ class ServerAddons:
         Physical-only packs are ``INACTIVE``; activation-only packs are ``ORPHANED``.
         """
         results = []
+        valid_activated = [entry for entry in activated if isinstance(entry, dict)]
         activated_uuids = {
-            entry["pack_id"] for entry in activated if "pack_id" in entry
+            entry["pack_id"] for entry in valid_activated if "pack_id" in entry
         }
         for p_pack in physical:
             status = "ACTIVE" if p_pack["uuid"] in activated_uuids else "INACTIVE"
@@ -1003,7 +1004,8 @@ class ServerAddons:
             }
             if status == "ACTIVE":
                 entry = next(
-                    (a for a in activated if a.get("pack_id") == p_pack["uuid"]), None
+                    (a for a in valid_activated if a.get("pack_id") == p_pack["uuid"]),
+                    None,
                 )
                 if entry and "subpack" in entry:
                     pack_info["active_subpack"] = entry["subpack"]
@@ -1012,7 +1014,7 @@ class ServerAddons:
         orphaned_uuids = activated_uuids - physical_uuids
         for orphan_uuid in orphaned_uuids:
             orphan_entry = next(
-                (a for a in activated if a.get("pack_id") == orphan_uuid), None
+                (a for a in valid_activated if a.get("pack_id") == orphan_uuid), None
             )
             orphan_version = (
                 orphan_entry.get("version", [0, 0, 0]) if orphan_entry else [0, 0, 0]
@@ -1025,12 +1027,17 @@ class ServerAddons:
                     "status": "ORPHANED",
                 }
             )
-        activated_order = [
-            entry["pack_id"] for entry in activated if "pack_id" in entry
-        ]
+        activated_order = list(
+            dict.fromkeys(
+                entry["pack_id"] for entry in valid_activated if "pack_id" in entry
+            )
+        )
         active_packs = []
         for uuid in activated_order:
-            found = next((r for r in results if r["uuid"] == uuid), None)
+            found = next(
+                (r for r in results if r["uuid"] == uuid and r["status"] == "ACTIVE"),
+                None,
+            )
             if found:
                 active_packs.append(found)
         inactive_packs = [r for r in results if r["status"] != "ACTIVE"]
