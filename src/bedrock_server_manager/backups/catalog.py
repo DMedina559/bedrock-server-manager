@@ -329,18 +329,24 @@ class ManagedBackups:
                 )
             except Exception:
                 if record_failure:
-                    stat_result = await run_in_thread(path.stat)
-                    await run_in_thread(
-                        self.catalog.update,
-                        identifier,
-                        fingerprint=[stat_result.st_size, stat_result.st_mtime_ns],
-                        verification={
-                            "status": "failed",
-                            "verified_at": now(),
-                            "error": "Archive authentication or recovery validation failed.",
-                        },
-                    )
-                if record_failure:
+                    try:
+                        stat_result = await run_in_thread(path.stat)
+                        await run_in_thread(
+                            self.catalog.update,
+                            identifier,
+                            fingerprint=[stat_result.st_size, stat_result.st_mtime_ns],
+                            verification={
+                                "status": "failed",
+                                "verified_at": now(),
+                                "error": "Archive authentication or recovery validation failed.",
+                            },
+                        )
+                    except Exception:
+                        self.logger.warning(
+                            "Could not persist backup verification failure for '%s'.",
+                            identifier,
+                            exc_info=True,
+                        )
                     await self._notify_backup(identifier, "verify", "failed")
                 raise
             await self._notify_backup(identifier, "verify", "completed")
@@ -514,9 +520,10 @@ class ManagedBackups:
                 or self.server.operation_lock.waiting
             ):
                 return
+            from .assurance import copy_current, parsed_time
+
             due = item.verification.verified_at is None or (
-                datetime.now(timezone.utc)
-                - datetime.fromisoformat(item.verification.verified_at)
+                datetime.now(timezone.utc) - parsed_time(item.verification.verified_at)
             ) >= timedelta(hours=interval)
             if interval and due:
                 try:
@@ -528,9 +535,11 @@ class ManagedBackups:
                         exc_info=True,
                     )
                 return
-            for name, config in self.destination_configs().items():
-                from .assurance import copy_current
-
+            dest_configs = self.destination_configs()
+            if not dest_configs:
+                continue
+            catalog_state = await run_in_thread(self.catalog.load)
+            for name, config in dest_configs.items():
                 copy = item.copies.get(name)
                 current = await run_in_thread(
                     copy_current,
@@ -538,7 +547,7 @@ class ManagedBackups:
                     item.backup_id,
                     name,
                     config,
-                    await run_in_thread(self.catalog.load),
+                    catalog_state,
                 )
                 due_copy = (
                     copy is None
@@ -549,7 +558,7 @@ class ManagedBackups:
                         and (
                             copy.next_retry_at is None
                             or datetime.now(timezone.utc)
-                            >= datetime.fromisoformat(copy.next_retry_at)
+                            >= parsed_time(copy.next_retry_at)
                         )
                     )
                 )

@@ -115,7 +115,7 @@ def capture_preflight(backups, chosen, world, cancellation_event=None):
 
 
 def existing_parent(path: Path) -> Path:
-    while not path.exists():
+    while not path.exists() and path.parent != path:
         path = path.parent
     return path
 

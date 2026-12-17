@@ -18,7 +18,12 @@ async def backup_worker(target, *args, **kwargs):
     loop = asyncio.get_running_loop()
 
     def stage(message):
-        asyncio.run_coroutine_threadsafe(report_stage(message), loop).result()
+        try:
+            asyncio.run_coroutine_threadsafe(report_stage(message), loop).result(
+                timeout=5.0
+            )
+        except (TimeoutError, RuntimeError, asyncio.CancelledError):
+            logger.debug("Skipping backup stage progress update: %s", message)
 
     if "stage_callback" in inspect.signature(target).parameters:
         kwargs.setdefault("stage_callback", stage)

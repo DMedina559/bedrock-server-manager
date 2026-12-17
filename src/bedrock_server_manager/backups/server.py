@@ -578,13 +578,20 @@ class UnifiedServerBackups(ManagedBackups):
                 time.monotonic() - started,
                 error=error,
             )
-            async with self.server.operation_lock:
-                value = await run_in_thread(self.catalog.load)
-                value.update(
-                    last_failure_at=now(),
-                    last_error="Backup capture failed; inspect application logs.",
+            try:
+                async with self.server.operation_lock:
+                    value = await run_in_thread(self.catalog.load)
+                    value.update(
+                        last_failure_at=now(),
+                        last_error="Backup capture failed; inspect application logs.",
+                    )
+                    await run_in_thread(self.catalog.save, value)
+            except Exception:
+                self.logger.warning(
+                    "Could not persist backup failure metadata for '%s'.",
+                    self.server.server_name,
+                    exc_info=True,
                 )
-                await run_in_thread(self.catalog.save, value)
             raise
 
     async def _create_snapshot(
