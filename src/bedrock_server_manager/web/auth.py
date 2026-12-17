@@ -254,8 +254,9 @@ async def authenticate_user(
         hashed_password = str(user.hashed_password) if user else _DUMMY_PASSWORD_HASH
         username = str(user.username) if user else None
         owner_id = user.id if user else None
+        is_active = bool(user.is_active) if user else False
     valid = await verify_password_async(password_form, hashed_password)
-    if not valid or username is None:
+    if not valid or username is None or not is_active:
         return None
     if not hashed_password.startswith(
         "$argon2id$"

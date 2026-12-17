@@ -152,6 +152,10 @@ class PasskeyService:
     ) -> dict:
         _, allowed_origins = resolve_rp_and_origins(request, self.context.settings)
         now = int(time.time())
+        invalid_challenge = False
+        already_used = False
+        expected_challenge = ""
+        expected_rp_id = ""
         async with self.context.storage.transaction() as session:
             challenge_row = await session.get(PasskeyChallenge, payload.challenge_id)
             if (
@@ -162,19 +166,24 @@ class PasskeyService:
             ):
                 if challenge_row is not None:
                     await session.delete(challenge_row)
-                raise HTTPException(
-                    400, "Passkey registration challenge expired or invalid"
+                invalid_challenge = True
+            else:
+                expected_challenge = challenge_row.challenge
+                expected_rp_id = challenge_row.rp_id
+                consumed = await session.execute(
+                    delete(PasskeyChallenge).where(
+                        PasskeyChallenge.id == challenge_row.id,
+                        PasskeyChallenge.expires_at >= now,
+                    )
                 )
-            expected_challenge = challenge_row.challenge
-            expected_rp_id = challenge_row.rp_id
-            consumed = await session.execute(
-                delete(PasskeyChallenge).where(
-                    PasskeyChallenge.id == challenge_row.id,
-                    PasskeyChallenge.expires_at >= now,
-                )
+                if consumed.rowcount != 1:
+                    already_used = True
+        if invalid_challenge:
+            raise HTTPException(
+                400, "Passkey registration challenge expired or invalid"
             )
-            if consumed.rowcount != 1:
-                raise HTTPException(401, "Passkey challenge already used")
+        if already_used:
+            raise HTTPException(401, "Passkey challenge already used")
 
         try:
             verified = await self._verify(
@@ -357,6 +366,12 @@ class PasskeyService:
         purpose: str = "login",
         owner_id: str | None = None,
     ) -> dict:
+        if purpose == "login":
+            await self.context.session_service.throttle(
+                request,
+                username.strip() if username else None,
+                operation="passkey_options",
+            )
         rp_id, _ = resolve_rp_and_origins(request, self.context.settings)
         now = int(time.time())
         challenge_id = uuid4().hex
@@ -532,7 +547,7 @@ class PasskeyService:
             ):
                 raise HTTPException(401, "Passkey authentication failed")
             if (
-                stored_sign_count > 0 or verified.sign_count > 0
+                current_passkey.sign_count > 0 or verified.sign_count > 0
             ) and verified.sign_count <= current_passkey.sign_count:
                 self.context.session_service.add_event(
                     session,

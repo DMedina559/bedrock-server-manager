@@ -95,11 +95,14 @@ class LogStreamer:
                 for topic in active_topics:
                     if topic.startswith("server_log:") and subscriptions.get(topic):
                         server_name = topic.split(":", 1)[1]
-                        server = (
-                            self.server_provider(server_name)
-                            if callable(self.server_provider)
-                            else None
-                        )
+                        try:
+                            server = (
+                                self.server_provider(server_name)
+                                if callable(self.server_provider)
+                                else None
+                            )
+                        except Exception:
+                            server = None
                         if server:
                             runs = server.process.console_runs
                             if runs:
@@ -117,7 +120,14 @@ class LogStreamer:
                 async def deliver(job):
                     async with delivery_slots:
                         callback, arguments = job
-                        await callback(*arguments)
+                        try:
+                            await callback(*arguments)
+                        except Exception as delivery_error:
+                            self._failures.report(
+                                f"log-delivery:{arguments[0] if arguments else 'unknown'}",
+                                "Log delivery (%s) failed: %s",
+                                delivery_error,
+                            )
 
                 delivery_slots = asyncio.Semaphore(16)
                 if deliveries:
@@ -129,9 +139,13 @@ class LogStreamer:
                         and subscriptions.get(topic)
                         and callable(self.server_provider)
                     ):
-                        server = self.server_provider(topic.split(":", 1)[1])
-                        for run in server.process.console_runs:
-                            watched.add((topic, run.log_path))
+                        try:
+                            server = self.server_provider(topic.split(":", 1)[1])
+                        except Exception:
+                            server = None
+                        if server is not None:
+                            for run in server.process.console_runs:
+                                watched.add((topic, run.log_path))
                 for key in list(self.file_positions):
                     if key not in watched:
                         self.file_positions.pop(key, None)

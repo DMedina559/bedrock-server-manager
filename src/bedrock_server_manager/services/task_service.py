@@ -266,11 +266,16 @@ class TaskManager:
                 update_task = loop.create_task(handle_done())
                 self._background_tasks.add(update_task)
                 update_task.add_done_callback(self._background_done)
-            else:
-                asyncio.run(handle_done())
+                return
         except RuntimeError:
-            # No event loop
-            asyncio.run(handle_done())
+            pass
+        # No running event loop (e.g., teardown): finalize in-memory state synchronously
+        self.futures.pop(task_id, None)
+        if task_id in self._tasks and self._tasks[task_id].status == "running":
+            status = "cancelled" if future.cancelled() else "completed"
+            self._tasks[task_id] = self._tasks[task_id].model_copy(
+                update={"status": status, **revision_clock.capture()}
+            )
 
     async def run_task(
         self,
@@ -461,9 +466,19 @@ class TaskManager:
         self._tasks[task_id] = self._tasks[task_id].model_copy(
             update=revision_clock.capture()
         )
-        notification = asyncio.create_task(self._notify_client_of_update(task_id))
-        self._background_tasks.add(notification)
-        notification.add_done_callback(self._background_done)
+
+        def _schedule_notification() -> None:
+            notification = asyncio.create_task(self._notify_client_of_update(task_id))
+            self._background_tasks.add(notification)
+            notification.add_done_callback(self._background_done)
+
+        try:
+            asyncio.get_running_loop()
+            _schedule_notification()
+        except RuntimeError:
+            owner_loop = getattr(self, "_event_loop", None)
+            if owner_loop is not None and owner_loop.is_running():
+                owner_loop.call_soon_threadsafe(_schedule_notification)
 
     def diagnostic_snapshot(self) -> TasksDiagnostics:
         """Read bounded task identity and timing without arguments or result payloads."""

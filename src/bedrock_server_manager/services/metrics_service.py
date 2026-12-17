@@ -362,23 +362,30 @@ class ResourceMonitor:
 
                     server_name = topic.split(":", 1)[1]
                     if server_name and callable(self.server_provider):
-                        async with semaphore:
-                            server = self.server_provider(server_name)
-                            if server:
-                                revision = revision_clock.capture()
-                                process_info = await server.get_process_info()
-                                message = {
-                                    "type": "resource_update",
-                                    "topic": topic,
-                                    "data": {
-                                        "status": "success",
-                                        "process_info": process_info,
-                                        **revision,
-                                    },
-                                }
-                                await connection_manager.broadcast_to_topic(
-                                    topic, message
-                                )
+                        try:
+                            async with semaphore:
+                                server = self.server_provider(server_name)
+                                if server:
+                                    revision = revision_clock.capture()
+                                    process_info = await server.get_process_info()
+                                    message = {
+                                        "type": "resource_update",
+                                        "topic": topic,
+                                        "data": {
+                                            "status": "success",
+                                            "process_info": process_info,
+                                            **revision,
+                                        },
+                                    }
+                                    await connection_manager.broadcast_to_topic(
+                                        topic, message
+                                    )
+                        except Exception as topic_error:
+                            self._failures.report(
+                                f"resource-monitor:{server_name}",
+                                "Resource update for %s failed: %s",
+                                topic_error,
+                            )
 
                 await asyncio.gather(*(_broadcast_topic(topic) for topic in topics))
                 self._failures.recover("resource monitoring")

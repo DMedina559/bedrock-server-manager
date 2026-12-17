@@ -51,4 +51,12 @@ class BackupUploadLimit:
                 message = {**message, "status": 413}
             await send(message)
 
-        await self.app(scope, bounded_receive, bounded_send)
+        try:
+            await self.app(scope, bounded_receive, bounded_send)
+        except MultiPartException:
+            if exceeded:
+                await JSONResponse(
+                    {"detail": "Backup exceeds upload limit."}, status_code=413
+                )(scope, receive, send)
+                return
+            raise

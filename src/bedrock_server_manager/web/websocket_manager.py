@@ -212,6 +212,8 @@ class ConnectionManager:
 
     async def subscribe(self, client_id: str, topic: str):
         """Subscribes a client to a given topic."""
+        if client_id not in self.active_connections:
+            return
         if topic not in self.subscriptions:
             self.subscriptions[topic] = []
         if client_id not in self.subscriptions[topic]:
