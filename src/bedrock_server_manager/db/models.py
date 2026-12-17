@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -129,6 +130,9 @@ class ServerBan(Base):
     """Represent a player banned from a specific Bedrock server."""
 
     __tablename__ = "server_bans"
+    __table_args__ = (
+        UniqueConstraint("server_id", "xuid", name="uq_server_bans_server_xuid"),
+    )
 
     id: Mapped[int] = mapped_column(
         Integer, nullable=False, primary_key=True, index=True
@@ -408,7 +412,7 @@ class PasskeyCredential(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     credential_id: Mapped[str] = mapped_column(
-        String(1400), nullable=False, unique=True, index=True
+        String(768), nullable=False, unique=True, index=True
     )
     public_key: Mapped[str] = mapped_column(Text, nullable=False)
     sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
