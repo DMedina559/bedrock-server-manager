@@ -42,6 +42,67 @@ class UserService:
         async with self.storage.transaction() as session:
             return await self.storage.user_repo.get_all_users(session)
 
+    @staticmethod
+    def _validate_new_password(new_password: str) -> str:
+        try:
+            return (
+                TypeAdapter(NewPassword)
+                .validate_python(new_password)
+                .get_secret_value()
+            )
+        except ValidationError:
+            raise UserInputError(
+                "Use a less common passphrase of at least 8 characters (up to 1024 UTF-8 bytes)."
+            ) from None
+
+    async def _commit_password_update(
+        self,
+        *,
+        user_id: int,
+        owner_id: str,
+        revision: int,
+        previous_hash: str,
+        is_active: bool,
+        new_password: str,
+        event_name: str,
+        keep_session_id: str | None = None,
+    ) -> None:
+        from sqlalchemy import update
+
+        from ..db.models import LoginSession, User
+        from ..web.auth import get_password_hash_async
+        from .session_service import SessionService
+
+        hashed_pwd = await get_password_hash_async(new_password)
+        async with self.storage.transaction() as session:
+            changed = await session.execute(
+                update(User)
+                .where(
+                    User.id == user_id,
+                    User.access_id == owner_id,
+                    User.auth_revision == revision,
+                    User.hashed_password == previous_hash,
+                    User.is_active == is_active,
+                )
+                .values(
+                    hashed_password=hashed_pwd, auth_revision=User.auth_revision + 1
+                )
+            )
+            if getattr(changed, "rowcount", None) != 1:
+                raise UserInputError("Account credentials changed; try again")
+            query = update(LoginSession).where(
+                LoginSession.owner_id == owner_id,
+                LoginSession.revoked_at.is_(None),
+            )
+            if keep_session_id:
+                query = query.where(LoginSession.id != keep_session_id)
+            await session.execute(query.values(revoked_at=int(time.time())))
+            SessionService.add_event(session, owner_id, event_name)
+        if self.credentials_changed:
+            await self.credentials_changed(owner_id)
+        if self.security_event:
+            await self.security_event(owner_id, event_name)
+
     async def change_password(
         self,
         username: str,
@@ -51,17 +112,8 @@ class UserService:
         keep_session_id: str | None = None,
     ) -> bool:
         """Verify current password and update hashed password for a user."""
-        try:
-            new_password = (
-                TypeAdapter(NewPassword)
-                .validate_python(new_password)
-                .get_secret_value()
-            )
-        except ValidationError:
-            raise UserInputError(
-                "Use a less common passphrase of at least 8 characters (up to 1024 UTF-8 bytes)."
-            ) from None
-        from ..web.auth import get_password_hash_async, verify_password_async
+        new_password = self._validate_new_password(new_password)
+        from ..web.auth import verify_password_async
 
         async with self.storage.transaction() as session:
             db_user = await self.storage.user_repo.get_user_by_username(
@@ -77,51 +129,20 @@ class UserService:
             )
         if not await verify_password_async(current_password, previous_hash):
             raise UserInputError("Incorrect current password.")
-        hashed_pwd = await get_password_hash_async(new_password)
-        async with self.storage.transaction() as session:
-            from sqlalchemy import update
-
-            from ..db.models import LoginSession, User
-
-            changed = await session.execute(
-                update(User)
-                .where(
-                    User.id == user_id,
-                    User.access_id == owner_id,
-                    User.auth_revision == revision,
-                    User.hashed_password == previous_hash,
-                    User.is_active.is_(True),
-                )
-                .values(
-                    hashed_password=hashed_pwd, auth_revision=User.auth_revision + 1
-                )
-            )
-            if getattr(changed, "rowcount", None) != 1:
-                raise UserInputError("Account credentials changed; try again")
-            query = update(LoginSession).where(
-                LoginSession.owner_id == owner_id,
-                LoginSession.revoked_at.is_(None),
-            )
-            if keep_session_id:
-                query = query.where(LoginSession.id != keep_session_id)
-            await session.execute(query.values(revoked_at=int(time.time())))
-            from .session_service import SessionService
-
-            SessionService.add_event(session, owner_id, "password_changed")
-        if self.credentials_changed:
-            await self.credentials_changed(owner_id)
-        if self.security_event:
-            await self.security_event(owner_id, "password_changed")
+        await self._commit_password_update(
+            user_id=user_id,
+            owner_id=owner_id,
+            revision=revision,
+            previous_hash=previous_hash,
+            is_active=True,
+            new_password=new_password,
+            event_name="password_changed",
+            keep_session_id=keep_session_id,
+        )
         return True
 
     async def reset_password(self, username: str, new_password: str) -> bool:
         """Reset hashed password for a user without verifying old password."""
-        from sqlalchemy import update
-
-        from ..db.models import LoginSession, User
-        from ..web.auth import get_password_hash_async
-        from .session_service import SessionService
-
         async with self.storage.transaction() as session:
             user = await self.storage.user_repo.get_user_by_username(session, username)
             if user is None:
@@ -133,46 +154,16 @@ class UserService:
                 str(user.hashed_password),
                 user.is_active,
             )
-        try:
-            new_password = (
-                TypeAdapter(NewPassword)
-                .validate_python(new_password)
-                .get_secret_value()
-            )
-        except ValidationError:
-            raise UserInputError(
-                "Use a less common passphrase of at least 8 characters (up to 1024 UTF-8 bytes)."
-            ) from None
-        hashed_pwd = await get_password_hash_async(new_password)
-        async with self.storage.transaction() as session:
-            changed = await session.execute(
-                update(User)
-                .where(
-                    User.id == user_id,
-                    User.access_id == owner_id,
-                    User.auth_revision == revision,
-                    User.hashed_password == previous_hash,
-                    User.is_active == active,
-                )
-                .values(
-                    hashed_password=hashed_pwd, auth_revision=User.auth_revision + 1
-                )
-            )
-            if getattr(changed, "rowcount", None) != 1:
-                raise UserInputError("Account credentials changed; try again")
-            await session.execute(
-                update(LoginSession)
-                .where(
-                    LoginSession.owner_id == owner_id,
-                    LoginSession.revoked_at.is_(None),
-                )
-                .values(revoked_at=int(time.time()))
-            )
-            SessionService.add_event(session, owner_id, "password_reset")
-        if self.credentials_changed:
-            await self.credentials_changed(owner_id)
-        if self.security_event:
-            await self.security_event(owner_id, "password_reset")
+        new_password = self._validate_new_password(new_password)
+        await self._commit_password_update(
+            user_id=user_id,
+            owner_id=owner_id,
+            revision=revision,
+            previous_hash=previous_hash,
+            is_active=active,
+            new_password=new_password,
+            event_name="password_reset",
+        )
         return True
 
     async def create_registration_token(

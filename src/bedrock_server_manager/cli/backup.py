@@ -366,26 +366,30 @@ def _interactive_drill(config_dir: str, data_dir: str, db_url: str) -> None:
     _display_drill_result(drill)
 
 
-def _interactive_list(config_dir: str, data_dir: str) -> None:
-    default_dir = get_default_backups_dir(config_dir, data_dir)
-    backups = list_app_backups([default_dir], config_dir=config_dir)
+def _display_backups_list(
+    search_dir: Path, config_dir: str, *, interactive: bool = False
+) -> None:
+    backups = list_app_backups([search_dir], config_dir=config_dir)
 
     if not backups:
-        click.echo(f"\nNo application backups found in {default_dir}")
+        prefix = "\n" if interactive else ""
+        click.echo(f"{prefix}No application backups found in {search_dir}")
         return
 
-    catalog = AppBackupCatalog(default_dir).load().get("archives", {})
+    catalog = AppBackupCatalog(search_dir).load().get("archives", {})
 
     click.echo()
-    click.secho(
-        f"=== Available Application Backups in {default_dir} ===", fg="cyan", bold=True
+    header = (
+        f"=== Available Application Backups in {search_dir} ==="
+        if interactive
+        else f"Available Application Backups in {search_dir}:"
     )
+    click.secho(header, fg="cyan", bold=True)
     for path, hdr, manifest in backups:
-        rec = None
-        for r in catalog.values():
-            if r.get("filename") == path.name:
-                rec = r
-                break
+        rec = next(
+            (r for r in catalog.values() if r.get("filename") == path.name),
+            None,
+        )
 
         drill_str = "Unverified"
         if rec and rec.get("drill"):
@@ -413,6 +417,11 @@ def _interactive_list(config_dir: str, data_dir: str) -> None:
             f"      Created: {created_str} | Size: {size_str} | {enc_str} | Drill: {drill_str}"
         )
     click.echo()
+
+
+def _interactive_list(config_dir: str, data_dir: str) -> None:
+    default_dir = get_default_backups_dir(config_dir, data_dir)
+    _display_backups_list(default_dir, config_dir, interactive=True)
 
 
 # =========================================================================
@@ -614,49 +623,7 @@ def list_backups_cmd(ctx: click.Context, dir: Path | None):
     """List available application backups in the backup directory with drill and encryption status."""
     config_dir, data_dir, _ = _resolve_context_paths(ctx)
     search_dir = dir or get_default_backups_dir(config_dir, data_dir)
-    backups = list_app_backups([search_dir], config_dir=config_dir)
-
-    if not backups:
-        click.echo(f"No application backups found in {search_dir}")
-        return
-
-    catalog = AppBackupCatalog(search_dir).load().get("archives", {})
-
-    click.echo()
-    click.secho(f"Available Application Backups in {search_dir}:", fg="cyan", bold=True)
-    for path, hdr, manifest in backups:
-        rec = None
-        for r in catalog.values():
-            if r.get("filename") == path.name:
-                rec = r
-                break
-
-        drill_str = "Unverified"
-        if rec and rec.get("drill"):
-            drill_status = rec["drill"].get("status")
-            drill_str = (
-                click.style("Passed", fg="green")
-                if drill_status == "passed"
-                else click.style("Failed", fg="red")
-            )
-
-        enc_str = (
-            click.style(f"Encrypted ({hdr.key_id})", fg="green")
-            if hdr.encrypted
-            else "Plaintext"
-        )
-        size_str = _format_size(path.stat().st_size)
-        created_str = (
-            manifest.created_at.isoformat()[:19].replace("T", " ")
-            if manifest and hasattr(manifest.created_at, "isoformat")
-            else "Unknown"
-        )
-
-        click.echo(f"  - {click.style(path.name, bold=True)}")
-        click.echo(
-            f"      Created: {created_str} | Size: {size_str} | {enc_str} | Drill: {drill_str}"
-        )
-    click.echo()
+    _display_backups_list(search_dir, config_dir, interactive=False)
 
 
 def _recovery_password_prompt(enabled: bool) -> str | None:
