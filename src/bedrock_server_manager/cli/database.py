@@ -155,8 +155,9 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                             connection.execute(text("DELETE FROM alembic_version"))
                             connection.execute(
                                 text(
-                                    f"INSERT INTO alembic_version (version_num) VALUES ('{head_rev}')"
-                                )
+                                    "INSERT INTO alembic_version (version_num) VALUES (:rev)"
+                                ),
+                                {"rev": head_rev},
                             )
                     else:
                         command.stamp(alembic_cfg, "head")
@@ -168,12 +169,12 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                         fg="yellow",
                     )
 
-            # Upgrade Database
-            click.echo("Running database upgrade...")
-            run_async(run_migrations_upgrade(app_context.db))
-            click.echo("Database upgrade complete.")
-
         sync_engine.dispose()
+
+        # Upgrade Database after releasing the sync write transaction/lock
+        click.echo("Running database upgrade...")
+        run_async(run_migrations_upgrade(app_context.db))
+        click.echo("Database upgrade complete.")
 
         # --- Check for Admin User ---
         async def _check_admin():
@@ -234,21 +235,26 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
         raise click.Abort()
 
     # --- Backup Database ---
-    if sync_db_url.startswith("sqlite:///"):
-        db_path = sync_db_url.split("sqlite:///")[1]
+    if sync_db_url.startswith("sqlite:"):
+        from sqlalchemy.engine.url import make_url
+
+        db_path = make_url(sync_db_url).database
         backup_dir = app_context.settings.get("paths.backups")
-        Path(backup_dir).mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_path = f"{backup_dir}/db_backup_pre_downgrade_{timestamp}.sqlite3"
-        try:
-            shutil.copy(db_path, backup_path)
-            click.secho(f"Database backed up to {backup_path}", fg="green")
-        except Exception as e:
-            click.secho(f"Failed to create database backup: {e}", fg="red")
-            if not click.confirm(
-                "Do you want to continue without a backup?", default=False
-            ):
-                raise click.Abort()
+        if db_path and db_path != ":memory:" and backup_dir:
+            Path(backup_dir).mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            backup_path = str(
+                Path(backup_dir) / f"db_backup_pre_downgrade_{timestamp}.sqlite3"
+            )
+            try:
+                shutil.copy(db_path, backup_path)
+                click.secho(f"Database backed up to {backup_path}", fg="green")
+            except Exception as e:
+                click.secho(f"Failed to create database backup: {e}", fg="red")
+                if not yes and not click.confirm(
+                    "Do you want to continue without a backup?", default=False
+                ):
+                    raise click.Abort()
 
     try:
         click.echo(f"Running database downgrade to revision: {revision}...")

@@ -178,13 +178,23 @@ def _interactive_create(config_dir: str, data_dir: str, db_url: str) -> None:
         use_custom_key = questionary.confirm(
             "Provide a custom recovery password instead?", default=False
         ).ask()
+        if use_custom_key is None:
+            return
         if use_custom_key:
             recovery_key = questionary.password("Enter recovery key:").ask()
+            if recovery_key is None:
+                return
 
     click.echo("\nCreating application backup...")
     try:
         out_path = Path(output_dir_str)
-        target_file = None if out_path.is_dir() or not out_path.suffix else out_path
+        if out_path.is_dir() or not out_path.suffix:
+            from datetime import datetime, timezone
+
+            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            target_file: Path | None = out_path / f"bsm_app_backup_{ts}.bsmappbackup"
+        else:
+            target_file = out_path
 
         final_archive, manifest = create_app_backup(
             config_dir=config_dir,

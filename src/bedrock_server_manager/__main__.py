@@ -114,7 +114,8 @@ def create_cli_app():
                 logger.debug("Running CLI app shutdown hooks...")
                 if app_context._diagnostics is not None:
                     asyncio.run(app_context._diagnostics.close())
-                app_context.db.close()
+                if app_context._db is not None:
+                    app_context._db.close()
                 logger.debug("CLI app shutdown hooks complete.")
 
             atexit.register(shutdown_cli_app, app_context)

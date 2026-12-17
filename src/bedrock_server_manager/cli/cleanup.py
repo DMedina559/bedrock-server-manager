@@ -224,21 +224,10 @@ async def _cleanup_orphaned_plugins_async(
     db_plugin_settings: Set[str] = set(
         app_context.state.settings.plugin_settings.keys()
     )
-    global_custom_plugins: Set[str] = set(app_context.state.settings.custom.keys())
-    server_custom_plugins: Set[str] = set()
-    for s_cfg in app_context.state.servers.servers.values():
-        if isinstance(s_cfg.custom, dict):
-            server_custom_plugins.update(s_cfg.custom.keys())
 
-    orphaned_db_names = sorted(
-        (
-            db_plugins
-            | db_plugin_settings
-            | global_custom_plugins
-            | server_custom_plugins
-        )
-        - installed
-    )
+    # Only treat keys that belong to registered plugin records or plugin_settings as orphaned
+    # plugins so arbitrary user-defined custom settings are never wiped.
+    orphaned_db_names = sorted((db_plugins | db_plugin_settings) - installed)
 
     if orphaned_db_names:
         if dry_run:
