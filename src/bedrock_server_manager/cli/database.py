@@ -22,6 +22,21 @@ from .utils import assert_bsm_offline_cli
 logger = logging.getLogger(__name__)
 
 
+def _ensure_db(app_context: AppContext):
+    """Initialize the database engine without running auto-migrations."""
+    app_context.db.initialize()
+    return app_context.db
+
+
+def _resolve_backup_dir(app_context: AppContext) -> str:
+    """Resolve the backups directory without requiring AppContext.load()."""
+    if app_context._state is not None:
+        configured = app_context.settings.get("paths.backups")
+        if configured:
+            return str(configured)
+    return str(Path(app_context.data_dir) / "backups")
+
+
 @click.group()
 def database():
     """Database management commands."""
@@ -33,8 +48,9 @@ def database():
 def db_status(ctx: click.Context):
     """Displays current database version and migration status."""
     app_context: AppContext = ctx.obj["app_context"]
-    current_rev = run_async(get_current_db_revision(app_context.db.engine))
-    head_rev = app_context.db._get_head_revision()
+    db = _ensure_db(app_context)
+    current_rev = run_async(get_current_db_revision(db.engine))
+    head_rev = db._get_head_revision()
 
     click.echo(f"Current Database Revision: {current_rev or 'Unstamped / None'}")
     click.echo(f"Latest Available Head Revision: {head_rev or 'Unknown'}")
@@ -59,21 +75,22 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
     """Upgrades the database to the latest version, stamping it if necessary."""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database upgrade")
+    db = _ensure_db(app_context)
     alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
     alembic_cfg = Config(str(alembic_ini_path))
     alembic_cfg.set_main_option("skip_logging_config", "true")
 
     # --- Backup Database ---
-    sync_db_url = app_context.db._get_sync_db_url()
+    sync_db_url = db._get_sync_db_url()
     alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url)
 
     click.echo("Creating database backup before upgrading...")
     try:
-        backup_dir = app_context.settings.get("paths.backups")
+        backup_dir = _resolve_backup_dir(app_context)
         Path(backup_dir).mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         output = f"{backup_dir}/db_data_backup_{timestamp}.json"
-        run_async(backup_database(app_context.db, output))
+        run_async(backup_database(db, output))
         click.secho(f"Database data backup successful! Saved to {output}", fg="green")
     except Exception as e:
 
@@ -217,11 +234,12 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
     """Downgrades the database to a previous version."""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database downgrade")
+    db = _ensure_db(app_context)
     alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
     alembic_cfg = Config(str(alembic_ini_path))
     alembic_cfg.set_main_option("skip_logging_config", "true")
 
-    sync_db_url = app_context.db._get_sync_db_url()
+    sync_db_url = db._get_sync_db_url()
     alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url)
 
     click.secho(
@@ -239,7 +257,7 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
         from sqlalchemy.engine.url import make_url
 
         db_path = make_url(sync_db_url).database
-        backup_dir = app_context.settings.get("paths.backups")
+        backup_dir = _resolve_backup_dir(app_context)
         if db_path and db_path != ":memory:" and backup_dir:
             Path(backup_dir).mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -277,10 +295,10 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
 def backup_db(ctx: click.Context, output: str | None):
     """Backups all database records to a JSON file."""
     app_context: AppContext = ctx.obj["app_context"]
-    source_db = app_context.db
+    source_db = _ensure_db(app_context)
 
     if not output:
-        backup_dir = app_context.settings.get("paths.backups")
+        backup_dir = _resolve_backup_dir(app_context)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         output = f"{backup_dir}/db_data_backup_{timestamp}.json"
 
@@ -314,7 +332,7 @@ def restore_db(ctx: click.Context, input: str):
     """Restores database records from a JSON file. Wipes existing data!"""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database restore")
-    target_db = app_context.db
+    target_db = _ensure_db(app_context)
 
     click.secho("Database Restore Utility", fg="cyan", bold=True)
     click.echo(f"This utility will restore data from: {input}")

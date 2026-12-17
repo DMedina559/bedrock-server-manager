@@ -137,3 +137,32 @@ async def test_database_restore_blocks_when_bsm_running(
     assert result.exit_code != 0
     assert "Bedrock Server Manager is currently running (PID 12345)" in result.output
     assert "Database restore requires BSM to be stopped first" in result.output
+
+
+async def test_cli_database_status_does_not_auto_migrate(runner, tmp_path):
+    """Invoking `database status` via the root CLI must not auto-upgrade an unstamped DB."""
+    from bedrock_server_manager.__main__ import create_cli_app
+
+    cfg_dir = tmp_path / "cfg"
+    data_dir = tmp_path / "data"
+    db_file = tmp_path / "empty.sqlite3"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    cli = create_cli_app()
+    result = await run_in_thread(
+        runner.invoke,
+        cli,
+        [
+            "--config-dir",
+            str(cfg_dir),
+            "--data-dir",
+            str(data_dir),
+            "--db-url",
+            db_url,
+            "database",
+            "status",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Current Database Revision: Unstamped / None" in result.output
+    assert "Database pending upgrade." in result.output

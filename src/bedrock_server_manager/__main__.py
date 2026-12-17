@@ -145,7 +145,7 @@ def create_cli_app():
         if ctx.invoked_subcommand in {"backup", "web"}:
             return
 
-        ensure_app_context(load=ctx.invoked_subcommand != "setup")
+        ensure_app_context(load=ctx.invoked_subcommand not in {"setup", "database"})
 
     # --- Command Assembly ---
     def _add_commands_to_cli():
