@@ -12,6 +12,7 @@ import click
 
 from . import __version__
 from .cli import (
+    backup,
     cleanup,
     database,
     logs,
@@ -75,74 +76,80 @@ def create_cli_app():
         bcm_config.set_custom_db_url(db_url)
         bcm_config.set_custom_log_level(log_level)
 
-        if ctx.invoked_subcommand == "backup":
-            # Offline recovery must work even when bootstrap/database access is broken.
-            ctx.obj = {
-                "cli": cli,
-                "config_dir": config_dir,
-                "data_dir": data_dir,
-                "db_url": db_url,
-                "log_level": log_level,
-            }
+        if ctx.invoked_subcommand is None:
+            click.echo(ctx.get_help())
+            ctx.exit(0)
+
+        def ensure_app_context(*, load: bool = True) -> AppContext:
+            existing = (ctx.obj or {}).get("app_context")
+            if isinstance(existing, AppContext):
+                return existing
+            try:
+                logger = setup_logging(force_reconfigure=True)
+                log_separator(logger, app_name=app_name_title, app_version=__version__)
+                logger.info(
+                    "Starting %s v%s (CLI context)...", app_name_title, __version__
+                )
+            except Exception as log_setup_e:
+                print(
+                    f"CRITICAL ERROR: Failed to set up logging: {log_setup_e}",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+
+            try:
+                app_context = AppContext(
+                    config_dir=config_dir,
+                    data_dir=data_dir,
+                    db_url=db_url,
+                    log_level=log_level,
+                )
+
+                def shutdown_cli_app(context: AppContext):
+                    """Run cleanup hooks on CLI exit."""
+                    logger.debug("Running CLI app shutdown hooks...")
+                    if context._diagnostics is not None:
+                        asyncio.run(context._diagnostics.close())
+                    if context._db is not None:
+                        context._db.close()
+                    logger.debug("CLI app shutdown hooks complete.")
+
+                atexit.register(shutdown_cli_app, app_context)
+
+                if load:
+                    asyncio.run(app_context.load())
+                    startup_checks(app_context)
+            except Exception as setup_e:
+                logger.critical(
+                    "An unrecoverable error occurred during CLI application startup: %s",
+                    setup_e,
+                    exc_info=True,
+                )
+                click.secho(f"CRITICAL STARTUP ERROR: {setup_e}", fg="red", bold=True)
+                sys.exit(1)
+
+            if ctx.obj is not None:
+                ctx.obj["app_context"] = app_context
+            return app_context
+
+        ctx.obj = {
+            "cli": cli,
+            "config_dir": config_dir,
+            "data_dir": data_dir,
+            "db_url": db_url,
+            "log_level": log_level,
+            "ensure_app_context": ensure_app_context,
+        }
+
+        # Lightweight/offline command groups defer or skip logging and AppContext init.
+        if ctx.invoked_subcommand in {"backup", "web"}:
             return
 
-        try:
-            logger = setup_logging(force_reconfigure=True)
-            log_separator(logger, app_name=app_name_title, app_version=__version__)
-            logger.info("Starting %s v%s (CLI context)...", app_name_title, __version__)
-        except Exception as log_setup_e:
-            # If logging setup fails, we still want to inform the user.
-            print(
-                f"CRITICAL ERROR: Failed to set up logging: {log_setup_e}",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-
-        try:
-            # --- Initial Application Setup ---
-            app_context = AppContext(
-                config_dir=config_dir,
-                data_dir=data_dir,
-                db_url=db_url,
-                log_level=log_level,
-            )
-
-            # --- Event Handling and Shutdown ---
-            def shutdown_cli_app(app_context: AppContext):
-                """A cleanup function to be run on exit."""
-
-                logger.debug("Running CLI app shutdown hooks...")
-                if app_context._diagnostics is not None:
-                    asyncio.run(app_context._diagnostics.close())
-                if app_context._db is not None:
-                    app_context._db.close()
-                logger.debug("CLI app shutdown hooks complete.")
-
-            atexit.register(shutdown_cli_app, app_context)
-
-            if ctx.invoked_subcommand not in ["setup"]:
-                asyncio.run(app_context.load())
-                startup_checks(app_context)
-
-        except Exception as setup_e:
-            logger.critical(
-                "An unrecoverable error occurred during CLI application startup: %s",
-                setup_e,
-                exc_info=True,
-            )
-            click.secho(f"CRITICAL STARTUP ERROR: {setup_e}", fg="red", bold=True)
-            sys.exit(1)
-
-        ctx.obj = {"cli": cli, "app_context": app_context}
-
-        if ctx.invoked_subcommand is None:
-            logger.info("No command specified.")
-            sys.exit(1)
+        ensure_app_context(load=ctx.invoked_subcommand != "setup")
 
     # --- Command Assembly ---
-    # A structured way to add all commands to the main `cli` group.
     def _add_commands_to_cli():
-        """Attaches all core command groups/standalone commands AND plugin commands to the main CLI group."""
+        """Attach all core CLI command groups and standalone commands."""
 
         cli.add_command(web.web)
         cli.add_command(cleanup.cleanup)
@@ -152,9 +159,7 @@ def create_cli_app():
         cli.add_command(reset_password.reset_mfa_command)
         cli.add_command(service.service)
         cli.add_command(database.database)
-        from .cli.backup import backup
-
-        cli.add_command(backup)
+        cli.add_command(backup.backup)
 
     # Call the assembly function to build the CLI with core and plugin commands
     _add_commands_to_cli()

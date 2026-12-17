@@ -42,7 +42,7 @@ def db_status(ctx: click.Context):
         click.secho("Database is up to date!", fg="green")
     else:
         click.secho(
-            "Database pending upgrade. Run 'bsm database upgrade' to update.",
+            "Database pending upgrade. Run 'bedrock-server-manager database upgrade' to update.",
             fg="yellow",
         )
 
