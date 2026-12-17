@@ -105,7 +105,7 @@ if __name__ == "__main__":
     )
     path = ROOT / "src/bedrock_server_manager/plugins/api_types.py"
     if args.check:
-        if not path.exists() or path.read_text() != content:
+        if not path.exists() or path.read_text(encoding="utf-8") != content:
             sys.exit("Plugin API types are stale; run scripts/generate_plugin_api.py")
     else:
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8")

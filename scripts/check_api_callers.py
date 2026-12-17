@@ -2,6 +2,7 @@
 
 import ast
 import importlib
+import importlib.util
 import inspect
 import sys
 from pathlib import Path
@@ -155,7 +156,9 @@ def check_repository():
                 if root.name == "src"
                 else ".".join(path.relative_to(ROOT).parent.parts)
             )
-            count, failures = check_source(path.read_text(), package, signatures)
+            count, failures = check_source(
+                path.read_text(encoding="utf-8"), package, signatures
+            )
             checked += count
             errors.extend(f"{path.relative_to(ROOT)}:{failure}" for failure in failures)
     return checked, errors

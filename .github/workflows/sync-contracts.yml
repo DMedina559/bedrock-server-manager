@@ -16,7 +16,11 @@ concurrency:
 
 jobs:
   sync-local:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -36,7 +40,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          token: ${{ steps.auth.outputs.token }}
+          persist-credentials: false
 
       - uses: DMedina559/.github/actions/setup-python-env@main
         with:
@@ -52,7 +56,7 @@ jobs:
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            pre-commit run --all-files || true
+            pre-commit run --all-files || pre-commit run --all-files
             python scripts/check_api_callers.py
             python scripts/generate_plugin_api.py --check
           else
@@ -75,7 +79,11 @@ jobs:
             chore
 
   export-and-dispatch:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -108,14 +116,19 @@ jobs:
 
       - name: Export OpenAPI contract and hash
         id: contract
+        env:
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           python -m bedrock_server_manager.web.contract --output "$RUNNER_TEMP/openapi.json"
           hash=$(sha256sum "$RUNNER_TEMP/openapi.json" | awk '{print $1}')
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          echo "sha=${{ github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch contract sync to downstream repositories
         uses: actions/github-script@v9
+        env:
+          BACKEND_SHA: ${{ steps.contract.outputs.sha }}
+          CONTRACT_HASH: ${{ steps.contract.outputs.hash }}
         with:
           github-token: ${{ steps.auth.outputs.token }}
           script: |
@@ -126,8 +139,8 @@ jobs:
                 repo,
                 event_type: 'bsm-contract-updated',
                 client_payload: {
-                  backend_sha: '${{ steps.contract.outputs.sha }}',
-                  contract_hash: '${{ steps.contract.outputs.hash }}'
+                  backend_sha: process.env.BACKEND_SHA,
+                  contract_hash: process.env.CONTRACT_HASH
                 }
               });
             }
