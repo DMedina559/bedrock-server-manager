@@ -8,6 +8,7 @@ Create Date: 2026-08-15 06:39:35.845432
 
 from typing import Sequence, Union
 
+import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -18,7 +19,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.execute("DELETE FROM settings WHERE key IN ('paths.logs', 'logging.level')")
+    settings = sa.table("settings", sa.column("key", sa.String))
+    op.execute(
+        settings.delete().where(settings.c.key.in_(["paths.logs", "logging.level"]))
+    )
 
 
 def downgrade() -> None:

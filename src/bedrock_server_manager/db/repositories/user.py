@@ -5,9 +5,8 @@ Repository for managing User and RegistrationToken database entity persistence.
 import hashlib
 from typing import List, Optional, cast
 
-from sqlalchemy import delete, func
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from ...state.models import UserInfoState
 from ..models import (
@@ -83,6 +82,11 @@ class UserRepository:
 
     async def delete_user(self, session: AsyncSession, user: User) -> None:
         """Delete a User record from the database."""
+        from ..models import AuditLog
+
+        await session.execute(
+            update(AuditLog).where(AuditLog.user_id == user.id).values(user_id=None)
+        )
         for model in (
             AccountSecurity,
             AccountServerAccess,

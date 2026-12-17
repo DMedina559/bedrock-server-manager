@@ -11,7 +11,6 @@ from typing import Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import sqlite
 
 # revision identifiers, used by Alembic.
 revision: str = "a85adea2863c"
@@ -46,15 +45,11 @@ def upgrade() -> None:  # noqa: C901
     )
     op.add_column(
         "servers",
-        sa.Column(
-            "autoupdate", sa.Boolean(), nullable=True, server_default=sa.text("0")
-        ),
+        sa.Column("autoupdate", sa.Boolean(), nullable=True, server_default=sa.false()),
     )
     op.add_column(
         "servers",
-        sa.Column(
-            "autostart", sa.Boolean(), nullable=True, server_default=sa.text("0")
-        ),
+        sa.Column("autostart", sa.Boolean(), nullable=True, server_default=sa.false()),
     )
     op.add_column(
         "servers",
@@ -226,8 +221,8 @@ def upgrade() -> None:  # noqa: C901
 
 def downgrade() -> None:
     # 1. Add config columns back
-    op.add_column("plugins", sa.Column("config", sqlite.JSON(), nullable=True))
-    op.add_column("servers", sa.Column("config", sqlite.JSON(), nullable=True))
+    op.add_column("plugins", sa.Column("config", sa.JSON(), nullable=True))
+    op.add_column("servers", sa.Column("config", sa.JSON(), nullable=True))
     op.add_column("settings", sa.Column("server_id", sa.Integer(), nullable=True))
     with op.batch_alter_table("settings", schema=None) as batch_op:
         batch_op.create_foreign_key(

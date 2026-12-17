@@ -204,6 +204,7 @@ class Database:
                     cursor.execute("PRAGMA journal_mode=WAL")
                     wal_configured = True
                 cursor.execute("PRAGMA synchronous=NORMAL")
+                cursor.execute("PRAGMA foreign_keys=ON")
                 cursor.close()
 
         self.SessionLocal = async_sessionmaker(
@@ -213,6 +214,7 @@ class Database:
             autoflush=False,
         )
         self._tables_created = False
+        self._init_lock: asyncio.Lock | None = None
 
     def _run_alembic_upgrade(self) -> None:
         """Runs synchronous Alembic migration command."""
@@ -224,18 +226,20 @@ class Database:
         alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
         alembic_cfg = Config(str(alembic_ini_path))
         alembic_cfg.set_main_option("skip_logging_config", "true")
-        alembic_cfg.set_main_option("sqlalchemy.url", sync_url)
+        alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
         sync_engine = create_engine(sync_url, hide_parameters=True)
-        with sync_engine.begin() as connection:
-            alembic_cfg.attributes["connection"] = connection
-            command.upgrade(alembic_cfg, "head")
-        if sync_url.startswith("sqlite"):
-            with sync_engine.connect().execution_options(
-                isolation_level="AUTOCOMMIT"
-            ) as connection:
-                connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-        sync_engine.dispose()
+        try:
+            with sync_engine.begin() as connection:
+                alembic_cfg.attributes["connection"] = connection
+                command.upgrade(alembic_cfg, "head")
+            if sync_url.startswith("sqlite"):
+                with sync_engine.connect().execution_options(
+                    isolation_level="AUTOCOMMIT"
+                ) as connection:
+                    connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        finally:
+            sync_engine.dispose()
 
     def _get_head_revision(self) -> str | None:
         """Return the current head revision from Alembic script directory."""
@@ -267,13 +271,15 @@ class Database:
         alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
         alembic_cfg = Config(str(alembic_ini_path))
         alembic_cfg.set_main_option("skip_logging_config", "true")
-        alembic_cfg.set_main_option("sqlalchemy.url", sync_url)
+        alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
         sync_engine = create_engine(sync_url, hide_parameters=True)
-        with sync_engine.begin() as connection:
-            alembic_cfg.attributes["connection"] = connection
-            command.downgrade(alembic_cfg, revision)
-        sync_engine.dispose()
+        try:
+            with sync_engine.begin() as connection:
+                alembic_cfg.attributes["connection"] = connection
+                command.downgrade(alembic_cfg, revision)
+        finally:
+            sync_engine.dispose()
 
     async def upgrade_schema(self) -> None:
         """Runs pending Alembic database migrations up to head asynchronously."""
@@ -287,7 +293,13 @@ class Database:
         """Ensure that the database tables are created asynchronously and auto-upgraded
         if out of date.
         """
-        if not self._tables_created:
+        if self._tables_created:
+            return
+        if self._init_lock is None:
+            self._init_lock = asyncio.Lock()
+        async with self._init_lock:
+            if self._tables_created:
+                return
             if not self.engine:
                 self.initialize()
 
@@ -313,8 +325,11 @@ class Database:
             head_rev = self._get_head_revision()
 
             upgraded = False
-            if not has_users or (
-                has_version and current_rev and head_rev and current_rev != head_rev
+            if (
+                not has_users
+                or not has_version
+                or not current_rev
+                or (head_rev and current_rev != head_rev)
             ):
                 logging.info("Auto-upgrading database schema to head...")
                 await asyncio.to_thread(self._run_alembic_upgrade)
@@ -337,12 +352,15 @@ class Database:
 
     def close(self) -> None:
         """Closes the database connection engine synchronously if possible."""
-        if self.engine:
+        engine = self.engine
+        self.engine = None
+        self.SessionLocal = None
+        if engine:
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(self.engine.dispose())
+                loop.create_task(engine.dispose())
             except RuntimeError:
-                asyncio.run(self.engine.dispose())
+                asyncio.run(engine.dispose())
 
     async def shutdown(self) -> None:
         """Gracefully closes the database connection engine asynchronously."""

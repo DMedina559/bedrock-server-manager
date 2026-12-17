@@ -16,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -116,7 +117,12 @@ class Server(Base):
     )
     custom: Mapped[JsonValue] = mapped_column(JSON, nullable=True, default=dict)
 
-    bans: Mapped[list["ServerBan"]] = relationship("ServerBan", back_populates="server")
+    bans: Mapped[list["ServerBan"]] = relationship(
+        "ServerBan",
+        back_populates="server",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
 
 
 class ServerBan(Base):
@@ -128,7 +134,10 @@ class ServerBan(Base):
         Integer, nullable=False, primary_key=True, index=True
     )
     server_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("servers.id"), nullable=True, index=True
+        Integer,
+        ForeignKey("servers.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     player_name: Mapped[str | None] = mapped_column(
         String(80), nullable=True, index=True
@@ -136,12 +145,14 @@ class ServerBan(Base):
     xuid: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     banned_at: Mapped[datetime | None] = mapped_column(
-        DateTime,
+        DateTime(timezone=True),
         nullable=True,
         default=lambda: datetime.now(timezone.utc),
     )
 
-    server: Mapped["Server"] = relationship("Server", back_populates="bans")
+    server: Mapped["Server"] = relationship(
+        "Server", back_populates="bans", lazy="raise"
+    )
 
 
 class Plugin(Base):
@@ -208,6 +219,9 @@ class DiagnosticHistoryRow(Base):
     """Bounded sanitized diagnostic history, separate from domain and audit records."""
 
     __tablename__ = "diagnostic_history"
+    __table_args__ = (
+        Index("ix_diagnostic_history_instance_time", "instance_id", "timestamp", "id"),
+    )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     instance_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     timestamp: Mapped[float] = mapped_column(Float, nullable=False, index=True)
@@ -233,15 +247,21 @@ class AuditLog(Base):
         Integer, nullable=False, primary_key=True, index=True
     )
     timestamp: Mapped[datetime | None] = mapped_column(
-        DateTime, nullable=True, default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+        default=lambda: datetime.now(timezone.utc),
     )
     user_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=True
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     action: Mapped[str | None] = mapped_column(String(255), nullable=True)
     details: Mapped[JsonValue] = mapped_column(JSON, nullable=True)
 
-    user: Mapped["User"] = relationship("User")
+    user: Mapped["User"] = relationship("User", lazy="raise")
 
 
 class Schedule(Base):
@@ -319,7 +339,7 @@ class LoginSession(Base):
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[int] = mapped_column(Integer, nullable=False)
     last_seen_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     verified_at: Mapped[int] = mapped_column(Integer, nullable=False)
     verified_device_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     authentication_method: Mapped[str] = mapped_column(
@@ -360,7 +380,7 @@ class AuthSecurityEvent(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
-    timestamp: Mapped[int] = mapped_column(Integer, nullable=False)
+    timestamp: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     details: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 

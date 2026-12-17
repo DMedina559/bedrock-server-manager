@@ -125,7 +125,9 @@ class SchedulerRepository:
             rows = (
                 (
                     await session.execute(
-                        select(ranked).where(ranked.c.position <= limit)
+                        select(ranked)
+                        .where(ranked.c.position <= limit)
+                        .order_by(ranked.c.schedule_id, ranked.c.position)
                     )
                 )
                 .mappings()
@@ -228,7 +230,9 @@ class SchedulerRepository:
                     await session.execute(
                         select(ScheduleRun)
                         .where(ScheduleRun.schedule_id == name)
-                        .order_by(ScheduleRun.started_at.desc())
+                        .order_by(
+                            ScheduleRun.started_at.desc(), ScheduleRun.run_id.desc()
+                        )
                         .limit(limit)
                     )
                 )

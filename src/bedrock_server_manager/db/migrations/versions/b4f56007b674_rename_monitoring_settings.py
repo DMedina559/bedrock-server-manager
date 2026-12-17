@@ -19,17 +19,27 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+_settings_table = sa.table(
+    "settings",
+    sa.column("id", sa.Integer),
+    sa.column("key", sa.String),
+    sa.column("value", sa.JSON),
+)
+
+
 def upgrade() -> None:  # noqa: C901
     connection = op.get_bind()
 
     old_process = connection.execute(
-        sa.text(
-            "SELECT value FROM settings WHERE `key` = 'SERVER_MONITORING_INTERVAL_SEC'"
+        sa.select(_settings_table.c.value).where(
+            _settings_table.c.key == "SERVER_MONITORING_INTERVAL_SEC"
         )
     ).scalar()
 
     old_server_monitoring = connection.execute(
-        sa.text("SELECT value FROM settings WHERE `key` = 'server_monitoring'")
+        sa.select(_settings_table.c.value).where(
+            _settings_table.c.key == "server_monitoring"
+        )
     ).scalar()
 
     process_interval = 10
@@ -62,23 +72,25 @@ def upgrade() -> None:  # noqa: C901
     }
 
     connection.execute(
-        sa.text(
-            "DELETE FROM settings WHERE `key` IN ('SERVER_MONITORING_INTERVAL_SEC', 'server_monitoring')"
+        _settings_table.delete().where(
+            _settings_table.c.key.in_(
+                ["SERVER_MONITORING_INTERVAL_SEC", "server_monitoring"]
+            )
         )
     )
 
     existing = connection.execute(
-        sa.text("SELECT id FROM settings WHERE `key` = 'monitoring'")
+        sa.select(_settings_table.c.id).where(_settings_table.c.key == "monitoring")
     ).scalar()
     if existing:
         connection.execute(
-            sa.text("UPDATE settings SET value = :val WHERE id = :id"),
-            {"val": json.dumps(new_monitoring), "id": existing},
+            _settings_table.update()
+            .where(_settings_table.c.id == existing)
+            .values(value=new_monitoring)
         )
     else:
         connection.execute(
-            sa.text("INSERT INTO settings (`key`, value) VALUES ('monitoring', :val)"),
-            {"val": json.dumps(new_monitoring)},
+            _settings_table.insert().values(key="monitoring", value=new_monitoring)
         )
 
 
@@ -87,7 +99,7 @@ def downgrade() -> None:
 
     # Get current monitoring setting
     current_monitoring = connection.execute(
-        sa.text("SELECT value FROM settings WHERE `key` = 'monitoring'")
+        sa.select(_settings_table.c.value).where(_settings_table.c.key == "monitoring")
     ).scalar()
 
     process_interval = 10
@@ -108,14 +120,15 @@ def downgrade() -> None:
             pass
 
     # Delete new settings
-    connection.execute(sa.text("DELETE FROM settings WHERE `key` = 'monitoring'"))
+    connection.execute(
+        _settings_table.delete().where(_settings_table.c.key == "monitoring")
+    )
 
     # Restore old process interval
     connection.execute(
-        sa.text(
-            "INSERT INTO settings (`key`, value) VALUES ('SERVER_MONITORING_INTERVAL_SEC', :val)"
-        ),
-        {"val": json.dumps(process_interval)},
+        _settings_table.insert().values(
+            key="SERVER_MONITORING_INTERVAL_SEC", value=process_interval
+        )
     )
 
     # Restore old server monitoring
@@ -124,8 +137,7 @@ def downgrade() -> None:
         "player_log_monitoring_enabled": True,
     }
     connection.execute(
-        sa.text(
-            "INSERT INTO settings (`key`, value) VALUES ('server_monitoring', :val)"
-        ),
-        {"val": json.dumps(old_server_monitoring)},
+        _settings_table.insert().values(
+            key="server_monitoring", value=old_server_monitoring
+        )
     )
