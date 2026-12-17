@@ -412,11 +412,33 @@ class AppContext:
                 self._task_manager.shutdown,
                 self.settings.get("lifecycle.task_drain_timeout_seconds", 30.0),
             )
-        # Server stop hooks still have their plugins and transports available.
+        # Priority 2: stop managed servers and drain their process workers while
+        # plugins, event listeners, and WebSocket transports are still active.
         if self._bedrock_process_manager is not None and (
             started is None or "servers" in started
         ):
-            await stop("stop servers", self._bedrock_process_manager.shutdown)
+            server_stop_deadline = max(
+                timeout,
+                float(self.settings.get("lifecycle.server_stop_timeout_seconds", 10.0))
+                + float(
+                    self.settings.get("lifecycle.output_drain_timeout_seconds", 2.0)
+                )
+                + 10.0,
+            )
+            await stop(
+                "stop servers",
+                self._bedrock_process_manager.shutdown,
+                server_stop_deadline,
+            )
+        for server in list(self._servers.values()):
+            await stop(f"drain process {server.server_name}", server.process.drain)
+        if any(server.process.has_pending_work for server in self._servers.values()):
+            self.lifecycle_phase = LifecyclePhase.FAILED
+            raise ExceptionGroup(
+                "Application shutdown paused; process workers remain active",
+                errors or [RuntimeError("Process workers are still draining.")],
+            )
+        # Priority 3: unload plugins and flush queued identities before closing events.
         if self._plugin_manager is not None and (
             started is None or "plugins" in started
         ):
@@ -427,22 +449,16 @@ class AppContext:
                     RuntimeError("Plugin router lifespans are still draining.")
                 )
                 raise ExceptionGroup("Application shutdown failed", errors)
-        for server in list(self._servers.values()):
-            await stop(f"drain process {server.server_name}", server.process.drain)
-        if any(server.process.has_pending_work for server in self._servers.values()):
-            self.lifecycle_phase = LifecyclePhase.FAILED
-            raise ExceptionGroup(
-                "Application shutdown paused; process workers remain active",
-                errors or [RuntimeError("Process workers are still draining.")],
-            )
         if getattr(self, "_player_identity_writer", None) is not None:
             await stop("flush player identities", self._player_identity_writer.shutdown)
+        # Priority 4: drain event bus while WebSocket transports are still open.
         if self._events is not None:
             await stop("drain events", self._events.close)
             if self._events.has_pending_work:
                 self.lifecycle_phase = LifecyclePhase.FAILED
                 errors.append(RuntimeError("Event workers are still draining."))
                 raise ExceptionGroup("Application shutdown failed", errors)
+        # Priority 5: close transports, persist state, and dispose diagnostics/DB.
         if self._connection_manager is not None:
             await stop("close websockets", self._connection_manager.shutdown)
         await stop("flush state", self.flush)
