@@ -14,7 +14,6 @@ from pydantic import (
     JsonValue,
     SecretStr,
     StringConstraints,
-    TypeAdapter,
     model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
@@ -194,52 +193,6 @@ class FailedItem(DataContract):
 ItemResult = Annotated[
     CompletedItem | SkippedItem | FailedItem, Field(discriminator="outcome")
 ]
-_ITEM: TypeAdapter[ItemResult] = TypeAdapter(ItemResult)
-
-
-class ComponentResults(DataContract):
-    components: dict[str, ItemResult] = Field(default_factory=dict)
-
-    outcome: Literal["completed", "partial", "failed", "noop"] = "noop"
-
-    @model_validator(mode="before")
-    @classmethod
-    def derive_outcome(cls, data: object) -> object:
-        if isinstance(data, dict):
-            data = dict(data)
-            raw_items = data.get("components", {})
-            if not isinstance(raw_items, dict):
-                return data
-            items = {
-                key: _ITEM.validate_python(value) for key, value in raw_items.items()
-            }
-            data["components"] = items
-            completed = any(item.outcome == "completed" for item in items.values())
-            failed = any(item.outcome == "failed" for item in items.values())
-            expected = (
-                "partial"
-                if completed and failed
-                else "failed" if failed else "completed" if completed else "noop"
-            )
-            if "outcome" in data and data["outcome"] != expected:
-                raise ValueError("Aggregate outcome must match its components.")
-            data["outcome"] = expected
-        return data
-
-    @model_validator(mode="after")
-    def coherent_outcome(self) -> Self:
-        completed = any(
-            item.outcome == "completed" for item in self.components.values()
-        )
-        failed = any(item.outcome == "failed" for item in self.components.values())
-        expected = (
-            "partial"
-            if completed and failed
-            else "failed" if failed else "completed" if completed else "noop"
-        )
-        if self.outcome != expected:
-            raise ValueError("Aggregate outcome must match its components.")
-        return self
 
 
 class CleanupResult(DataContract):
@@ -437,7 +390,6 @@ __all__ = [
     "SkippedItem",
     "FailedItem",
     "ItemResult",
-    "ComponentResults",
     "CleanupResult",
     "DeliveryResult",
     "BanMutation",

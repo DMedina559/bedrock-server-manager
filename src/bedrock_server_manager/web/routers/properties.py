@@ -1,5 +1,3 @@
-import logging
-
 from fastapi import APIRouter, Depends, Security, status
 
 from ...api import properties as properties_api
@@ -18,7 +16,6 @@ from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions
 from ..schemas import UserResponse
 
-logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Server Properties"])
 
 

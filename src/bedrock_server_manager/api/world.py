@@ -1,3 +1,28 @@
+# bedrock_server_manager/api/world.py
+"""Provides API functions for managing Bedrock server worlds.
+
+This module offers a high-level interface for world-related operations on
+Bedrock server instances. It wraps methods of the
+:class:`~bedrock_server_manager.core.bedrock_server.BedrockServer` class
+to facilitate tasks such as:
+
+    - Retrieving the active world name (:func:`~.get_world_name`).
+    - Exporting the active server world to a ``.mcworld`` archive file
+      (:func:`~.export_world`).
+    - Importing a world from a ``.mcworld`` file, replacing the active world
+      (:func:`~.import_world`).
+    - Resetting the active server world, prompting regeneration on next start
+      (:func:`~.reset_world`).
+
+Operations involving world file modifications (export, import, reset) are
+thread-safe using a per-server operation lock (``server.operation_lock``) to prevent data corruption.
+For actions that require the server to be offline (like import or reset),
+this module utilizes the
+:func:`~bedrock_server_manager.api.server.server_lifecycle_manager`
+to safely stop and restart the server. All functions are exposed to the
+plugin system.
+"""
+
 import asyncio
 import logging
 import os
@@ -24,32 +49,6 @@ from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
 from ..utils import get_timestamp
 from .server import server_lifecycle_manager
-
-# bedrock_server_manager/api/world.py
-"""Provides API functions for managing Bedrock server worlds.
-
-This module offers a high-level interface for world-related operations on
-Bedrock server instances. It wraps methods of the
-:class:`~bedrock_server_manager.core.bedrock_server.BedrockServer` class
-to facilitate tasks such as:
-
-    - Retrieving the active world name (:func:`~.get_world_name`).
-    - Exporting the active server world to a ``.mcworld`` archive file
-      (:func:`~.export_world`).
-    - Importing a world from a ``.mcworld`` file, replacing the active world
-      (:func:`~.import_world`).
-    - Resetting the active server world, prompting regeneration on next start
-      (:func:`~.reset_world`).
-
-Operations involving world file modifications (export, import, reset) are
-thread-safe using a per-server operation lock (``server.operation_lock``) to prevent data corruption.
-For actions that require the server to be offline (like import or reset),
-this module utilizes the
-:func:`~bedrock_server_manager.api.server.server_lifecycle_manager`
-to safely stop and restart the server. All functions are exposed to the
-plugin system.
-"""
-
 
 logger = logging.getLogger(__name__)
 

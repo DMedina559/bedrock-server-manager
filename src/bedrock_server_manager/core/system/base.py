@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 import aiohttp
 

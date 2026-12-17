@@ -21,7 +21,6 @@ class ServerPlayers:
         self.logger = logging.LoggerAdapter(
             logging.getLogger(__name__), {"server_name": server.server_name}
         )
-        self._log_file_cursor = 0
         self._scan_log_cursor = 0
 
     def _parse_player_log_events(
@@ -135,5 +134,4 @@ class ServerPlayers:
 
     def reset(self) -> None:
         """Reset both log consumers when the process starts or stops."""
-        self._log_file_cursor = 0
         self._scan_log_cursor = 0

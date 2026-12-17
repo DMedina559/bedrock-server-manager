@@ -121,7 +121,8 @@ def header(path: Path) -> BackupHeader:
             ):
                 raise ValueError
             stream = archive.extractfile(member)
-            assert stream is not None
+            if stream is None:
+                raise ValueError("Missing backup header stream")
             result = BackupHeader.model_validate_json(stream.read())
             if result.encrypted != bool(result.key_id):
                 raise ValueError
@@ -363,7 +364,8 @@ def unpack(
                 raise ValueError("Invalid outer inventory")
             if public.encrypted:
                 encrypted_stream = archive.tar.extractfile(members[1])
-                assert encrypted_stream is not None
+                if encrypted_stream is None:
+                    raise ValueError("Missing encrypted payload stream")
                 with encrypted_stream:
                     encryption_header = SecureTarHeader.from_bytes(encrypted_stream)
                 if encryption_header.version != 3:
@@ -379,7 +381,8 @@ def unpack(
                 if public.encrypted
                 else archive.tar.extractfile(members[1])
             )
-            assert source is not None
+            if source is None:
+                raise ValueError("Missing backup payload stream")
             with source as decrypted, packed.open("wb") as output:
                 total = 0
                 while chunk := decrypted.read(1024 * 1024):
@@ -436,7 +439,8 @@ def unpack(
                     ):
                         raise ValueError("Manifest must be first")
                     stream = payload.extractfile(member)
-                    assert stream is not None
+                    if stream is None:
+                        raise ValueError("Missing manifest stream")
                     manifest = BackupManifest.model_validate_json(stream.read())
                     check_manifest_limits(manifest, max_bytes, max_files)
                     if materialize:
@@ -461,11 +465,13 @@ def unpack(
                     if materialize:
                         target.mkdir(parents=True, exist_ok=True, mode=0o700)
                 else:
-                    assert expected_file is not None
+                    if expected_file is None:
+                        raise ValueError("Unexpected file")
                     if materialize:
                         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                     stream = payload.extractfile(member)
-                    assert stream is not None
+                    if stream is None:
+                        raise ValueError("Missing archive file stream")
                     checksum = hashlib.sha256()
                     with work.phase("open") if work else nullcontext():
                         extracted_output = target.open("wb") if materialize else None
@@ -495,17 +501,16 @@ def unpack(
                         if checksum.hexdigest() != expected_file.sha256:
                             raise ValueError("Checksum mismatch")
                         if extracted_output is not None and durable:
-                            assert work is not None
-                            with work.phase("permissions"):
+                            with work.phase("permissions") if work else nullcontext():
                                 if hasattr(os, "fchmod"):
                                     os.fchmod(
                                         extracted_output.fileno(),
                                         0o700 if expected_file.executable else 0o600,
                                     )
                             check_cancellation(cancellation_event)
-                            with work.phase("flush"):
+                            with work.phase("flush") if work else nullcontext():
                                 extracted_output.flush()
-                            with work.phase("fsync"):
+                            with work.phase("fsync") if work else nullcontext():
                                 os.fsync(extracted_output.fileno())
                         elif (
                             materialize and expected_file.executable and os.name != "nt"

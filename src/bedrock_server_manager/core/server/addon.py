@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 
 from ...error import (

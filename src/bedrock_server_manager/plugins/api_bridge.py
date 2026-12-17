@@ -1,6 +1,3 @@
-from .event_api import PluginEventAPI
-from .operation_api import PluginOperationAPI
-
 # bedrock_server_manager/plugins/api_bridge.py
 """A bridge to safely expose core application APIs to plugins."""
 
@@ -18,6 +15,9 @@ from typing import (
     TypeVar,
     cast,
 )
+
+from .event_api import PluginEventAPI
+from .operation_api import PluginOperationAPI
 
 if TYPE_CHECKING:
     from ..context import AppContext
