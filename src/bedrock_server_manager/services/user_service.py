@@ -181,6 +181,10 @@ class UserService:
         """Generate and persist a new registration token."""
         import secrets
 
+        if ttl_seconds <= 0:
+            raise UserInputError("Registration token TTL must be positive.")
+        if role not in {"admin", "moderator", "user"}:
+            raise UserInputError(f"Invalid role '{role}'.")
         token = secrets.token_urlsafe(32)
         expires = int(time.time()) + ttl_seconds
         async with self.storage.transaction() as session:
@@ -198,7 +202,7 @@ class UserService:
             return bool(
                 registration_token
                 and registration_token.expires is not None
-                and registration_token.expires >= int(time.time())
+                and registration_token.expires > int(time.time())
             )
 
     async def update_account(

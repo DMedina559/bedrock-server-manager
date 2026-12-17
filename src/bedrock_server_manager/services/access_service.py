@@ -67,11 +67,13 @@ class AccessService:
         return f"{self.policy.revision}:{revision or 0}"
 
     async def _bump(self, session):
-        await session.execute(
+        result = await session.execute(
             update(AccessRevision)
             .where(AccessRevision.id == 1)
             .values(revision=AccessRevision.revision + 1)
         )
+        if result.rowcount == 0:
+            session.add(AccessRevision(id=1, revision=1))
 
     async def _user(self, session, user_id):
         user = await session.get(User, user_id)
@@ -123,9 +125,7 @@ class AccessService:
             if session_id is not None:
                 login = validated_session
                 if login is None:
-                    login = await self.context.session_service.validate(
-                        session_id, record.access_id, touch=False
-                    )
+                    login = await session.get(LoginSession, session_id)
                 if (
                     login is None
                     or login.id != session_id
@@ -239,6 +239,8 @@ class AccessService:
 
     async def authenticate(self, credential: str):
         """Verify an opaque secret once. Subsequent snapshots use only its identifier."""
+        if not credential.startswith("bsm_it_"):
+            return None
         try:
             identifier, secret = credential.removeprefix("bsm_it_").split(".", 1)
         except ValueError:
@@ -414,6 +416,11 @@ class AccessService:
         now = int(time.time())
         async with self.context.storage.transaction() as session:
             user = await self._user(session, actor.id)
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(auth_revision=User.auth_revision)
+            )
             if not requested <= self.policy.resolve(user.role):
                 raise HTTPException(
                     403, "Token permissions exceed the account's current role"

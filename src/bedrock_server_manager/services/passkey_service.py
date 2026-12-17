@@ -439,6 +439,11 @@ class PasskeyService:
     ) -> tuple[User, PasskeyCredential]:
         _, allowed_origins = resolve_rp_and_origins(request, self.context.settings)
         now = int(time.time())
+        invalid_challenge = False
+        already_used = False
+        expected_challenge = ""
+        expected_rp_id = ""
+        challenge_owner_id: str | None = None
         async with self.context.storage.transaction() as session:
             challenge_row = await session.get(PasskeyChallenge, challenge_id)
             if (
@@ -452,18 +457,23 @@ class PasskeyService:
             ):
                 if challenge_row is not None:
                     await session.delete(challenge_row)
-                raise HTTPException(401, "Passkey challenge expired or invalid")
-            expected_challenge = challenge_row.challenge
-            expected_rp_id = challenge_row.rp_id
-            challenge_owner_id = challenge_row.owner_id
-            consumed = await session.execute(
-                delete(PasskeyChallenge).where(
-                    PasskeyChallenge.id == challenge_row.id,
-                    PasskeyChallenge.expires_at >= now,
+                invalid_challenge = True
+            else:
+                expected_challenge = challenge_row.challenge
+                expected_rp_id = challenge_row.rp_id
+                challenge_owner_id = challenge_row.owner_id
+                consumed = await session.execute(
+                    delete(PasskeyChallenge).where(
+                        PasskeyChallenge.id == challenge_row.id,
+                        PasskeyChallenge.expires_at >= now,
+                    )
                 )
-            )
-            if consumed.rowcount != 1:
-                raise HTTPException(401, "Passkey challenge already used")
+                if consumed.rowcount != 1:
+                    already_used = True
+        if invalid_challenge:
+            raise HTTPException(401, "Passkey challenge expired or invalid")
+        if already_used:
+            raise HTTPException(401, "Passkey challenge already used")
 
         raw_id = credential.get("rawId") or credential.get("id")
         try:

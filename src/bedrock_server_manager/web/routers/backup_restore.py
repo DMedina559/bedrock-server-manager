@@ -311,6 +311,8 @@ async def import_snapshot(
         )
     except backup_transfer.BackupUploadTooLargeError as error:
         raise HTTPException(413, str(error)) from error
+    finally:
+        await file.close()
 
 
 @router.post(
