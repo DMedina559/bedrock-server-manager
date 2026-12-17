@@ -157,9 +157,11 @@ def _sqlite_path_from_url(sync_url: str) -> Path | None:
 
 def _backup_sqlite_file(src_path: Path, dst_path: Path) -> None:
     """Create a WAL-consistent SQLite backup copy using sqlite3.Connection.backup."""
+    from contextlib import closing
+
     with (
-        sqlite3.connect(str(src_path)) as src_conn,
-        sqlite3.connect(str(dst_path)) as dst_conn,
+        closing(sqlite3.connect(str(src_path))) as src_conn,
+        closing(sqlite3.connect(str(dst_path))) as dst_conn,
     ):
         src_conn.backup(dst_conn)
 
@@ -874,8 +876,14 @@ def restore_app_backup(
                             shutil.copy2(raw_sqlite, staged_db)
                             for sidecar in ("-wal", "-shm"):
                                 sidecar_path = Path(f"{target_db_path}{sidecar}")
-                                sidecar_path.unlink(missing_ok=True)
-                            os.replace(staged_db, target_db_path)
+                                try:
+                                    sidecar_path.unlink(missing_ok=True)
+                                except PermissionError:
+                                    pass
+                            try:
+                                os.replace(staged_db, target_db_path)
+                            except PermissionError:
+                                shutil.copy2(raw_sqlite, target_db_path)
                         finally:
                             staged_db.unlink(missing_ok=True)
                     elif json_dump.is_file():

@@ -367,9 +367,10 @@ class PasskeyService:
         owner_id: str | None = None,
     ) -> dict:
         if purpose == "login":
+            peer = request.client.host if getattr(request, "client", None) else ""
             await self.context.session_service.throttle(
-                request,
-                username.strip() if username else None,
+                username=username.strip() if username else "",
+                peer=peer,
                 operation="passkey_options",
             )
         rp_id, _ = resolve_rp_and_origins(request, self.context.settings)

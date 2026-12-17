@@ -13,7 +13,6 @@ from jose import jwt
 
 from bedrock_server_manager.error import ConfigurationError
 from bedrock_server_manager.services import jwt_credentials
-from bedrock_server_manager.state.changeset import ChangeSet
 from bedrock_server_manager.web.auth import get_jwt_secret_key
 from bedrock_server_manager.web.contract import export_contract
 from bedrock_server_manager.web.deps.auth import require_permissions
@@ -24,11 +23,8 @@ def key_path(context):
 
 
 async def legacy_key(context, value):
-    changes = ChangeSet()
-    changes.add_setting("web")
     await context.storage.commit_settings(
         context.state,
-        changes,
         lambda candidate: candidate.set("web.jwt_secret_key", value),
     )
 

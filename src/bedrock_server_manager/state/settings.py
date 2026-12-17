@@ -463,8 +463,8 @@ class SettingsState(BaseModel):
             "security": self.security.model_dump(),
             "lifecycle": self.lifecycle.model_dump(),
             "diagnostics": self.diagnostics.model_dump(),
-            "scheduler": self.scheduler.model_dump(),
-            "events": self.events.model_dump(),
+            "scheduler": self.scheduler.model_dump(mode="json"),
+            "events": self.events.model_dump(mode="json"),
             "custom": copy.deepcopy(self.custom),
             "plugin_settings": copy.deepcopy(self.plugin_settings),
         }

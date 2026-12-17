@@ -169,8 +169,6 @@ class FakeAuthenticator:
 
 async def test_unified_key_stores_and_db_jwt_migration(tmp_path, app_context):
     """All secret stores live in credentials/*.key and migrate 4.0.2 DB jwt_secret_key."""
-    from bedrock_server_manager.state.changeset import ChangeSet
-
     config_dir = Path(app_context.config_dir)
     credentials_dir = config_dir / "credentials"
     credentials_dir.mkdir(parents=True, exist_ok=True)
@@ -193,11 +191,8 @@ async def test_unified_key_stores_and_db_jwt_migration(tmp_path, app_context):
     jwt_path = credentials_dir / "jwt.key"
     jwt_path.unlink(missing_ok=True)
     app_context.settings._jwt_signing_credential = None
-    changes = ChangeSet()
-    changes.add_setting("web")
     await app_context.storage.commit_settings(
         app_context.state,
-        changes,
         lambda candidate: (
             candidate.set("web.jwt_secret_key", "migrated-402-db-jwt-secret"),
             candidate.set("web.jwt_key_initialized", False),

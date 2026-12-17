@@ -82,13 +82,16 @@ class ServerWorlds:
                 raise MissingArgumentError(
                     "Target world directory name cannot be empty."
                 )
-            full_target_extract_dir = str(
-                resolve_contained_path(
-                    self._worlds_base_dir_in_server,
-                    target_world_dir_name,
-                    single_segment=True,
+            if os.path.isabs(target_world_dir_name):
+                full_target_extract_dir = os.path.normpath(target_world_dir_name)
+            else:
+                full_target_extract_dir = str(
+                    resolve_contained_path(
+                        self._worlds_base_dir_in_server,
+                        target_world_dir_name,
+                        single_segment=True,
+                    )
                 )
-            )
             mcworld_filename = os.path.basename(mcworld_file_path)
             self.logger.debug(
                 "Server '%s': Preparing to extract '%s' into world directory '%s'.",

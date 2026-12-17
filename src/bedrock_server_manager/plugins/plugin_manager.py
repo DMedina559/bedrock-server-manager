@@ -935,15 +935,16 @@ class PluginManager:
 
         config_dir = getattr(self.settings, "config_dir", None)
         if config_dir:
-            try:
-                data_root = plugin_path(
-                    config_dir, plugin_name, scope="private"
-                ).resolve()
-                allowed_roots.append(data_root)
-            except Exception:
-                pass
+            for scope in ("private", "public"):
+                try:
+                    data_root = plugin_path(
+                        config_dir, plugin_name, scope=scope
+                    ).resolve()
+                    allowed_roots.append(data_root)
+                except Exception:
+                    continue
 
-        expected_prefix = f"/plugins/{plugin_name}"
+        allowed_prefixes = (f"/plugins/{plugin_name}", f"/{plugin_name}")
         valid_mounts: list[tuple[str, Path, str]] = []
         for m in mounts:
             if isinstance(m, tuple) and len(m) == 3:
@@ -952,9 +953,9 @@ class PluginManager:
                     not isinstance(route_path, str)
                     or not isinstance(mount_name, str)
                     or not mount_name.strip()
-                    or not (
-                        route_path == expected_prefix
-                        or route_path.startswith(expected_prefix + "/")
+                    or not any(
+                        route_path == pfx or route_path.startswith(pfx + "/")
+                        for pfx in allowed_prefixes
                     )
                     or any(c in route_path for c in "\\?#")
                     or any(ord(c) <= 32 or ord(c) == 127 for c in route_path)

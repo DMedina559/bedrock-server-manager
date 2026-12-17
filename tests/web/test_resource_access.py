@@ -194,6 +194,15 @@ async def test_user_identity_reuse_does_not_transfer_token_or_new_session(
 ):
     issued = await issue(auth_client)
     async with app_context.storage.transaction() as session:
+        from sqlalchemy import update
+
+        from bedrock_server_manager.db.models import AuditLog
+
+        await session.execute(
+            update(AuditLog)
+            .where(AuditLog.user_id == test_user.id)
+            .values(user_id=None)
+        )
         await session.execute(delete(User).where(User.id == test_user.id))
         session.add(
             User(
