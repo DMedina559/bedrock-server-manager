@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Security, status
+from fastapi import APIRouter, Depends, Security, status
 
 from ...api import properties as properties_api
 from ...context import AppContext
@@ -37,10 +37,6 @@ async def post_properties_set(
     app_context: AppContext = Depends(get_app_context),
 ) -> SetPropertiesResponse:
     properties_data = payload.properties
-    if not isinstance(properties_data, dict):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid properties body."
-        )
     result = await properties_api.set_properties(
         request=SetPropertiesRequest(
             server_name=server_name, properties_to_update=properties_data

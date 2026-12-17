@@ -103,8 +103,8 @@ class FileOperationError(FileError):
     pass
 
 
-class DownloadError(FileError, IOError):
-    """Raised when downloading a file fails. Inherits from IOError."""
+class DownloadError(FileError, OSError):
+    """Raised when downloading a file fails. Inherits from OSError."""
 
     pass
 

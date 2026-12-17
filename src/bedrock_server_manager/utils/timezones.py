@@ -4,7 +4,6 @@ from datetime import timezone, tzinfo
 from functools import lru_cache
 from importlib import resources
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
-from zoneinfo import ZoneInfo as FileZoneInfo
 
 
 @lru_cache(maxsize=512)
@@ -26,7 +25,7 @@ def resolve_timezone(name: str) -> tzinfo:
         try:
             resource = resources.files("tzdata.zoneinfo").joinpath(*name.split("/"))
             with resource.open("rb") as stream:
-                return FileZoneInfo.from_file(stream, key=name)
+                return ZoneInfo.from_file(stream, key=name)
         except (ModuleNotFoundError, FileNotFoundError, ValueError, OSError):
             raise ZoneInfoNotFoundError(name) from None
 

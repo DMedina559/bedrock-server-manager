@@ -19,7 +19,7 @@ from securetar import SecureTarArchive, SecureTarHeader
 
 from ..error import BackupRestoreError
 from ..utils.threads import check_cancellation
-from .credentials import private_directory
+from .credentials import fsync_directory, private_directory
 from .models import PREFIXES, BackupHeader, BackupManifest
 from .spool import CaptureSpool
 from .work import FileWork
@@ -292,12 +292,7 @@ def write_archive(
 def publish_archive(source: Path, destination: Path) -> None:
     """Publish an already-flushed archive and persist the directory entry."""
     os.replace(source, destination)
-    if os.name != "nt":
-        descriptor = os.open(destination.parent, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+    fsync_directory(destination.parent)
 
 
 def manifest_requirements(manifest: BackupManifest) -> dict[str, int]:

@@ -1,6 +1,7 @@
 """Serializable contracts shared by API and HTTP domains; no runtime dependencies."""
 
 from enum import StrEnum
+from functools import lru_cache
 from importlib.resources import files
 from typing import Annotated, ClassVar, Literal, Self
 
@@ -47,7 +48,7 @@ Password = Annotated[
 ]
 
 
-COMMON_PASSWORDS = frozenset(
+_BASE_COMMON_PASSWORDS = frozenset(
     {
         "password",
         "password1",
@@ -70,15 +71,25 @@ COMMON_PASSWORDS = frozenset(
         "changemechangeme",
     }
 )
-# Immutable packaged public data, not an authorization or user-credential cache.
-COMMON_PASSWORDS = COMMON_PASSWORDS | frozenset(
-    line.casefold()
-    for line in files("bedrock_server_manager")
-    .joinpath("data/common-passwords.txt")
-    .read_text(encoding="utf-8")
-    .splitlines()
-    if line
-)
+
+
+@lru_cache(maxsize=1)
+def _load_common_passwords() -> frozenset[str]:
+    """Lazily load immutable packaged public password blocklist (>= 8 chars)."""
+    return _BASE_COMMON_PASSWORDS | frozenset(
+        line.casefold()
+        for line in files("bedrock_server_manager")
+        .joinpath("data/common-passwords.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if len(line) >= 8
+    )
+
+
+def __getattr__(name: str) -> frozenset[str]:
+    if name == "COMMON_PASSWORDS":
+        return _load_common_passwords()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def validate_new_password(value: SecretStr) -> SecretStr:
@@ -87,7 +98,7 @@ def validate_new_password(value: SecretStr) -> SecretStr:
         raise ValueError(
             "Use at least 8 characters; a memorable passphrase works well."
         )
-    if text.casefold() in COMMON_PASSWORDS or len(set(text)) < 4:
+    if text.casefold() in _load_common_passwords() or len(set(text)) < 4:
         raise ValueError("Choose a less common password or passphrase.")
     return validate_password_size(value)
 
@@ -419,7 +430,6 @@ class ErrorEnvelope(APIResponse):
 
 
 __all__ = [
-    "COMMON_PASSWORDS",
     "DataContract",
     "FailureInfo",
     "ClassifiedFailure",

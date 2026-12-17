@@ -91,12 +91,13 @@ async def install_new_server(
             target_version,
         )
         await install_or_update(server, target_version, server_zip_path=server_zip_path)
+        installed_version = await server.get_version()
         return InstallNewServerResponse.model_validate(
             {
                 "server_name": server_name,
                 "status": "success",
-                "version": await server.get_version(),
-                "message": f"Server '{server_name}' installed successfully to version {await server.get_version()}.",
+                "version": installed_version,
+                "message": f"Server '{server_name}' installed successfully to version {installed_version}.",
             }
         )
     except BSMError as e:

@@ -7,7 +7,7 @@ import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from .credentials import BackupCredentials
@@ -32,12 +32,6 @@ from .work import tree_paths
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-class BackupDestination(Protocol):
-    """A destination publishes a complete immutable archive or reports failure."""
-
-    def publish(self, source: Path, server_name: str) -> None: ...
 
 
 class DirectoryDestination:
@@ -80,12 +74,9 @@ class DirectoryDestination:
                 raise BackupRestoreError("Destination copy verification failed.")
             check_cancellation(cancellation_event)
             os.replace(temporary, target)
-            if os.name != "nt":
-                descriptor = os.open(root, os.O_RDONLY)
-                try:
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
+            from .credentials import fsync_directory
+
+            fsync_directory(root)
         finally:
             Path(temporary).unlink(missing_ok=True)
 

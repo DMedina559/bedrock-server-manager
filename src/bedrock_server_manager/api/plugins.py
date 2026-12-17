@@ -90,7 +90,7 @@ async def get_plugin_statuses(
 @trigger_event(
     before="before_set_plugin_status",
     after="after_set_plugin_status",
-    identity_keys=("plugin_name", "enabled"),
+    identity_keys=("target_plugin_name", "enabled"),
 )
 async def set_plugin_status(
     request: SetPluginStatusRequest, *, app_context: AppContext
