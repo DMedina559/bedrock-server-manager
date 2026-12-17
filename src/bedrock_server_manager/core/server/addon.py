@@ -25,7 +25,7 @@ from ...error import (
 from ...logging import log_operation_error
 from ...utils.io import load_json, save_json, temporary_directory
 from ...utils.threads import run_in_thread
-from ..files import extract_archive, file_transaction
+from ..files import extract_archive, file_transaction, resolve_contained_path
 from ..manifests import PackManifest
 
 if TYPE_CHECKING:
@@ -81,7 +81,13 @@ class ServerAddons:
             world_name,
             self.server.server_name,
         )
-        world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+        world_dir = str(
+            resolve_contained_path(
+                os.path.join(self.server.paths.server_dir, "worlds"),
+                world_name,
+                single_segment=True,
+            )
+        )
         if not await aiofiles.ospath.isdir(world_dir):
             raise AppFileNotFoundError(world_dir, f"World directory for '{world_name}'")
         physical_bps = await self._scan_physical_packs(world_dir, "behavior_packs")
@@ -132,7 +138,13 @@ class ServerAddons:
             self.logger.info(
                 "Enabling %s pack '%s' in world '%s'.", pack_type, pack_uuid, world_name
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             physical_packs = await self._scan_physical_packs(
                 world_dir, pack_folder_name
@@ -180,7 +192,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
             json_filename_basename = os.path.basename(world_json_path)
@@ -243,7 +261,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
             await self._remove_pack_from_world_json(world_json_path, pack_uuid)
@@ -266,7 +290,13 @@ class ServerAddons:
             self.logger.info(
                 "Reordering %s packs in world '%s'.", pack_type, world_name
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
             original_packs_list = await self._read_world_activation_json(
@@ -326,7 +356,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             physical_packs = await self._scan_physical_packs(
                 world_dir, pack_folder_name
@@ -395,7 +431,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             physical_packs = await self._scan_physical_packs(
                 world_dir, pack_folder_name

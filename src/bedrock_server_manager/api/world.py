@@ -91,11 +91,29 @@ async def get_world_name(
     identity_keys=("server_name", "export_dir"),
 )
 async def export_world(
-    request: ExportWorldRequest, *, app_context: AppContext
+    request: ExportWorldRequest,
+    *,
+    app_context: AppContext,
+    plugin_name: str | None = None,
 ) -> ExportWorldResponse:
     """Export the server's currently active world to a .mcworld archive."""
     server_name = request.server_name
     export_dir = request.export_dir
+    if plugin_name is not None and export_dir:
+        from pathlib import Path
+
+        content_base = app_context.settings.get("paths.content")
+        if not content_base:
+            raise FileOperationError(
+                "CONTENT_DIR setting missing for world export directory validation."
+            )
+        allowed = (Path(content_base).expanduser().resolve() / "worlds").resolve()
+        requested = Path(export_dir).expanduser().resolve()
+        if not requested.is_relative_to(allowed):
+            raise PermissionError(
+                "Plugins may only export worlds within the configured content worlds directory."
+            )
+        export_dir = str(requested)
     server = app_context.get_server(server_name)
     try:
         await server.operation_lock.acquire(timeout=300)
@@ -169,12 +187,30 @@ async def export_world(
     identity_keys=("server_name", "selected_file_path"),
 )
 async def import_world(
-    request: ImportWorldRequest, *, app_context: AppContext
+    request: ImportWorldRequest,
+    *,
+    app_context: AppContext,
+    plugin_name: str | None = None,
 ) -> ImportWorldResponse:
     """Import a world from a .mcworld file, replacing the active world."""
     server_name = request.server_name
     selected_file_path = request.selected_file_path
     stop_start_server = request.stop_start_server
+    if plugin_name is not None:
+        from pathlib import Path
+
+        content_base = app_context.settings.get("paths.content")
+        if not content_base:
+            raise FileOperationError(
+                "CONTENT_DIR setting missing for world import path validation."
+            )
+        allowed = (Path(content_base).expanduser().resolve() / "worlds").resolve()
+        requested = Path(selected_file_path).expanduser().resolve()
+        if not requested.is_relative_to(allowed):
+            raise PermissionError(
+                "Plugins may only import worlds from the configured content worlds directory."
+            )
+        selected_file_path = str(requested)
     server = app_context.get_server(server_name)
     try:
         await server.operation_lock.acquire(timeout=300)

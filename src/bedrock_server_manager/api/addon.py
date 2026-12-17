@@ -69,15 +69,33 @@ async def list_available_addons(
     identity_keys=("server_name", "addon_file_path"),
 )
 async def import_addon(
-    request: ImportAddonRequest, *, app_context: AppContext
+    request: ImportAddonRequest,
+    *,
+    app_context: AppContext,
+    plugin_name: str | None = None,
 ) -> ImportAddonResponse:
     """Installs an addon to a specified Bedrock server."""
+    from pathlib import Path
+
     import aiofiles.ospath
 
     server_name = request.server_name
     addon_file_path = request.addon_file_path
     stop_start_server = request.stop_start_server
     restart_only_on_success = request.restart_only_on_success
+    if plugin_name is not None:
+        content_base = app_context.settings.get("paths.content")
+        if not content_base:
+            raise PermissionError(
+                "Content directory is not configured for plugin addon imports."
+            )
+        allowed = (Path(content_base).expanduser().resolve() / "addons").resolve()
+        requested = Path(addon_file_path).expanduser().resolve()
+        if not requested.is_relative_to(allowed):
+            raise PermissionError(
+                "Plugins may only import addons from the configured content addons directory."
+            )
+        addon_file_path = str(requested)
     if not await aiofiles.ospath.isfile(addon_file_path):
         raise AppFileNotFoundError(addon_file_path, "Addon file")
     server = app_context.get_server(server_name)

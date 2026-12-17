@@ -7,14 +7,56 @@ import stat
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Callable
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
+from ..error import FileOperationError, UserInputError
 from ..utils.threads import check_cancellation, copy_stream, run_in_thread
 
 logger = logging.getLogger(__name__)
+
+MAX_ARCHIVE_ENTRIES = 50_000
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+
+
+class FileSizeLimitError(FileOperationError):
+    """Raised when a streamed upload exceeds its configured byte limit."""
+
+
+def resolve_contained_path(
+    base: str | Path,
+    child: str,
+    *,
+    single_segment: bool = False,
+    reject_symlink: bool = False,
+) -> Path:
+    """Resolve ``child`` under ``base`` and reject path traversal escapes."""
+    if not isinstance(child, str) or not child or not child.strip():
+        raise UserInputError("Path component cannot be empty.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in child):
+        raise UserInputError("Path contains invalid control characters.")
+    if single_segment and ("/" in child or "\\" in child or child in (".", "..")):
+        raise UserInputError(f"Invalid path name: {child!r}")
+    base_resolved = Path(base).resolve()
+    candidate = base_resolved / child
+    if reject_symlink and candidate.is_symlink():
+        raise UserInputError(f"Symlink paths are not allowed: {child!r}")
+    resolved = candidate.resolve()
+    if resolved == base_resolved or not resolved.is_relative_to(base_resolved):
+        raise UserInputError(f"Path escapes allowed directory: {child!r}")
+    return resolved
 
 
 def atomic_stream_file(
@@ -22,16 +64,23 @@ def atomic_stream_file(
     target: Path,
     cancellation_event: threading.Event | None = None,
     validate: Callable[[Path], None] | None = None,
+    max_bytes: int | None = None,
 ) -> None:
     """Finish a streamed upload before replacing any existing destination."""
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(prefix="bsm-upload-", dir=target.parent)
     temporary = Path(name)
+    total_written = 0
     try:
         with os.fdopen(descriptor, "wb") as output:
             while chunk := source.read(1024 * 1024):
                 if cancellation_event is not None and cancellation_event.is_set():
                     raise InterruptedError("Upload was cancelled.")
+                total_written += len(chunk)
+                if max_bytes is not None and total_written > max_bytes:
+                    raise FileSizeLimitError(
+                        f"Upload exceeds maximum allowed size of {max_bytes} bytes."
+                    )
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
@@ -44,10 +93,21 @@ def atomic_stream_file(
         temporary.unlink(missing_ok=True)
 
 
-def validate_archive(archive: ZipFile) -> None:
-    """Reject unsafe names, links, and conflicting entries before writing files."""
+def validate_archive(
+    archive: ZipFile,
+    *,
+    max_entries: int = MAX_ARCHIVE_ENTRIES,
+    max_total_bytes: int = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+) -> None:
+    """Reject unsafe names, links, zip bombs, and conflicting entries before writing files."""
+    members = archive.infolist()
+    if len(members) > max_entries:
+        raise BadZipFile(
+            f"Archive contains {len(members)} entries (limit: {max_entries})."
+        )
     entries: dict[str, bool] = {}
-    for member in archive.infolist():
+    total_uncompressed = 0
+    for member in members:
         name = member.filename.replace("\\", "/")
         path = PurePosixPath(name)
         if (
@@ -55,16 +115,26 @@ def validate_archive(archive: ZipFile) -> None:
             or path.is_absolute()
             or ".." in path.parts
             or any(":" in part for part in path.parts)
+            or any(
+                part.rstrip(" .").split(".", 1)[0].casefold() in _WINDOWS_RESERVED_NAMES
+                for part in path.parts
+            )
             or stat.S_ISLNK(member.external_attr >> 16)
         ):
             raise BadZipFile(f"Unsafe archive entry: {member.filename!r}")
-        key = str(path)
+        total_uncompressed += max(0, member.file_size)
+        if total_uncompressed > max_total_bytes:
+            raise BadZipFile(
+                f"Archive uncompressed size exceeds limit ({max_total_bytes} bytes)."
+            )
+        key = str(path).casefold()
         if key in entries:
             raise BadZipFile(f"Duplicate archive entry: {member.filename!r}")
         entries[key] = member.is_dir()
     for name in entries:
         for parent in PurePosixPath(name).parents:
-            if str(parent) in entries and not entries[str(parent)]:
+            parent_key = str(parent).casefold()
+            if parent_key in entries and not entries[parent_key]:
                 raise BadZipFile(f"Conflicting archive entry: {name!r}")
 
 
@@ -75,11 +145,14 @@ def extract_archive(
     cancellation_event: threading.Event | None = None,
 ) -> None:
     validate_archive(archive)
+    target_resolved = Path(target).resolve()
     for member in archive.infolist() if members is None else members:
         check_cancellation(cancellation_event)
         # Normalize Windows separators consistently with validation.
         normalized = member.filename.replace("\\", "/")
-        destination = Path(target).joinpath(*PurePosixPath(normalized).parts)
+        destination = target_resolved.joinpath(*PurePosixPath(normalized).parts)
+        if not destination.resolve().is_relative_to(target_resolved):
+            raise BadZipFile(f"Archive entry escapes target: {member.filename!r}")
         if member.is_dir():
             destination.mkdir(parents=True, exist_ok=True)
         else:
@@ -130,14 +203,15 @@ class FileTransaction:
 
     def rollback(self) -> None:
         for target, backup in reversed(self.saved):
-            if target.is_dir():
+            if not target.is_symlink() and target.is_dir():
                 shutil.rmtree(target)
-            elif target.exists():
+            elif target.exists() or target.is_symlink():
                 target.unlink()
             if backup is not None:
                 os.replace(backup, target)
         for directory in reversed(self.created_dirs):
-            directory.rmdir()
+            with suppress(OSError):
+                directory.rmdir()
 
 
 @asynccontextmanager

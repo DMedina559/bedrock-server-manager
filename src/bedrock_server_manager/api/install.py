@@ -31,12 +31,30 @@ logger = logging.getLogger(__name__)
     identity_keys=("server_name", "target_version"),
 )
 async def install_new_server(
-    request: InstallNewServerRequest, *, app_context: AppContext
+    request: InstallNewServerRequest,
+    *,
+    app_context: AppContext,
+    plugin_name: str | None = None,
 ) -> InstallNewServerResponse:
     """Installs a new server instance."""
+    from pathlib import Path
+
     server_name = request.server_name
     target_version = request.target_version
     server_zip_path = request.server_zip_path
+    if plugin_name is not None and server_zip_path:
+        downloads_base = app_context.settings.get("paths.downloads")
+        if not downloads_base:
+            raise PermissionError(
+                "Downloads directory is not configured for plugin custom installs."
+            )
+        allowed = (Path(downloads_base).expanduser().resolve() / "custom").resolve()
+        requested = Path(server_zip_path).expanduser().resolve()
+        if not requested.is_relative_to(allowed):
+            raise PermissionError(
+                "Plugins may only install custom zips from the configured downloads/custom directory."
+            )
+        server_zip_path = str(requested)
     try:
         from ..utils.server import core_validate_server_name_format
 

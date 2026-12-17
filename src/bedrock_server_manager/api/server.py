@@ -384,12 +384,26 @@ async def send_command(
     command_clean = command.strip()
     logger.debug("Sending command to server '%s'.", server_name)
     try:
+        if any(ch in command_clean for ch in ("\r", "\n", "\x00")):
+            raise BlockedCommandError(
+                "Commands cannot contain newline or control characters."
+            )
         blacklist = API_COMMAND_BLACKLIST or []
-        command_check = command_clean.lower().lstrip("/")
+        command_check = command_clean.lstrip("/").strip().lower()
+        first_token = command_check.split()[0] if command_check else ""
         for blocked_cmd_prefix in blacklist:
-            if isinstance(blocked_cmd_prefix, str) and command_check.startswith(
-                blocked_cmd_prefix.lower()
-            ):
+            if not isinstance(blocked_cmd_prefix, str):
+                continue
+            blocked = blocked_cmd_prefix.strip().lower()
+            if not blocked:
+                continue
+            if " " in blocked:
+                matched = command_check == blocked or command_check.startswith(
+                    blocked + " "
+                )
+            else:
+                matched = first_token == blocked
+            if matched:
                 error_msg = "Command is blocked by configuration."
                 raise BlockedCommandError(error_msg)
         server = app_context.get_server(server_name)

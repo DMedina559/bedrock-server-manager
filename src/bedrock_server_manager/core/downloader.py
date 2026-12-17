@@ -183,7 +183,12 @@ class BedrockDownloader:
             )
         elif target_upper.endswith("-PREVIEW"):
             self._version_type = "PREVIEW"
-            self._custom_version_number = self.input_target_version[: -len("-PREVIEW")]
+            candidate_version = self.input_target_version[: -len("-PREVIEW")]
+            if not re.fullmatch(r"\d+(?:\.\d+){1,3}", candidate_version):
+                raise UserInputError(
+                    f"Invalid Bedrock version format: '{self.input_target_version}'"
+                )
+            self._custom_version_number = candidate_version
             self.logger.debug(
                 "Instance targeting specific PREVIEW version '%s' for server: %s",
                 self._custom_version_number,
@@ -191,6 +196,10 @@ class BedrockDownloader:
             )
         else:
             self._version_type = "LATEST"  # Assume a specific stable version
+            if not re.fullmatch(r"\d+(?:\.\d+){1,3}", self.input_target_version):
+                raise UserInputError(
+                    f"Invalid Bedrock version format: '{self.input_target_version}'"
+                )
             self._custom_version_number = self.input_target_version
             self.logger.debug(
                 "Instance targeting specific STABLE version '%s' for server: %s",
@@ -279,9 +288,10 @@ class BedrockDownloader:
         # 4. If a specific version was requested, substitute it into the URL.
         if self._custom_version_number:
             try:
+                version_str = self._custom_version_number
                 modified_url = re.sub(
                     r"(bedrock-server-)[0-9.]+?(\.zip)",
-                    rf"\g<1>{self._custom_version_number}\g<2>",
+                    lambda m: f"{m.group(1)}{version_str}{m.group(2)}",
                     base_url,
                     count=1,
                 )
@@ -297,6 +307,8 @@ class BedrockDownloader:
                     "Constructed specific version URL: %s", self.resolved_download_url
                 )
                 return str(modified_url)
+            except DownloadError:
+                raise
             except Exception as e:
                 raise DownloadError(
                     f"Error modifying URL for specific version '{self._custom_version_number}': {e}"
@@ -410,7 +422,13 @@ class BedrockDownloader:
                             "Download request successful (status %s). Writing to file.",
                             response.status,
                         )
-                        total_size = int(response.headers.get("content-length", 0))
+                        try:
+                            total_size = int(response.headers.get("content-length", 0))
+                        except (TypeError, ValueError):
+                            total_size = 0
+                        has_content_encoding = bool(
+                            response.headers.get("content-encoding")
+                        )
                         bytes_written = 0
                         reported_bucket = -1
                         async with aiofiles.open(download_path, "wb") as f:
@@ -430,7 +448,11 @@ class BedrockDownloader:
                             bytes_written,
                             self.zip_file_path,
                         )
-                        if total_size != 0 and bytes_written != total_size:
+                        if (
+                            total_size > 0
+                            and not has_content_encoding
+                            and bytes_written != total_size
+                        ):
                             raise InternetConnectivityError(
                                 f"Downloaded size ({bytes_written}) does not match content-length ({total_size}). File might be incomplete."
                             )
