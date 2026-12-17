@@ -48,7 +48,7 @@ COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"11325\")}/api/setup/status', timeout=5)"
+    CMD ["bedrock-server-manager", "web", "health", "--quiet"]
 
 # Entrypoint and Command to run the application
 ENTRYPOINT ["/docker-entrypoint.sh"]
