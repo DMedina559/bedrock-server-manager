@@ -62,6 +62,19 @@ def get_web_runtime(request: Request) -> WebRuntime:
     return runtime
 
 
+def _require_loopback_peer(request: Request, detail: str) -> None:
+    peers = (request.scope.get("bsm.peer"), request.scope.get("client"))
+    try:
+        local = all(
+            peer is not None and ipaddress.ip_address(peer[0]).is_loopback
+            for peer in peers
+        )
+    except ValueError:
+        local = False
+    if not local:
+        raise HTTPException(status_code=403, detail=detail)
+
+
 async def shutdown_actor(
     request: Request,
     token: str | None = Security(local_key),
@@ -69,6 +82,7 @@ async def shutdown_actor(
 ) -> Literal["local_cli", "administrator"]:
     runtime = getattr(request.app.state, "web_runtime", None)
     if token is not None:
+        _require_loopback_peer(request, "Local shutdown access required")
         if isinstance(runtime, WebRuntime) and runtime.authenticate_local(token):
             return "local_cli"
         raise HTTPException(status_code=401, detail="Invalid shutdown credential")
@@ -142,15 +156,6 @@ async def require_health_access(
         raise DependencyUnavailableError(
             "This ASGI host does not expose local readiness"
         )
-    peers = (request.scope.get("bsm.peer"), request.scope.get("client"))
-    try:
-        local = all(
-            peer is not None and ipaddress.ip_address(peer[0]).is_loopback
-            for peer in peers
-        )
-    except ValueError:
-        local = False
-    if not local:
-        raise HTTPException(status_code=403, detail="Local readiness access required")
+    _require_loopback_peer(request, "Local readiness access required")
     if not runtime.authenticate_readiness(token):
         raise HTTPException(status_code=401, detail="Invalid readiness credential")

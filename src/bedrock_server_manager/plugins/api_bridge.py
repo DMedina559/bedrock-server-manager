@@ -94,9 +94,15 @@ def api_method(
 
     def decorator(func: F) -> F:
         module_name = getattr(func, "__module__", "")
-        # Extract submodule name (e.g., 'bedrock_server_manager.api.server' -> 'server')
+        # Require strict core API package origin: bedrock_server_manager.api.<domain>
         parts = module_name.split(".")
-        api_domain = parts[-1] if "api" in parts else None
+        api_domain = (
+            parts[2]
+            if len(parts) == 3
+            and parts[0] == "bedrock_server_manager"
+            and parts[1] == "api"
+            else None
+        )
 
         if api_domain not in ALLOWED_API_MODULES:
             logger.warning(
@@ -108,12 +114,15 @@ def api_method(
             return func
 
         if name in _api_registry:
-            logger.warning(
-                "API Registration: Overwriting existing API function '%s' with '%s.%s'.",
-                name,
-                module_name,
-                func.__name__,
-            )
+            existing_func = _api_registry[name][0]
+            if getattr(existing_func, "__module__", "") != module_name:
+                logger.warning(
+                    "API Registration rejected: cannot overwrite '%s' with '%s.%s'.",
+                    name,
+                    module_name,
+                    func.__name__,
+                )
+                return func
 
         requires_context = False
         requires_plugin_name = False

@@ -51,7 +51,16 @@ async def add_user_to_request(request: Request, call_next):
     unsafe = request.method not in {"GET", "HEAD", "OPTIONS"}
     if unsafe:
         origin = request.headers.get("origin")
-        allowed = request.app.state.app_context.settings.get("web.cors_origins", ())
+        raw_allowed = request.app.state.app_context.settings.get("web.cors_origins", ())
+        allowed = (
+            [raw_allowed]
+            if isinstance(raw_allowed, str)
+            else (
+                list(raw_allowed)
+                if isinstance(raw_allowed, (list, tuple, set, frozenset))
+                else []
+            )
+        )
         establishing = path in {
             "/auth/token",
             "/auth/passkey/options",

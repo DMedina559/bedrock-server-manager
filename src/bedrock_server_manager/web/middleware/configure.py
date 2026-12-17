@@ -50,26 +50,31 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+def normalize_cors_origins(origins: Any) -> list[str]:
+    """Normalize configured CORS origins into a list of strings."""
+    if isinstance(origins, str):
+        return [origins]
+    if isinstance(origins, (list, tuple, set, frozenset)):
+        return [o for o in origins if isinstance(o, str)]
+    return []
+
+
 def configure_middleware(
     app: FastAPI, origins: Any, trusted_proxies: str = "127.0.0.1"
 ) -> None:
     """Register ingress, CORS, identity, setup, and shutdown admission layers."""
     app.middleware("http")(reject_new_mutations)
-    allowed_origins = origins
+    allowed_origins = normalize_cors_origins(origins)
 
-    # If user provided a string (e.g. "*"), wrap it in a list
-    if isinstance(allowed_origins, str):
-        allowed_origins = [allowed_origins]
-
-    if isinstance(allowed_origins, tuple):
-        allowed_origins = list(allowed_origins)
-
-    if not isinstance(allowed_origins, list):
-        allowed_origins = []
-
-    # allow_credentials=True cannot be used with allow_origins=["*"] in CORS.
-    # If "*" is present, we use allow_origin_regex=".*" to dynamically reflect the origin.
+    # Wildcard CORS ("*") must never be combined with allow_credentials=True,
+    # otherwise any cross-origin page can read credentialed responses and CSRF tokens.
     allow_all_origins = "*" in allowed_origins
+    if allow_all_origins:
+        logger.warning(
+            "Wildcard CORS origin '*' configured; disabling allow_credentials for safety."
+        )
+    else:
+        allowed_origins = [o for o in allowed_origins if o.lower() != "null"]
 
     logger.debug("CORS Allowed Origins: %s", allowed_origins)
 
@@ -84,7 +89,7 @@ def configure_middleware(
 
     # Add CORS Middleware
     cors_kwargs: dict[str, Any] = {
-        "allow_credentials": True,
+        "allow_credentials": not allow_all_origins,
         "allow_methods": ["*"],
         "allow_headers": ["*"],
         "expose_headers": [
@@ -98,7 +103,7 @@ def configure_middleware(
     }
 
     if allow_all_origins:
-        cors_kwargs["allow_origin_regex"] = ".*"
+        cors_kwargs["allow_origins"] = ["*"]
     else:
         cors_kwargs["allow_origins"] = allowed_origins
 

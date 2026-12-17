@@ -18,7 +18,7 @@ from ...models import (
 from ..access_metadata import describe_access
 from ..access_policy import Permission
 from ..deps import get_app_context
-from ..deps.auth import require_permissions, require_recent_interactive
+from ..deps.auth import no_store, require_permissions, require_recent_interactive
 from ..schemas import UserResponse
 
 # bedrock_server_manager/web/routers/settings.py
@@ -26,7 +26,10 @@ from ..schemas import UserResponse
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["Application Settings"])
+router = APIRouter(
+    tags=["Application Settings"],
+    dependencies=[Depends(no_store)],
+)
 
 
 # --- API Route: Get All Global Settings ---

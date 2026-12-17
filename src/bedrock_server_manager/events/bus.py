@@ -1039,7 +1039,11 @@ class EventBus:
                 )
                 if private and (
                     (observer and not (subscription.kind == "observer" and visible))
-                    or (not observer and subscription.kind == "hook" and not visible)
+                    or (
+                        not observer
+                        and subscription.kind in {"hook", "legacy"}
+                        and not visible
+                    )
                 ):
                     continue
                 if subscription.token not in self._subscriptions or (

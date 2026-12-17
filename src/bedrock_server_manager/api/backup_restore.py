@@ -262,9 +262,16 @@ async def delete_server_backup(
 
 @api_method("manage_server_snapshot", required_scope=PluginScope.BACKUPS_MANAGE)
 async def manage_server_snapshot(
-    request: ManageSnapshotRequest, *, app_context: AppContext
+    request: ManageSnapshotRequest,
+    *,
+    app_context: AppContext,
+    plugin_name: str | None = None,
 ) -> ManageSnapshotResponse:
     """Verify, pin, copy, or test a recovery key against an authenticated archive."""
+    if request.action == "delete" and plugin_name is not None:
+        raise PermissionError(
+            "Plugins are not permitted to delete server backups via manage_server_snapshot."
+        )
     backups = app_context.get_server(
         request.server_name, require_installation=False
     ).backups

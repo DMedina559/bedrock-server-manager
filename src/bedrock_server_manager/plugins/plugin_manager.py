@@ -143,6 +143,7 @@ class PluginManager:
         self.plugins: List[PluginBase] = []
         self._pending_plugins: dict[str, PluginBase] = {}
         self._draining_plugins: dict[str, set[str]] = {}
+        self._granted_permissions: dict[str, frozenset[str]] = {}
 
         self.events = events if events is not None else EventBus()
         self.api_factory = api_factory or (
@@ -903,12 +904,16 @@ class PluginManager:
 
         return [p for p in sorted_plugins if p in plugin_classes]
 
+    def get_granted_permissions(self, plugin_name: str) -> frozenset[str]:
+        """Return the immutable capability permission set granted to a loaded plugin."""
+        return self._granted_permissions.get(plugin_name, frozenset())
+
     def _validate_plugin_permissions(
         self, plugin_name: str, instance: PluginBase, plugin_logger: logging.Logger
     ) -> None:
-        instance._capability_permissions = normalize_permissions(
-            instance.permissions, validate_known=True
-        )
+        granted = normalize_permissions(instance.permissions, validate_known=True)
+        self._granted_permissions[plugin_name] = granted
+        instance._capability_permissions = granted
 
     def _validate_static_mounts(
         self, plugin_name: str, mounts: list[Any], *, warn_invalid: bool = False
@@ -927,19 +932,38 @@ class PluginManager:
 
         config_dir = getattr(self.settings, "config_dir", None)
         if config_dir:
-            for scope in ("private", "public"):
-                try:
-                    data_root = plugin_path(
-                        config_dir, plugin_name, scope=scope
-                    ).resolve()
-                    allowed_roots.append(data_root)
-                except Exception:
-                    continue
+            try:
+                data_root = plugin_path(
+                    config_dir, plugin_name, scope="private"
+                ).resolve()
+                allowed_roots.append(data_root)
+            except Exception:
+                pass
 
+        expected_prefix = f"/plugins/{plugin_name}"
         valid_mounts: list[tuple[str, Path, str]] = []
         for m in mounts:
             if isinstance(m, tuple) and len(m) == 3:
                 route_path, static_dir, mount_name = m
+                if (
+                    not isinstance(route_path, str)
+                    or not isinstance(mount_name, str)
+                    or not mount_name.strip()
+                    or not (
+                        route_path == expected_prefix
+                        or route_path.startswith(expected_prefix + "/")
+                    )
+                    or any(c in route_path for c in "\\?#")
+                    or any(ord(c) <= 32 or ord(c) == 127 for c in route_path)
+                    or ".." in route_path.split("/")
+                ):
+                    if warn_invalid:
+                        logger.warning(
+                            "Plugin '%s' provided invalid static mount route '%s'",
+                            plugin_name,
+                            route_path,
+                        )
+                    continue
                 candidate = Path(static_dir)
                 if candidate.is_symlink():
                     if warn_invalid:

@@ -316,8 +316,18 @@ class AccessService:
         if authorization is None:
             raise HTTPException(401, "Account authorization unavailable")
         identities = await self.server_identities()
-        if payload.server_ids is not None and not set(payload.server_ids) <= set(
-            identities.values()
+        allowed_identities = (
+            {
+                identity
+                for name, identity in identities.items()
+                if authorization.allows(Permission.SERVERS_READ, name)
+            }
+            if authorization.resource_restricted
+            else set(identities.values())
+        )
+        if (
+            payload.server_ids is not None
+            and not set(payload.server_ids) <= allowed_identities
         ):
             raise HTTPException(422, "Unknown server identity")
         available = requested & authorization.permissions - NON_DELEGATABLE
@@ -409,7 +419,19 @@ class AccessService:
                     403, "Token permissions exceed the account's current role"
                 )
             if payload.server_ids is not None:
-                known = set((await session.scalars(select(Server.access_id))).all())
+                access = await session.get(AccountServerAccess, user.access_id)
+                if access is not None and access.assigned_only:
+                    known = set(
+                        (
+                            await session.scalars(
+                                select(ServerAccessGrant.server_id).where(
+                                    ServerAccessGrant.owner_id == user.access_id
+                                )
+                            )
+                        ).all()
+                    )
+                else:
+                    known = set((await session.scalars(select(Server.access_id))).all())
                 if not set(payload.server_ids) <= known:
                     raise HTTPException(422, "Unknown server identity")
             count = len(

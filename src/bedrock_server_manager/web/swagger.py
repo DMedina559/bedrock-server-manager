@@ -52,7 +52,7 @@ window.fetch = (input, init = {}) => swaggerFetch(input, {...init, credentials: 
         )
         # Resolve relative OAuth token URLs against the trusted ingress prefix,
         # rather than /docs or a deep page URL.
-        base = json.dumps(f"{prefix}/")
+        base = json.dumps(f"{prefix}/").replace("<", "\\u003c")
         body = body.replace(
             "requestInterceptor: request => {",
             f"requestInterceptor: request => {{ request.url = new URL(request.url, window.location.origin + {base}).href;",

@@ -209,7 +209,17 @@ def plugin_has_permission(plugin: object | None, scope: str) -> bool:
 def require_plugin_permission(
     app_context: "AppContext", plugin_name: str, scope: str
 ) -> None:
-    plugin = app_context.plugin_manager.get_plugin(plugin_name)
+    pm = app_context.plugin_manager
+    get_granted = getattr(pm, "get_granted_permissions", None)
+    if callable(get_granted):
+        granted = get_granted(plugin_name)
+        if isinstance(granted, (frozenset, set)) and granted:
+            if scope not in granted:
+                raise PermissionError(
+                    f"Plugin '{plugin_name}' requires permission '{scope}'"
+                )
+            return
+    plugin = pm.get_plugin(plugin_name)
     if not plugin_has_permission(plugin, scope):
         raise PermissionError(f"Plugin '{plugin_name}' requires permission '{scope}'")
 
