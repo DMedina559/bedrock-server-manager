@@ -112,20 +112,22 @@ class AutoBackupOnStart(PluginBase):
             mode=None if mode == "default" else mode,
             components=components,
         )
-        if await self.get_plugin_setting("reuse_sequence_backup", default=True):
-            coverage = await self.api.backup_restore.can_reuse_server_backup(
-                request=request
-            )
-            if coverage.reusable:
-                self.logger.info(
-                    "Skipping pre-start backup for '%s': a complete backup already finished in this operation sequence.",
-                    server_name,
-                )
-                return
-
-        self.logger.info("Performing pre-start backup for server '%s'...", server_name)
-
         try:
+            if await self.get_plugin_setting("reuse_sequence_backup", default=True):
+                coverage = await self.api.backup_restore.can_reuse_server_backup(
+                    request=request
+                )
+                if coverage.reusable:
+                    self.logger.info(
+                        "Skipping pre-start backup for '%s': a complete backup already finished in this operation sequence.",
+                        server_name,
+                    )
+                    return
+
+            self.logger.info(
+                "Performing pre-start backup for server '%s'...", server_name
+            )
+
             # The start operation holds the server lock and verified it is offline.
 
             encryption = await self.get_plugin_setting("encryption", default="default")

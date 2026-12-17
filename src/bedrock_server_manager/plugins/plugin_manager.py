@@ -793,6 +793,9 @@ class PluginManager:
                             continue
                         self._discovered_classes[p_name] = p_class
                         if not self._register_settings_models(p_name, p_class):
+                            valid_plugin_names.add(p_name)
+                            self._discovered_classes.pop(p_name, None)
+                            self._set_runtime_status(p_name, "ERROR")
                             continue
                         valid_plugin_names.add(p_name)
                         description = (
@@ -888,9 +891,8 @@ class PluginManager:
                             return False
 
                     for opt_dep in getattr(p_class, "optional_dependencies", []):
-                        if opt_dep in plugin_classes and not visit(opt_dep):
-                            temp_mark.remove(node)
-                            return False
+                        if opt_dep in plugin_classes:
+                            visit(opt_dep)
 
                 temp_mark.remove(node)
                 visited.add(node)
@@ -901,6 +903,7 @@ class PluginManager:
             if p_name not in visited:
                 if not visit(p_name):
                     plugin_classes.pop(p_name, None)
+                    self._set_runtime_status(p_name, "ERROR")
 
         return [p for p in sorted_plugins if p in plugin_classes]
 
@@ -1713,20 +1716,25 @@ class PluginManager:
                 cm.unregister_plugin_providers(target_instance.name)
                 cm.unregister_plugin_providers(plugin_name)
 
-            full_module_name = f"bsm_plugins.{plugin_name}"
-            sys.modules.pop(full_module_name, None)
+            self._granted_permissions.pop(plugin_key, None)
+            full_module_name = f"bsm_plugins.{plugin_key}"
+            for mod_name in list(sys.modules):
+                if mod_name == full_module_name or mod_name.startswith(
+                    f"{full_module_name}."
+                ):
+                    sys.modules.pop(mod_name, None)
 
-            if plugin_name in self.plugin_config:
-                self._set_runtime_status(plugin_name, "UNLOADED")
+            if plugin_key in self.plugin_config:
+                self._set_runtime_status(plugin_key, "UNLOADED")
 
             if unload_errors and self._shutdown_started:
                 raise ExceptionGroup(
                     f"Plugin '{plugin_key}' cleanup failed", unload_errors
                 )
             if unload_errors:
-                self._set_runtime_status(plugin_name, "ERROR")
+                self._set_runtime_status(plugin_key, "ERROR")
                 return False
-            logger.info("Plugin '%s' unloaded successfully.", plugin_name)
+            logger.info("Plugin '%s' unloaded successfully.", plugin_key)
             return True
 
     def _can_replace_plugin(self, plugin_name: str) -> bool:
@@ -1899,6 +1907,8 @@ class PluginManager:
             await self._save_config()
 
             if unload_immediately:
-                await self.unload_plugin_by_name(plugin_name)
+                unloaded = await self.unload_plugin_by_name(plugin_name)
+                if not unloaded:
+                    return False
             self._set_runtime_status(plugin_name, "DISABLED")
             return True

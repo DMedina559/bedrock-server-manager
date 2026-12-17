@@ -536,7 +536,8 @@ class Scheduler:
             self.task is not None
             and not self.task.done()
             and self._last_tick_monotonic is not None
-            and time.monotonic() - self._last_tick_monotonic < 180
+            and time.monotonic() - self._last_tick_monotonic
+            < max(180, self._interval * 3)
             and self.last_error_type is None
         )
 

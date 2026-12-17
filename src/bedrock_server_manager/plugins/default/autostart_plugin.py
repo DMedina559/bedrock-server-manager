@@ -43,22 +43,30 @@ class AutostartServers(PluginBase):
             if not server_name:
                 continue
 
-            setting_result = await self.api.server.get_setting(
-                request=GetServerSettingRequest(
-                    server_name=server_name, key="settings.autostart"
+            try:
+                setting_result = await self.api.server.get_setting(
+                    request=GetServerSettingRequest(
+                        server_name=server_name, key="settings.autostart"
+                    )
                 )
-            )
-            server_settings = setting_result.value
+                server_settings = setting_result.value
 
-            if server_settings:
-                self.logger.info(
-                    "Server '%s' has autostart enabled, starting it now (background task).",
+                if server_settings:
+                    self.logger.info(
+                        "Server '%s' has autostart enabled, starting it now (background task).",
+                        server_name,
+                    )
+                    # Use the task manager to start the server in the background so app startup isn't blocked
+                    # especially if an update is required.
+                    await self.api.runtime.run_task(
+                        self.api.server.start,
+                        request=StartServerRequest(server_name=server_name),
+                        username="System (Autostart)",
+                    )
+            except Exception as exc:
+                self.logger.error(
+                    "Autostart failed for server '%s': %s",
                     server_name,
-                )
-                # Use the task manager to start the server in the background so app startup isn't blocked
-                # especially if an update is required.
-                await self.api.runtime.run_task(
-                    self.api.server.start,
-                    request=StartServerRequest(server_name=server_name),
-                    username="System (Autostart)",
+                    exc,
+                    exc_info=True,
                 )

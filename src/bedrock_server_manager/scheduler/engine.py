@@ -42,15 +42,24 @@ def status(backups, value=None, moment=None):
     ]
     if not matching:
         return None
-    # Prefer an enabled schedule if multiple exist.
-    matching.sort(key=lambda item: not item[0].get("enabled", False))
+    # Prefer an enabled schedule if multiple exist (deterministic tiebreaker).
+    matching.sort(
+        key=lambda item: (
+            not item[0].get("enabled", False),
+            item[0].get("time", ""),
+            item[0].get("timezone", ""),
+        )
+    )
     config, record = matching[0]
     moment = moment or datetime.now(timezone.utc)
-    future = [
-        slot
-        for slot in occurrences(config, backups.server.server_name, moment)
-        if slot > moment
-    ]
+    try:
+        future = [
+            slot
+            for slot in occurrences(config, backups.server.server_name, moment)
+            if slot > moment
+        ]
+    except (ValueError, KeyError):
+        future = []
     return {
         "enabled": config["enabled"],
         "timezone": config["timezone"],

@@ -33,6 +33,8 @@ def candidate(config, record, moment, name=""):
         return None
     if record.get("requested_slot"):
         return record["requested_slot"], moment, True
+    if not config["enabled"]:
+        return None
     pending = record.get("status") in ("failed", "interrupted", "deferred")
     if pending and record.get("slot") and record.get("occurrence_at"):
         occurrence = datetime.fromisoformat(record["occurrence_at"])
@@ -45,8 +47,6 @@ def candidate(config, record, moment, name=""):
             if retry and moment < datetime.fromisoformat(retry):
                 return None
             return record["slot"], occurrence, bool(record.get("manual"))
-    if not config["enabled"]:
-        return None
     activated = datetime.fromisoformat(record["activated_at"])
     due = [
         s
