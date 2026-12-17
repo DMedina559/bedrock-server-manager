@@ -17,7 +17,7 @@ from ..events.backup import BackupActivity
 from ..models.common import CleanupResult
 from ..utils.io import temporary_directory
 from ..utils.progress import report_stage
-from ..utils.threads import check_cancellation, copy_stream, run_in_thread
+from ..utils.threads import check_cancellation, run_in_thread
 from .archive import digest, safe_name
 from .credentials import atomic_json, private_directory
 from .models import (
@@ -64,13 +64,17 @@ class DirectoryDestination:
             return
         descriptor, temporary = tempfile.mkstemp(prefix=".bsm-copy-", dir=root)
         try:
+            import hashlib
+
+            source_hash = hashlib.sha256()
             with os.fdopen(descriptor, "wb") as output, source.open("rb") as stream:
-                copy_stream(stream, output, cancellation_event)
+                while chunk := stream.read(1024 * 1024):
+                    check_cancellation(cancellation_event)
+                    source_hash.update(chunk)
+                    output.write(chunk)
                 output.flush()
                 os.fsync(output.fileno())
-            if digest(Path(temporary), cancellation_event) != digest(
-                source, cancellation_event
-            ):
+            if digest(Path(temporary), cancellation_event) != source_hash.hexdigest():
                 raise BackupRestoreError("Destination copy verification failed.")
             check_cancellation(cancellation_event)
             os.replace(temporary, target)

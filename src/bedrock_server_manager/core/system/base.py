@@ -426,7 +426,7 @@ class ProcessResourceMonitor:
 
                 create_time = cached_process.create_time()  # timestamp
                 current_timestamp = time.time()
-                uptime_seconds = current_timestamp - create_time
+                uptime_seconds = max(0.0, current_timestamp - create_time)
                 uptime_str = str(timedelta(seconds=int(uptime_seconds)))
 
                 return {

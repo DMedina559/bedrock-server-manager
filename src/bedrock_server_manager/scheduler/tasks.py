@@ -6,7 +6,7 @@ import inspect
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Annotated, Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
@@ -91,7 +91,9 @@ def _derive_api_options_model(
     for field_name, field_info in request_cls.model_fields.items():
         if field_name in {"server_name", "schedule_slot"}:
             continue
-        annotation = field_info.annotation or Any
+        annotation: Any = field_info.annotation or Any
+        if field_info.metadata:
+            annotation = Annotated[(annotation, *field_info.metadata)]
         if field_name in defaults:
             fields[field_name] = (
                 annotation,

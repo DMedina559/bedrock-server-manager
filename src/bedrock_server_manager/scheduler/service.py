@@ -204,7 +204,9 @@ class Scheduler:
     async def delete(self, name):
         async with self._settings_lock:
             previous = (await self.configurations()).get(name)
-            if previous and previous[1].get("status") == "running":
+            if previous and (
+                previous[1].get("lease") or previous[1].get("status") == "running"
+            ):
                 from ..error import UserInputError
 
                 raise UserInputError(
