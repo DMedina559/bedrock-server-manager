@@ -22,6 +22,44 @@ def upgrade():
     connection = op.get_bind()
     inspector = sa.inspect(connection)
 
+    # Validate existing passkey credentials before running any DDL/DML so engines without
+    # transactional DDL (MySQL/MariaDB) are never left partially migrated on failure.
+    passkey_uqs = [
+        uq["name"] or "uq_passkey_credentials_credential_id"
+        for uq in inspector.get_unique_constraints("passkey_credentials")
+        if uq["column_names"] == ["credential_id"]
+        and uq["name"] != "ix_passkey_credentials_credential_id"
+    ]
+    cred_col = next(
+        (
+            col
+            for col in inspector.get_columns("passkey_credentials")
+            if col["name"] == "credential_id"
+        ),
+        None,
+    )
+    cred_length = getattr(cred_col["type"], "length", None) if cred_col else None
+    needs_narrowing = cred_length is not None and cred_length != 768
+    if needs_narrowing:
+        passkey_table = sa.table(
+            "passkey_credentials",
+            sa.column("id", sa.String),
+            sa.column("credential_id", sa.String),
+        )
+        oversized = [
+            row.id
+            for row in connection.execute(
+                sa.select(passkey_table.c.id, passkey_table.c.credential_id)
+            )
+            if row.credential_id is not None and len(row.credential_id) > 768
+        ]
+        if oversized:
+            raise RuntimeError(
+                "Cannot narrow passkey_credentials.credential_id to 768 characters: "
+                f"{len(oversized)} existing passkey record(s) exceed 768 characters. "
+                "Remove and re-register those passkeys before upgrading."
+            )
+
     with op.batch_alter_table("schedules") as batch_op:
         batch_op.drop_column("legacy_server")
     with op.batch_alter_table("users") as batch_op:
@@ -109,44 +147,6 @@ def upgrade():
 
     # Reconcile passkey_credentials.credential_id for 4.1.x DBs created with String(1400)
     # and a duplicate inline UNIQUE constraint in addition to ix_passkey_credentials_credential_id.
-    # On MySQL/MariaDB, get_unique_constraints() also returns unique indexes, so explicitly
-    # exclude the canonical ix_passkey_credentials_credential_id index.
-    passkey_uqs = [
-        uq["name"] or "uq_passkey_credentials_credential_id"
-        for uq in inspector.get_unique_constraints("passkey_credentials")
-        if uq["column_names"] == ["credential_id"]
-        and uq["name"] != "ix_passkey_credentials_credential_id"
-    ]
-    cred_col = next(
-        (
-            col
-            for col in inspector.get_columns("passkey_credentials")
-            if col["name"] == "credential_id"
-        ),
-        None,
-    )
-    cred_length = getattr(cred_col["type"], "length", None) if cred_col else None
-    needs_narrowing = cred_length is not None and cred_length != 768
-    if needs_narrowing:
-        passkey_table = sa.table(
-            "passkey_credentials",
-            sa.column("id", sa.String),
-            sa.column("credential_id", sa.String),
-        )
-        oversized = [
-            row.id
-            for row in connection.execute(
-                sa.select(passkey_table.c.id, passkey_table.c.credential_id)
-            )
-            if row.credential_id is not None and len(row.credential_id) > 768
-        ]
-        if oversized:
-            raise RuntimeError(
-                "Cannot narrow passkey_credentials.credential_id to 768 characters: "
-                f"{len(oversized)} existing passkey record(s) exceed 768 characters. "
-                "Remove and re-register those passkeys before upgrading."
-            )
-
     if passkey_uqs or needs_narrowing:
         with op.batch_alter_table(
             "passkey_credentials", naming_convention=_NAMING_CONVENTION

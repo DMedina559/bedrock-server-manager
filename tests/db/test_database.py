@@ -617,6 +617,10 @@ def test_h94d823f5ab1_rejects_oversized_passkey_credentials(tmp_path):
             )
             with pytest.raises(RuntimeError, match="exceed 768 characters"):
                 command.upgrade(config, "head")
+            insp = inspect(connection)
+            assert "legacy_server" in {c["name"] for c in insp.get_columns("schedules")}
+            assert "last_seen" in {c["name"] for c in insp.get_columns("users")}
+            assert "description" in {c["name"] for c in insp.get_columns("plugins")}
     finally:
         engine.dispose()
 

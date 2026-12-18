@@ -171,18 +171,18 @@ async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(app_contex
         "Server": [{"id": 1, "server_name": "legacy_srv"}],
         "ServerBan": [
             {
-                "id": 1,
-                "server_id": 1,
-                "player_name": "OldName",
-                "xuid": "xuid_dup",
-                "reason": "old",
-            },
-            {
-                "id": 2,
+                "id": 20,
                 "server_id": 1,
                 "player_name": "NewName",
                 "xuid": "xuid_dup",
                 "reason": "new",
+            },
+            {
+                "id": 10,
+                "server_id": 1,
+                "player_name": "OldName",
+                "xuid": "xuid_dup",
+                "reason": "old",
             },
         ],
         "RegistrationToken": [
@@ -200,5 +200,46 @@ async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(app_contex
 
         bans = (await session.execute(select(ServerBan))).scalars().all()
         assert len(bans) == 1
+        assert bans[0].id == 20
         assert bans[0].player_name == "NewName"
         assert bans[0].reason == "new"
+
+
+async def test_restore_database_rejects_oversized_passkey_without_wiping_db(
+    app_context,
+):
+    """Oversized passkey credential_id in a backup must fail before wiping existing data."""
+    import pytest
+
+    async with app_context.db.session_manager() as session:
+        session.add(
+            User(username="existing_keeper", hashed_password="pw", role="admin")
+        )
+        await session.commit()
+
+    bad_backup = {
+        "User": [],
+        "PasskeyCredential": [
+            {
+                "id": "pk1",
+                "owner_id": "owner1",
+                "credential_id": "x" * 800,
+                "public_key": "pub",
+                "sign_count": 0,
+                "name": "huge",
+                "transports": [],
+                "created_at": 1,
+            }
+        ],
+    }
+
+    with pytest.raises(ValueError, match="exceeding 768 characters"):
+        await restore_database(app_context.db, bad_backup)
+
+    async with app_context.db.session_manager() as session:
+        keeper = (
+            await session.execute(
+                select(User).where(User.username == "existing_keeper")
+            )
+        ).scalar_one_or_none()
+        assert keeper is not None

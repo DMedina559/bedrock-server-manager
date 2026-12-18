@@ -121,6 +121,17 @@ async def backup_database(db: Database, output_path: str) -> None:
 
 async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
     """Restores database records from a dictionary payload asynchronously. Wipes existing data!"""
+    oversized_passkeys = [
+        rec.get("id")
+        for rec in backup_data.get("PasskeyCredential", [])
+        if isinstance(rec.get("credential_id"), str) and len(rec["credential_id"]) > 768
+    ]
+    if oversized_passkeys:
+        raise ValueError(
+            "Cannot restore backup: "
+            f"{len(oversized_passkeys)} passkey record(s) have credential_id exceeding 768 characters."
+        )
+
     async with db.session_manager() as session:
         # 1. Delete existing data (reverse order to respect foreign keys)
         for model in reversed(MODELS_TO_MANAGE):
@@ -142,7 +153,15 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
                     if srv_id is not None and xuid is not None:
                         pair = (srv_id, xuid)
                         if pair in seen_pairs:
-                            deduped_bans[seen_pairs[pair]] = rec
+                            existing = deduped_bans[seen_pairs[pair]]
+                            new_id = rec.get("id")
+                            old_id = existing.get("id")
+                            if (
+                                not isinstance(old_id, int)
+                                or not isinstance(new_id, int)
+                                or new_id >= old_id
+                            ):
+                                deduped_bans[seen_pairs[pair]] = rec
                             continue
                         seen_pairs[pair] = len(deduped_bans)
                     deduped_bans.append(rec)
