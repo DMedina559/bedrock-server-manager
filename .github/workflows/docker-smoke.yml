@@ -41,13 +41,15 @@ jobs:
       - name: Verify non-root default, custom PUID/PGID, PUID=0, --user, and guards
         run: |
           set -euo pipefail
+          tmpdir=$(mktemp -d)
+          legacy_dir=$(mktemp -d)
+          trap 'sudo rm -rf "${tmpdir:-}" "${legacy_dir:-}" 2>/dev/null || true' EXIT
 
           # 1. Default non-root execution (1000:1000, HOME=/home/bsm)
           out=$(docker run --rm bsm:smoke sh -c 'echo "$(id -u):$(id -g):$HOME"')
           test "$out" = "1000:1000:/home/bsm"
 
           # 2. Custom PUID/PGID + nested root-owned volume migration (without following symlinks)
-          tmpdir=$(mktemp -d)
           mkdir -p "$tmpdir/config/credentials" "$tmpdir/data/servers/world/db"
           touch "$tmpdir/config/credentials/secret.key" "$tmpdir/data/servers/world/db/CURRENT"
           out=$(docker run --rm -e PUID=1234 -e PGID=1234 \
@@ -55,7 +57,6 @@ jobs:
             -v "$tmpdir/config:/config" -v "$tmpdir/data:/data" \
             bsm:smoke sh -c 'echo "$(id -u):$(id -g):$(stat -c %u:%g /data/servers/world/db/CURRENT)"')
           test "$out" = "1234:1234:1234:1234"
-          rm -rf "$tmpdir"
 
           # 3. Explicit PUID=0 opt-in
           out=$(docker run --rm -e PUID=0 -e PGID=0 bsm:smoke id -u)
@@ -72,35 +73,37 @@ jobs:
           fi
 
           # 6. Legacy /root/.config/bedrock-server-manager guard refuses silent fresh init
-          legacy_dir=$(mktemp -d)
           touch "$legacy_dir/existing.db"
           if docker run --rm -v "$legacy_dir:/root/.config/bedrock-server-manager" bsm:smoke true 2>/dev/null; then
             echo "Expected legacy root-home guard to fail" >&2
             exit 1
           fi
-          rm -rf "$legacy_dir"
 
       - name: Verify live startup, HEALTHCHECK, and graceful shutdown
         run: |
           set -euo pipefail
-          cid=$(docker run -d --rm \
+          cid=$(docker run -d \
+            --health-interval=2s \
+            --health-start-period=2s \
             -e BSM_CONFIG_DIR=/config \
             -e BSM_DATA_DIR=/data \
             bsm:smoke start)
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 
-          # Wait up to 60s for the entrypoint healthcheck to succeed
+          # Wait up to 60s for Docker's reported HEALTHCHECK status to become healthy
           healthy=0
           for _ in $(seq 1 30); do
-            if docker exec "$cid" /docker-entrypoint.sh healthcheck; then
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$cid")
+            if [ "$status" = "healthy" ]; then
               healthy=1
               break
             fi
             sleep 2
           done
           if [ "$healthy" != "1" ]; then
+            docker inspect --format '{{json .State.Health}}' "$cid"
             docker logs "$cid"
-            echo "Container failed healthcheck" >&2
+            echo "Container did not become healthy" >&2
             exit 1
           fi
 
@@ -108,5 +111,7 @@ jobs:
           uid=$(docker exec "$cid" sh -c 'stat -c %u /proc/1')
           test "$uid" = "1000"
 
-          # Verify graceful shutdown completes cleanly
+          # Verify graceful shutdown exits cleanly with code 0 (not SIGKILL 137)
           docker stop --time 30 "$cid"
+          exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$cid")
+          test "$exit_code" = "0"

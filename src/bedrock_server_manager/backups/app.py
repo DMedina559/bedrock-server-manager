@@ -1056,14 +1056,17 @@ def restore_app_backup(
                     )
                     rollback_db: Path | None = None
                     if target_db_path.is_file():
-                        rollback_db = (
-                            target_db_path.parent
-                            / f".{target_db_path.name}.{uuid4().hex}.pre-restore.sqlite3"
+                        rb_fd_num, rb_path_str = tempfile.mkstemp(
+                            prefix=f".{target_db_path.name}.",
+                            suffix=".pre-restore.sqlite3",
+                            dir=target_db_path.parent,
                         )
+                        os.close(rb_fd_num)
+                        rollback_db = Path(rb_path_str)
+                        protect(rollback_db)
                         _backup_sqlite_file(target_db_path, rollback_db)
                         with rollback_db.open("r+b") as rb_init_fd:
                             os.fsync(rb_init_fd.fileno())
-                        protect(rollback_db)
                         fsync_directory(target_db_path.parent)
                     preserve_rollback = False
                     try:

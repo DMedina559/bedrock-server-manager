@@ -199,6 +199,14 @@ class Scheduler:
                 configuration = configuration.model_copy(update={"timezone": zone})
             if previous is None and len(rows) >= 500:
                 raise UserInputError("At most 500 schedules may be configured")
+            if (
+                previous is not None
+                and request.schedule_id in self._active_schedules
+                and configuration.server_name != previous[0].get("server_name")
+            ):
+                raise UserInputError(
+                    "Wait for the active schedule run to finish before changing its server"
+                )
             await self.repository.save(request.schedule_id, configuration.model_dump())
             self._wake.set()
 
@@ -238,6 +246,7 @@ class Scheduler:
             if definition is not None
             else "plugin:" + config["task"].split(":", 1)[0]
         )
+        was_active = name in self._active_schedules
         self._active_schedules.add(name)
         try:
             with self.context.events.operations.scope(
@@ -288,7 +297,8 @@ class Scheduler:
                             owner=owner,
                         )
         finally:
-            self._active_schedules.discard(name)
+            if not was_active:
+                self._active_schedules.discard(name)
 
     async def _execute(self, config, server, slot, *, execution=None):
         definition = self.tasks.get_task_definition(config["task"])
@@ -383,22 +393,26 @@ class Scheduler:
                     async def reconcile(slot, _def=definition):
                         return await _def.reconcile_handler(server, slot)
 
-                    performed = (
-                        await run_schedule(
-                            self.repository,
-                            identifier,
-                            config,
-                            server,
-                            execute,
-                            reconcile=(
-                                reconcile
-                                if definition.reconcile_handler is not None
-                                else None
-                            ),
-                            check_contention=definition.requires_server_lock,
+                    self._active_schedules.add(identifier)
+                    try:
+                        performed = (
+                            await run_schedule(
+                                self.repository,
+                                identifier,
+                                config,
+                                server,
+                                execute,
+                                reconcile=(
+                                    reconcile
+                                    if definition.reconcile_handler is not None
+                                    else None
+                                ),
+                                check_contention=definition.requires_server_lock,
+                            )
+                            or performed
                         )
-                        or performed
-                    )
+                    finally:
+                        self._active_schedules.discard(identifier)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
