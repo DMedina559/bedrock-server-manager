@@ -34,9 +34,17 @@ RUN apt-get update && \
 COPY --from=python-builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
+# Create non-root runtime user and default mount directories
+RUN groupadd --gid 1000 bsm && \
+    useradd --uid 1000 --gid 1000 --home-dir /home/bsm --create-home --shell /bin/sh bsm && \
+    mkdir -p /config /data && \
+    chown -R bsm:bsm /app /config /data
+
 # Set default environment variables
 ENV HOST=0.0.0.0
 ENV PORT=11325
+ENV PUID=1000
+ENV PGID=1000
 
 # Expose ports
 EXPOSE 11325

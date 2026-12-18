@@ -31,19 +31,19 @@ volumes:
 
 Start with `docker compose up -d` and inspect `docker compose logs bsm`. Open the host's port 11325 to reach BSM. The HTTP port is separate from Minecraft's UDP game ports; publish the configured game ports for each server. Review firewall exposure before using this example on a public host.
 
-The image starts the web host using `HOST` and `PORT`, and includes a built-in `HEALTHCHECK` (`bedrock-server-manager web health --quiet`) that probes `/api/health` over loopback using the local runtime readiness token. Its backend installation includes external-database extras; `BSM_DB_URL` selects another database. Database storage outside these volumes needs its own backup policy.
+The image starts the web host using `HOST` and `PORT`, drops privileges to `PUID:PGID` (defaulting to `1000:1000`, the `bsm` account) after ensuring mounted `/config` and `/data` volumes are writable, and includes a built-in `HEALTHCHECK` (`bedrock-server-manager web health --quiet`) that probes `/api/health` over loopback using the local runtime readiness token. Set `PUID` and `PGID` to match your host user when using bind mounts, or run the container directly with `--user <uid>:<gid>` (such as Kubernetes `runAsNonRoot: true`) once volume ownership matches. Its backend installation includes external-database extras; `BSM_DB_URL` selects another database. Database storage outside these volumes needs its own backup policy.
 
 ## Stop, upgrade, and run local recovery commands
 
 Use `docker compose stop` to stop the container deliberately. BSM handles graceful process shutdown, but Docker's deadline (`stop_grace_period`) must allow cleanup to complete. HTTP shutdown can be restarted by external policies such as `always` or `unless-stopped`; BSM does not rewrite those policies.
 
-To run local administration or account-recovery commands inside the container, pass the container's `BSM_CONFIG_DIR` (`/config`):
+To run local administration or account-recovery commands inside the container, pass the container's `BSM_CONFIG_DIR` (`/config`) and match the runtime user (`-u 1000:1000`, or your configured `PUID:PGID`):
 
 ```sh
-docker compose exec bsm bedrock-server-manager --config-dir /config web health
-docker compose exec bsm bedrock-server-manager --config-dir /config reset-password admin
-docker compose exec bsm bedrock-server-manager --config-dir /config reset-mfa admin
-docker compose exec bsm bedrock-server-manager --config-dir /config database status
+docker compose exec -u 1000:1000 bsm bedrock-server-manager --config-dir /config web health
+docker compose exec -u 1000:1000 bsm bedrock-server-manager --config-dir /config reset-password admin
+docker compose exec -u 1000:1000 bsm bedrock-server-manager --config-dir /config reset-mfa admin
+docker compose exec -u 1000:1000 bsm bedrock-server-manager --config-dir /config database status
 ```
 
 Back up both volumes (`bsm_config` and `bsm_data`) and any external database before upgrading. In particular, `/config/credentials/` holds `jwt_secret.key`, `encryption_key.key` (used for MFA secret encryption), `internal_service_token.key`, and `backup.key` (used for encrypted `.bsmbackup` archives)—losing `/config/credentials/` invalidates existing TOTP enrollments and host-managed backup keys. Pull the chosen image and recreate the container while retaining its mounts. Deleting a container differs from deleting its volumes; avoid volume removal unless you intend to discard persisted data.
