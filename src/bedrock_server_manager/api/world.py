@@ -29,12 +29,8 @@ import os
 from typing import Optional
 
 from ..context import AppContext
-from ..error import (
-    BSMError,
-    FileOperationError,
-)
+from ..error import FileOperationError
 from ..events import trigger_event
-from ..logging import log_operation_error
 from ..models.world import (
     ExportWorldRequest,
     ExportWorldResponse,
@@ -60,27 +56,12 @@ async def get_world_name(
     """Return the configured world name (``level-name``) for a server."""
     server_name = request.server_name
     logger.debug("Attempting to get world name for server '%s'...", server_name)
-    try:
-        server = app_context.get_server(server_name)
-        world_name_str = await server.get_world_name()
-        logger.debug("Retrieved world name for '%s': '%s'", server_name, world_name_str)
-        return GetWorldNameResponse.model_validate(
-            {"status": "success", "world_name": world_name_str}
-        )
-    except BSMError as e:
-        log_operation_error(
-            logger, "Failed to get world name for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error getting world name for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    server = app_context.get_server(server_name)
+    world_name_str = await server.get_world_name()
+    logger.debug("Retrieved world name for '%s': '%s'", server_name, world_name_str)
+    return GetWorldNameResponse.model_validate(
+        {"status": "success", "world_name": world_name_str}
+    )
 
 
 @api_method("export_world", required_scope=PluginScope.WORLDS_MANAGE)
@@ -138,43 +119,28 @@ async def export_world(
                 )
             effective_export_dir = os.path.join(content_base_dir, "worlds")
         logger.debug("Initiating world export for '%s'", server_name)
-        try:
-            import aiofiles.os
+        import aiofiles.os
 
-            await aiofiles.os.makedirs(effective_export_dir, exist_ok=True)
-            world_name_str = await server.get_world_name()
-            timestamp = get_timestamp()
-            export_filename = f"{world_name_str}_export_{timestamp}.mcworld"
-            export_file_path = os.path.join(effective_export_dir, export_filename)
-            logger.debug(
-                "Exporting world '%s' to '%s'...", world_name_str, export_file_path
-            )
-            await server.worlds.export_world(world_name_str, export_file_path)
-            logger.debug(
-                "World for server '%s' exported to '%s'.", server_name, export_file_path
-            )
-            return ExportWorldResponse.model_validate(
-                {
-                    "server_name": server_name,
-                    "status": "success",
-                    "export_file": export_file_path,
-                    "message": f"World '{world_name_str}' exported successfully to {export_filename}.",
-                }
-            )
-        except (BSMError, ValueError) as e:
-            log_operation_error(
-                logger, "Failed to export world for '%s': %s", server_name, e, error=e
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error exporting world for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
+        await aiofiles.os.makedirs(effective_export_dir, exist_ok=True)
+        world_name_str = await server.get_world_name()
+        timestamp = get_timestamp()
+        export_filename = f"{world_name_str}_export_{timestamp}.mcworld"
+        export_file_path = os.path.join(effective_export_dir, export_filename)
+        logger.debug(
+            "Exporting world '%s' to '%s'...", world_name_str, export_file_path
+        )
+        await server.worlds.export_world(world_name_str, export_file_path)
+        logger.debug(
+            "World for server '%s' exported to '%s'.", server_name, export_file_path
+        )
+        return ExportWorldResponse.model_validate(
+            {
+                "server_name": server_name,
+                "status": "success",
+                "export_file": export_file_path,
+                "message": f"World '{world_name_str}' exported successfully to {export_filename}.",
+            }
+        )
     finally:
         server.operation_lock.release()
 
@@ -231,49 +197,32 @@ async def import_world(
             selected_filename,
             stop_start_server,
         )
-        try:
-            import aiofiles.ospath
+        import aiofiles.ospath
 
-            if not await aiofiles.ospath.isfile(selected_file_path):
-                raise FileNotFoundError(
-                    f"Source .mcworld file not found: {selected_file_path}"
-                )
-            imported_world_name: Optional[str] = None
-            async with server_lifecycle_manager(
-                server_name, stop_before=stop_start_server, app_context=app_context
-            ):
-                logger.debug(
-                    "Importing world from '%s' into server '%s'...",
-                    selected_filename,
-                    server_name,
-                )
-                imported_world_name = await server.worlds.import_world(
-                    selected_file_path
-                )
+        if not await aiofiles.ospath.isfile(selected_file_path):
+            raise FileNotFoundError(
+                f"Source .mcworld file not found: {selected_file_path}"
+            )
+        imported_world_name: Optional[str] = None
+        async with server_lifecycle_manager(
+            server_name, stop_before=stop_start_server, app_context=app_context
+        ):
             logger.debug(
-                "World import from '%s' for server '%s' completed.",
+                "Importing world from '%s' into server '%s'...",
                 selected_filename,
                 server_name,
             )
-            return ImportWorldResponse(
-                server_name=server_name,
-                status="success",
-                message=f"World '{imported_world_name or 'Unknown'}' imported successfully from {selected_filename}.",
-            )
-        except (BSMError, FileNotFoundError) as e:
-            log_operation_error(
-                logger, "Failed to import world for '%s': %s", server_name, e, error=e
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error importing world for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
+            imported_world_name = await server.worlds.import_world(selected_file_path)
+        logger.debug(
+            "World import from '%s' for server '%s' completed.",
+            selected_filename,
+            server_name,
+        )
+        return ImportWorldResponse(
+            server_name=server_name,
+            status="success",
+            message=f"World '{imported_world_name or 'Unknown'}' imported successfully from {selected_filename}.",
+        )
     finally:
         server.operation_lock.release()
 
@@ -304,43 +253,28 @@ async def reset_world(
         )
     try:
         logger.debug("Initiating world reset for server '%s'...", server_name)
-        try:
-            world_name_for_msg = await server.get_world_name()
-            async with server_lifecycle_manager(
-                server_name,
-                stop_before=True,
-                start_after=True,
-                restart_on_success_only=True,
-                app_context=app_context,
-            ):
-                logger.debug(
-                    "Attempting to delete world directory for world '%s'...",
-                    world_name_for_msg,
-                )
-                await server.worlds.delete_world()
+        world_name_for_msg = await server.get_world_name()
+        async with server_lifecycle_manager(
+            server_name,
+            stop_before=True,
+            start_after=True,
+            restart_on_success_only=True,
+            app_context=app_context,
+        ):
             logger.debug(
-                "World '%s' for server '%s' has been successfully reset.",
+                "Attempting to delete world directory for world '%s'...",
                 world_name_for_msg,
-                server_name,
             )
-            return ResetWorldResponse(
-                server_name=server_name,
-                status="success",
-                message=f"World '{world_name_for_msg}' reset successfully.",
-            )
-        except BSMError as e:
-            log_operation_error(
-                logger, "Failed to reset world for '%s': %s", server_name, e, error=e
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error resetting world for '%s': %s",
-                server_name,
-                e,
-                error=e,
-            )
-            raise
+            await server.worlds.delete_world()
+        logger.debug(
+            "World '%s' for server '%s' has been successfully reset.",
+            world_name_for_msg,
+            server_name,
+        )
+        return ResetWorldResponse(
+            server_name=server_name,
+            status="success",
+            message=f"World '{world_name_for_msg}' reset successfully.",
+        )
     finally:
         server.operation_lock.release()
