@@ -8,6 +8,7 @@ on:
       - Dockerfile
       - docker-entrypoint.sh
       - pyproject.toml
+      - src/**
       - .github/workflows/docker-smoke.yml
   push:
     branches: [dev]
@@ -15,6 +16,7 @@ on:
       - Dockerfile
       - docker-entrypoint.sh
       - pyproject.toml
+      - src/**
       - .github/workflows/docker-smoke.yml
 
 permissions:
@@ -27,7 +29,7 @@ concurrency:
 jobs:
   docker-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -38,25 +40,30 @@ jobs:
       - name: Build Docker image
         run: docker build --build-arg APP_VERSION=0.0.0 -t bsm:smoke .
 
-      - name: Verify non-root default, custom PUID/PGID, PUID=0, --user, and guards
+      - name: Verify non-root default, custom PUID/PGID, symlinks, PUID=0, --user, and guards
         run: |
           set -euo pipefail
           tmpdir=$(mktemp -d)
           legacy_dir=$(mktemp -d)
-          trap 'sudo rm -rf "${tmpdir:-}" "${legacy_dir:-}" 2>/dev/null || true' EXIT
+          outside_dir=$(mktemp -d)
+          trap 'sudo rm -rf "${tmpdir:-}" "${legacy_dir:-}" "${outside_dir:-}" 2>/dev/null || true' EXIT
 
-          # 1. Default non-root execution (1000:1000, HOME=/home/bsm)
-          out=$(docker run --rm bsm:smoke sh -c 'echo "$(id -u):$(id -g):$HOME"')
+          # 1. Default non-root execution (1000:1000, HOME=/home/bsm, setpriv & libcurl4 present)
+          out=$(docker run --rm bsm:smoke sh -c 'command -v setpriv >/dev/null && ldconfig -p | grep -q libcurl && echo "$(id -u):$(id -g):$HOME"')
           test "$out" = "1000:1000:/home/bsm"
 
-          # 2. Custom PUID/PGID + nested root-owned volume migration (without following symlinks)
+          # 2. Custom PUID/PGID + nested root-owned volume migration without following symlinks
           mkdir -p "$tmpdir/config/credentials" "$tmpdir/data/servers/world/db"
           touch "$tmpdir/config/credentials/secret.key" "$tmpdir/data/servers/world/db/CURRENT"
+          touch "$outside_dir/external.txt"
+          ln -s /outside/external.txt "$tmpdir/data/ext_link"
           out=$(docker run --rm -e PUID=1234 -e PGID=1234 \
             -e BSM_CONFIG_DIR=/config -e BSM_DATA_DIR=/data \
-            -v "$tmpdir/config:/config" -v "$tmpdir/data:/data" \
-            bsm:smoke sh -c 'echo "$(id -u):$(id -g):$(stat -c %u:%g /data/servers/world/db/CURRENT)"')
-          test "$out" = "1234:1234:1234:1234"
+            -v "$tmpdir/config:/config" -v "$tmpdir/data:/data" -v "$outside_dir:/outside" \
+            bsm:smoke sh -c 'echo "$(id -u):$(id -g):$(stat -c %u:%g /data/servers/world/db/CURRENT):$(stat -c %u:%g /config/credentials/secret.key)"')
+          test "$out" = "1234:1234:1234:1234:1234:1234"
+          # External symlink target must NOT have been chowned to 1234:1234
+          test "$(stat -c %u "$outside_dir/external.txt")" != "1234"
 
           # 3. Explicit PUID=0 opt-in
           out=$(docker run --rm -e PUID=0 -e PGID=0 bsm:smoke id -u)
@@ -66,11 +73,13 @@ jobs:
           out=$(docker run --rm --user 1000:1000 bsm:smoke sh -c 'echo "$(id -u):$(id -g)"')
           test "$out" = "1000:1000"
 
-          # 5. Invalid PUID rejected cleanly
-          if docker run --rm -e PUID=notanumber bsm:smoke true 2>/dev/null; then
-            echo "Expected invalid PUID to fail" >&2
-            exit 1
-          fi
+          # 5. Invalid PUID and PGID rejected cleanly
+          for env_pair in "PUID=notanumber" "PGID=-1"; do
+            if docker run --rm -e "$env_pair" bsm:smoke true 2>/dev/null; then
+              echo "Expected invalid $env_pair to fail" >&2
+              exit 1
+            fi
+          done
 
           # 6. Legacy /root/.config/bedrock-server-manager guard refuses silent fresh init
           touch "$legacy_dir/existing.db"
@@ -78,19 +87,31 @@ jobs:
             echo "Expected legacy root-home guard to fail" >&2
             exit 1
           fi
+          # Explicit PUID=0 still allows running against legacy root-home until migrated
+          out=$(docker run --rm -e PUID=0 -e PGID=0 -v "$legacy_dir:/root/.config/bedrock-server-manager" bsm:smoke id -u)
+          test "$out" = "0"
 
-      - name: Verify live startup, HEALTHCHECK, and graceful shutdown
+      - name: Verify live startup, HTTP API, CLI admin commands, persistence, backup drill, and graceful shutdown
         run: |
           set -euo pipefail
+          vol_dir=$(mktemp -d)
+          mkdir -p "$vol_dir/config" "$vol_dir/data"
+          cid=""
+          cid2=""
+          trap 'docker rm -f "${cid:-}" "${cid2:-}" >/dev/null 2>&1 || true; sudo rm -rf "${vol_dir:-}" 2>/dev/null || true' EXIT
+
+          # 1. Start container with persistent mounts, exposed port, and extra start arg (--debug)
           cid=$(docker run -d \
             --health-interval=2s \
             --health-start-period=2s \
+            -p 127.0.0.1:11325:11325 \
             -e BSM_CONFIG_DIR=/config \
             -e BSM_DATA_DIR=/data \
-            bsm:smoke start)
-          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+            -v "$vol_dir/config:/config" \
+            -v "$vol_dir/data:/data" \
+            bsm:smoke start --debug)
 
-          # Wait up to 60s for Docker's reported HEALTHCHECK status to become healthy
+          # 2. Wait up to 60s for Docker's reported HEALTHCHECK status to become healthy
           healthy=0
           for _ in $(seq 1 30); do
             status=$(docker inspect --format '{{.State.Health.Status}}' "$cid")
@@ -107,11 +128,73 @@ jobs:
             exit 1
           fi
 
-          # Verify main process runs as UID 1000
+          # 3. Verify main process runs as UID 1000 and received --debug
           uid=$(docker exec "$cid" sh -c 'stat -c %u /proc/1')
           test "$uid" = "1000"
+          cmdline=$(docker exec "$cid" tr '\0' ' ' </proc/1/cmdline)
+          echo "$cmdline" | grep -q -- "--debug"
 
-          # Verify graceful shutdown exits cleanly with code 0 (not SIGKILL 137)
+          # 4. Verify live HTTP API responds on published port
+          setup_json=$(curl -fsS http://127.0.0.1:11325/api/setup/status)
+          echo "$setup_json" | grep -q '"needs_setup":true'
+
+          # 5. Verify local administrative CLI commands under matching UID 1000:1000
+          docker exec -u 1000:1000 "$cid" bedrock-server-manager --config-dir /config web health --quiet
+          docker exec -u 1000:1000 "$cid" bedrock-server-manager --config-dir /config database status
+
+          # 6. Verify persisted credentials & DB files are owned by 1000:1000 with private permissions
+          cred_info=$(docker exec "$cid" stat -c '%u:%g:%a' /config/credentials)
+          test "$cred_info" = "1000:1000:700"
+
+          # 7. Verify graceful shutdown exits cleanly with code 0 (not SIGKILL 137)
           docker stop --time 30 "$cid"
           exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$cid")
           test "$exit_code" = "0"
+          docker rm "$cid"
+          cid=""
+
+          # 8. Verify offline application backup create + drill inside container as non-root
+          docker run --rm \
+            -e BSM_CONFIG_DIR=/config \
+            -e BSM_DATA_DIR=/data \
+            -v "$vol_dir/config:/config" \
+            -v "$vol_dir/data:/data" \
+            bsm:smoke bedrock-server-manager --config-dir /config backup create \
+              --output /data/smoke.bsmappbackup --no-encrypt
+          docker run --rm \
+            -e BSM_CONFIG_DIR=/config \
+            -e BSM_DATA_DIR=/data \
+            -v "$vol_dir/config:/config" \
+            -v "$vol_dir/data:/data" \
+            bsm:smoke bedrock-server-manager --config-dir /config backup drill /data/smoke.bsmappbackup
+          test "$(stat -c %u:%g "$vol_dir/data/smoke.bsmappbackup")" = "1000:1000"
+
+          # 9. Verify persistence across container recreation (second container reuses /config and /data)
+          cid2=$(docker run -d \
+            --health-interval=2s \
+            --health-start-period=2s \
+            -p 127.0.0.1:11325:11325 \
+            -e BSM_CONFIG_DIR=/config \
+            -e BSM_DATA_DIR=/data \
+            -v "$vol_dir/config:/config" \
+            -v "$vol_dir/data:/data" \
+            bsm:smoke start)
+
+          healthy2=0
+          for _ in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$cid2")
+            if [ "$status" = "healthy" ]; then
+              healthy2=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy2" != "1" ]; then
+            docker inspect --format '{{json .State.Health}}' "$cid2"
+            docker logs "$cid2"
+            echo "Recreated container did not become healthy" >&2
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:11325/api/setup/status | grep -q '"needs_setup":true'
+          docker stop --time 30 "$cid2"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$cid2")" = "0"
