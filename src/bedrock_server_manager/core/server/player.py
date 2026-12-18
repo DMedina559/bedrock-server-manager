@@ -21,7 +21,6 @@ class ServerPlayers:
         self.logger = logging.LoggerAdapter(
             logging.getLogger(__name__), {"server_name": server.server_name}
         )
-        self._log_file_cursor = 0
         self._scan_log_cursor = 0
 
     def _parse_player_log_events(
@@ -133,17 +132,6 @@ class ServerPlayers:
                 f"Could not read log file for player scanning: {e}"
             ) from e
 
-    async def update_online_players(self) -> List[Dict[str, str]]:
-        """Update online-player records from new complete log lines.
-
-        Return name/XUID records and retain the cursor. Clear players when the
-        server is stopped.
-        """
-        await self.server.is_running()
-        # Compatibility accessor: live presence is owned by the output consumer.
-        return self.server.players
-
     def reset(self) -> None:
         """Reset both log consumers when the process starts or stops."""
-        self._log_file_cursor = 0
         self._scan_log_cursor = 0

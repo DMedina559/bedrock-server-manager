@@ -80,13 +80,13 @@ async def test_concurrent_initial_writes_preserve_both_values(
     original = server.storage.commit_record
     first = True
 
-    async def delayed(state, changeset, name, **kwargs):
+    async def delayed(name, **kwargs):
         nonlocal first
         if first:
             first = False
             entered.set()
             await release.wait()
-        await original(state, changeset, name, **kwargs)
+        return await original(name, **kwargs)
 
     monkeypatch.setattr(server.storage, "commit_record", delayed)
     initial = asyncio.create_task(

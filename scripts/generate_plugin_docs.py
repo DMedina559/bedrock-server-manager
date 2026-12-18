@@ -39,13 +39,10 @@ def main():
 
     for name, content in references.items():
         path = output / name
-        if args.check:
-            if not path.exists() or path.read_text(encoding="utf-8") != content:
-                parser.exit(
-                    1, f"{name} is stale; run python scripts/generate_plugin_docs.py\n"
-                )
-        else:
-            path.write_text(content, encoding="utf-8")
+        if not path.exists() or path.read_text(encoding="utf-8") != content:
+            parser.exit(
+                1, f"{name} is stale; run python scripts/generate_plugin_docs.py\n"
+            )
 
 
 if __name__ == "__main__":

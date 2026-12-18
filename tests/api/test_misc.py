@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.misc import prune_download_cache
-from bedrock_server_manager.api.models import PruneDownloadCacheRequest
+from bedrock_server_manager.models import PruneDownloadCacheRequest
 
 
 async def test_download_retention_and_validation(app_context, tmp_path):

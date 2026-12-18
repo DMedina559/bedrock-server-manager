@@ -79,6 +79,18 @@ class WorldOperationNotificationsPlugin(PluginBase):
                 "Server '%s' not running, skipping %s warning.", server_name, context
             )
 
+    async def _safe_player_count(self, server_name: str) -> int:
+        try:
+            summary = await self.api.server.get_summary(
+                request=GetServerSummaryRequest(server_name=server_name)
+            )
+            return summary.summary.player_count if summary.status == "success" else 0
+        except Exception as exc:
+            self.logger.debug(
+                "Could not fetch player summary for '%s': %s", server_name, exc
+            )
+            return 0
+
     @app_event("before_world_export")
     async def send_export_warning(self, **kwargs: Any):
         """Notifies players before a world export begins."""
@@ -86,17 +98,15 @@ class WorldOperationNotificationsPlugin(PluginBase):
         if not await self.get_plugin_setting("notify_export", default=True):
             return
 
-        server_name = str(kwargs.get("server_name"))
+        server_name = kwargs.get("server_name")
+        if not server_name:
+            return
+        server_name = str(server_name)
         export_dir = kwargs.get("export_dir")
         self.logger.debug(
             "Handling before_world_export for '%s' to '%s'.", server_name, export_dir
         )
-        summary = await self.api.server.get_summary(
-            request=GetServerSummaryRequest(server_name=server_name)
-        )
-        player_count = (
-            summary.summary.player_count if summary.status == "success" else 0
-        )
+        player_count = await self._safe_player_count(server_name)
         if player_count > 0:
             await self._send_ingame_warning(
                 server_name,
@@ -111,17 +121,15 @@ class WorldOperationNotificationsPlugin(PluginBase):
         if not await self.get_plugin_setting("notify_import", default=True):
             return
 
-        server_name = str(kwargs.get("server_name"))
+        server_name = kwargs.get("server_name")
+        if not server_name:
+            return
+        server_name = str(server_name)
         file_path = kwargs.get("file_path")
         self.logger.debug(
             "Handling before_world_import for '%s' from '%s'.", server_name, file_path
         )
-        summary = await self.api.server.get_summary(
-            request=GetServerSummaryRequest(server_name=server_name)
-        )
-        player_count = (
-            summary.summary.player_count if summary.status == "success" else 0
-        )
+        player_count = await self._safe_player_count(server_name)
         if player_count > 0:
             await self._send_ingame_warning(
                 server_name,
@@ -136,17 +144,15 @@ class WorldOperationNotificationsPlugin(PluginBase):
         if not await self.get_plugin_setting("notify_reset", default=True):
             return
 
-        server_name = str(kwargs.get("server_name"))
+        server_name = kwargs.get("server_name")
+        if not server_name:
+            return
+        server_name = str(server_name)
         self.logger.debug("Handling before_world_reset for '%s'.", server_name)
         self.logger.debug(
             "Critical operation: World reset initiated for server '%s'.", server_name
         )
-        summary = await self.api.server.get_summary(
-            request=GetServerSummaryRequest(server_name=server_name)
-        )
-        player_count = (
-            summary.summary.player_count if summary.status == "success" else 0
-        )
+        player_count = await self._safe_player_count(server_name)
         if player_count > 0:
             await self._send_ingame_warning(
                 server_name,

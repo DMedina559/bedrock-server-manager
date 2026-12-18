@@ -4,7 +4,6 @@ FastAPI router for the main web application.
 """
 
 import html
-import logging
 import os
 import re
 from urllib.parse import quote
@@ -14,8 +13,6 @@ import aiofiles.ospath
 import bsm_frontend
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(include_in_schema=False)
 

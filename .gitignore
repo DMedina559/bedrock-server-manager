@@ -150,6 +150,10 @@ venv.bak/
 .mypy_cache/
 .dmypy.json
 dmypy.json
+.ruff_cache/
+
+# Local logs
+logs/
 
 # Pyre type checker
 .pyre/

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from logging import Logger, getLogger
+from logging import getLogger
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from sqlalchemy import inspect, select
@@ -47,7 +47,6 @@ class AppContext:
         data_dir: Optional[str] = None,
         db_url: Optional[str] = None,
         log_level: Optional[str] = None,
-        logger: Optional[Logger] = None,
     ):
         """Initialize the AppContext."""
 
@@ -56,7 +55,6 @@ class AppContext:
         self._log_dir: Optional[str] = None
         self._db_url: Optional[str] = db_url
         self._log_level: Optional[str] = log_level
-        self._logger: Optional[Logger] = logger
         self._settings: Optional["Settings"] = None
         self._db: Optional["Database"] = None
         self._state: Optional["AppState"] = None
@@ -414,11 +412,33 @@ class AppContext:
                 self._task_manager.shutdown,
                 self.settings.get("lifecycle.task_drain_timeout_seconds", 30.0),
             )
-        # Server stop hooks still have their plugins and transports available.
+        # Priority 2: stop managed servers and drain their process workers while
+        # plugins, event listeners, and WebSocket transports are still active.
         if self._bedrock_process_manager is not None and (
             started is None or "servers" in started
         ):
-            await stop("stop servers", self._bedrock_process_manager.shutdown)
+            server_stop_deadline = max(
+                timeout,
+                float(self.settings.get("lifecycle.server_stop_timeout_seconds", 10.0))
+                + float(
+                    self.settings.get("lifecycle.output_drain_timeout_seconds", 2.0)
+                )
+                + 10.0,
+            )
+            await stop(
+                "stop servers",
+                self._bedrock_process_manager.shutdown,
+                server_stop_deadline,
+            )
+        for server in list(self._servers.values()):
+            await stop(f"drain process {server.server_name}", server.process.drain)
+        if any(server.process.has_pending_work for server in self._servers.values()):
+            self.lifecycle_phase = LifecyclePhase.FAILED
+            raise ExceptionGroup(
+                "Application shutdown paused; process workers remain active",
+                errors or [RuntimeError("Process workers are still draining.")],
+            )
+        # Priority 3: unload plugins and flush queued identities before closing events.
         if self._plugin_manager is not None and (
             started is None or "plugins" in started
         ):
@@ -429,22 +449,16 @@ class AppContext:
                     RuntimeError("Plugin router lifespans are still draining.")
                 )
                 raise ExceptionGroup("Application shutdown failed", errors)
-        for server in list(self._servers.values()):
-            await stop(f"drain process {server.server_name}", server.process.drain)
-        if any(server.process.has_pending_work for server in self._servers.values()):
-            self.lifecycle_phase = LifecyclePhase.FAILED
-            raise ExceptionGroup(
-                "Application shutdown paused; process workers remain active",
-                errors or [RuntimeError("Process workers are still draining.")],
-            )
         if getattr(self, "_player_identity_writer", None) is not None:
             await stop("flush player identities", self._player_identity_writer.shutdown)
+        # Priority 4: drain event bus while WebSocket transports are still open.
         if self._events is not None:
             await stop("drain events", self._events.close)
             if self._events.has_pending_work:
                 self.lifecycle_phase = LifecyclePhase.FAILED
                 errors.append(RuntimeError("Event workers are still draining."))
                 raise ExceptionGroup("Application shutdown failed", errors)
+        # Priority 5: close transports, persist state, and dispose diagnostics/DB.
         if self._connection_manager is not None:
             await stop("close websockets", self._connection_manager.shutdown)
         await stop("flush state", self.flush)
@@ -477,17 +491,6 @@ class AppContext:
             self._pre_app_config_cache = bcm_config.load_config()
         return self._pre_app_config_cache
 
-    def get_pre_app_config(self, key: str, default: Any = None) -> Any:
-        """Read a dotted key from cached bootstrap configuration or return its default."""
-        keys = key.split(".")
-        value = self.pre_app_config
-        for k in keys:
-            if isinstance(value, dict) and k in value:
-                value = value[k]
-            else:
-                return default
-        return value
-
     @property
     def config_dir(self) -> str:
         """str: The absolute path to the application's configuration directory."""
@@ -508,7 +511,12 @@ class AppContext:
     def db_url(self) -> str:
         """str: The application's configured database URL."""
         if self._db_url is None:
-            self._db_url = str(self.pre_app_config.get("db_url"))
+            raw_db_url = self.pre_app_config.get("db_url")
+            if not raw_db_url:
+                from .error import ConfigurationError
+
+                raise ConfigurationError("Database URL ('db_url') is not configured.")
+            self._db_url = str(raw_db_url)
         return self._db_url
 
     @property
@@ -537,7 +545,7 @@ class AppContext:
         if self._needs_setup is False:
             return False
 
-        if not self._db:
+        if not self._db and not self.pre_app_config.get("db_url"):
             return True
 
         from .db.models import User

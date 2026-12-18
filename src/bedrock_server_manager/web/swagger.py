@@ -17,6 +17,18 @@ _SWAGGER_PRESENTATION = (
 )
 
 
+_SWAGGER_JS_URL = (
+    "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"
+)
+_SWAGGER_JS_SRI = (
+    "sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep"
+)
+_SWAGGER_CSS_URL = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css"
+_SWAGGER_CSS_SRI = (
+    "sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn"
+)
+
+
 def configure_swagger(app: FastAPI) -> None:
     presentation = _SWAGGER_PRESENTATION
 
@@ -26,8 +38,8 @@ def configure_swagger(app: FastAPI) -> None:
         response = get_swagger_ui_html(
             openapi_url=f"{prefix}{app.openapi_url}",
             title=f"{app.title} - Swagger UI",
-            swagger_js_url="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js",
-            swagger_css_url="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css",
+            swagger_js_url=_SWAGGER_JS_URL,
+            swagger_css_url=_SWAGGER_CSS_URL,
             swagger_ui_parameters={
                 **(app.swagger_ui_parameters or {}),
                 "persistAuthorization": False,
@@ -44,6 +56,16 @@ window.fetch = (input, init = {}) => swaggerFetch(input, {...init, credentials: 
 </script>"""
         body = bytes(response.body).decode()
         body = body.replace(
+            f'href="{_SWAGGER_CSS_URL}"',
+            f'href="{_SWAGGER_CSS_URL}" integrity="{_SWAGGER_CSS_SRI}" crossorigin="anonymous"',
+            1,
+        )
+        body = body.replace(
+            f'src="{_SWAGGER_JS_URL}"',
+            f'src="{_SWAGGER_JS_URL}" integrity="{_SWAGGER_JS_SRI}" crossorigin="anonymous"',
+            1,
+        )
+        body = body.replace(
             "<script src=", presentation + transport + "\n<script src=", 1
         )
         body = body.replace(
@@ -52,7 +74,7 @@ window.fetch = (input, init = {}) => swaggerFetch(input, {...init, credentials: 
         )
         # Resolve relative OAuth token URLs against the trusted ingress prefix,
         # rather than /docs or a deep page URL.
-        base = json.dumps(f"{prefix}/")
+        base = json.dumps(f"{prefix}/").replace("<", "\\u003c")
         body = body.replace(
             "requestInterceptor: request => {",
             f"requestInterceptor: request => {{ request.url = new URL(request.url, window.location.origin + {base}).href;",

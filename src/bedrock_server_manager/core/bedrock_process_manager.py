@@ -45,6 +45,7 @@ class BedrockProcessManager:
         self.recovery_failures: set[str] = set()
         self._healthy_since: dict[str, float] = {}
         self.monitor_observed_at: float | None = None
+        self._monitor_observed_monotonic: float | None = None
         self.monitor_failures = 0
         self.monitor_observations: dict[str, float] = {}
         self.monitor_errors: dict[str, str] = {}
@@ -69,8 +70,8 @@ class BedrockProcessManager:
         if self.recovery_failures or self.monitor_errors:
             return False
         if (
-            self.monitor_observed_at is not None
-            and time.time() - self.monitor_observed_at
+            self._monitor_observed_monotonic is not None
+            and time.monotonic() - self._monitor_observed_monotonic
             > max(30, self.settings.get("monitoring.process_interval_sec", 10) * 3)
         ):
             return False
@@ -98,6 +99,7 @@ class BedrockProcessManager:
         if self.monitoring_task is None or self.monitoring_task.done():
             self._shutdown_event = asyncio.Event()
             self.monitor_observed_at = time.time()
+            self._monitor_observed_monotonic = time.monotonic()
             self.monitoring_task = asyncio.create_task(self._monitor_servers())
 
     async def add_server(self, server: "BedrockServer"):
@@ -315,6 +317,7 @@ class BedrockProcessManager:
 
                 self._wake.clear()
                 self.monitor_observed_at = time.time()
+                self._monitor_observed_monotonic = time.monotonic()
                 for server_name, server in list(self.servers.items()):
                     if server_name not in self._server_checks:
                         task = asyncio.create_task(
@@ -359,6 +362,7 @@ class BedrockProcessManager:
             self._server_checks.pop(name, None)
         if not task.cancelled():
             self.monitor_observed_at = time.time()
+            self._monitor_observed_monotonic = time.monotonic()
         if not task.cancelled() and task.exception() is not None:
             self.logger.error(
                 "Server monitor failed for '%s'.", name, exc_info=task.exception()

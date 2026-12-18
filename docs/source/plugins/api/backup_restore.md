@@ -223,37 +223,6 @@ result = await self.api.backup_restore.inspect_server_backup(request)
 ---
 
 
-## `backup_restore.list_backup_files`
-```python
-await self.api.backup_restore.list_backup_files(request: bedrock_server_manager.models.backup_restore.ListBackupFilesRequest)
-```
-- **Async (Requires await):** Yes
-
-- **Description:** Lists available backup files for a given server and type.
-
-- **Required Permission:** `backups:read`
-
-- **Returns:** `ListBackupFilesResponse`
-
-Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
-
-```python
-from bedrock_server_manager.models import ListBackupFilesRequest
-request = ListBackupFilesRequest(server_name='example', backup_type=...)
-result = await self.api.backup_restore.list_backup_files(request)
-```
-- **Request schema:** [ListBackupFilesRequest](models.md#listbackupfilesrequest)
-- **Response schema:** [ListBackupFilesResponse](models.md#listbackupfilesresponse)
-- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
-**Parameters:**
-
-| Name | Type | Default |
-|------|------|---------|
-| `request` | `bedrock_server_manager.models.backup_restore.ListBackupFilesRequest` | `REQUIRED` |
-
----
-
-
 ## `backup_restore.list_server_snapshots`
 ```python
 await self.api.backup_restore.list_server_snapshots(request: bedrock_server_manager.models.backup_restore.ListSnapshotsRequest)
@@ -409,68 +378,6 @@ result = await self.api.backup_restore.recover_server_backup(request)
 ---
 
 
-## `backup_restore.restore_all`
-```python
-await self.api.backup_restore.restore_all(request: bedrock_server_manager.models.backup_restore.RestoreAllRequest)
-```
-- **Async (Requires await):** Yes
-
-- **Description:** Restores the server from the latest available backups.
-
-- **Required Permission:** `backups:restore`
-
-- **Returns:** `RestoreAllResponse`
-
-Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
-
-```python
-from bedrock_server_manager.models import RestoreAllRequest
-request = RestoreAllRequest(server_name='example')
-result = await self.api.backup_restore.restore_all(request)
-```
-- **Request schema:** [RestoreAllRequest](models.md#restoreallrequest)
-- **Response schema:** [RestoreAllResponse](models.md#restoreallresponse)
-- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
-**Parameters:**
-
-| Name | Type | Default |
-|------|------|---------|
-| `request` | `bedrock_server_manager.models.backup_restore.RestoreAllRequest` | `REQUIRED` |
-
----
-
-
-## `backup_restore.restore_config_file`
-```python
-await self.api.backup_restore.restore_config_file(request: bedrock_server_manager.models.backup_restore.RestoreConfigFileRequest)
-```
-- **Async (Requires await):** Yes
-
-- **Description:** Restores a specific config file from a backup.
-
-- **Required Permission:** `backups:restore`
-
-- **Returns:** `RestoreConfigFileResponse`
-
-Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
-
-```python
-from bedrock_server_manager.models import RestoreConfigFileRequest
-request = RestoreConfigFileRequest(server_name='example', backup_file_path=...)
-result = await self.api.backup_restore.restore_config_file(request)
-```
-- **Request schema:** [RestoreConfigFileRequest](models.md#restoreconfigfilerequest)
-- **Response schema:** [RestoreConfigFileResponse](models.md#restoreconfigfileresponse)
-- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
-**Parameters:**
-
-| Name | Type | Default |
-|------|------|---------|
-| `request` | `bedrock_server_manager.models.backup_restore.RestoreConfigFileRequest` | `REQUIRED` |
-
----
-
-
 ## `backup_restore.restore_server_snapshot`
 ```python
 await self.api.backup_restore.restore_server_snapshot(request: bedrock_server_manager.models.backup_restore.RestoreSnapshotRequest)
@@ -498,34 +405,3 @@ result = await self.api.backup_restore.restore_server_snapshot(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.backup_restore.RestoreSnapshotRequest` | `REQUIRED` |
-
----
-
-
-## `backup_restore.restore_world`
-```python
-await self.api.backup_restore.restore_world(request: bedrock_server_manager.models.backup_restore.RestoreWorldRequest)
-```
-- **Async (Requires await):** Yes
-
-- **Description:** Restores a server's world from a specific backup file.
-
-- **Required Permission:** `backups:restore`
-
-- **Returns:** `RestoreWorldResponse`
-
-Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
-
-```python
-from bedrock_server_manager.models import RestoreWorldRequest
-request = RestoreWorldRequest(server_name='example', backup_file_path=...)
-result = await self.api.backup_restore.restore_world(request)
-```
-- **Request schema:** [RestoreWorldRequest](models.md#restoreworldrequest)
-- **Response schema:** [RestoreWorldResponse](models.md#restoreworldresponse)
-- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
-**Parameters:**
-
-| Name | Type | Default |
-|------|------|---------|
-| `request` | `bedrock_server_manager.models.backup_restore.RestoreWorldRequest` | `REQUIRED` |

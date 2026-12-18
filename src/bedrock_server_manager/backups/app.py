@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import hashlib
 import json
 import logging
 import os
 import shutil
+import sqlite3
+import stat
 import tarfile
 import tempfile
 import time
@@ -32,14 +33,19 @@ from ..web.process import check_bsm_offline
 from .archive import (
     ARCHIVE_BUFFER_SIZE,
     COMPRESSION_LEVELS,
+    MAX_BYTES,
+    MAX_FILES,
     BoundedTarInfo,
     _CancellableReader,
     add_json,
+    digest,
     header,
+    publish_archive,
     safe_name,
 )
 from .credentials import (
     BackupCredentials,
+    atomic_json,
     key_id,
     private_directory,
     protect,
@@ -54,6 +60,7 @@ from .models import (
     AppDrillResult,
     BackupHeader,
 )
+from .space import ensure_free_space
 
 logger = logging.getLogger(__name__)
 
@@ -102,9 +109,7 @@ class AppBackupCatalog:
 
     def save(self, data: dict[str, Any]) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        temp = self.directory / f".catalog.{uuid4().hex}.tmp"
-        temp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        temp.replace(self.path)
+        atomic_json(self.path, data)
 
     def record_backup(self, summary: AppBackupSummary) -> None:
         data = self.load()
@@ -136,11 +141,29 @@ def assert_bsm_offline(config_dir: str, data_dir: str, db_url: str) -> None:
 
 
 def _compute_sha256(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(65536):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+    return digest(path)
+
+
+def _sqlite_path_from_url(sync_url: str) -> Path | None:
+    if not sync_url.startswith("sqlite:"):
+        return None
+    from sqlalchemy.engine.url import make_url
+
+    db_path = make_url(sync_url).database
+    if not db_path or db_path == ":memory:":
+        return None
+    return Path(db_path)
+
+
+def _backup_sqlite_file(src_path: Path, dst_path: Path) -> None:
+    """Create a WAL-consistent SQLite backup copy using sqlite3.Connection.backup."""
+    from contextlib import closing
+
+    with (
+        closing(sqlite3.connect(str(src_path))) as src_conn,
+        closing(sqlite3.connect(str(dst_path))) as dst_conn,
+    ):
+        src_conn.backup(dst_conn)
 
 
 def _copy_tree_filtered(
@@ -148,20 +171,23 @@ def _copy_tree_filtered(
     dst: Path,
     excluded_dirs: frozenset[str] = EXCLUDED_DIR_NAMES,
 ) -> list[tuple[Path, str]]:
-    """Copy directory recursively, excluding transient/runtime/server files. Returns (dest_path, rel_path)."""
+    """Copy directory recursively, excluding transient/runtime/server files and symlinks."""
     copied: list[tuple[Path, str]] = []
     if not src.exists() or not src.is_dir():
         return copied
 
     dst.mkdir(parents=True, exist_ok=True)
-    for root, dirs, files in os.walk(src):
+    for root, dirs, files in os.walk(src, followlinks=False):
+        root_path = Path(root)
         dirs[:] = [
             d
             for d in dirs
-            if d not in excluded_dirs and not d.startswith((".tmp", "tmp"))
+            if d not in excluded_dirs
+            and not d.startswith((".tmp", "tmp"))
+            and not (root_path / d).is_symlink()
         ]
 
-        rel_root = Path(root).relative_to(src)
+        rel_root = root_path.relative_to(src)
         target_dir = dst / rel_root
         target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -170,7 +196,9 @@ def _copy_tree_filtered(
                 filename.endswith(ext) for ext in EXCLUDED_EXTENSIONS
             ) or filename.startswith(".tmp"):
                 continue
-            src_file = Path(root) / filename
+            src_file = root_path / filename
+            if src_file.is_symlink() or not src_file.is_file():
+                continue
             dst_file = target_dir / filename
             shutil.copy2(src_file, dst_file)
             rel_file = str(rel_root / filename).replace("\\", "/")
@@ -254,10 +282,11 @@ def create_app_backup(
             active_key = credentials.get()
             password = active_key.secret.get_secret_value()
             kid = active_key.key_id
-        except ConfigurationError:
-            # Keyring not initialized; proceed unencrypted if no key present
-            password = None
-            kid = None
+        except ConfigurationError as exc:
+            raise ApplicationBackupError(
+                "Backup encryption is enabled, but no active backup key is available. "
+                "Provide a recovery key or explicitly disable encryption."
+            ) from exc
 
     alembic_rev: str | None = None
 
@@ -281,12 +310,11 @@ def create_app_backup(
                 run_async(backup_database(database_instance, str(json_dump_path)))
 
                 sync_url = database_instance._get_sync_db_url()
-                if sync_url.startswith("sqlite:///"):
-                    raw_db_path = Path(sync_url.split("sqlite:///")[1])
-                    if raw_db_path.is_file():
-                        shutil.copy2(raw_db_path, db_content_dir / "database.sqlite3")
+                raw_db_path = _sqlite_path_from_url(sync_url)
             finally:
                 database_instance.close()
+            if raw_db_path is not None and raw_db_path.is_file():
+                _backup_sqlite_file(raw_db_path, db_content_dir / "database.sqlite3")
 
         # 2. Config directory
         if "config" in selected_components:
@@ -371,8 +399,8 @@ def create_app_backup(
                         path=rel_path,
                         component=comp,
                         size=size,
-                        executable=os.access(abs_path, os.X_OK)
-                        and not abs_path.suffix == ".json",
+                        executable=bool(abs_path.stat().st_mode & stat.S_IXUSR)
+                        and abs_path.suffix != ".json",
                         sha256=sha256,
                     )
                 )
@@ -419,37 +447,39 @@ def create_app_backup(
                     tar.addfile(t_info, f_stream)
 
         # Wrap in SecureTarArchive v3 with bsm.json container header
-        temp_archive = temp_dir / "archive.bsmappbackup"
-        with SecureTarArchive(
-            temp_archive,
-            "w",
-            password=password,
-            create_version=3,
-            bufsize=ARCHIVE_BUFFER_SIZE,
-        ) as archive:
-            add_json(
-                archive.tar,
-                "bsm.json",
-                BackupHeader(
-                    format="bsmbackup",
-                    container_version=1,
-                    encrypted=password is not None,
-                    key_id=kid,
-                ).model_dump(),
-            )
-            info = tarfile.TarInfo("payload.tar.gz")
-            info.size = payload_tar.stat().st_size
-            info.mode = 0o600
-            with payload_tar.open("rb", buffering=0) as source:
-                reader = _CancellableReader(source, buffer_size=ARCHIVE_BUFFER_SIZE)
-                if password is not None:
-                    archive.import_tar(reader, info)
-                else:
-                    archive.tar.addfile(info, reader)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_archive = output_path.parent / f".app-backup.{uuid4().hex}.tmp"
+        try:
+            with SecureTarArchive(
+                temp_archive,
+                "w",
+                password=password,
+                create_version=3,
+                bufsize=ARCHIVE_BUFFER_SIZE,
+            ) as archive:
+                add_json(
+                    archive.tar,
+                    "bsm.json",
+                    BackupHeader(
+                        format="bsmbackup",
+                        container_version=1,
+                        encrypted=password is not None,
+                        key_id=kid,
+                    ).model_dump(),
+                )
+                info = tarfile.TarInfo("payload.tar.gz")
+                info.size = payload_tar.stat().st_size
+                info.mode = 0o600
+                with payload_tar.open("rb", buffering=0) as source:
+                    reader = _CancellableReader(source, buffer_size=ARCHIVE_BUFFER_SIZE)
+                    if password is not None:
+                        archive.import_tar(reader, info)
+                    else:
+                        archive.tar.addfile(info, reader)
 
-        if output_path.exists():
-            output_path.unlink()
-        shutil.move(str(temp_archive), str(output_path))
+            publish_archive(temp_archive, output_path)
+        finally:
+            temp_archive.unlink(missing_ok=True)
 
     # Record in catalog
     catalog = AppBackupCatalog(output_path.parent)
@@ -510,32 +540,93 @@ def unpack_app_archive(
                 if hdr.encrypted
                 else archive.tar.extractfile(members[1])
             )
-            assert source is not None
+            if source is None:
+                raise ApplicationBackupError("Missing payload stream in archive.")
 
             packed = destination / f".payload.{uuid4().hex}"
+            dest_resolved = destination.resolve()
             try:
+                copied_payload = 0
                 with source as decrypted, open(packed, "wb") as output:
-                    shutil.copyfileobj(decrypted, output)
+                    while chunk := decrypted.read(ARCHIVE_BUFFER_SIZE):
+                        copied_payload += len(chunk)
+                        if copied_payload > MAX_BYTES:
+                            raise ApplicationBackupError(
+                                "Application backup payload exceeds maximum allowed size."
+                            )
+                        output.write(chunk)
 
-                with tarfile.open(packed, mode="r:gz") as payload_tar:
+                with tarfile.open(
+                    packed, mode="r:gz", tarinfo=BoundedTarInfo
+                ) as payload_tar:
                     manifest_member = payload_tar.getmember("manifest.json")
                     f_stream = payload_tar.extractfile(manifest_member)
-                    assert f_stream is not None
+                    if f_stream is None:
+                        raise ApplicationBackupError(
+                            "Missing manifest.json inside application backup."
+                        )
                     manifest = AppBackupManifest.model_validate_json(f_stream.read())
 
                     if materialize:
+                        expected_files = {
+                            safe_name(entry.path): entry for entry in manifest.files
+                        }
+                        expected_dirs = {safe_name(d) for d in manifest.directories}
+                        total_expected_bytes = sum(e.size for e in manifest.files)
+                        if (
+                            len(expected_files) > MAX_FILES
+                            or total_expected_bytes > MAX_BYTES
+                        ):
+                            raise ApplicationBackupError(
+                                "Application backup exceeds extraction limits."
+                            )
+                        ensure_free_space(destination, total_expected_bytes)
+
+                        extracted_files = 0
+                        extracted_bytes = 0
                         for member in payload_tar.getmembers():
                             if member.name == "manifest.json":
                                 continue
-                            target_file = destination / member.name
+                            clean_name = safe_name(member.name)
+                            target_file = (dest_resolved / clean_name).resolve()
+                            if not target_file.is_relative_to(dest_resolved):
+                                raise ApplicationBackupError(
+                                    f"Archive entry escapes destination: {member.name!r}"
+                                )
                             if member.isdir():
+                                if clean_name not in expected_dirs:
+                                    raise ApplicationBackupError(
+                                        f"Unexpected directory entry in archive: {clean_name!r}"
+                                    )
                                 target_file.mkdir(parents=True, exist_ok=True)
-                            elif member.isfile():
+                            elif member.isreg():
+                                if clean_name not in expected_files:
+                                    raise ApplicationBackupError(
+                                        f"Unexpected file entry in archive: {clean_name!r}"
+                                    )
+                                extracted_files += 1
+                                if extracted_files > MAX_FILES:
+                                    raise ApplicationBackupError(
+                                        "Archive exceeds maximum file count."
+                                    )
                                 target_file.parent.mkdir(parents=True, exist_ok=True)
                                 src = payload_tar.extractfile(member)
-                                if src is not None:
-                                    with src, open(target_file, "wb") as dst:
-                                        shutil.copyfileobj(src, dst)
+                                if src is None:
+                                    raise ApplicationBackupError(
+                                        f"Unable to extract '{clean_name}'."
+                                    )
+                                with src, open(target_file, "wb") as dst:
+                                    while chunk := src.read(ARCHIVE_BUFFER_SIZE):
+                                        extracted_bytes += len(chunk)
+                                        if extracted_bytes > MAX_BYTES:
+                                            raise ApplicationBackupError(
+                                                "Archive exceeds maximum uncompressed size."
+                                            )
+                                        dst.write(chunk)
+                            else:
+                                raise ApplicationBackupError(
+                                    f"Unsupported archive member type: {member.name!r}"
+                                )
                 return manifest
             finally:
                 if packed.is_file():
@@ -598,7 +689,7 @@ def drill_app_backup(
             checked_files = 0
             # 1. Verify every file hash
             for f_entry in manifest.files:
-                target = temp_dir / f_entry.path
+                target = temp_dir / safe_name(f_entry.path)
                 if not target.is_file():
                     raise ApplicationBackupError(
                         f"Drill failed: missing file '{f_entry.path}'"
@@ -640,8 +731,11 @@ def drill_app_backup(
             )
         except Exception as e:
             duration_ms = (time.perf_counter() - started_perf) * 1000
+            failed_id = (
+                str(manifest.backup_id) if "manifest" in locals() else archive_path.stem
+            )
             result = AppDrillResult(
-                backup_id=archive_path.stem,
+                backup_id=failed_id,
                 checked_at=started_iso,
                 status="failed",
                 checked_files=0,
@@ -690,7 +784,7 @@ def restore_app_backup(
         for f_entry in manifest.files:
             if f_entry.component not in restore_components:
                 continue
-            target_file = temp_dir / f_entry.path
+            target_file = temp_dir / safe_name(f_entry.path)
             if not target_file.is_file():
                 raise ApplicationBackupError(
                     f"Integrity check failed: missing file '{f_entry.path}'."
@@ -770,11 +864,28 @@ def restore_app_backup(
                 database_instance.initialize()
                 try:
                     sync_url = database_instance._get_sync_db_url()
-                    if raw_sqlite.is_file() and sync_url.startswith("sqlite:///"):
-                        target_db_path = Path(sync_url.split("sqlite:///")[1])
+                    target_db_path = _sqlite_path_from_url(sync_url)
+                    if raw_sqlite.is_file() and target_db_path is not None:
                         target_db_path.parent.mkdir(parents=True, exist_ok=True)
                         database_instance.close()
-                        shutil.copy2(raw_sqlite, target_db_path)
+                        staged_db = (
+                            target_db_path.parent
+                            / f".{target_db_path.name}.{uuid4().hex}.restore"
+                        )
+                        try:
+                            shutil.copy2(raw_sqlite, staged_db)
+                            for sidecar in ("-wal", "-shm"):
+                                sidecar_path = Path(f"{target_db_path}{sidecar}")
+                                try:
+                                    sidecar_path.unlink(missing_ok=True)
+                                except PermissionError:
+                                    pass
+                            try:
+                                os.replace(staged_db, target_db_path)
+                            except PermissionError:
+                                shutil.copy2(raw_sqlite, target_db_path)
+                        finally:
+                            staged_db.unlink(missing_ok=True)
                     elif json_dump.is_file():
                         content = json_dump.read_text(encoding="utf-8")
                         backup_data = json.loads(content)
@@ -803,10 +914,7 @@ def list_app_backups(
         for candidate in sorted(s_dir.iterdir()):
             if not candidate.is_file():
                 continue
-            if not (
-                candidate.name.endswith(".bsmappbackup")
-                or candidate.name.endswith(".bsmbackup")
-            ):
+            if not candidate.name.endswith(".bsmappbackup"):
                 continue
 
             resolved = str(candidate.resolve())

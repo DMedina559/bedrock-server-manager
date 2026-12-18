@@ -27,16 +27,12 @@ and storage. Restart counters belong to ``BedrockProcessManager``.
 Backup and restore
 ------------------
 
-Backup and restore operations acquire the server operation lock. Configuration
-copies share the file locks used by normal configuration mutations. Backup names
-have unique suffixes; existing timestamp-only backups remain restorable.
-Full backups include ``server.properties``, ``allowlist.json`` and
-``permissions.json``. Individual configuration backups accept local filenames. Restores require a stopped server; API lifecycle handling
-stops and restarts it when requested. Full restore applies properties before
-selecting the matching world archive. Component failures are reported; a full
-restore is not a transaction across all configuration files and the world.
+Backup and restore operations acquire the server operation lock and manage
+portable ``.bsmbackup`` snapshots with selective restore, verification,
+retention pruning, and persistent recovery journals. Restores require a stopped
+server; API lifecycle handling stops and restarts it when requested.
 
-.. autoclass:: bedrock_server_manager.core.server.backup_restore.ServerBackups
+.. autoclass:: bedrock_server_manager.backups.server.UnifiedServerBackups
    :members:
 
 Software operations

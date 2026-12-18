@@ -3,9 +3,7 @@
 Central AppState class holding in-memory domain states.
 """
 
-import asyncio
 from dataclasses import dataclass, field
-from typing import Optional
 
 from .models import PluginState, RuntimeState, SchedulerState, ServerState, UserState
 from .settings import SettingsState
@@ -19,14 +17,6 @@ class AppState:
     users: UserState = field(default_factory=UserState)
     runtime: RuntimeState = field(default_factory=RuntimeState)
     scheduler: SchedulerState = field(default_factory=SchedulerState)
-    _lock: Optional[asyncio.Lock] = field(default=None, init=False, repr=False)
-
-    @property
-    def lock(self) -> asyncio.Lock:
-        """Return or initializes an asyncio.Lock for atomic state mutations across tasks."""
-        if self._lock is None:
-            self._lock = asyncio.Lock()
-        return self._lock
 
     def is_dirty(self) -> bool:
         """Return True if any persistent sub-state has pending modifications."""

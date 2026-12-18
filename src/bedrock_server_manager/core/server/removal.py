@@ -64,26 +64,6 @@ async def set_filesystem_permissions(server: "BedrockServer") -> None:
         ) from e_unexp
 
 
-async def delete_server_files(
-    server: "BedrockServer",
-    item_description_prefix: str = "server installation files for",
-) -> bool:
-    """Delete the server's entire installation directory asynchronously."""
-    if not await aiofiles.ospath.exists(server.paths.server_dir):
-        logger.debug(
-            "Server directory '%s' for '%s' does not exist. Nothing to delete.",
-            server.paths.server_dir,
-            server.server_name,
-        )
-        return True
-    logger.debug(
-        "Deleting server '%s' at '%s'.", server.server_name, server.paths.server_dir
-    )
-    return await system_base.delete_path_robustly(
-        server.paths.server_dir, f"{item_description_prefix} '{server.server_name}'"
-    )
-
-
 async def _delete_all_data(server: "BedrockServer") -> None:
     """Remove files first, then discard persisted and runtime state."""
     if await server.is_running():

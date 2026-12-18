@@ -4,7 +4,6 @@ import logging
 from typing import TYPE_CHECKING
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 
 from ...error import AppFileNotFoundError

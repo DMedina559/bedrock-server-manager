@@ -37,7 +37,8 @@ class CaptureSpool:
             self.__exit__(*args)
 
     def flush(self) -> None:
-        assert self.stream is not None
+        if self.stream is None:
+            raise RuntimeError("Backup spool stream is not open.")
         self.stream.flush()
 
     def offset(self, source: Path, expected_size: int | None = None) -> int | None:

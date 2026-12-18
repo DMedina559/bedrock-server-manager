@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.models import (
     DeleteServerDataRequest,
     GetBedrockProcessInfoRequest,
     GetServerRunningStatusRequest,

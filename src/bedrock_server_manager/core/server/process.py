@@ -12,7 +12,6 @@ from io import BufferedWriter
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Union
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 
 from ...error import (
@@ -62,7 +61,6 @@ class ServerProcess:
 
     _process: Optional[Union[asyncio.subprocess.Process, "psutil.Process"]]
     intentionally_stopped: bool
-    failure_count: int
     _log_file_handle: BufferedWriter | None
 
     async def is_running(
@@ -410,7 +408,8 @@ class ServerProcess:
             if process is not None:
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
-                await asyncio.wait_for(process.wait(), 5)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(process.wait(), 5)
             if self._log_file_handle is not None:
                 await run_in_thread(self._log_file_handle.close)
                 self._log_file_handle = None

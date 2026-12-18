@@ -73,6 +73,8 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     async def _verify_backups_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
+        from ..backups.assurance import parsed_time
+
         server = scheduler.context.get_server(server_name, require_installation=False)
         age = options.get("minimum_age_hours", 168)
         failed = 0
@@ -83,7 +85,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
             if (
                 item.verification.status != "verified"
                 or not checked
-                or datetime.now(timezone.utc) - datetime.fromisoformat(checked)
+                or datetime.now(timezone.utc) - parsed_time(checked)
                 >= timedelta(hours=age)
             ):
                 try:

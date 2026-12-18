@@ -4,7 +4,7 @@ Choose the domain owner before exposing an operation. Core receives narrow depen
 
 ## Requests, results and errors
 
-Declare strict Pydantic request/response models in `api.models`, using shared contracts where appropriate. Document meaningful units, side effects and failure semantics instead of repeating every model field in docstrings. Apply the established `api_method` registration and `validate_contract` validation patterns, and export plugin request models from `api.models` when needed.
+Declare strict Pydantic request/response models in `models`, using shared contracts in `models.common` where appropriate. Document meaningful units, side effects and failure semantics instead of repeating every model field in docstrings. Apply the established `api_method` registration and `validate_contract` validation patterns, and export plugin request models from `models` when needed.
 
 Requests must fail before events or side effects. Response validation failures are internal errors, not invalid client input. Return declared models; preserve partial/skipped outcomes. When a committed mutation has a failed follow-up, retain its validated partial result and committed identity rather than claiming rollback.
 

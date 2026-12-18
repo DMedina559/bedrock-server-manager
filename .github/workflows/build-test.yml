@@ -48,7 +48,7 @@ jobs:
           pip install -e .[dev]
 
       - name: Build package
-        if: matrix.python-version == '3.14' && runner.os == 'Linux'
+        if: matrix.python-version == '3.15' && runner.os == 'Linux'
         run: python -m build
 
       - name: Run tests

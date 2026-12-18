@@ -224,21 +224,10 @@ async def _cleanup_orphaned_plugins_async(
     db_plugin_settings: Set[str] = set(
         app_context.state.settings.plugin_settings.keys()
     )
-    global_custom_plugins: Set[str] = set(app_context.state.settings.custom.keys())
-    server_custom_plugins: Set[str] = set()
-    for s_cfg in app_context.state.servers.servers.values():
-        if isinstance(s_cfg.custom, dict):
-            server_custom_plugins.update(s_cfg.custom.keys())
 
-    orphaned_db_names = sorted(
-        (
-            db_plugins
-            | db_plugin_settings
-            | global_custom_plugins
-            | server_custom_plugins
-        )
-        - installed
-    )
+    # Only treat keys that belong to registered plugin records or plugin_settings as orphaned
+    # plugins so arbitrary user-defined custom settings are never wiped.
+    orphaned_db_names = sorted((db_plugins | db_plugin_settings) - installed)
 
     if orphaned_db_names:
         if dry_run:
@@ -296,15 +285,11 @@ async def _cleanup_orphaned_plugins_async(
                     # Publish and acknowledge changes only after a successful commit.
                     for name in orphaned_db_names:
                         app_context.state.plugins.remove(name)
-                        app_context.state.plugins.remove_dirty_plugin(name)
                     if settings_changed:
                         candidate.clear_dirty()
                         app_context.state.settings = candidate
                     for updated in updated_servers:
-                        app_context.state.servers.set(updated)
-                        app_context.state.servers.remove_dirty_server(
-                            updated.server_name
-                        )
+                        app_context.state.servers.publish(updated)
 
                 for name in orphaned_db_names:
                     deleted.append(f"db:plugin:{name}")
@@ -374,7 +359,7 @@ async def _cleanup_orphaned_servers_async(
                             )
                     for s_name in orphaned_db_servers:
                         app_context.state.servers.remove(s_name)
-                        app_context.state.servers.remove_dirty_server(s_name)
+                        app_context.state.runtime.remove_server_runtime(s_name)
                 for s_name in orphaned_db_servers:
                     deleted.append(f"db:server:{s_name}")
             except Exception as error:

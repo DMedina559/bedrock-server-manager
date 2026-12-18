@@ -16,9 +16,11 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -46,12 +48,6 @@ class User(Base):
     )
     hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str | None] = mapped_column(String(50), nullable=True, default="user")
-    last_seen: Mapped[datetime | None] = mapped_column(
-        DateTime,
-        nullable=True,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
-    )
     theme: Mapped[str | None] = mapped_column(
         String(50), nullable=True, default="default"
     )
@@ -122,19 +118,31 @@ class Server(Base):
     )
     custom: Mapped[JsonValue] = mapped_column(JSON, nullable=True, default=dict)
 
-    bans: Mapped[list["ServerBan"]] = relationship("ServerBan", back_populates="server")
+    bans: Mapped[list["ServerBan"]] = relationship(
+        "ServerBan",
+        back_populates="server",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
 
 
 class ServerBan(Base):
     """Represent a player banned from a specific Bedrock server."""
 
     __tablename__ = "server_bans"
+    __table_args__ = (
+        UniqueConstraint("server_id", "xuid", name="uq_server_bans_server_xuid"),
+    )
 
     id: Mapped[int] = mapped_column(
         Integer, nullable=False, primary_key=True, index=True
     )
     server_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("servers.id"), nullable=True, index=True
+        Integer,
+        ForeignKey("servers.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     player_name: Mapped[str | None] = mapped_column(
         String(80), nullable=True, index=True
@@ -142,12 +150,14 @@ class ServerBan(Base):
     xuid: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     banned_at: Mapped[datetime | None] = mapped_column(
-        DateTime,
+        DateTime(timezone=True),
         nullable=True,
         default=lambda: datetime.now(timezone.utc),
     )
 
-    server: Mapped["Server"] = relationship("Server", back_populates="bans")
+    server: Mapped["Server"] = relationship(
+        "Server", back_populates="bans", lazy="raise"
+    )
 
 
 class Plugin(Base):
@@ -164,7 +174,6 @@ class Plugin(Base):
     enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     author: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class RegistrationToken(Base):
@@ -215,6 +224,9 @@ class DiagnosticHistoryRow(Base):
     """Bounded sanitized diagnostic history, separate from domain and audit records."""
 
     __tablename__ = "diagnostic_history"
+    __table_args__ = (
+        Index("ix_diagnostic_history_instance_time", "instance_id", "timestamp", "id"),
+    )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     instance_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     timestamp: Mapped[float] = mapped_column(Float, nullable=False, index=True)
@@ -240,15 +252,21 @@ class AuditLog(Base):
         Integer, nullable=False, primary_key=True, index=True
     )
     timestamp: Mapped[datetime | None] = mapped_column(
-        DateTime, nullable=True, default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+        default=lambda: datetime.now(timezone.utc),
     )
     user_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=True
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     action: Mapped[str | None] = mapped_column(String(255), nullable=True)
     details: Mapped[JsonValue] = mapped_column(JSON, nullable=True)
 
-    user: Mapped["User"] = relationship("User")
+    user: Mapped["User"] = relationship("User", lazy="raise")
 
 
 class Schedule(Base):
@@ -258,13 +276,20 @@ class Schedule(Base):
     schedule_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     configuration: Mapped[dict] = mapped_column(JSON, nullable=False)
     state: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    legacy_server: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
 class ScheduleRun(Base):
     """Bounded per-attempt outcomes, independent of archive catalogs."""
 
     __tablename__ = "schedule_runs"
+    __table_args__ = (
+        Index(
+            "ix_schedule_runs_schedule_started_run",
+            "schedule_id",
+            "started_at",
+            "run_id",
+        ),
+    )
     run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     schedule_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     slot: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -327,7 +352,7 @@ class LoginSession(Base):
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[int] = mapped_column(Integer, nullable=False)
     last_seen_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     verified_at: Mapped[int] = mapped_column(Integer, nullable=False)
     verified_device_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     authentication_method: Mapped[str] = mapped_column(
@@ -368,7 +393,7 @@ class AuthSecurityEvent(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
-    timestamp: Mapped[int] = mapped_column(Integer, nullable=False)
+    timestamp: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     details: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
@@ -396,7 +421,7 @@ class PasskeyCredential(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     credential_id: Mapped[str] = mapped_column(
-        String(1400), nullable=False, unique=True, index=True
+        String(768), nullable=False, unique=True, index=True
     )
     public_key: Mapped[str] = mapped_column(Text, nullable=False)
     sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -21,14 +21,23 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if args.check:
-        metadata = json.loads((DIRECTORY / "common-passwords-source.json").read_text())
+        metadata = json.loads(
+            (DIRECTORY / "common-passwords-source.json").read_text(encoding="utf-8")
+        )
         blocklist_path = DIRECTORY / "common-passwords.txt"
         data = blocklist_path.read_bytes()
         with blocklist_path.open("rb") as handle:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        assert digest == metadata["sha256"]
-        assert len(data.splitlines()) == metadata["entries"] >= 1000
-        assert "MIT License" in (DIRECTORY / "common-passwords.LICENSE").read_text()
+        if digest != metadata["sha256"]:
+            raise SystemExit("Password blocklist SHA-256 mismatch.")
+        entries = len(data.splitlines())
+        if entries != metadata["entries"] or entries < 1000:
+            raise SystemExit("Password blocklist entry count mismatch.")
+        license_text = (DIRECTORY / "common-passwords.LICENSE").read_text(
+            encoding="utf-8"
+        )
+        if "MIT License" not in license_text:
+            raise SystemExit("Password blocklist license verification failed.")
         print("Offline password blocklist provenance verified.")
         return
     if not args.revision or not re.fullmatch(r"[a-f0-9]{40}", args.revision):
@@ -68,7 +77,8 @@ def main():
             },
             indent=2,
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     print(
         "Updated offline password blocklist; review and commit the data and license together."

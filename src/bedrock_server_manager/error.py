@@ -70,15 +70,6 @@ class UserInputError(BSMError, ValueError):
     pass
 
 
-class UserExitError(KeyboardInterrupt):
-    """Raised for graceful exits initiated by the user (e.g., answering 'no' to a
-    prompt). Inherits from ``KeyboardInterrupt`` so it's not caught by a broad
-    ``except Exception``.
-    """
-
-    pass
-
-
 class ResourceNotFoundError(BSMError, LookupError):
     """A requested domain resource does not exist."""
 
@@ -112,8 +103,8 @@ class FileOperationError(FileError):
     pass
 
 
-class DownloadError(FileError, IOError):
-    """Raised when downloading a file fails. Inherits from IOError."""
+class DownloadError(FileError, OSError):
+    """Raised when downloading a file fails. Inherits from OSError."""
 
     pass
 

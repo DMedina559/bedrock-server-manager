@@ -1,11 +1,19 @@
 """Web hosting commands call the runtime directly, outside AppAPI."""
 
 import asyncio
+import json
 
 import click
 
+from ..config import bcm_config
+from ..context import AppContext
 from ..error import BSMError
-from ..web.process import WebProcessPaths, start_detached, stop_local
+from ..web.process import (
+    WebProcessPaths,
+    check_local_health,
+    start_detached,
+    stop_local,
+)
 from ..web.runtime import WebRunOptions
 
 
@@ -20,10 +28,34 @@ def web():
     """Manage the local web runtime."""
 
 
-def _paths(context) -> WebProcessPaths:
-    return WebProcessPaths(
-        config_dir=context.config_dir, data_dir=context.data_dir, db_url=context.db_url
+def _paths(ctx: click.Context) -> WebProcessPaths:
+    obj = ctx.obj or {}
+    context = obj.get("app_context")
+    if context is not None:
+        return WebProcessPaths(
+            config_dir=context.config_dir,
+            data_dir=context.data_dir,
+            db_url=context.db_url,
+        )
+    unloaded = AppContext(
+        config_dir=obj.get("config_dir"),
+        data_dir=obj.get("data_dir"),
+        db_url=obj.get("db_url"),
     )
+    return WebProcessPaths(
+        config_dir=unloaded.config_dir,
+        data_dir=unloaded.data_dir,
+        db_url=unloaded.db_url,
+    )
+
+
+def _config_dir(ctx: click.Context) -> str:
+    obj = ctx.obj or {}
+    context = obj.get("app_context")
+    if context is not None:
+        return str(context.config_dir)
+    override = obj.get("config_dir")
+    return str(override) if override else bcm_config.get_config_dir()
 
 
 @web.command("start")
@@ -48,17 +80,23 @@ def _paths(context) -> WebProcessPaths:
 @click.pass_context
 def start_web_server(ctx, host, port, debug, mode, instance_id):
     """Start directly or detach and wait for HTTP readiness."""
-    context = ctx.obj["app_context"]
     options = WebRunOptions(host=host, port=port, debug=debug, instance_id=instance_id)
     click.echo(f"Attempting to start web server in '{mode}' mode...")
     try:
         if mode == "direct":
+            obj = ctx.obj or {}
+            context = obj.get("app_context")
+            if context is None:
+                ensure = obj.get("ensure_app_context")
+                if ensure is None:
+                    raise BSMError("Application context is not initialized.")
+                context = ensure(load=True)
             click.secho(
                 "Server will run in this terminal. Press Ctrl+C to stop.", fg="cyan"
             )
             run_web_server(context, **options.model_dump())
         else:
-            pid = asyncio.run(start_detached(_paths(context), options))
+            pid = asyncio.run(start_detached(_paths(ctx), options))
             click.echo(f"Web server started (PID: {pid}).")
     except (BSMError, RuntimeError, TimeoutError) as error:
         raise click.ClickException(f"Failed to start web server: {error}") from error
@@ -77,9 +115,41 @@ def start_web_server(ctx, host, port, debug, mode, instance_id):
 def stop_web_server(ctx, force, timeout):
     """Request graceful shutdown of the local runtime and await cleanup."""
     try:
-        message = asyncio.run(
-            stop_local(_paths(ctx.obj["app_context"]), timeout=timeout, force=force)
-        )
+        message = asyncio.run(stop_local(_paths(ctx), timeout=timeout, force=force))
         click.echo(message)
     except BSMError as error:
         raise click.ClickException(f"Failed to stop web server: {error}") from error
+
+
+@web.command("health")
+@click.option(
+    "--timeout",
+    type=click.FloatRange(min=0.1, max=60),
+    default=5.0,
+    show_default=True,
+    help="HTTP probe timeout in seconds.",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Print the health check result as JSON.",
+)
+@click.option(
+    "--quiet",
+    "-q",
+    is_flag=True,
+    help="Suppress output and communicate status only via exit code.",
+)
+@click.pass_context
+def web_health(ctx, timeout, as_json, quiet):
+    """Probe the local web runtime's /api/health endpoint using its control record."""
+    result = asyncio.run(check_local_health(_config_dir(ctx), timeout=timeout))
+    if not quiet:
+        if as_json:
+            click.echo(json.dumps(result.model_dump(), indent=2))
+        elif result.healthy:
+            click.secho(f"Healthy: {result.reason}", fg="green")
+        else:
+            click.secho(f"Unhealthy: {result.reason}", fg="red", err=True)
+    ctx.exit(0 if result.healthy else 1)
