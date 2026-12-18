@@ -14,6 +14,7 @@ from ...error import (
     FileOperationError,
     MissingArgumentError,
     SystemError,
+    UserInputError,
 )
 
 logger = logging.getLogger(__name__)
@@ -119,12 +120,44 @@ def create_systemd_service_file(  # noqa: C901
             f"Failed to create systemd directory '{service_dir}': {e}"
         ) from e
 
+    # Reject newline/NUL injection in systemd unit directives.
+    unit_fields = {
+        "description": description,
+        "after_targets": after_targets,
+        "service_type": service_type,
+        "working_directory": working_directory,
+        "exec_start_command": exec_start_command,
+        "exec_start_pre_command": exec_start_pre_command or "",
+        "exec_stop_command": exec_stop_command or "",
+        "restart_policy": restart_policy,
+    }
+    for field_name, field_val in unit_fields.items():
+        if any(ch in field_val for ch in ("\r", "\n", "\x00")):
+            raise UserInputError(
+                f"Systemd service field '{field_name}' contains invalid control characters."
+            )
+
     # Build the service file content.
     exec_start_pre_line = (
         f"ExecStartPre={exec_start_pre_command}" if exec_start_pre_command else ""
     )
     exec_stop_line = f"ExecStop={exec_stop_command}" if exec_stop_command else ""
-    user_line = f"User={os.getlogin()}" if system else ""
+    if system:
+        import getpass
+
+        current_user = getpass.getuser()
+        try:
+            import pwd
+
+            getpwuid = getattr(pwd, "getpwuid", None)
+            geteuid = getattr(os, "geteuid", None)
+            if callable(getpwuid) and callable(geteuid):
+                current_user = str(getpwuid(geteuid()).pw_name)
+        except (ImportError, KeyError, AttributeError):
+            pass
+        user_line = f"User={current_user}"
+    else:
+        user_line = ""
 
     service_content = f"""[Unit]
 Description={description}

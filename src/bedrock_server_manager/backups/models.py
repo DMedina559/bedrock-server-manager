@@ -8,8 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from .contents import DEFAULT_COMPONENTS, SERVER_PACK_COMPONENTS, BackupMode
 
-ConfigComponent = Literal["server.properties", "allowlist.json", "permissions.json"]
-
 AppComponent = Literal[
     "database",
     "config",

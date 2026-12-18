@@ -132,6 +132,14 @@ class EntityStateMap(Generic[T]):
         self._items[key] = validated
         self.mark_dirty(key)
 
+    def publish(self, item: T) -> None:
+        """Publish an already-committed record without marking it dirty."""
+        model_cls = cast(type[T], self._model_type)
+        validated = model_cls.model_validate(item).model_copy(deep=True)
+        key = str(getattr(validated, self._key_field))
+        self._items[key] = validated
+        self.remove_dirty(key)
+
 
 class ServerConfigState(PersistentRecord):
     server_name: str
@@ -172,7 +180,6 @@ class PluginInfoState(PersistentRecord):
     enabled: bool = False
     version: Optional[str] = None
     author: Optional[str] = None
-    description: Optional[str] = None
     permissions: list[str] = Field(default_factory=list)
 
 
@@ -226,7 +233,7 @@ class UserState(EntityStateMap[UserInfoState]):
 class SchedulerState:
     """Committed scheduler read model; all writes go through Storage transactions."""
 
-    _records: dict[str, tuple[dict[str, Any], dict[str, Any], str | None]] = field(
+    _records: dict[str, tuple[dict[str, Any], dict[str, Any]]] = field(
         default_factory=dict, repr=False
     )
 
@@ -240,18 +247,15 @@ class SchedulerState:
 
     def replace_loaded(self, rows) -> None:
         self._records = {
-            name: deepcopy((configuration, state, legacy))
-            for name, configuration, state, legacy in rows
+            name: deepcopy((configuration, state))
+            for name, configuration, state in rows
         }
 
     def update_loaded(self, names, rows):
         for name in names:
             self._records.pop(name, None)
         self._records.update(
-            {
-                name: deepcopy((config, state, legacy))
-                for name, config, state, legacy in rows
-            }
+            {name: deepcopy((config, state)) for name, config, state in rows}
         )
 
 
@@ -322,7 +326,7 @@ class RuntimeState:
 
     def get_server_runtime(self, server_name: str) -> ServerRuntimeInfo:
         if server_name not in self._servers:
-            self._servers[server_name] = ServerRuntimeInfo()
+            return ServerRuntimeInfo()
         return cast(ServerRuntimeInfo, self._servers[server_name].model_copy(deep=True))
 
     def set_server_runtime(self, server_name: str, runtime: ServerRuntimeInfo) -> None:

@@ -7,7 +7,7 @@ import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from .credentials import BackupCredentials
@@ -17,7 +17,7 @@ from ..events.backup import BackupActivity
 from ..models.common import CleanupResult
 from ..utils.io import temporary_directory
 from ..utils.progress import report_stage
-from ..utils.threads import check_cancellation, copy_stream, run_in_thread
+from ..utils.threads import check_cancellation, run_in_thread
 from .archive import digest, safe_name
 from .credentials import atomic_json, private_directory
 from .models import (
@@ -32,12 +32,6 @@ from .work import tree_paths
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-class BackupDestination(Protocol):
-    """A destination publishes a complete immutable archive or reports failure."""
-
-    def publish(self, source: Path, server_name: str) -> None: ...
 
 
 class DirectoryDestination:
@@ -70,22 +64,23 @@ class DirectoryDestination:
             return
         descriptor, temporary = tempfile.mkstemp(prefix=".bsm-copy-", dir=root)
         try:
+            import hashlib
+
+            source_hash = hashlib.sha256()
             with os.fdopen(descriptor, "wb") as output, source.open("rb") as stream:
-                copy_stream(stream, output, cancellation_event)
+                while chunk := stream.read(1024 * 1024):
+                    check_cancellation(cancellation_event)
+                    source_hash.update(chunk)
+                    output.write(chunk)
                 output.flush()
                 os.fsync(output.fileno())
-            if digest(Path(temporary), cancellation_event) != digest(
-                source, cancellation_event
-            ):
+            if digest(Path(temporary), cancellation_event) != source_hash.hexdigest():
                 raise BackupRestoreError("Destination copy verification failed.")
             check_cancellation(cancellation_event)
             os.replace(temporary, target)
-            if os.name != "nt":
-                descriptor = os.open(root, os.O_RDONLY)
-                try:
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
+            from .credentials import fsync_directory
+
+            fsync_directory(root)
         finally:
             Path(temporary).unlink(missing_ok=True)
 
@@ -329,18 +324,24 @@ class ManagedBackups:
                 )
             except Exception:
                 if record_failure:
-                    stat_result = await run_in_thread(path.stat)
-                    await run_in_thread(
-                        self.catalog.update,
-                        identifier,
-                        fingerprint=[stat_result.st_size, stat_result.st_mtime_ns],
-                        verification={
-                            "status": "failed",
-                            "verified_at": now(),
-                            "error": "Archive authentication or recovery validation failed.",
-                        },
-                    )
-                if record_failure:
+                    try:
+                        stat_result = await run_in_thread(path.stat)
+                        await run_in_thread(
+                            self.catalog.update,
+                            identifier,
+                            fingerprint=[stat_result.st_size, stat_result.st_mtime_ns],
+                            verification={
+                                "status": "failed",
+                                "verified_at": now(),
+                                "error": "Archive authentication or recovery validation failed.",
+                            },
+                        )
+                    except Exception:
+                        self.logger.warning(
+                            "Could not persist backup verification failure for '%s'.",
+                            identifier,
+                            exc_info=True,
+                        )
                     await self._notify_backup(identifier, "verify", "failed")
                 raise
             await self._notify_backup(identifier, "verify", "completed")
@@ -514,9 +515,10 @@ class ManagedBackups:
                 or self.server.operation_lock.waiting
             ):
                 return
+            from .assurance import copy_current, parsed_time
+
             due = item.verification.verified_at is None or (
-                datetime.now(timezone.utc)
-                - datetime.fromisoformat(item.verification.verified_at)
+                datetime.now(timezone.utc) - parsed_time(item.verification.verified_at)
             ) >= timedelta(hours=interval)
             if interval and due:
                 try:
@@ -528,9 +530,11 @@ class ManagedBackups:
                         exc_info=True,
                     )
                 return
-            for name, config in self.destination_configs().items():
-                from .assurance import copy_current
-
+            dest_configs = self.destination_configs()
+            if not dest_configs:
+                continue
+            catalog_state = await run_in_thread(self.catalog.load)
+            for name, config in dest_configs.items():
                 copy = item.copies.get(name)
                 current = await run_in_thread(
                     copy_current,
@@ -538,7 +542,7 @@ class ManagedBackups:
                     item.backup_id,
                     name,
                     config,
-                    await run_in_thread(self.catalog.load),
+                    catalog_state,
                 )
                 due_copy = (
                     copy is None
@@ -549,7 +553,7 @@ class ManagedBackups:
                         and (
                             copy.next_retry_at is None
                             or datetime.now(timezone.utc)
-                            >= datetime.fromisoformat(copy.next_retry_at)
+                            >= parsed_time(copy.next_retry_at)
                         )
                     )
                 )

@@ -12,9 +12,9 @@ from bsm_test_utils import (
 )
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.models.addon import ListInstalledAddonsResponse
 from bedrock_server_manager.core.data import SubpackRecord
 from bedrock_server_manager.error import ConfigParseError
+from bedrock_server_manager.models.addon import ListInstalledAddonsResponse
 
 
 async def test_addon_lifecycle_and_subpack_listing(real_bedrock_server):

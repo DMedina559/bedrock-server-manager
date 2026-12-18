@@ -6,7 +6,6 @@ from .decorators import (
     data_provider,
     diagnostic_provider,
     scheduled_task,
-    websocket_provider,
 )
 from .plugin_base import PluginBase
 from .plugin_manager import PluginManager
@@ -23,7 +22,6 @@ __all__ = [
     "scheduled_task",
     "diagnostic_provider",
     "data_provider",
-    "websocket_provider",
     "CancellableEvent",
     "task_loop",
 ]

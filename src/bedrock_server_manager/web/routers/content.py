@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from ...api import addon as addon_api
 from ...api import application as app_api
 from ...context import AppContext
-from ...core.files import atomic_stream_file, validate_archive
+from ...core.files import FileSizeLimitError, atomic_stream_file, validate_archive
 from ...error import DependencyUnavailableError, UserInputError
 from ...logging import log_operation_error
 from ...models import (
@@ -122,8 +122,8 @@ async def upload_content_file(
         if not filename:
             raise UserInputError("Upload filename is required.")
         safe_filename = Path(filename.replace("\\", "/")).name
-        if not SAFE_FILENAME_PATTERN.match(safe_filename):
-            raise UserInputError("Upload filename contains unsupported characters.")
+        if len(safe_filename) > 255 or not SAFE_FILENAME_PATTERN.match(safe_filename):
+            raise UserInputError("Upload filename is invalid or too long.")
         extension = Path(safe_filename).suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:
             raise UserInputError(
@@ -134,13 +134,28 @@ async def upload_content_file(
         if not isinstance(content_dir_val, str) or not content_dir_val:
             raise DependencyUnavailableError("Content directory is not configured.")
         destination = Path(content_dir_val) / category / safe_filename
-        await run_in_thread(
-            atomic_stream_file, file.file, destination, validate=validate_upload
+        max_upload_bytes = int(
+            app_context.settings.get(
+                "web.max_content_upload_bytes", 4 * 1024 * 1024 * 1024
+            )
         )
+        try:
+            await run_in_thread(
+                atomic_stream_file,
+                file.file,
+                destination,
+                validate=validate_upload,
+                max_bytes=max_upload_bytes,
+            )
+        except FileSizeLimitError as error:
+            raise HTTPException(
+                status_code=413,
+                detail="Uploaded content file exceeds the maximum allowed size.",
+            ) from error
         return ContentUploadResponse(
             filename=safe_filename,
             category=category,
-            destination=str(destination),
+            destination=f"{category}/{safe_filename}",
             message=f"Uploaded '{safe_filename}' to {category}.",
         )
     except BaseException as error:
@@ -180,21 +195,13 @@ async def download_content_file(
     app_context: AppContext = Depends(get_app_context),
 ) -> FileResponse:
     """Download a world or addon archive from the content library."""
-    try:
-        file_path = await resolve_content_file(app_context, category, filename)
-        return FileResponse(
-            path=file_path,
-            filename=filename,
-            media_type="application/octet-stream",
-            headers={"Cache-Control": "no-store"},
-        )
-    except HTTPException:
-        raise
-    except Exception as error:
-        log_operation_error(logger, "Content download error: %s", error, error=error)
-        raise HTTPException(
-            status_code=500, detail="Internal server error during content download."
-        ) from error
+    file_path = await resolve_content_file(app_context, category, filename)
+    return FileResponse(
+        path=file_path,
+        filename=filename,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.delete(

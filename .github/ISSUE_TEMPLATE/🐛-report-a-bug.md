@@ -79,10 +79,10 @@ A clear and concise description of what actually happened.
 *   **Provide relevant logs from your Bedrock Server Manager log file.**
 *   **Paste any relevant logs from log files directly to this issue.** For more extensive logs or full log files please **attach** the relevant log file(s) directly to this issue. If you have multiple files or they are large, please compress them into a `.zip` archive.
 *   **Important:** Review logs for any sensitive information before uploading and redact if necessary.
-* <sub>By default, logs are stored in `<data_dir>/.logs/` <sup>
+* <sub>By default, logs are stored in `<data_dir>/.logs/`</sub>
 
 > [!NOTE]
-> *   **Note on Log Level:** Initially, warning/error logs are often sufficient. However, you may be asked to provide more detailed logs by setting `logging.level` in your BSM Settings to `DEBUG`, reproducing the issue, and then providing the new logs.</sub>
+> *   **Note on Log Level:** Initially, warning/error logs are often sufficient. However, you may be asked to provide more detailed logs by setting `logging.level` in your BSM Settings to `DEBUG`, reproducing the issue, and then providing the new logs.
 
 ```text
  # Paste logs here

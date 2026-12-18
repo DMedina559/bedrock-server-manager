@@ -161,6 +161,44 @@ class ShutdownOrder(PluginBase):
     assert plugin.events == ["server stopped", "unloaded"]
 
 
+async def test_shutdown_priority_drains_servers_before_plugins_events_and_websockets(
+    app_context, real_bedrock_server, monkeypatch
+):
+    order: list[str] = []
+
+    def wrap(obj, attr, label):
+        orig = getattr(obj, attr)
+
+        async def wrapped(*args, **kwargs):
+            order.append(label)
+            return await orig(*args, **kwargs)
+
+        monkeypatch.setattr(obj, attr, wrapped)
+
+    # Ensure components are instantiated
+    _ = app_context.bedrock_process_manager
+    _ = app_context.plugin_manager
+    _ = app_context.events
+    _ = app_context.connection_manager
+
+    wrap(app_context.bedrock_process_manager, "shutdown", "stop_servers")
+    wrap(real_bedrock_server.process, "drain", "drain_process")
+    wrap(app_context.plugin_manager, "shutdown", "unload_plugins")
+    wrap(app_context.events, "close", "drain_events")
+    wrap(app_context.connection_manager, "shutdown", "close_websockets")
+    wrap(app_context.db, "shutdown", "close_db")
+
+    await app_context.shutdown()
+    assert order == [
+        "stop_servers",
+        "drain_process",
+        "unload_plugins",
+        "drain_events",
+        "close_websockets",
+        "close_db",
+    ]
+
+
 async def test_hanging_plugin_hook_is_bounded_and_other_cleanup_runs(tmp_path):
     context = AppContext(
         config_dir=str(tmp_path / "config"),

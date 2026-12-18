@@ -401,7 +401,7 @@ async def get_server_addon_icon(
                 icon_path = pack.icon
                 break
 
-        if icon_path and await aiofiles.ospath.exists(icon_path):
+        if icon_path and await aiofiles.ospath.isfile(icon_path):
             return FileResponse(
                 icon_path,
                 media_type="image/png",

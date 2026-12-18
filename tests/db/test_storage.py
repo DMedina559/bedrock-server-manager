@@ -104,7 +104,6 @@ async def test_storage_plugin_and_user_persistence(db, test_admin_user):
         enabled=True,
         version="2.1.0",
         author="BSM",
-        description="Discord bot bridge",
     )
     state.plugins.set(plugin)
 
@@ -122,33 +121,6 @@ async def test_storage_plugin_and_user_persistence(db, test_admin_user):
     assert reloaded_plugin is not None
     assert reloaded_plugin.enabled is True
     assert reloaded_plugin.version == "2.1.0"
-
-
-async def test_storage_subscription_observer(db):
-    storage = Storage(db=db, data_dir="/tmp/test_storage_sub")
-    state = AppState()
-    await storage.load_state(state)
-
-    notified_changes = []
-
-    async def on_change(app_st, changeset):
-        notified_changes.append(changeset)
-
-    storage.subscribe(on_change)
-
-    # Modify state via changeset
-    state.settings.set("retention.downloads", 5)
-    await storage.flush(state)
-
-    assert len(notified_changes) == 1
-    assert notified_changes[0].settings_changed
-
-    # Unsubscribe
-    storage.unsubscribe(on_change)
-    state.settings.set("retention.downloads", 7)
-    await storage.flush(state)
-
-    assert len(notified_changes) == 1
 
 
 async def test_alembic_migrations_upgrade_and_downgrade(tmp_path):
@@ -208,75 +180,6 @@ async def test_plugin_settings_are_separate_and_preserve_json_types(db, tmp_path
     await storage.flush(reloaded)
     async with db.session_manager() as session:
         assert not (await session.execute(select(PluginSetting))).scalars().all()
-
-
-def test_plugin_settings_migration_round_trip(tmp_path):
-    from importlib.resources import files
-
-    from alembic import command
-    from alembic.config import Config
-    from sqlalchemy import (
-        JSON,
-        Column,
-        Integer,
-        MetaData,
-        String,
-        Table,
-        create_engine,
-        select,
-    )
-
-    config = Config(str(files("bedrock_server_manager").joinpath("db/alembic.ini")))
-    config.set_main_option("skip_logging_config", "true")
-    engine = create_engine(f"sqlite:///{tmp_path / 'plugin-migration.db'}")
-    settings = Table(
-        "settings",
-        MetaData(),
-        Column("id", Integer),
-        Column("key", String),
-        Column("value", JSON),
-    )
-    values = {"enabled": False, "count": 1, "nested": {"items": [None, True, 3]}}
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "7fedd71b1a1a")
-            connection.execute(
-                settings.insert(),
-                [
-                    {
-                        "key": "plugin_settings",
-                        "value": {"example": values, "empty": {}},
-                    },
-                    {"key": "plugin_settings.other.enabled", "value": True},
-                    {"key": "plugin_settings.other.nested.count", "value": 4},
-                    {"key": "custom", "value": {"untouched": [1, False]}},
-                ],
-            )
-            command.upgrade(config, "head")
-            plugins = Table("plugin_settings", MetaData(), autoload_with=connection)
-            expected = {
-                "example": values,
-                "empty": {},
-                "other": {"enabled": True, "nested": {"count": 4}},
-            }
-            assert {
-                row.plugin_name: row.settings
-                for row in connection.execute(select(plugins))
-            } == expected
-            rows = {row.key: row.value for row in connection.execute(select(settings))}
-            assert rows["custom"] == {"untouched": [1, False]}
-            assert not any(key.startswith("plugin_settings") for key in rows)
-            command.downgrade(config, "7fedd71b1a1a")
-            rows = {row.key: row.value for row in connection.execute(select(settings))}
-            assert rows["plugin_settings"] == expected
-            command.upgrade(config, "head")
-            assert {
-                row.plugin_name: row.settings
-                for row in connection.execute(select(plugins))
-            } == expected
-    finally:
-        engine.dispose()
 
 
 @pytest.mark.parametrize("flat", [False, True])

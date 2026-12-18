@@ -40,7 +40,7 @@ async def test_plugin_cancellation_preserves_conflict_response(
     async def cancel(event, **kwargs):
         event.cancel("private plugin reason")
 
-    plugin.api.listen_for_event(event_name, cancel)
+    plugin.api.events.listen(event_name, cancel)
     response = await admin_auth_client.post(
         f"/api/server/{real_bedrock_server.server_name}/{suffix}", json=payload
     )

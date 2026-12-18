@@ -294,7 +294,8 @@ class ReentrantAsyncLock:
         self._waiting += 1
         try:
             if timeout is not None:
-                await asyncio.wait_for(lock.acquire(), timeout=timeout)
+                async with asyncio.timeout(timeout):
+                    await lock.acquire()
             else:
                 await lock.acquire()
         except TimeoutError:

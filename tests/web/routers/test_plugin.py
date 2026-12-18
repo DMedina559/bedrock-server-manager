@@ -64,7 +64,7 @@ async def test_http_external_event_reaches_real_plugin(
     async def listener(*args, **kwargs):
         received.append((args, kwargs))
 
-    plugin.api.listen_for_event("integration_event", listener)
+    plugin.api.events.listen("integration_event", listener)
     response = await admin_auth_client.post(
         "/api/plugins/trigger_event",
         json={"event_name": "integration_event", "payload": {"value": 7}},

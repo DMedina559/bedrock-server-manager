@@ -75,11 +75,6 @@ def is_link(source: Path) -> bool:
     )
 
 
-def _close_copy_stream(stream, work, phase):
-    with work.phase(phase):
-        stream.close()
-
-
 def copy_source(
     source: Path,
     target: Path,
@@ -417,16 +412,29 @@ def verify_staging(
 
 
 class UnifiedServerBackups(ManagedBackups):
-    """Share one capture implementation between manual and automatic callers."""
+    """Create and restore unified .bsmbackup snapshots for a server."""
 
     server: "BedrockServer"
     logger: logging.LoggerAdapter
 
-    def _directory(self) -> str:
+    def __init__(self, server: "BedrockServer") -> None:
+        self.server = server
+        self.logger = logging.LoggerAdapter(
+            logging.getLogger(__name__), {"server_name": server.server_name}
+        )
+
+    @property
+    def server_backup_directory(self) -> str | None:
         root = self.server.settings.get("paths.backups")
-        if not root:
-            raise ConfigurationError("Backup directory is not configured.")
-        return str(Path(root) / self.server.server_name)
+        return os.path.join(root, self.server.server_name) if root else None
+
+    def _directory(self) -> str:
+        directory = self.server_backup_directory
+        if not directory:
+            raise ConfigurationError(
+                f"Backup directory is not configured for '{self.server.server_name}'."
+            )
+        return directory
 
     async def recovery_state(self) -> RestoreRecoveryState:
         journal = RestoreJournal(self.server)
@@ -570,13 +578,20 @@ class UnifiedServerBackups(ManagedBackups):
                 time.monotonic() - started,
                 error=error,
             )
-            async with self.server.operation_lock:
-                value = await run_in_thread(self.catalog.load)
-                value.update(
-                    last_failure_at=now(),
-                    last_error="Backup capture failed; inspect application logs.",
+            try:
+                async with self.server.operation_lock:
+                    value = await run_in_thread(self.catalog.load)
+                    value.update(
+                        last_failure_at=now(),
+                        last_error="Backup capture failed; inspect application logs.",
+                    )
+                    await run_in_thread(self.catalog.save, value)
+            except Exception:
+                self.logger.warning(
+                    "Could not persist backup failure metadata for '%s'.",
+                    self.server.server_name,
+                    exc_info=True,
                 )
-                await run_in_thread(self.catalog.save, value)
             raise
 
     async def _create_snapshot(

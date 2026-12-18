@@ -25,6 +25,12 @@ def app_event(
     """
 
     def decorator(func: Callable) -> Callable:
+        existing_names = list(getattr(func, "_app_event_names", ()))
+        if not existing_names and hasattr(func, "_app_event_name"):
+            existing_names.append(getattr(func, "_app_event_name"))
+        if event_name not in existing_names:
+            existing_names.append(event_name)
+        setattr(func, "_app_event_names", tuple(existing_names))
         setattr(func, "_app_event_name", event_name)
         setattr(func, "_app_event_priority", priority)
         setattr(

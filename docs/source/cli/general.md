@@ -8,20 +8,21 @@ BSM's local command manages the web host and its installation. The separate `bsm
 bedrock-server-manager --help
 bedrock-server-manager setup
 bedrock-server-manager web start
+bedrock-server-manager web health
 bedrock-server-manager web stop --timeout 180
 ```
 
-In addition to `web start` and `web stop`, the local `bedrock-server-manager` command provides administration and recovery tools that operate directly against your local configuration directory:
+In addition to `web start`, `web health`, and `web stop`, the local `bedrock-server-manager` command provides administration and recovery tools that operate directly against your local configuration directory:
 
 | Command | Purpose |
 |---|---|
 | `bedrock-server-manager setup` | Interactive initial setup for data directory, database URL, web bind host/port, and system service |
-| `bedrock-server-manager web` | Start or stop the FastAPI web host (`start`, `stop`) |
+| `bedrock-server-manager web` | Start, stop, or probe the local FastAPI web host (`start`, `stop`, `health`) |
 | `bedrock-server-manager service` | Configure, enable, disable, remove, or check OS service status (`configure`, `enable`, `disable`, `remove`, `status`) |
 | `bedrock-server-manager database` | Inspect schema status, run migrations, or back up and restore the database (`status`, `upgrade`, `downgrade`, `backup`, `restore`) |
 | `bedrock-server-manager logs` | List, view, or follow application and server logs with verified PID status (`--app`, `--server`, `--list`, `--lines`, `--follow`) |
 | `bedrock-server-manager cleanup` | Clean Python `__pycache__` bytecode (`--cache`), old `.log` files (`--logs`, `--log-dir`), or orphaned plugin/server/addon artifacts (`--orphans`, `--plugins`, `--servers`, `--addons`, `--all`, `--dry-run`) |
-| `bedrock-server-manager backup` | Offline `.bsmbackup` archive inspection and extraction (`inspect`, `extract`) |
+| `bedrock-server-manager backup` | Offline application backup and recovery (`create`, `restore`, `inspect`, `drill`, `list`, `extract`) |
 | `bedrock-server-manager reset-password` | Reset a local user account's password and revoke its existing sessions |
 | `bedrock-server-manager reset-mfa` | Clear MFA, passkeys, and trusted devices for a locked-out local account |
 

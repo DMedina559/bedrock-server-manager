@@ -1,7 +1,7 @@
 import asyncio
 
-from bedrock_server_manager.api.models import GetBedrockProcessInfoRequest
 from bedrock_server_manager.api.system import get_bedrock_process_info
+from bedrock_server_manager.models import GetBedrockProcessInfoRequest
 from bedrock_server_manager.state.revision import revision_clock
 
 

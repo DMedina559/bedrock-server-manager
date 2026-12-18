@@ -2,8 +2,9 @@
 
 The web host owns a single Uvicorn server and a `WebRuntime` controller. Core
 application cleanup remains in AppContext's FastAPI lifespan: drain requests,
-quiesce producers, drain managed operations, stop Bedrock servers, unload plugins,
-drain events, close WebSockets, flush state and close the database. CLI hosting
+quiesce producers, drain managed operations, stop Bedrock servers and drain
+process workers, unload plugins, flush player identities, drain events, close
+WebSockets, flush state, close diagnostics, and close the database. CLI hosting
 calls the web subsystem directly; hosting configuration and runtime responses
 use typed Pydantic models.
 
@@ -27,6 +28,7 @@ configuration directory.
 ```sh
 bedrock-server-manager web start --mode direct --host 127.0.0.1 --port 11325
 bedrock-server-manager web start --mode detached
+bedrock-server-manager web health
 bedrock-server-manager web stop --timeout 180
 ```
 
@@ -81,7 +83,15 @@ configuration argument; a PID alone is insufficient.
 
 ## Local supervisor readiness
 
-A local supervisor can read `readiness_token` from the private
+`web health` reads `runtime/web_server.control.json`, probes the loopback
+`/api/health` endpoint with `X-BSM-Readiness-Token` (disabling proxies and
+redirects), and exits `0` only when HTTP status is `200`, `ready` is `true`,
+`lifecycle` is `"ready"`, `health` is `"healthy"`, and `instance_id`/`pid` match
+the control record. Pass `--json` for structured output, `--quiet` for exit-code
+only probes (used by the Docker `HEALTHCHECK`), or `--timeout` to adjust the probe
+deadline.
+
+A local supervisor can also read `readiness_token` directly from the private
 `web_server.control.json` record and send it as `X-BSM-Readiness-Token` to
 `GET /api/health` (`get_application_health`). No user account or
 user bearer token is required, so this works before first-user setup.

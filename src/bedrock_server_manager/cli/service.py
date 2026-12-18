@@ -96,12 +96,14 @@ def _perform_web_service_configuration(
         click.echo("Applying autostart setting to existing Web UI service...")
         if enable_autostart:
             response = web_api.enable_web_ui_service(
-                request=EnableWebUiServiceRequest(), app_context=app_context
+                request=EnableWebUiServiceRequest(system=system),
+                app_context=app_context,
             )
             _handle_api_response(response, "Web UI service enabled successfully.")
         else:
             response = web_api.disable_web_ui_service(
-                request=DisableWebUiServiceRequest(), app_context=app_context
+                request=DisableWebUiServiceRequest(system=system),
+                app_context=app_context,
             )
             _handle_api_response(response, "Web UI service disabled successfully.")
 
@@ -434,10 +436,14 @@ def status_web_service_cli(ctx: click.Context, system_flag: bool):
 
 # --- Windows Service Support ---
 if platform.system() == "Windows":
-    import servicemanager
-    import win32serviceutil
-
     from ..web.windows_service import PYWIN32_AVAILABLE, WebServerWindowsService
+
+    if PYWIN32_AVAILABLE:
+        import servicemanager
+        import win32serviceutil
+    else:
+        servicemanager = None
+        win32serviceutil = None
 
     @service.command(
         "_run-web",

@@ -28,7 +28,9 @@ _CREDENTIAL = re.compile(
 )
 _OPAQUE_CREDENTIAL = re.compile(r"\bbsm_(?:td|it)_[a-fA-F0-9]{32}\.[A-Za-z0-9_-]+")
 _BEARER = re.compile(r"(?i)\bBearer\s+[^\s,;\'\"]+")
-_URL_CREDENTIAL = re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+_URL_CREDENTIAL = re.compile(
+    r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@", re.IGNORECASE
+)
 _REGISTRATION_LINK = re.compile(
     r"((?:/app/register|/api/register(?:/validate)?)/)[^/\s?'\"#]+"
 )

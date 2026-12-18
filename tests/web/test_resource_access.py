@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from bedrock_server_manager.db.models import IntegrationToken, Server, User
 from bedrock_server_manager.state.updates import AccountPatch
 from bedrock_server_manager.web.access_policy import Permission
-from bedrock_server_manager.web.deps.auth import get_admin_user, require_permissions
+from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
 from tests.web.helpers import issue_token
 
@@ -44,7 +44,7 @@ def scoped_test_routes(test_app):
         return {"server": server_name}
 
     @test_app.get("/_legacy")
-    async def legacy(user=Security(get_admin_user)):
+    async def legacy(user=Security(get_current_user)):
         return {"username": user.username}
 
 
@@ -194,6 +194,15 @@ async def test_user_identity_reuse_does_not_transfer_token_or_new_session(
 ):
     issued = await issue(auth_client)
     async with app_context.storage.transaction() as session:
+        from sqlalchemy import update
+
+        from bedrock_server_manager.db.models import AuditLog
+
+        await session.execute(
+            update(AuditLog)
+            .where(AuditLog.user_id == test_user.id)
+            .values(user_id=None)
+        )
         await session.execute(delete(User).where(User.id == test_user.id))
         session.add(
             User(

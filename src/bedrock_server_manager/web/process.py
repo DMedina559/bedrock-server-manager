@@ -326,3 +326,123 @@ async def check_bsm_offline(
         except Exception:
             pass
     return True, None
+
+
+class LocalHealthResult(BaseModel):
+    """Structured result of probing the local web runtime's /api/health endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+    healthy: bool
+    reason: str
+    status_code: int | None = None
+    payload: dict[str, object] | None = None
+
+
+async def check_local_health(
+    config_dir: str, *, timeout: float = 5.0
+) -> LocalHealthResult:
+    """Probe the local web runtime's /api/health endpoint using its control record."""
+    paths = WebProcessPaths(
+        config_dir=config_dir,
+        data_dir=config_dir,
+        db_url="sqlite:///:memory:",
+    )
+    try:
+        record = await asyncio.to_thread(read_control, paths)
+    except ServerProcessError as error:
+        return LocalHealthResult(healthy=False, reason=str(error))
+
+    if record is None:
+        return LocalHealthResult(
+            healthy=False,
+            reason=f"Control file not found at {paths.control_file}",
+        )
+    if record.readiness_token is None:
+        return LocalHealthResult(
+            healthy=False,
+            reason="Control record is missing readiness_token",
+        )
+    token = record.readiness_token.get_secret_value()
+    if not token:
+        return LocalHealthResult(
+            healthy=False,
+            reason="Control record readiness_token is empty",
+        )
+
+    host = (
+        "127.0.0.1"
+        if record.host == "0.0.0.0"
+        else "::1" if record.host == "::" else record.host
+    )
+    netloc = f"[{host}]" if ":" in host else host
+    url = f"http://{netloc}:{record.port}/api/health"
+
+    try:
+        async with AsyncClient(
+            timeout=timeout, trust_env=False, follow_redirects=False
+        ) as client:
+            response = await client.get(
+                url,
+                headers={"X-BSM-Readiness-Token": token},
+            )
+    except (TransportError, OSError, TimeoutError) as error:
+        return LocalHealthResult(
+            healthy=False,
+            reason=f"Failed to reach {url}: {error}",
+        )
+
+    if response.status_code != 200:
+        return LocalHealthResult(
+            healthy=False,
+            reason=f"Health endpoint returned HTTP {response.status_code}",
+            status_code=response.status_code,
+        )
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return LocalHealthResult(
+            healthy=False,
+            reason="Health endpoint returned invalid JSON",
+            status_code=response.status_code,
+        )
+
+    if not isinstance(payload, dict):
+        return LocalHealthResult(
+            healthy=False,
+            reason="Health endpoint returned non-object JSON",
+            status_code=response.status_code,
+        )
+
+    if (
+        payload.get("instance_id") != record.instance_id
+        or payload.get("pid") != record.pid
+    ):
+        return LocalHealthResult(
+            healthy=False,
+            reason="Health response process identity does not match control record",
+            status_code=response.status_code,
+            payload=payload,
+        )
+
+    if (
+        payload.get("ready") is True
+        and payload.get("lifecycle") == "ready"
+        and payload.get("health") == "healthy"
+    ):
+        return LocalHealthResult(
+            healthy=True,
+            reason="Application is ready and healthy",
+            status_code=response.status_code,
+            payload=payload,
+        )
+
+    return LocalHealthResult(
+        healthy=False,
+        reason=(
+            f"Application unhealthy (ready={payload.get('ready')}, "
+            f"lifecycle={payload.get('lifecycle')}, health={payload.get('health')})"
+        ),
+        status_code=response.status_code,
+        payload=payload,
+    )

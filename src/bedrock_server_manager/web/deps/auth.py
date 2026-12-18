@@ -1,7 +1,7 @@
 import logging
 from typing import Optional, cast
 
-from fastapi import Depends, HTTPException, Request, Response, Security, status
+from fastapi import Depends, HTTPException, Request, Response, Security
 from fastapi.security import (
     APIKeyCookie,
     HTTPBearer,
@@ -115,32 +115,6 @@ async def get_current_user(
                 403, "This operation does not support restricted credentials"
             )
     return user
-
-
-async def get_admin_user(current_user: UserResponse = Security(get_current_user)):
-    """
-    FastAPI dependency that requires the current user to be an admin.
-    Deprecated: prefer Security(require_permissions, scopes=[...]).
-    """
-    if current_user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access this resource.",
-        )
-    return current_user
-
-
-async def get_moderator_user(current_user: UserResponse = Security(get_current_user)):
-    """
-    FastAPI dependency that requires the current user to be a moderator or an admin.
-    Deprecated: prefer Security(require_permissions, scopes=[...]).
-    """
-    if current_user.role not in ["admin", "moderator"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access this resource.",
-        )
-    return current_user
 
 
 async def require_permissions(

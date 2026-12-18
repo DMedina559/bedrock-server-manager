@@ -238,9 +238,9 @@ await self.set_plugin_settings(
 
 Omitting scope continues to address plugin-local settings. Server scope requires an existing `server_name`; other scopes must omit it. A whole-namespace write is atomic, and field writes validate against the latest committed namespace so concurrent sibling changes are retained. Defaults are supplied on read without persisting them. Validators receive `server_names`, `server_name`, and `plugin_name` in their Pydantic context.
 
-For plugins with explicit capability declarations, the Python settings API enforces
-`settings:read` / `settings:manage` for reads/writes in the plugin's global namespace,
-and `servers:read` / `servers:configure` for reads/writes in its server namespace.
+The Python settings API enforces `settings:read` / `settings:manage` for reads/writes
+in the plugin's global namespace, and `servers:read` / `servers:configure` for
+reads/writes in its server namespace.
 Plugin-local settings require only the injected plugin identity. These grants never
 let a plugin choose another plugin's identity. Bulk global settings reads require
 `settings:read` and filter host paths separately. Reading one grantable `paths.<name>`
@@ -256,5 +256,27 @@ HTTP permissions follow the selected storage scope: plugin-local GET/PUT require
 server GET/PUT require `servers:read`/`servers:configure` on the selected server.
 The ordinary global settings endpoint does not include the separate plugin-owned
 table. Global/server custom fields remain part of their own setting scope.
+
+## Shared custom settings (cross-plugin)
+
+When multiple plugins need to share settings without a `<plugin_name>` prefix, use
+`self.get_custom_setting()` and `self.set_custom_setting()`. Keys support nested
+dot-paths under global or per-server `custom.*` and are not pruned when an
+unrelated plugin is unloaded or removed:
+
+```python
+# Global shared custom.* (requires settings:read / settings:manage)
+await self.set_custom_setting("shared_suite.theme", "midnight")
+theme = await self.get_custom_setting("shared_suite.theme", default="default")
+
+# Per-server shared custom.* (requires servers:read / servers:configure)
+await self.set_custom_setting("shared_suite.region", "na-east", server_name="survival")
+region = await self.get_custom_setting("shared_suite.region", server_name="survival")
+```
+
+Avoid choosing a top-level namespace under `custom.*` that collides with another
+installed plugin's name if that plugin declares `global_settings_model` or
+`server_settings_model`, as registered plugin namespaces are validated and pruned
+against their declared schemas.
 
 For validating per-schedule task options with Pydantic models, see [Scheduled tasks in plugins](scheduled_tasks.md).
