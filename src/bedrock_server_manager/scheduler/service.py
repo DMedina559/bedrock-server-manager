@@ -244,16 +244,22 @@ class Scheduler:
                 await self._execute(config, server, slot, execution=execution)
             except BaseException as error:
                 failure = error
-                await self.repository.run(
-                    name,
-                    slot,
-                    run_id=run_id,
-                    status=(
-                        "interrupted"
-                        if isinstance(error, asyncio.CancelledError)
-                        else "deferred" if isinstance(error, DeferredRun) else "failed"
-                    ),
-                    error="Scheduled task did not complete; inspect diagnostics and logs.",
+                await asyncio.shield(
+                    self.repository.run(
+                        name,
+                        slot,
+                        run_id=run_id,
+                        status=(
+                            "interrupted"
+                            if isinstance(error, asyncio.CancelledError)
+                            else (
+                                "deferred"
+                                if isinstance(error, DeferredRun)
+                                else "failed"
+                            )
+                        ),
+                        error="Scheduled task did not complete; inspect diagnostics and logs.",
+                    )
                 )
                 raise
             else:

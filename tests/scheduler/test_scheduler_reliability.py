@@ -422,3 +422,76 @@ def test_forecast_includes_eligible_catch_up_before_first_claim(catch_up, expect
         bool(next_attempt(config, record, START + timedelta(hours=1), "job"))
         is expected
     )
+
+
+async def test_failed_manual_run_does_not_auto_retry_or_block_schedule(
+    app_context, populated_server, monkeypatch
+):
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
+
+    failing_execute = AsyncMock(side_effect=RuntimeError("manual failure"))
+    ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        failing_execute,
+        moment=START - timedelta(minutes=10),
+    )
+    assert ran is True
+    state = await service.repository.state("job")
+    assert state["status"] == "failed"
+    assert state["next_retry_at"] is None
+
+    # Subsequent tick before the scheduled occurrence must NOT auto-retry the failed manual run
+    retry_ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        failing_execute,
+        moment=START - timedelta(minutes=5),
+    )
+    assert retry_ran is False
+    assert failing_execute.await_count == 1
+
+    # When the scheduled calendar occurrence arrives, it runs normally
+    scheduled_execute = AsyncMock()
+    scheduled_ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        scheduled_execute,
+        moment=START + timedelta(minutes=1),
+    )
+    assert scheduled_ran is True
+    assert scheduled_execute.await_count == 1
+
+
+async def test_expired_lease_is_reclaimable(app_context, populated_server, monkeypatch):
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    await service.repository.state(
+        "job",
+        {
+            "lease": "stale-lease-id",
+            "lease_expires_at": (START - timedelta(minutes=5)).isoformat(),
+            "status": "running",
+        },
+    )
+    execute = AsyncMock()
+    ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        execute,
+        moment=START + timedelta(minutes=1),
+    )
+    assert ran is True
+    assert execute.await_count == 1
+    state = await service.repository.state("job")
+    assert "lease" not in state
+    assert "lease_expires_at" not in state
+    assert state["status"] == "completed"

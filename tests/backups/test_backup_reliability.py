@@ -382,3 +382,182 @@ async def test_scheduled_capture_uses_backup_hooks(
         moment=activated + timedelta(hours=1),
     )
     assert seen == ["scheduled"]
+
+
+def test_credentials_rotate_incompatible_keyring_and_stat_cache(tmp_path, monkeypatch):
+    from pydantic import SecretStr
+
+    from bedrock_server_manager.backups import credentials as creds_module
+    from bedrock_server_manager.backups.credentials import (
+        BackupCredentials,
+        KeyRecord,
+        KeyStore,
+        _serialize_keyring,
+        atomic_bytes,
+    )
+
+    creds = BackupCredentials(tmp_path)
+    creds.directory.mkdir(parents=True, exist_ok=True)
+    # Write a structurally valid keyring with a mismatched (incompatible) key_id
+    legacy_store = KeyStore(
+        version=1,
+        active="legacy-mismatched-id",
+        keys=[
+            KeyRecord(
+                key_id="legacy-mismatched-id",
+                secret=SecretStr("legacy-secret-value-1234567890"),
+                created_at="2026-01-01T00:00:00+00:00",
+            )
+        ],
+    )
+    atomic_bytes(creds.path, _serialize_keyring(legacy_store))
+
+    # Rotating must not self-deadlock on the keyring file lock when rotating incompatible store
+    rotated = creds.rotate()
+    assert rotated.key_id
+    assert rotated.key_id != "legacy-mismatched-id"
+    assert creds.get().key_id == rotated.key_id
+
+    # Repeated reads with unchanged file mtime/size should hit the stat cache
+    parse_calls = 0
+    original_parse = creds_module._parse_keyring_bytes
+
+    def counting_parse(raw):
+        nonlocal parse_calls
+        parse_calls += 1
+        return original_parse(raw)
+
+    monkeypatch.setattr(creds_module, "_parse_keyring_bytes", counting_parse)
+    assert creds.get().key_id == rotated.key_id
+    assert creds.metadata()
+    assert parse_calls == 0
+
+
+async def test_prune_skips_encrypted_snapshot_with_missing_key(
+    populated_server, monkeypatch
+):
+    backups = populated_server.backups
+    # Create an unencrypted snapshot (usable without any key)
+    await populated_server.settings.set("backups.encryption", False)
+    unencrypted = await backups.create_snapshot()
+    # Create a newer encrypted snapshot whose key we will subsequently drop from metadata
+    backups.credentials.rotate()
+    await populated_server.settings.set("backups.encryption", True)
+    encrypted = await backups.create_snapshot()
+    assert encrypted.key_id is not None
+
+    await populated_server.settings.set("retention.backups", 1)
+    monkeypatch.setattr(backups.credentials, "metadata", lambda: {})
+
+    # Even with retention.backups=1, the usable unencrypted snapshot must be retained
+    result = await backups.prune_managed_snapshots()
+    remaining_names = {s.filename for s in await backups.list_snapshots()}
+    assert unencrypted.filename in remaining_names
+    assert unencrypted.filename in result.retained
+
+
+def test_restore_journal_rollback_handles_missing_parent_dir(populated_server):
+    import json
+
+    from bedrock_server_manager.backups.recovery import RestoreJournal
+
+    journal = RestoreJournal(populated_server)
+    journal.begin(["nonexistent_subdir/file.txt"], restore_settings=False)
+    data = json.loads(journal.record.read_text(encoding="utf-8"))
+    data["entries"] = [
+        {
+            "target": "nonexistent_subdir/file.txt",
+            "existed": False,
+            "backup": None,
+            "started": True,
+            "rolled_back": False,
+        }
+    ]
+    journal._rollback_files(data)
+    assert not (journal.root / "nonexistent_subdir" / "file.txt").exists()
+
+
+def test_app_backup_restore_rejects_destination_symlink_and_unpack_checks_hash(
+    tmp_path, monkeypatch
+):
+    import gzip
+    import io
+    import tarfile
+
+    from bedrock_server_manager.backups.app import (
+        ApplicationBackupError,
+        create_app_backup,
+        restore_app_backup,
+        unpack_app_archive,
+    )
+
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    config_dir.mkdir()
+    data_dir.mkdir()
+    cfg_file = config_dir / "settings.json"
+    cfg_file.write_text('{"ok": true}', encoding="utf-8")
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    archive_path = tmp_path / "app.bsmappbackup"
+
+    monkeypatch.setattr(
+        "bedrock_server_manager.backups.app.check_bsm_offline",
+        lambda *args, **kwargs: (True, None),
+    )
+
+    create_app_backup(
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=db_url,
+        output_path=archive_path,
+        components={"config"},
+        encrypt=False,
+    )
+
+    # Replace destination file with a symlink; restore must refuse
+    outside_target = tmp_path / "outside.json"
+    outside_target.write_text("untouched", encoding="utf-8")
+    cfg_file.unlink()
+    cfg_file.symlink_to(outside_target)
+    with pytest.raises(ApplicationBackupError, match="symbolic link"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components={"config"},
+        )
+    assert outside_target.read_text(encoding="utf-8") == "untouched"
+
+    # Tamper with payload file bytes (same length, different content) and verify unpack catches SHA-256 mismatch
+    tampered_archive = tmp_path / "tampered.bsmappbackup"
+    with tarfile.open(archive_path, "r") as src_outer:
+        bsm_member = src_outer.getmember("bsm.json")
+        bsm_bytes = src_outer.extractfile(bsm_member).read()
+        payload_member = src_outer.getmember("payload.tar.gz")
+        payload_bytes = src_outer.extractfile(payload_member).read()
+
+    rebuilt_payload = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(payload_bytes), mode="r:gz") as src_inner,
+        gzip.GzipFile(fileobj=rebuilt_payload, mode="wb", mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w|") as dst_inner,
+    ):
+        for member in src_inner.getmembers():
+            data = src_inner.extractfile(member).read() if member.isreg() else b""
+            if member.name.endswith("settings.json"):
+                data = b'{"ok": 1234}'  # same 12-byte length, different hash
+                member.size = len(data)
+            dst_inner.addfile(member, io.BytesIO(data) if member.isreg() else None)
+
+    rebuilt_payload_bytes = rebuilt_payload.getvalue()
+    with tarfile.open(tampered_archive, "w") as dst_outer:
+        bsm_info = tarfile.TarInfo("bsm.json")
+        bsm_info.size = len(bsm_bytes)
+        dst_outer.addfile(bsm_info, io.BytesIO(bsm_bytes))
+        payload_info = tarfile.TarInfo("payload.tar.gz")
+        payload_info.size = len(rebuilt_payload_bytes)
+        dst_outer.addfile(payload_info, io.BytesIO(rebuilt_payload_bytes))
+
+    with pytest.raises(ApplicationBackupError, match="checksum mismatch"):
+        unpack_app_archive(tampered_archive, tmp_path / "unpack_out", materialize=True)

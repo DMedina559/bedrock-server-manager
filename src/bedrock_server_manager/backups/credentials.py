@@ -231,6 +231,8 @@ class BackupCredentials:
         self.config_dir = Path(config_dir)
         self.directory = self.config_dir / CREDENTIALS_DIR_NAME
         self.path = self.directory / "backup.key"
+        self._cached_stat: tuple[int, int] | None = None
+        self._cached_store: KeyStore | None = None
 
     def _validate_structure(self, store: KeyStore) -> KeyStore:
         if (
@@ -244,10 +246,24 @@ class BackupCredentials:
             raise ValueError("Invalid backup credential store")
         return store
 
-    def _rotate_incompatible_store(self) -> KeyStore:
-        lock_path = self.directory / ".backup.key.lock"
-        with locked_credential_file(lock_path):
+    def _rotate_incompatible_store(self, *, _locked: bool = False) -> KeyStore:
+        def _do_rotate() -> KeyStore:
+            # Re-read under the cross-process lock in case another process already rotated it.
             if self.path.exists() and not self.path.is_symlink():
+                try:
+                    current = self._validate_structure(
+                        _parse_keyring_bytes(self.path.read_bytes())
+                    )
+                    if all(
+                        key_id(item.secret.get_secret_value()) == item.key_id
+                        for item in current.keys
+                    ):
+                        st = self.path.stat()
+                        self._cached_stat = (st.st_mtime_ns, st.st_size)
+                        self._cached_store = current
+                        return current
+                except Exception:
+                    pass
                 backup_path = self.directory / "backup.key.legacy.bak"
                 if not backup_path.exists():
                     atomic_bytes(backup_path, self.path.read_bytes())
@@ -266,11 +282,23 @@ class BackupCredentials:
             )
             return store
 
-    def _load(self) -> KeyStore:
+        if _locked:
+            return _do_rotate()
+        lock_path = self.directory / ".backup.key.lock"
+        with locked_credential_file(lock_path):
+            return _do_rotate()
+
+    def _load(self, *, _locked: bool = False) -> KeyStore:
         private_directory(self.directory)
         if not self.path.exists():
+            self._cached_stat = None
+            self._cached_store = None
             return KeyStore()
         protect(self.path)
+        st = self.path.stat()
+        stat_key = (st.st_mtime_ns, st.st_size)
+        if self._cached_stat == stat_key and self._cached_store is not None:
+            return self._cached_store.model_copy(deep=True)
         try:
             store = self._validate_structure(
                 _parse_keyring_bytes(self.path.read_bytes())
@@ -280,18 +308,23 @@ class BackupCredentials:
         if any(
             key_id(item.secret.get_secret_value()) != item.key_id for item in store.keys
         ):
-            return self._rotate_incompatible_store()
+            return self._rotate_incompatible_store(_locked=_locked)
+        self._cached_stat = stat_key
+        self._cached_store = store.model_copy(deep=True)
         return store
 
     def _save(self, store: KeyStore) -> None:
         atomic_bytes(self.path, _serialize_keyring(store))
+        st = self.path.stat()
+        self._cached_stat = (st.st_mtime_ns, st.st_size)
+        self._cached_store = store.model_copy(deep=True)
 
     def rotate(self) -> KeyRecord:
         with _LOCK:
             private_directory(self.directory)
             lock_path = self.directory / ".backup.key.lock"
             with locked_credential_file(lock_path):
-                store = self._load()
+                store = self._load(_locked=True)
                 secret = secrets.token_urlsafe(32)
                 record = KeyRecord(
                     key_id=key_id(secret),
