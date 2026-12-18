@@ -135,7 +135,9 @@ async def upload_content_file(
             raise DependencyUnavailableError("Content directory is not configured.")
         destination = Path(content_dir_val) / category / safe_filename
         max_upload_bytes = int(
-            app_context.settings.get("web.max_content_upload_bytes", 1024 * 1024 * 1024)
+            app_context.settings.get(
+                "web.max_content_upload_bytes", 4 * 1024 * 1024 * 1024
+            )
         )
         try:
             await run_in_thread(

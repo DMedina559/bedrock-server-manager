@@ -36,6 +36,24 @@ def classify_failure(error: Exception) -> ClassifiedFailure:
     request_validation_error = getattr(fastapi_exc, "RequestValidationError", ())
     starlette_exc = sys.modules.get("starlette.exceptions")
     http_exception = getattr(starlette_exc, "HTTPException", ())
+    starlette_formparsers = sys.modules.get("starlette.formparsers")
+    multipart_exception = getattr(starlette_formparsers, "MultiPartException", ())
+    if isinstance(error, multipart_exception):
+        msg = str(error)
+        if "exceeds upload limit" in msg:
+            return ClassifiedFailure(
+                status_code=413,
+                expected=True,
+                error=FailureInfo(code="http_error", message=msg),
+            )
+        return ClassifiedFailure(
+            status_code=400,
+            expected=True,
+            error=FailureInfo(
+                code="validation_error",
+                message=msg or "Invalid multipart request body.",
+            ),
+        )
     if isinstance(error, (ValidationError, request_validation_error)):
         items = error.errors()
         return ClassifiedFailure(
