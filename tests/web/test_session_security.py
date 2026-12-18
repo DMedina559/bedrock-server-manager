@@ -436,3 +436,83 @@ async def test_cookie_session_cannot_downgrade_to_bearer_via_reauth(
     assert reauth_resp.status_code == 200
     assert reauth_resp.json()["access_token"] == ""
     assert "set-cookie" in reauth_resp.headers
+
+
+async def test_revoke_passkey_revokes_other_sessions_and_closes_sockets(
+    app_context, test_user, monkeypatch
+):
+    import time
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy import select
+
+    from bedrock_server_manager.db.models import LoginSession, PasskeyCredential
+    from bedrock_server_manager.services.passkey_service import PasskeyService
+
+    owner_id = test_user.access_id
+    now = int(time.time())
+    s1_id = uuid4().hex
+    s2_id = uuid4().hex
+    passkey_id = uuid4().hex
+
+    async with app_context.db.session_manager() as db:
+        db.add_all(
+            [
+                LoginSession(
+                    id=s1_id,
+                    owner_id=owner_id,
+                    name="Session 1",
+                    user_agent="pytest-1",
+                    ip_address="127.0.0.1",
+                    created_at=now,
+                    last_seen_at=now,
+                    expires_at=now + 3600,
+                    verified_at=now,
+                    authentication_method="password",
+                ),
+                LoginSession(
+                    id=s2_id,
+                    owner_id=owner_id,
+                    name="Session 2",
+                    user_agent="pytest-2",
+                    ip_address="127.0.0.1",
+                    created_at=now,
+                    last_seen_at=now,
+                    expires_at=now + 3600,
+                    verified_at=now,
+                    authentication_method="passkey",
+                ),
+                PasskeyCredential(
+                    id=passkey_id,
+                    owner_id=owner_id,
+                    credential_id="test-cred-id-revoke-1",
+                    public_key="dummy-public-key",
+                    sign_count=0,
+                    name="Test Key",
+                    created_at=now,
+                ),
+            ]
+        )
+        await db.commit()
+
+    close_mock = AsyncMock()
+    monkeypatch.setattr(app_context.session_service, "close_revoked", close_mock)
+
+    passkey_service = PasskeyService(app_context)
+    await passkey_service.revoke_passkey(owner_id, passkey_id, keep_session_id=s1_id)
+
+    async with app_context.db.session_manager() as db:
+        rows = {
+            row.id: row
+            for row in (
+                await db.execute(
+                    select(LoginSession).where(LoginSession.id.in_([s1_id, s2_id]))
+                )
+            )
+            .scalars()
+            .all()
+        }
+    assert rows[s1_id].revoked_at is None
+    assert rows[s2_id].revoked_at is not None
+    close_mock.assert_awaited_once_with(owner_id)

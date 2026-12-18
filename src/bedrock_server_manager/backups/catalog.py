@@ -627,7 +627,12 @@ class ManagedBackups:
             # whose decryption key is available if encrypted.
             # Retention never initiates expensive full extraction implicitly.
             try:
-                known_keys = set(self.credentials.metadata().keys())
+                keyring_metadata = self.credentials.metadata()
+                known_keys = {
+                    item["key_id"]
+                    for item in keyring_metadata.get("keys", [])
+                    if isinstance(item, dict) and item.get("key_id")
+                }
             except Exception:
                 known_keys = set()
             usable = None

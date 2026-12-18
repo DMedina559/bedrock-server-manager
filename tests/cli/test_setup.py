@@ -97,11 +97,11 @@ def test_setup_blocks_when_bsm_running(runner, app_context, monkeypatch):
 def test_setup_rejects_invalid_db_url_before_saving(
     runner, app_context, monkeypatch, tmp_path
 ):
-    """Invalid database URLs must be rejected before writing to bcm_config."""
+    """Invalid database URLs must be rejected before writing and without leaking secrets."""
     mock_questionary = MagicMock()
     mock_questionary.text().ask.side_effect = [
         str(tmp_path / "configured_data"),
-        "://not-a-valid-url",
+        "postgresql://admin:SuperSecretPass999@host:notaport/db",
     ]
     mock_questionary.confirm().ask.side_effect = [True]
     monkeypatch.setattr(
@@ -112,4 +112,5 @@ def test_setup_rejects_invalid_db_url_before_saving(
     result = runner.invoke(setup, obj={"app_context": app_context})
     assert result.exit_code != 0
     assert "Invalid database URL" in result.output
+    assert "SuperSecretPass999" not in result.output
     assert bcm_config.load_config().get("db_url") == before_url

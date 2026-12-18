@@ -343,3 +343,41 @@ async def test_backup_recovery_key_file_and_invalid_components(invoke_backup, tm
     )
     assert bad_comp_res.exit_code != 0
     assert "Unknown component(s): bogus_component" in bad_comp_res.output
+
+    # H11: empty / comma-only --components must be rejected
+    for empty_val in ("", " , "):
+        empty_comp_res = await invoke_backup(
+            "restore",
+            str(archive_path),
+            "--components",
+            empty_val,
+            "--recovery-key-file",
+            str(key_file),
+            "--yes",
+        )
+        assert empty_comp_res.exit_code != 0
+        assert "At least one component must be selected" in empty_comp_res.output
+
+    # H12: conflicting explicit recovery-key options must be rejected
+    conflict_res = await invoke_backup(
+        "inspect",
+        str(archive_path),
+        "--recovery-key",
+        "inline-key",
+        "--recovery-key-file",
+        str(key_file),
+    )
+    assert conflict_res.exit_code != 0
+    assert "Specify at most one of" in conflict_res.output
+
+    # H12: empty key file must fail cleanly
+    empty_key_file = tmp_path / "empty.key"
+    empty_key_file.write_text("   \n", encoding="utf-8")
+    empty_file_res = await invoke_backup(
+        "inspect",
+        str(archive_path),
+        "--recovery-key-file",
+        str(empty_key_file),
+    )
+    assert empty_file_res.exit_code != 0
+    assert "is empty" in empty_file_res.output

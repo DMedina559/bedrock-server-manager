@@ -269,9 +269,17 @@ def create_app_backup(
     """Create a complete, offline application backup archive with SecureTar encryption and component parity."""
     assert_bsm_offline(config_dir, data_dir, db_url)
 
-    selected_components: set[AppComponent] = (
-        set(components) if components else set(APP_COMPONENTS)
-    )
+    if components is None:
+        selected_components: set[AppComponent] = set(APP_COMPONENTS)
+    else:
+        if not components:
+            raise ApplicationBackupError("At least one component must be selected.")
+        invalid = sorted(set(components) - set(APP_COMPONENTS))
+        if invalid:
+            raise ApplicationBackupError(
+                f"Unknown backup component(s): {', '.join(invalid)}."
+            )
+        selected_components = set(components)
 
     now = datetime.now(timezone.utc)
     capture_started = now
@@ -492,7 +500,7 @@ def create_app_backup(
                     else:
                         archive.tar.addfile(info, reader)
 
-            with temp_archive.open("rb") as archive_fd:
+            with temp_archive.open("r+b") as archive_fd:
                 os.fsync(archive_fd.fileno())
             publish_archive(temp_archive, output_path)
         finally:
@@ -874,13 +882,21 @@ def restore_app_backup(
         )
 
         # Determine target components to restore
-        restore_components = (
-            components
-            if components
-            else {c for c, s in manifest.components.items() if s == "included"}
-        )
+        if components is None:
+            restore_components: set[AppComponent] = {
+                c for c, s in manifest.components.items() if s == "included"
+            }
+        else:
+            if not components:
+                raise ApplicationBackupError("At least one component must be selected.")
+            invalid = sorted(set(components) - set(APP_COMPONENTS))
+            if invalid:
+                raise ApplicationBackupError(
+                    f"Unknown restore component(s): {', '.join(invalid)}."
+                )
+            restore_components = set(components)
 
-        # Check integrity of target files
+        # Check integrity of target files (deliberate staged-file readback verification)
         for f_entry in manifest.files:
             if f_entry.component not in restore_components:
                 continue
@@ -894,7 +910,12 @@ def restore_app_backup(
                     f"Integrity check failed: checksum mismatch for '{f_entry.path}'."
                 )
 
-        # 1. Restore Config
+        # Preflight all selected destinations for symlinks before writing any files
+        excluded_from_cfg = EXCLUDED_DIR_NAMES | {
+            "credentials",
+            "plugins",
+            "db",
+        }
         if "config" in restore_components:
             src_cfg = temp_dir / APP_PREFIXES["config"]
             if src_cfg.is_dir():
@@ -903,17 +924,70 @@ def restore_app_backup(
                     raise ApplicationBackupError(
                         f"Refusing to restore through symbolic link: {dst_cfg}"
                     )
+                for item in src_cfg.iterdir():
+                    if item.name in excluded_from_cfg:
+                        continue
+                    _reject_symlinks(dst_cfg / item.name)
+
+        if "credentials" in restore_components:
+            src_creds = temp_dir / APP_PREFIXES["credentials"]
+            if src_creds.is_dir():
+                dst_creds = Path(config_dir) / "credentials"
+                if dst_creds.is_symlink():
+                    raise ApplicationBackupError(
+                        f"Refusing to restore through symbolic link: {dst_creds}"
+                    )
+                for item in src_creds.iterdir():
+                    if item.is_file():
+                        _reject_symlinks(dst_creds / item.name)
+
+        if "plugins" in restore_components:
+            src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
+            if src_plugins.is_dir():
+                dst_plugins = Path(data_dir) / "plugins"
+                if dst_plugins.is_symlink():
+                    raise ApplicationBackupError(
+                        f"Refusing to restore through symbolic link: {dst_plugins}"
+                    )
+                for item in src_plugins.iterdir():
+                    _reject_symlinks(dst_plugins / item.name)
+
+        if "data" in restore_components:
+            if (temp_dir / APP_PREFIXES["plugins"]).is_dir():
+                _reject_symlinks(Path(config_dir) / "plugins")
+            if (temp_dir / APP_PREFIXES["data"] / "themes").is_dir():
+                _reject_symlinks(Path(data_dir) / "themes")
+
+        target_db_path: Path | None = None
+        database_instance: Database | None = None
+        if "database" in restore_components:
+            src_db_dir = temp_dir / APP_PREFIXES["database"]
+            if src_db_dir.is_dir():
+                database_instance = Database(db_url)
+                sync_url = database_instance._get_sync_db_url()
+                target_db_path = _sqlite_path_from_url(sync_url)
+                if (
+                    (src_db_dir / "database.sqlite3").is_file()
+                    and target_db_path is not None
+                    and (
+                        target_db_path.is_symlink()
+                        or target_db_path.parent.is_symlink()
+                    )
+                ):
+                    raise ApplicationBackupError(
+                        f"Refusing to restore database through symbolic link: {target_db_path}"
+                    )
+
+        # 1. Restore Config
+        if "config" in restore_components:
+            src_cfg = temp_dir / APP_PREFIXES["config"]
+            if src_cfg.is_dir():
+                dst_cfg = Path(config_dir)
                 dst_cfg.mkdir(parents=True, exist_ok=True)
-                excluded_from_cfg = EXCLUDED_DIR_NAMES | {
-                    "credentials",
-                    "plugins",
-                    "db",
-                }
                 for item in src_cfg.iterdir():
                     if item.name in excluded_from_cfg:
                         continue
                     dst_item = dst_cfg / item.name
-                    _reject_symlinks(dst_item)
                     if item.is_dir():
                         shutil.copytree(item, dst_item, dirs_exist_ok=True)
                     else:
@@ -928,7 +1002,6 @@ def restore_app_backup(
                 for item in src_creds.iterdir():
                     dst_item = dst_creds / item.name
                     if item.is_file():
-                        _reject_symlinks(dst_item)
                         atomic_bytes(dst_item, item.read_bytes())
 
         # 3. Restore Plugins (user-installed plugin modules -> data_dir/plugins)
@@ -936,14 +1009,9 @@ def restore_app_backup(
             src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
             if src_plugins.is_dir():
                 dst_plugins = Path(data_dir) / "plugins"
-                if dst_plugins.is_symlink():
-                    raise ApplicationBackupError(
-                        f"Refusing to restore through symbolic link: {dst_plugins}"
-                    )
                 dst_plugins.mkdir(parents=True, exist_ok=True)
                 for item in src_plugins.iterdir():
                     dst_item = dst_plugins / item.name
-                    _reject_symlinks(dst_item)
                     if item.is_dir():
                         shutil.copytree(item, dst_item, dirs_exist_ok=True)
                     else:
@@ -954,49 +1022,61 @@ def restore_app_backup(
             src_plugin_data = temp_dir / APP_PREFIXES["plugins"]
             if src_plugin_data.is_dir():
                 dst_plugin_data = Path(config_dir) / "plugins"
-                _reject_symlinks(dst_plugin_data)
                 dst_plugin_data.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(src_plugin_data, dst_plugin_data, dirs_exist_ok=True)
 
             src_themes = temp_dir / APP_PREFIXES["data"] / "themes"
             if src_themes.is_dir():
                 dst_themes = Path(data_dir) / "themes"
-                _reject_symlinks(dst_themes)
                 dst_themes.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(src_themes, dst_themes, dirs_exist_ok=True)
 
         # 5. Restore Database
-        if "database" in restore_components:
+        if "database" in restore_components and database_instance is not None:
             src_db_dir = temp_dir / APP_PREFIXES["database"]
             if src_db_dir.is_dir():
                 raw_sqlite = src_db_dir / "database.sqlite3"
                 json_dump = src_db_dir / "db_data.json"
 
-                database_instance = Database(db_url)
-                sync_url = database_instance._get_sync_db_url()
-                target_db_path = _sqlite_path_from_url(sync_url)
                 if raw_sqlite.is_file() and target_db_path is not None:
-                    if (
-                        target_db_path.is_symlink()
-                        or target_db_path.parent.is_symlink()
-                    ):
-                        raise ApplicationBackupError(
-                            f"Refusing to restore database through symbolic link: {target_db_path}"
-                        )
                     target_db_path.parent.mkdir(parents=True, exist_ok=True)
                     staged_db = (
                         target_db_path.parent
                         / f".{target_db_path.name}.{uuid4().hex}.restore"
                     )
+                    rollback_db: Path | None = None
+                    if target_db_path.is_file():
+                        rollback_db = temp_dir / "pre_restore.sqlite3"
+                        _backup_sqlite_file(target_db_path, rollback_db)
                     try:
                         shutil.copy2(raw_sqlite, staged_db)
-                        with staged_db.open("rb") as staged_fd:
+                        with staged_db.open("r+b") as staged_fd:
                             os.fsync(staged_fd.fileno())
                         for sidecar in ("-wal", "-shm", "-journal"):
                             sidecar_path = Path(f"{target_db_path}{sidecar}")
                             sidecar_path.unlink(missing_ok=True)
                         os.replace(staged_db, target_db_path)
                         fsync_directory(target_db_path.parent)
+                    except Exception:
+                        if rollback_db is not None and rollback_db.is_file():
+                            rollback_stage = (
+                                target_db_path.parent
+                                / f".{target_db_path.name}.{uuid4().hex}.rollback"
+                            )
+                            try:
+                                shutil.copy2(rollback_db, rollback_stage)
+                                with rollback_stage.open("r+b") as rb_fd:
+                                    os.fsync(rb_fd.fileno())
+                                os.replace(rollback_stage, target_db_path)
+                                fsync_directory(target_db_path.parent)
+                            except Exception:
+                                logger.exception(
+                                    "Failed to restore pre-restore SQLite snapshot for %s",
+                                    target_db_path,
+                                )
+                            finally:
+                                rollback_stage.unlink(missing_ok=True)
+                        raise
                     finally:
                         staged_db.unlink(missing_ok=True)
                 elif json_dump.is_file():

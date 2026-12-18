@@ -495,3 +495,65 @@ async def test_expired_lease_is_reclaimable(app_context, populated_server, monke
     assert "lease" not in state
     assert "lease_expires_at" not in state
     assert state["status"] == "completed"
+
+
+async def test_lease_expiry_consistent_across_edit_delete_control_and_recover(
+    app_context, populated_server, monkeypatch
+):
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    now = datetime.now(timezone.utc)
+
+    # 1. Editing a schedule with an ACTIVE lease preserves both lease and lease_expires_at
+    active_exp = (now + timedelta(minutes=30)).isoformat()
+    await service.repository.state(
+        "job",
+        {
+            "lease": "active-lease",
+            "lease_expires_at": active_exp,
+            "status": "running",
+        },
+    )
+    edited_config = dict(config, time="04:00")
+    await service.repository.save("job", edited_config)
+    edited_state = await service.repository.state("job")
+    assert edited_state["lease"] == "active-lease"
+    assert edited_state["lease_expires_at"] == active_exp
+
+    # 2. Startup recovery clears BOTH lease and lease_expires_at
+    await service.repository.recover()
+    recovered_state = await service.repository.state("job")
+    assert "lease" not in recovered_state
+    assert "lease_expires_at" not in recovered_state
+
+    # 3. Expired lease on a disabled schedule does not block control or delete, and shows as stale
+    expired_exp = (now - timedelta(minutes=10)).isoformat()
+    disabled_config = dict(edited_config, enabled=False)
+    await service.repository.save("job", disabled_config)
+    await service.repository.state(
+        "job",
+        {
+            "lease": "stale-lease",
+            "lease_expires_at": expired_exp,
+            "status": "running",
+        },
+    )
+    diag = await service.diagnostic_snapshot()
+    assert diag.values["running_executions"] == 0
+    assert diag.values["stale_leases"] == 1
+
+    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
+    controlled_state = await service.repository.state("job")
+    assert "lease" not in controlled_state
+    assert controlled_state["requested_slot"].startswith("manual:")
+
+    # Re-apply expired lease and verify delete succeeds
+    await service.repository.state(
+        "job",
+        {
+            "lease": "stale-lease-2",
+            "lease_expires_at": expired_exp,
+            "status": "running",
+        },
+    )
+    await service.delete("job")
+    assert "job" not in await service.configurations()

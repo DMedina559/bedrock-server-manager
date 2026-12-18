@@ -447,7 +447,7 @@ async def test_prune_skips_encrypted_snapshot_with_missing_key(
     assert encrypted.key_id is not None
 
     await populated_server.settings.set("retention.backups", 1)
-    monkeypatch.setattr(backups.credentials, "metadata", lambda: {})
+    backups.credentials.path.unlink()
 
     # Even with retention.backups=1, the usable unencrypted snapshot must be retained
     result = await backups.prune_managed_snapshots()
@@ -561,3 +561,134 @@ def test_app_backup_restore_rejects_destination_symlink_and_unpack_checks_hash(
 
     with pytest.raises(ApplicationBackupError, match="checksum mismatch"):
         unpack_app_archive(tampered_archive, tmp_path / "unpack_out", materialize=True)
+
+
+async def test_prune_allows_pruning_encrypted_only_catalog_when_key_present(
+    populated_server,
+):
+    backups = populated_server.backups
+    backups.credentials.rotate()
+    await populated_server.settings.set("backups.encryption", True)
+    first = await backups.create_snapshot()
+    second = await backups.create_snapshot()
+    assert first.key_id is not None and second.key_id is not None
+
+    await populated_server.settings.set("retention.backups", 1)
+    result = await backups.prune_managed_snapshots()
+    assert first.filename in result.deleted
+    assert second.filename in result.retained
+
+
+def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
+    tmp_path, monkeypatch
+):
+    import sqlite3
+
+    from bedrock_server_manager.backups import app as app_backup_module
+    from bedrock_server_manager.backups.app import (
+        ApplicationBackupError,
+        create_app_backup,
+        restore_app_backup,
+    )
+
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    config_dir.mkdir()
+    data_dir.mkdir()
+    cfg_file = config_dir / "settings.json"
+    cfg_file.write_text('{"v": 1}', encoding="utf-8")
+    themes_dir = data_dir / "themes"
+    themes_dir.mkdir()
+    (themes_dir / "theme.css").write_text("body {}", encoding="utf-8")
+
+    db_path = tmp_path / "app.db"
+    db_url = f"sqlite:///{db_path}"
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+    conn.execute("INSERT INTO items (val) VALUES ('from_backup')")
+    conn.commit()
+    conn.close()
+
+    archive_path = tmp_path / "full.bsmappbackup"
+    monkeypatch.setattr(
+        "bedrock_server_manager.backups.app.check_bsm_offline",
+        lambda *args, **kwargs: (True, None),
+    )
+
+    # H11: empty component set rejected at boundary
+    with pytest.raises(ApplicationBackupError, match="At least one component"):
+        create_app_backup(
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            output_path=archive_path,
+            components=set(),
+            encrypt=False,
+        )
+
+    create_app_backup(
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=db_url,
+        output_path=archive_path,
+        components={"config", "data", "database"},
+        encrypt=False,
+    )
+
+    with pytest.raises(ApplicationBackupError, match="At least one component"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components=set(),
+        )
+
+    # H05: symlink in later component ('data') must abort before modifying earlier ('config')
+    cfg_file.write_text('{"v": 2}', encoding="utf-8")
+    outside = tmp_path / "outside.css"
+    outside.write_text("outside", encoding="utf-8")
+    (themes_dir / "theme.css").unlink()
+    (themes_dir / "theme.css").symlink_to(outside)
+    with pytest.raises(ApplicationBackupError, match="symbolic link"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components={"config", "data"},
+        )
+    assert cfg_file.read_text(encoding="utf-8") == '{"v": 2}'
+    (themes_dir / "theme.css").unlink()
+
+    # H03: WAL committed data must survive a failed os.replace during database restore
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("INSERT INTO items (val) VALUES ('committed_in_wal')")
+    conn.commit()
+    conn.close()
+
+    real_replace = app_backup_module.os.replace
+    fail_once = {"failed": False}
+
+    def flaky_replace(src, dst):
+        if not fail_once["failed"] and Path(dst) == db_path:
+            fail_once["failed"] = True
+            raise PermissionError("simulated locked target")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(app_backup_module.os, "replace", flaky_replace)
+    with pytest.raises(PermissionError, match="simulated locked target"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components={"database"},
+        )
+
+    verify_conn = sqlite3.connect(db_path)
+    rows = [r[0] for r in verify_conn.execute("SELECT val FROM items ORDER BY id")]
+    verify_conn.close()
+    assert "committed_in_wal" in rows

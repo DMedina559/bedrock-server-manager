@@ -20,17 +20,27 @@ class DeferredRun(Exception):
     """Contention postpones work without consuming its retry budget."""
 
 
-def _has_active_lease(record, moment) -> bool:
+def has_active_lease(record, moment=None) -> bool:
     """Return True when a record holds an unexpired execution lease."""
     if not record.get("lease"):
         return False
     expires = record.get("lease_expires_at")
     if not expires:
         return True
+    now = moment if moment is not None else datetime.now(timezone.utc)
     try:
-        return bool(moment < datetime.fromisoformat(expires))
+        return bool(now < datetime.fromisoformat(expires))
     except ValueError:
         return True
+
+
+def clear_lease(record) -> None:
+    """Remove lease token and expiration fields from a schedule state record."""
+    record.pop("lease", None)
+    record.pop("lease_expires_at", None)
+
+
+_has_active_lease = has_active_lease
 
 
 def activation(config, moment=None):

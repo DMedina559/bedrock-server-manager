@@ -202,10 +202,16 @@ class Scheduler:
             self._wake.set()
 
     async def delete(self, name):
+        from .runner import has_active_lease
+
         async with self._settings_lock:
             previous = (await self.configurations()).get(name)
             if previous and (
-                previous[1].get("lease") or previous[1].get("status") == "running"
+                has_active_lease(previous[1])
+                or (
+                    previous[1].get("status") == "running"
+                    and not previous[1].get("lease")
+                )
             ):
                 from ..error import UserInputError
 
@@ -390,7 +396,9 @@ class Scheduler:
                 except Exception:
 
                     def blocked(current, record):
-                        if current == config and not record.get("lease"):
+                        from .runner import has_active_lease
+
+                        if current == config and not has_active_lease(record):
                             record.update(
                                 blocked_reason="preparation_failed",
                                 error="Scheduled work could not be prepared; inspect diagnostics and logs.",
@@ -418,6 +426,7 @@ class Scheduler:
         from uuid import uuid4
 
         from ..error import UserInputError
+        from .runner import clear_lease, has_active_lease
 
         async with self._settings_lock:
             rows = await self.configurations()
@@ -441,10 +450,12 @@ class Scheduler:
                 )
 
                 def mutate(current, state):
-                    if current != config or state.get("lease"):
+                    if current != config or has_active_lease(state):
                         raise UserInputError(
                             "Schedule changed or is already running; refresh first"
                         )
+                    if state.get("lease"):
+                        clear_lease(state)
                     if state.get("requested_slot"):
                         raise UserInputError("A run is already queued")
                     if request.action == "retry":
@@ -468,6 +479,7 @@ class Scheduler:
 
         from ..diagnostics.models import PluginValues, SchedulerDiagnostics
         from ..utils.timezones import timezone_database_available
+        from .runner import has_active_lease
 
         entries = self.context.state.scheduler.records
         enabled = [
@@ -529,7 +541,11 @@ class Scheduler:
                     if key not in ("kind", "last_error_type")
                 },
                 "running_executions": sum(
-                    bool(state.get("lease")) for config, state in entries.values()
+                    has_active_lease(state) for config, state in entries.values()
+                ),
+                "stale_leases": sum(
+                    bool(state.get("lease")) and not has_active_lease(state)
+                    for config, state in entries.values()
                 ),
                 "concurrency_limit": self._limit,
                 "queued_workers": max(0, len(self._jobs) - self._limit),

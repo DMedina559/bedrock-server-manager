@@ -24,12 +24,18 @@ if [ "$(id -u)" = "0" ]; then
     esac
 
     if [ "$PUID" != "0" ]; then
+        if [ -z "${BSM_CONFIG_DIR:-}" ] && [ -d /root/.config/bedrock-server-manager ] \
+            && [ -n "$(ls -A /root/.config/bedrock-server-manager 2>/dev/null)" ]; then
+            echo "Error: detected existing data in /root/.config/bedrock-server-manager without BSM_CONFIG_DIR set." >&2
+            echo "Set BSM_CONFIG_DIR=/config (and migrate/mount your config there), or explicitly set PUID=0 to keep running as root." >&2
+            exit 1
+        fi
+
         fix_ownership() {
             target="$1"
-            [ -n "$target" ] && [ -e "$target" ] || return 0
-            if [ -n "$(find "$target" -maxdepth 2 \( ! -uid "$PUID" -o ! -gid "$PGID" \) -print -quit 2>/dev/null)" ]; then
-                chown -R "$PUID:$PGID" "$target"
-            fi
+            [ -n "$target" ] && [ -e "$target" ] && [ ! -L "$target" ] || return 0
+            find "$target" -xdev ! -type l \( ! -uid "$PUID" -o ! -gid "$PGID" \) \
+                -exec chown -h "$PUID:$PGID" {} +
         }
 
         fix_ownership "${BSM_CONFIG_DIR:-}"

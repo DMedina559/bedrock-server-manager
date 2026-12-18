@@ -67,8 +67,10 @@ def setup(ctx: click.Context):  # noqa: C901
 
                 try:
                     safe_url = make_url(db_url).render_as_string(hide_password=True)
-                except Exception as exc:
-                    raise click.ClickException(f"Invalid database URL: {exc}") from exc
+                except Exception:
+                    raise click.ClickException(
+                        "Invalid database URL format. Check the scheme, host, and credentials syntax."
+                    ) from None
                 bcm_config.set_config_value("db_url", db_url)
                 click.secho(f"Database URL set to: {safe_url}", fg="green")
         else:

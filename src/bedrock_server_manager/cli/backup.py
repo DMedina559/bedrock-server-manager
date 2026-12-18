@@ -514,9 +514,14 @@ def create_backup_cmd(
 
 
 def _parse_components(components: str | None) -> set[AppComponent] | None:
-    if not components:
+    if components is None:
         return None
     parsed = {c.strip() for c in components.split(",") if c.strip()}
+    if not parsed:
+        raise click.BadParameter(
+            "At least one component must be selected.",
+            param_hint="'--components'",
+        )
     invalid = sorted(parsed - set(APP_COMPONENTS))
     if invalid:
         valid = ", ".join(APP_COMPONENTS)
@@ -533,15 +538,35 @@ def _resolve_recovery_key(
     recovery_key_file: Path | None,
     prompt_recovery_key: bool,
 ) -> str | None:
-    if recovery_key_file is not None:
-        return recovery_key_file.read_text(encoding="utf-8").strip()
-    if prompt_recovery_key:
-        return str(click.prompt("Recovery key", hide_input=True))
-    if (
+    explicit_cli = (
         recovery_key is not None
         and ctx.get_parameter_source("recovery_key")
         == click.core.ParameterSource.COMMANDLINE
-    ):
+    )
+    explicit_file = recovery_key_file is not None
+    explicit_prompt = bool(prompt_recovery_key)
+    if sum((explicit_cli, explicit_file, explicit_prompt)) > 1:
+        raise click.UsageError(
+            "Specify at most one of --recovery-key, --recovery-key-file, or --prompt-recovery-key."
+        )
+    if recovery_key_file is not None:
+        try:
+            key_text = recovery_key_file.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise click.ClickException(
+                f"Could not read recovery key file '{recovery_key_file}': {exc.strerror or exc}"
+            ) from None
+        if not key_text:
+            raise click.ClickException(
+                f"Recovery key file '{recovery_key_file}' is empty."
+            )
+        return key_text
+    if prompt_recovery_key:
+        prompted = str(click.prompt("Recovery key", hide_input=True)).strip()
+        if not prompted:
+            raise click.ClickException("Recovery key cannot be empty.")
+        return prompted
+    if explicit_cli:
         click.secho(
             "Warning: passing --recovery-key on the command line exposes it in process listings and shell history. "
             "Prefer BSM_RECOVERY_KEY, --recovery-key-file, or --prompt-recovery-key.",
