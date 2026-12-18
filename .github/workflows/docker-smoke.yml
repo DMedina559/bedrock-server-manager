@@ -131,18 +131,27 @@ jobs:
           # 3. Verify main process runs as UID 1000 and received --debug
           uid=$(docker exec "$cid" sh -c 'stat -c %u /proc/1')
           test "$uid" = "1000"
-          cmdline=$(docker exec "$cid" tr '\0' ' ' </proc/1/cmdline)
+          cmdline=$(docker exec "$cid" cat /proc/1/cmdline | tr '\0' ' ')
           echo "$cmdline" | grep -q -- "--debug"
 
-          # 4. Verify live HTTP API responds on published port
+          # 4. Verify live HTTP API responds on published port and complete initial admin setup
           setup_json=$(curl -fsS http://127.0.0.1:11325/api/setup/status)
           echo "$setup_json" | grep -q '"needs_setup":true'
+
+          create_json=$(curl -fsS -X POST \
+            -H "Content-Type: application/json" \
+            -d '{"username":"smokeadmin","password":"SmokePassword123!"}' \
+            http://127.0.0.1:11325/api/setup/create-first-user)
+          echo "$create_json" | grep -q '"access_token"'
+
+          setup_after=$(curl -fsS http://127.0.0.1:11325/api/setup/status)
+          echo "$setup_after" | grep -q '"needs_setup":false'
 
           # 5. Verify local administrative CLI commands under matching UID 1000:1000
           docker exec -u 1000:1000 "$cid" bedrock-server-manager --config-dir /config web health --quiet
           docker exec -u 1000:1000 "$cid" bedrock-server-manager --config-dir /config database status
 
-          # 6. Verify persisted credentials & DB files are owned by 1000:1000 with private permissions
+          # 6. Verify persisted credentials dir & signing key are owned by 1000:1000 with private permissions
           cred_info=$(docker exec "$cid" stat -c '%u:%g:%a' /config/credentials)
           test "$cred_info" = "1000:1000:700"
 
@@ -169,7 +178,7 @@ jobs:
             bsm:smoke bedrock-server-manager --config-dir /config backup drill /data/smoke.bsmappbackup
           test "$(stat -c %u:%g "$vol_dir/data/smoke.bsmappbackup")" = "1000:1000"
 
-          # 9. Verify persistence across container recreation (second container reuses /config and /data)
+          # 9. Verify real DB & credential persistence across container recreation
           cid2=$(docker run -d \
             --health-interval=2s \
             --health-start-period=2s \
@@ -195,6 +204,15 @@ jobs:
             echo "Recreated container did not become healthy" >&2
             exit 1
           fi
-          curl -fsS http://127.0.0.1:11325/api/setup/status | grep -q '"needs_setup":true'
+
+          # Setup remains completed and the admin account can authenticate against persisted DB + JWT key
+          curl -fsS http://127.0.0.1:11325/api/setup/status | grep -q '"needs_setup":false'
+          login_json=$(curl -fsS -X POST \
+            -d "username=smokeadmin&password=SmokePassword123!" \
+            http://127.0.0.1:11325/auth/token)
+          token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$login_json")
+          test -n "$token"
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:11325/api/account | grep -q '"smokeadmin"'
+
           docker stop --time 30 "$cid2"
           test "$(docker inspect --format '{{.State.ExitCode}}' "$cid2")" = "0"
