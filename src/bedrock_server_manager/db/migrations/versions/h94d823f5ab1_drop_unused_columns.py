@@ -1,4 +1,4 @@
-"""Drop unused columns and add missing query indexes and constraints.
+"""Drop unused columns and reconcile constraints, types, and query indexes.
 
 Revision ID: h94d823f5ab1
 Revises: g83c712e49a0
@@ -12,8 +12,16 @@ down_revision = "g83c712e49a0"
 branch_labels = None
 depends_on = None
 
+_NAMING_CONVENTION = {
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+}
+
 
 def upgrade():
+    connection = op.get_bind()
+    inspector = sa.inspect(connection)
+
     with op.batch_alter_table("schedules") as batch_op:
         batch_op.drop_column("legacy_server")
     with op.batch_alter_table("users") as batch_op:
@@ -22,7 +30,6 @@ def upgrade():
         batch_op.drop_column("description")
 
     # Deduplicate any existing (server_id, xuid) pairs before adding unique constraint.
-    connection = op.get_bind()
     server_bans = sa.table(
         "server_bans",
         sa.column("id", sa.Integer),
@@ -47,10 +54,86 @@ def upgrade():
     if dup_ids:
         connection.execute(server_bans.delete().where(server_bans.c.id.in_(dup_ids)))
 
-    with op.batch_alter_table("server_bans") as batch_op:
+    ban_fk_names = [
+        fk["name"] or "fk_server_bans_server_id_servers"
+        for fk in inspector.get_foreign_keys("server_bans")
+        if fk["constrained_columns"] == ["server_id"]
+    ]
+    with op.batch_alter_table(
+        "server_bans", naming_convention=_NAMING_CONVENTION
+    ) as batch_op:
+        for fk_name in ban_fk_names:
+            batch_op.drop_constraint(fk_name, type_="foreignkey")
+        batch_op.create_foreign_key(
+            "fk_server_bans_server_id_servers",
+            "servers",
+            ["server_id"],
+            ["id"],
+            ondelete="CASCADE",
+        )
+        batch_op.alter_column(
+            "banned_at",
+            existing_type=sa.DateTime(),
+            type_=sa.DateTime(timezone=True),
+            existing_nullable=True,
+        )
         batch_op.create_unique_constraint(
             "uq_server_bans_server_xuid", ["server_id", "xuid"]
         )
+
+    audit_fk_names = [
+        fk["name"] or "fk_audit_logs_user_id_users"
+        for fk in inspector.get_foreign_keys("audit_logs")
+        if fk["constrained_columns"] == ["user_id"]
+    ]
+    with op.batch_alter_table(
+        "audit_logs", naming_convention=_NAMING_CONVENTION
+    ) as batch_op:
+        for fk_name in audit_fk_names:
+            batch_op.drop_constraint(fk_name, type_="foreignkey")
+        batch_op.create_foreign_key(
+            "fk_audit_logs_user_id_users",
+            "users",
+            ["user_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
+        batch_op.alter_column(
+            "timestamp",
+            existing_type=sa.DateTime(),
+            type_=sa.DateTime(timezone=True),
+            existing_nullable=True,
+        )
+
+    # Reconcile passkey_credentials.credential_id for 4.1.x DBs created with String(1400)
+    # and a duplicate inline UNIQUE constraint in addition to ix_passkey_credentials_credential_id.
+    passkey_uqs = [
+        uq["name"] or "uq_passkey_credentials_credential_id"
+        for uq in inspector.get_unique_constraints("passkey_credentials")
+        if uq["column_names"] == ["credential_id"]
+    ]
+    cred_col = next(
+        (
+            col
+            for col in inspector.get_columns("passkey_credentials")
+            if col["name"] == "credential_id"
+        ),
+        None,
+    )
+    cred_length = getattr(cred_col["type"], "length", None) if cred_col else None
+    if passkey_uqs or (cred_length is not None and cred_length != 768):
+        with op.batch_alter_table(
+            "passkey_credentials", naming_convention=_NAMING_CONVENTION
+        ) as batch_op:
+            for uq_name in passkey_uqs:
+                batch_op.drop_constraint(uq_name, type_="unique")
+            if cred_length is not None and cred_length != 768:
+                batch_op.alter_column(
+                    "credential_id",
+                    existing_type=sa.String(cred_length),
+                    type_=sa.String(768),
+                    existing_nullable=False,
+                )
 
     op.create_index("ix_login_sessions_expires_at", "login_sessions", ["expires_at"])
     op.create_index(
@@ -66,6 +149,9 @@ def upgrade():
 
 
 def downgrade():
+    connection = op.get_bind()
+    inspector = sa.inspect(connection)
+
     op.drop_index("ix_schedule_runs_schedule_started_run", table_name="schedule_runs")
     op.drop_index("ix_audit_logs_user_id", table_name="audit_logs")
     op.drop_index("ix_audit_logs_timestamp", table_name="audit_logs")
@@ -74,8 +160,52 @@ def downgrade():
     )
     op.drop_index("ix_login_sessions_expires_at", table_name="login_sessions")
 
-    with op.batch_alter_table("server_bans") as batch_op:
+    audit_fk_names = [
+        fk["name"] or "fk_audit_logs_user_id_users"
+        for fk in inspector.get_foreign_keys("audit_logs")
+        if fk["constrained_columns"] == ["user_id"]
+    ]
+    with op.batch_alter_table(
+        "audit_logs", naming_convention=_NAMING_CONVENTION
+    ) as batch_op:
+        batch_op.alter_column(
+            "timestamp",
+            existing_type=sa.DateTime(timezone=True),
+            type_=sa.DateTime(),
+            existing_nullable=True,
+        )
+        for fk_name in audit_fk_names:
+            batch_op.drop_constraint(fk_name, type_="foreignkey")
+        batch_op.create_foreign_key(
+            "fk_audit_logs_user_id_users",
+            "users",
+            ["user_id"],
+            ["id"],
+        )
+
+    ban_fk_names = [
+        fk["name"] or "fk_server_bans_server_id_servers"
+        for fk in inspector.get_foreign_keys("server_bans")
+        if fk["constrained_columns"] == ["server_id"]
+    ]
+    with op.batch_alter_table(
+        "server_bans", naming_convention=_NAMING_CONVENTION
+    ) as batch_op:
         batch_op.drop_constraint("uq_server_bans_server_xuid", type_="unique")
+        batch_op.alter_column(
+            "banned_at",
+            existing_type=sa.DateTime(timezone=True),
+            type_=sa.DateTime(),
+            existing_nullable=True,
+        )
+        for fk_name in ban_fk_names:
+            batch_op.drop_constraint(fk_name, type_="foreignkey")
+        batch_op.create_foreign_key(
+            "fk_server_bans_server_id_servers",
+            "servers",
+            ["server_id"],
+            ["id"],
+        )
 
     with op.batch_alter_table("plugins") as batch_op:
         batch_op.add_column(sa.Column("description", sa.Text(), nullable=True))

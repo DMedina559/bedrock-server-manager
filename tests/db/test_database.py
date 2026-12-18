@@ -310,3 +310,161 @@ def test_registration_token_digest_migration_upgrades_plaintext_and_downgrades_s
             == 0
         )
     engine.dispose()
+
+
+def test_baseline_4_0_to_head_and_base_round_trip(tmp_path):
+    """Verify the squashed 4.0 baseline upgrades cleanly to head and downgrades to base."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+
+    import bedrock_server_manager.db.database as database_module
+
+    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    config.set_main_option("skip_logging_config", "true")
+    script = ScriptDirectory.from_config(config)
+    assert script.get_bases() == ["e4d63b721a90"]
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'baseline-roundtrip.db'}")
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
+            insp = inspect(connection)
+
+            ban_fks = insp.get_foreign_keys("server_bans")
+            assert any(
+                fk["constrained_columns"] == ["server_id"]
+                and fk.get("options", {}).get("ondelete") == "CASCADE"
+                for fk in ban_fks
+            )
+            audit_fks = insp.get_foreign_keys("audit_logs")
+            assert any(
+                fk["constrained_columns"] == ["user_id"]
+                and fk.get("options", {}).get("ondelete") == "SET NULL"
+                for fk in audit_fks
+            )
+            sched_indexes = {idx["name"] for idx in insp.get_indexes("schedule_runs")}
+            assert "ix_schedule_runs_schedule_started_run" in sched_indexes
+
+            command.downgrade(config, "base")
+            remaining = set(inspect(connection).get_table_names()) - {"alembic_version"}
+            assert remaining == set()
+
+            command.upgrade(config, "head")
+            assert "users" in inspect(connection).get_table_names()
+    finally:
+        engine.dispose()
+
+
+def test_h94d823f5ab1_reconciles_4_1_passkey_drift_and_duplicate_bans(tmp_path):
+    """Existing 4.1.x DBs with credential_id(1400), duplicate UQ, and duplicate bans upgrade cleanly."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+
+    import bedrock_server_manager.db.database as database_module
+
+    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    config.set_main_option("skip_logging_config", "true")
+    engine = create_engine(f"sqlite:///{tmp_path / 'reconcile-4-1.db'}")
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "g83c712e49a0")
+            # Simulate 4.1.x passkey_credentials table with String(1400) + inline UNIQUE
+            connection.execute(text("DROP TABLE passkey_credentials"))
+            connection.execute(text("""
+                    CREATE TABLE passkey_credentials (
+                        id VARCHAR(32) PRIMARY KEY,
+                        owner_id VARCHAR(32) NOT NULL,
+                        credential_id VARCHAR(1400) NOT NULL UNIQUE,
+                        public_key TEXT NOT NULL,
+                        sign_count INTEGER NOT NULL DEFAULT 0,
+                        name VARCHAR(100) NOT NULL,
+                        transports JSON NOT NULL,
+                        aaguid VARCHAR(64),
+                        user_verified BOOLEAN NOT NULL DEFAULT 0,
+                        backup_eligible BOOLEAN NOT NULL DEFAULT 0,
+                        backup_state BOOLEAN NOT NULL DEFAULT 0,
+                        created_at INTEGER NOT NULL,
+                        last_used_at INTEGER,
+                        revoked_at INTEGER
+                    )
+                    """))
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX ix_passkey_credentials_credential_id "
+                    "ON passkey_credentials (credential_id)"
+                )
+            )
+            # Insert duplicate (server_id, xuid) bans
+            connection.execute(
+                text(
+                    "INSERT INTO servers (id, server_name, access_id) VALUES (1, 'srv', 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO server_bans (id, server_id, player_name, xuid) VALUES (1, 1, 'p1', 'x1'), (2, 1, 'p1_new', 'x1')"
+                )
+            )
+
+            command.upgrade(config, "head")
+            insp = inspect(connection)
+
+            # Duplicate ban deduplicated, keeping latest id=2
+            remaining_bans = connection.execute(
+                text("SELECT id, player_name FROM server_bans")
+            ).fetchall()
+            assert remaining_bans == [(2, "p1_new")]
+
+            # passkey_credentials.credential_id narrowed to 768 with no duplicate UQ constraint
+            cred_col = next(
+                c
+                for c in insp.get_columns("passkey_credentials")
+                if c["name"] == "credential_id"
+            )
+            assert cred_col["type"].length == 768
+            assert not any(
+                uq["column_names"] == ["credential_id"]
+                for uq in insp.get_unique_constraints("passkey_credentials")
+            )
+    finally:
+        engine.dispose()
+
+
+async def test_ensure_tables_created_before_initialize_and_rejects_unstamped_db(
+    tmp_path,
+):
+    import sqlite3
+
+    import pytest
+
+    from bedrock_server_manager.error import ConfigurationError
+
+    # 1. Calling _ensure_tables_created() directly before initialize() must not raise AttributeError
+    fresh_db = Database(f"sqlite+aiosqlite:///{tmp_path / 'fresh.db'}")
+    try:
+        await fresh_db._ensure_tables_created()
+        assert fresh_db._tables_created is True
+    finally:
+        await fresh_db.shutdown()
+        assert fresh_db._tables_created is False
+
+    # 2. Existing unstamped DB with users table must raise ConfigurationError instead of crashing in Alembic
+    unstamped_path = tmp_path / "unstamped.db"
+    with sqlite3.connect(unstamped_path) as conn:
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+    unstamped_db = Database(f"sqlite+aiosqlite:///{unstamped_path}")
+    unstamped_db.initialize()
+    try:
+        with pytest.raises(ConfigurationError, match="missing Alembic revision"):
+            await unstamped_db._ensure_tables_created()
+    finally:
+        await unstamped_db.shutdown()

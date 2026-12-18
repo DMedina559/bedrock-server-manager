@@ -122,6 +122,7 @@ class Server(Base):
         "ServerBan",
         back_populates="server",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         lazy="raise",
     )
 
@@ -281,6 +282,14 @@ class ScheduleRun(Base):
     """Bounded per-attempt outcomes, independent of archive catalogs."""
 
     __tablename__ = "schedule_runs"
+    __table_args__ = (
+        Index(
+            "ix_schedule_runs_schedule_started_run",
+            "schedule_id",
+            "started_at",
+            "run_id",
+        ),
+    )
     run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     schedule_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     slot: Mapped[str] = mapped_column(String(200), nullable=False)

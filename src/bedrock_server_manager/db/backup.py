@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional, cast
 
 import aiofiles
+import sqlalchemy as sa
 from sqlalchemy import Connection, delete, inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -53,8 +54,6 @@ async def get_current_db_revision(engine: Optional[AsyncEngine]) -> Optional[str
     def _get_rev(connection: Connection) -> Optional[str]:
         inspector = inspect(connection)
         if inspector.has_table("alembic_version"):
-            from sqlalchemy import text
-
             result = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one_or_none()
@@ -66,24 +65,52 @@ async def get_current_db_revision(engine: Optional[AsyncEngine]) -> Optional[str
 
 
 async def backup_database(db: Database, output_path: str) -> None:
-    """Backups all database records to a JSON file asynchronously."""
+    """Backups all database records to a JSON file asynchronously without auto-migrating."""
     backup_data: Dict[str, Any] = {}
 
-    async with db.session_manager() as session:
-        current_rev = await get_current_db_revision(db.engine)
-        if current_rev:
-            backup_data["_metadata"] = {"alembic_version": current_rev}
+    if not db.engine:
+        db.initialize()
+    assert db.engine is not None
+
+    def _read_snapshot(connection: Connection) -> Dict[str, Any]:
+        snapshot: Dict[str, Any] = {}
+        inspector = inspect(connection)
+        existing_tables = set(inspector.get_table_names())
+
+        if "alembic_version" in existing_tables:
+            current_rev = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one_or_none()
+            if current_rev:
+                snapshot["_metadata"] = {"alembic_version": str(current_rev)}
 
         for model in MODELS_TO_MANAGE:
-            model_name = model.__name__
-            result = await session.execute(select(model))
-            records = result.scalars().all()
-            model_data = []
-            table_cols = getattr(model, "__table__").columns
-            for record in records:
-                record_dict = {c.name: getattr(record, c.name) for c in table_cols}
-                model_data.append(record_dict)
-            backup_data[model_name] = model_data
+            table = getattr(model, "__table__")
+            table_name = table.name
+            if table_name not in existing_tables:
+                continue
+
+            existing_cols = inspector.get_columns(table_name)
+            if not existing_cols:
+                snapshot[model.__name__] = []
+                continue
+
+            model_col_types = {c.name: c.type for c in table.columns}
+            reflected_table = sa.table(
+                table_name,
+                *(
+                    sa.column(
+                        col["name"], model_col_types.get(col["name"], col["type"])
+                    )
+                    for col in existing_cols
+                ),
+            )
+            rows = connection.execute(select(reflected_table)).mappings().all()
+            snapshot[model.__name__] = [dict(row) for row in rows]
+        return snapshot
+
+    async with db.engine.connect() as connection:
+        backup_data = await connection.run_sync(_read_snapshot)
 
     async with aiofiles.open(output_path, "w", encoding="utf-8") as f:
         await f.write(json.dumps(backup_data, default=default_serializer, indent=4))
@@ -93,8 +120,6 @@ async def backup_database(db: Database, output_path: str) -> None:
 
 async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
     """Restores database records from a dictionary payload asynchronously. Wipes existing data!"""
-    import sqlalchemy
-
     async with db.session_manager() as session:
         # 1. Delete existing data (reverse order to respect foreign keys)
         for model in reversed(MODELS_TO_MANAGE):
@@ -108,15 +133,18 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
 
             records_data = backup_data[model_name]
             table_cols = getattr(model, "__table__").columns
+            valid_col_names = {col.name for col in table_cols}
             new_objects = []
             for record_dict in records_data:
-                row_data = dict(record_dict)
+                row_data = {
+                    k: v for k, v in record_dict.items() if k in valid_col_names
+                }
                 # Convert ISO datetime strings back to datetime objects
                 for col in table_cols:
                     col_name = col.name
                     if col_name in row_data and row_data[col_name] is not None:
                         is_datetime = (
-                            isinstance(col.type, sqlalchemy.types.DateTime)
+                            isinstance(col.type, sa.types.DateTime)
                             or type(col.type).__name__ == "DateTime"
                         )
 
@@ -138,15 +166,21 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
         if bind is not None and bind.dialect.name == "postgresql":
             for model in MODELS_TO_MANAGE:
                 table = getattr(model, "__table__")
-                if "id" in table.c and isinstance(
-                    table.c.id.type, sqlalchemy.types.Integer
-                ):
+                if "id" in table.c and isinstance(table.c.id.type, sa.types.Integer):
                     table_name = table.name
-                    await session.execute(
-                        text(
-                            f"SELECT setval(pg_get_serial_sequence('{table_name}', 'id'), "
-                            f"COALESCE((SELECT MAX(id) FROM {table_name}), 1), "
-                            f"(SELECT MAX(id) IS NOT NULL FROM {table_name}))"
+                    seq_name = (
+                        await session.execute(
+                            text("SELECT pg_get_serial_sequence(:table_name, 'id')"),
+                            {"table_name": table_name},
                         )
-                    )
+                    ).scalar_one_or_none()
+                    if seq_name:
+                        await session.execute(
+                            text(
+                                f"SELECT setval(:seq_name, "
+                                f"COALESCE((SELECT MAX(id) FROM {table_name}), 1), "
+                                f"(SELECT MAX(id) IS NOT NULL FROM {table_name}))"
+                            ),
+                            {"seq_name": seq_name},
+                        )
         await session.commit()

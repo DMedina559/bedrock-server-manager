@@ -31,12 +31,17 @@ target_metadata = Base.metadata
 
 
 def get_database_url():
-    url = bcm_config.load_config().get("db_url")
+    configured = config.get_main_option("sqlalchemy.url")
+    url = (
+        configured
+        if configured and configured != "driver://user:pass@localhost/dbname"
+        else bcm_config.load_config().get("db_url")
+    )
     if url:
         from bedrock_server_manager.db.database import Database
 
         return Database(url)._get_sync_db_url()
-    return config.get_main_option("sqlalchemy.url")
+    return configured
 
 
 def run_migrations_offline() -> None:

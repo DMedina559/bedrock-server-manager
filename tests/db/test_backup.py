@@ -90,3 +90,70 @@ async def test_get_current_db_revision_no_engine():
     """Test get_current_db_revision returns None smoothly if no valid engine is passed."""
     res = await get_current_db_revision(None)
     assert res is None
+
+
+async def test_backup_database_does_not_auto_migrate_older_schema(tmp_path):
+    """backup_database must read existing tables without auto-upgrading a 4.0 DB."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+
+    import bedrock_server_manager.db.database as database_module
+    from bedrock_server_manager.db.database import Database
+
+    db_path = tmp_path / "v40.db"
+    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    config.set_main_option("skip_logging_config", "true")
+    sync_engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        with sync_engine.begin() as conn:
+            config.attributes["connection"] = conn
+            command.upgrade(config, "e4d63b721a90")
+            conn.execute(
+                text(
+                    "INSERT INTO users (username, hashed_password, role, is_active) "
+                    "VALUES ('v40_admin', 'hash', 'admin', 1)"
+                )
+            )
+    finally:
+        sync_engine.dispose()
+
+    db = Database(f"sqlite+aiosqlite:///{db_path}")
+    db.initialize()
+    try:
+        out_path = tmp_path / "v40_backup.json"
+        await backup_database(db, str(out_path))
+        assert await get_current_db_revision(db.engine) == "e4d63b721a90"
+        payload = json.loads(out_path.read_text())
+        assert payload["_metadata"]["alembic_version"] == "e4d63b721a90"
+        assert len(payload["User"]) == 1
+        assert payload["User"][0]["username"] == "v40_admin"
+        assert "PasskeyCredential" not in payload
+    finally:
+        await db.shutdown()
+
+
+async def test_restore_database_ignores_dropped_columns(app_context):
+    """restore_database should ignore columns removed in newer schemas (e.g. users.last_seen)."""
+    backup_data = {
+        "User": [
+            {
+                "username": "legacy_backup_user",
+                "hashed_password": "pw",
+                "role": "admin",
+                "last_seen": "2026-01-01T00:00:00+00:00",
+            }
+        ],
+    }
+
+    await restore_database(app_context.db, backup_data)
+
+    async with app_context.db.session_manager() as session:
+        user = (
+            await session.execute(
+                select(User).where(User.username == "legacy_backup_user")
+            )
+        ).scalar_one()
+        assert user.role == "admin"

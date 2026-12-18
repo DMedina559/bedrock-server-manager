@@ -53,6 +53,7 @@ class Database:
         self.engine: AsyncEngine | None = None
         self.SessionLocal: async_sessionmaker[AsyncSession] | None = None
         self._tables_created = False
+        self._init_lock: asyncio.Lock | None = None
 
     async def check_health(self) -> bool:
         """Verify a database round trip without changing stored data."""
@@ -214,7 +215,7 @@ class Database:
             autoflush=False,
         )
         self._tables_created = False
-        self._init_lock: asyncio.Lock | None = None
+        self._init_lock = None
 
     def _run_alembic_upgrade(self) -> None:
         """Runs synchronous Alembic migration command."""
@@ -325,12 +326,12 @@ class Database:
             head_rev = self._get_head_revision()
 
             upgraded = False
-            if (
-                not has_users
-                or not has_version
-                or not current_rev
-                or (head_rev and current_rev != head_rev)
-            ):
+            if has_users and (not has_version or not current_rev):
+                raise ConfigurationError(
+                    "Existing database is missing Alembic revision metadata. "
+                    "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
+                )
+            if not has_users or (head_rev and current_rev != head_rev):
                 logging.info("Auto-upgrading database schema to head...")
                 await asyncio.to_thread(self._run_alembic_upgrade)
                 upgraded = True
@@ -355,6 +356,8 @@ class Database:
         engine = self.engine
         self.engine = None
         self.SessionLocal = None
+        self._tables_created = False
+        self._init_lock = None
         if engine:
             try:
                 loop = asyncio.get_running_loop()
@@ -368,6 +371,8 @@ class Database:
             await self.engine.dispose()
             self.engine = None
             self.SessionLocal = None
+        self._tables_created = False
+        self._init_lock = None
 
 
 async def run_migrations_upgrade(db: Database) -> None:
