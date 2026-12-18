@@ -14,7 +14,7 @@ def _payload_too_large_response(message: str) -> JSONResponse:
     return JSONResponse(envelope.model_dump(mode="json"), status_code=413)
 
 
-class BackupUploadLimit:
+class MultipartUploadLimit:
     def __init__(self, app):
         self.app = app
 
@@ -57,6 +57,7 @@ class BackupUploadLimit:
             return await _payload_too_large_response(message)(scope, receive, send)
         received = 0
         exceeded = False
+        response_sent = False
 
         async def bounded_receive():
             nonlocal received, exceeded
@@ -70,14 +71,20 @@ class BackupUploadLimit:
             return message_event
 
         async def bounded_send(message_event):
-            if exceeded and message_event["type"] == "http.response.start":
-                message_event = {**message_event, "status": 413}
+            nonlocal response_sent
+            if exceeded:
+                if not response_sent and message_event["type"] == "http.response.start":
+                    response_sent = True
+                    await _payload_too_large_response(message)(scope, receive, send)
+                return
             await send(message_event)
 
         try:
             await self.app(scope, bounded_receive, bounded_send)
         except MultiPartException:
             if exceeded:
-                await _payload_too_large_response(message)(scope, receive, send)
+                if not response_sent:
+                    response_sent = True
+                    await _payload_too_large_response(message)(scope, receive, send)
                 return
             raise
