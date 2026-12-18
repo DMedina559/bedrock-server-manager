@@ -143,9 +143,21 @@ def extract_archive(
     target: str | Path,
     members: Iterable[ZipInfo] | None = None,
     cancellation_event: threading.Event | None = None,
+    *,
+    max_total_bytes: int = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 ) -> None:
-    validate_archive(archive)
+    validate_archive(archive, max_total_bytes=max_total_bytes)
     target_resolved = Path(target).resolve()
+    total_written = 0
+
+    def _track_written(chunk: bytes) -> None:
+        nonlocal total_written
+        total_written += len(chunk)
+        if total_written > max_total_bytes:
+            raise BadZipFile(
+                f"Archive extracted size exceeds limit ({max_total_bytes} bytes)."
+            )
+
     for member in archive.infolist() if members is None else members:
         check_cancellation(cancellation_event)
         # Normalize Windows separators consistently with validation.
@@ -158,7 +170,7 @@ def extract_archive(
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(member) as source, destination.open("wb") as output:
-                copy_stream(source, output, cancellation_event)
+                copy_stream(source, output, cancellation_event, on_chunk=_track_written)
 
 
 class FileTransaction:

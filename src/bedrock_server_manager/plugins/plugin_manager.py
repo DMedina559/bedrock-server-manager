@@ -907,9 +907,9 @@ class PluginManager:
 
         return [p for p in sorted_plugins if p in plugin_classes]
 
-    def get_granted_permissions(self, plugin_name: str) -> frozenset[str]:
-        """Return the immutable capability permission set granted to a loaded plugin."""
-        return self._granted_permissions.get(plugin_name, frozenset())
+    def get_granted_permissions(self, plugin_name: str) -> frozenset[str] | None:
+        """Return the immutable capability permission set granted to a loaded plugin, or None if unknown."""
+        return self._granted_permissions.get(plugin_name)
 
     def _validate_plugin_permissions(
         self, plugin_name: str, instance: PluginBase, plugin_logger: logging.Logger

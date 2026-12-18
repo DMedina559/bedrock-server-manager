@@ -410,3 +410,29 @@ async def test_theme_bypass_exact_boundaries(unauth_client, test_app, test_user)
     res_invalid = await unauth_client.get("/themes_invalid")
     assert res_invalid.status_code == 200
     assert res_invalid.json()["resolved"] is True
+
+
+async def test_cookie_session_cannot_downgrade_to_bearer_via_reauth(
+    unauth_client, test_user
+):
+    login_resp = await unauth_client.post(
+        "/auth/token",
+        data={"username": "testuser", "password": "testpassword"},
+        headers={"X-BSM-Auth-Mode": "cookie"},
+    )
+    assert login_resp.status_code == 200
+    assert login_resp.json()["access_token"] == ""
+    csrf_token = login_resp.headers["X-BSM-CSRF-Token"]
+
+    reauth_resp = await unauth_client.post(
+        "/auth/reauth",
+        json={"password": "testpassword"},
+        headers={
+            "X-BSM-Auth-Mode": "bearer",
+            "X-CSRF-Token": csrf_token,
+            "Origin": "http://testserver",
+        },
+    )
+    assert reauth_resp.status_code == 200
+    assert reauth_resp.json()["access_token"] == ""
+    assert "set-cookie" in reauth_resp.headers

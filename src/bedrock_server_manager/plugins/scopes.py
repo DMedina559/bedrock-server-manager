@@ -213,7 +213,7 @@ def require_plugin_permission(
     get_granted = getattr(pm, "get_granted_permissions", None)
     if callable(get_granted):
         granted = get_granted(plugin_name)
-        if isinstance(granted, (frozenset, set)) and granted:
+        if isinstance(granted, (frozenset, set)):
             if scope not in granted:
                 raise PermissionError(
                     f"Plugin '{plugin_name}' requires permission '{scope}'"

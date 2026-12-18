@@ -472,3 +472,15 @@ async def test_omitted_permissions_enforces_empty_scopes_and_none_is_error(
     )
     await app_context.plugin_manager._synchronize_config_with_disk()
     assert app_context.plugin_manager.get_plugin_status("none_perms") == "ERROR"
+
+
+async def test_zero_permission_plugin_cannot_escalate_by_mutating_attribute(
+    plugin_factory,
+):
+    from bedrock_server_manager.plugins.scopes import PluginScope
+
+    plugin = await make_plugin(plugin_factory, permissions=[])
+    # Attempt to self-grant a privileged scope on the mutable plugin instance.
+    plugin._capability_permissions = frozenset({PluginScope.SERVERS_COMMAND})
+    with pytest.raises(PermissionError, match="servers:command"):
+        await plugin.api.server.send_command({"server_name": "test", "command": "list"})
