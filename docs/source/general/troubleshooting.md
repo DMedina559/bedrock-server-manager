@@ -30,6 +30,10 @@ Record the plugin name, version and event or task that failed. Disable the suspe
 
 Check the release notes and verify that the frontend, API client and external plugins support the backend contract. Recreate service definitions when the runtime guide calls for it. Back up storage before changing versions or running migrations; database upgrades are not necessarily reversible by reinstalling an older package.
 
+Direct database upgrades require an installation already on a stable `4.0.x` or newer schema (Alembic revision `e4d63b721a90` or later). If startup or `bedrock-server-manager database upgrade` reports a pre-4.0 revision or missing `4.0` tables, install the latest `4.0.x` release first, run `bedrock-server-manager database upgrade`, verify startup, and then upgrade to the target release.
+
+If startup reports missing Alembic revision metadata on an existing database, stop BSM and run `bedrock-server-manager database upgrade` to stamp the detected schema revision and apply pending migrations. If an upgrade fails due to an oversized passkey credential ID (>768 characters), remove and re-register that passkey before retrying the migration.
+
 ## Diagnostic snapshots
 
 Administrators can collect a [sanitized diagnostic report](../extras/diagnostics.md) to inspect runtime stages, event failures, pending state changes, storage writes, and background operations. Retained records identify their application instance, so previous-run failures remain distinguishable after a restart. Unavailable sections and dropped records are reported explicitly.

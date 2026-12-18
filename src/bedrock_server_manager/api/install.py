@@ -3,13 +3,9 @@ import logging
 
 from ..context import AppContext
 from ..core.server.software import install_or_update, is_update_needed
-from ..error import (
-    BSMError,
-    UserInputError,
-)
+from ..error import UserInputError
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
-from ..logging import log_operation_error
 from ..models.install import (
     InstallNewServerRequest,
     InstallNewServerResponse,
@@ -31,27 +27,34 @@ logger = logging.getLogger(__name__)
     identity_keys=("server_name", "target_version"),
 )
 async def install_new_server(
-    request: InstallNewServerRequest, *, app_context: AppContext
+    request: InstallNewServerRequest,
+    *,
+    app_context: AppContext,
+    plugin_name: str | None = None,
 ) -> InstallNewServerResponse:
     """Installs a new server instance."""
+    from pathlib import Path
+
     server_name = request.server_name
     target_version = request.target_version
     server_zip_path = request.server_zip_path
-    try:
-        from ..utils.server import core_validate_server_name_format
+    if plugin_name is not None and server_zip_path:
+        downloads_base = app_context.settings.get("paths.downloads")
+        if not downloads_base:
+            raise PermissionError(
+                "Downloads directory is not configured for plugin custom installs."
+            )
+        allowed = (Path(downloads_base).expanduser().resolve() / "custom").resolve()
+        requested = Path(server_zip_path).expanduser().resolve()
+        if not requested.is_relative_to(allowed):
+            raise PermissionError(
+                "Plugins may only install custom zips from the configured downloads/custom directory."
+            )
+        server_zip_path = str(requested)
+    from ..utils.server import core_validate_server_name_format
 
-        core_validate_server_name_format(server_name)
-        server = app_context.prepare_server(server_name)
-    except BSMError as e:
-        log_operation_error(
-            logger, "Installation failed for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger, "Unexpected error installing '%s': %s", server_name, e, error=e
-        )
-        raise
+    core_validate_server_name_format(server_name)
+    server = app_context.prepare_server(server_name)
     try:
         await server.operation_lock.acquire(timeout=300)
     except asyncio.TimeoutError:
@@ -73,24 +76,15 @@ async def install_new_server(
             target_version,
         )
         await install_or_update(server, target_version, server_zip_path=server_zip_path)
+        installed_version = await server.get_version()
         return InstallNewServerResponse.model_validate(
             {
                 "server_name": server_name,
                 "status": "success",
-                "version": await server.get_version(),
-                "message": f"Server '{server_name}' installed successfully to version {await server.get_version()}.",
+                "version": installed_version,
+                "message": f"Server '{server_name}' installed successfully to version {installed_version}.",
             }
         )
-    except BSMError as e:
-        log_operation_error(
-            logger, "Installation failed for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger, "Unexpected error installing '%s': %s", server_name, e, error=e
-        )
-        raise
     finally:
         server.operation_lock.release()
 
@@ -108,18 +102,7 @@ async def update_server(
     """Updates an existing server instance."""
     server_name = request.server_name
     send_message = request.send_message
-    try:
-        server = app_context.get_server(server_name, require_installation=False)
-    except BSMError as e:
-        log_operation_error(
-            logger, "Update failed for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger, "Unexpected error updating '%s': %s", server_name, e, error=e
-        )
-        raise
+    server = app_context.get_server(server_name, require_installation=False)
     try:
         await server.operation_lock.acquire(timeout=300)
     except asyncio.TimeoutError:
@@ -176,24 +159,15 @@ async def update_server(
                 target_version,
             )
             await install_or_update(server, target_version)
+        new_version = await server.get_version()
         return UpdateServerResponse.model_validate(
             {
                 "server_name": server_name,
                 "status": "success",
                 "updated": True,
-                "new_version": await server.get_version(),
-                "message": f"Server '{server_name}' updated successfully to {await server.get_version()}.",
+                "new_version": new_version,
+                "message": f"Server '{server_name}' updated successfully to {new_version}.",
             }
         )
-    except BSMError as e:
-        log_operation_error(
-            logger, "Update failed for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger, "Unexpected error updating '%s': %s", server_name, e, error=e
-        )
-        raise
     finally:
         server.operation_lock.release()

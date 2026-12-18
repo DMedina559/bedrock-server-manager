@@ -42,8 +42,8 @@ async def test_reset_password_user_not_found(runner, app_context):
         obj={"app_context": app_context},
     )
 
-    assert result.exit_code == 0
-    assert "Error: User 'non_existent_user' not found." in result.output
+    assert result.exit_code == 1
+    assert "User 'non_existent_user' not found." in result.output
 
 
 async def test_reset_password_mismatch_confirmation(runner, app_context):

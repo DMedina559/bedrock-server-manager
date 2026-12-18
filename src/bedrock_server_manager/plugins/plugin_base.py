@@ -8,12 +8,19 @@ from typing import Any, ClassVar, List, cast
 
 from pydantic import BaseModel
 
+from ..error import UserInputError
 from ..logging import log_operation_error
 from ..models import (
+    GetGlobalSettingRequest,
     GetPluginSettingRequest,
     GetServerRunningStatusRequest,
+    GetServerSettingRequest,
+    SetCustomGlobalSettingRequest,
+    SetCustomGlobalSettingResponse,
     SetPluginSettingRequest,
     SetPluginSettingResponse,
+    SetServerCustomValueRequest,
+    SetServerCustomValueResponse,
 )
 from .api_bridge import AppAPI
 
@@ -23,8 +30,7 @@ class PluginBase(ABC):
 
     Declare event handlers with ``@app_event``, periodic tasks with ``@task_loop``,
     scheduled tasks with ``@scheduled_task``, diagnostic providers with
-    ``@diagnostic_provider``, and WebSocket data providers with ``@data_provider``
-    or ``@websocket_provider``.
+    ``@diagnostic_provider``, and WebSocket data providers with ``@data_provider``.
 
     Declarative extension attributes (``router``, ``routers``, ``static_mounts``,
     ``http_permissions``, ``scheduled_apis``) are discovered and registered
@@ -54,7 +60,7 @@ class PluginBase(ABC):
     )  # Optional list of optional plugin names (strings) to load before this plugin, if they are enabled.
 
     # Standardized declarative extension attributes:
-    permissions: ClassVar[list[str] | None] = None
+    permissions: ClassVar[list[str]] = []
     router: Any = None
     routers: List[Any] = []
     static_mounts: List[tuple[str, "Path", str]] = []
@@ -157,6 +163,69 @@ class PluginBase(ABC):
             ),
         )
 
+    async def get_custom_setting(
+        self,
+        key: str,
+        default: Any = None,
+        *,
+        server_name: str | None = None,
+    ) -> Any:
+        """Read a shared value from global or per-server ``custom.*`` settings.
+
+        Unlike :meth:`get_plugin_setting`, keys are not prefixed with this
+        plugin's name so plugins can share settings under a common namespace.
+        Requires ``settings:read`` for global settings or ``servers:read``
+        when ``server_name`` is provided.
+        """
+        normalized = key.strip().removeprefix("custom.")
+        if not normalized:
+            raise UserInputError("Custom setting key must be a non-empty string.")
+        full_key = f"custom.{normalized}"
+        if server_name is not None:
+            result: Any = await self.api.server.get_setting(
+                request=GetServerSettingRequest(server_name=server_name, key=full_key)
+            )
+        else:
+            result = await self.api.settings.get_global_setting(
+                request=GetGlobalSettingRequest(key=full_key)
+            )
+        if result and result.status == "success" and result.value is not None:
+            return result.value
+        return default
+
+    async def set_custom_setting(
+        self,
+        key: str,
+        value: Any,
+        *,
+        server_name: str | None = None,
+    ) -> SetCustomGlobalSettingResponse | SetServerCustomValueResponse:
+        """Save a shared value under global or per-server ``custom.*`` settings.
+
+        Unlike :meth:`set_plugin_setting`, keys are not prefixed with this
+        plugin's name so plugins can share settings under a common namespace.
+        Requires ``settings:manage`` for global settings or ``servers:configure``
+        when ``server_name`` is provided.
+        """
+        normalized = key.strip().removeprefix("custom.")
+        if not normalized:
+            raise UserInputError("Custom setting key must be a non-empty string.")
+        if server_name is not None:
+            return cast(
+                SetServerCustomValueResponse,
+                await self.api.server.set_custom_value(
+                    request=SetServerCustomValueRequest(
+                        server_name=server_name, key=normalized, value=value
+                    )
+                ),
+            )
+        return cast(
+            SetCustomGlobalSettingResponse,
+            await self.api.settings.set_custom_global_setting(
+                request=SetCustomGlobalSettingRequest(key=normalized, value=value)
+            ),
+        )
+
     async def _is_server_running(self, server_name: str) -> bool:
         """Check if a server is currently running via the API."""
         try:
@@ -183,23 +252,3 @@ class PluginBase(ABC):
                 error=e,
             )
         return False
-
-    # --- Plugin Extension Hooks ---
-
-    def get_fastapi_routers(self) -> List[Any]:
-        """Deprecated extension hook returning custom FastAPI routers.
-
-        Prefer setting ``self.router`` or ``self.routers`` (or declaring them on
-        the plugin class) instead of overriding ``get_fastapi_routers()``.
-
-        :returns: A list of ``fastapi.APIRouter`` objects. Defaults to an empty list.
-        """
-        return []
-
-    def get_static_mounts(self) -> List[tuple[str, "Path", str]]:
-        """Deprecated extension hook returning static mounts as ``(URL prefix, directory, name)`` tuples.
-
-        Prefer setting ``self.static_mounts`` (or declaring it on the plugin class)
-        instead of overriding ``get_static_mounts()``.
-        """
-        return []

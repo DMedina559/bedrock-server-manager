@@ -92,21 +92,30 @@ class ServerLifecycleNotificationsPlugin(PluginBase):
                 "Server '%s' not running, skipping %s message.", server_name, context
             )
 
-    @app_event("before_server_stop")
+    async def _safe_player_count(self, server_name: str) -> int:
+        try:
+            summary = await self.api.server.get_summary(
+                request=GetServerSummaryRequest(server_name=server_name)
+            )
+            return summary.summary.player_count if summary.status == "success" else 0
+        except Exception as exc:
+            self.logger.debug(
+                "Could not fetch player summary for '%s': %s", server_name, exc
+            )
+            return 0
+
+    @app_event("before_server_stop", timeout_seconds=330)
     async def send_shutdown_warning(self, **kwargs: Any) -> None:
         """Sends a shutdown warning and waits before the server stops."""
         delay = await self.get_plugin_setting("stop_warning_delay", default=3)
-        server_name = str(kwargs.get("server_name"))
+        server_name = kwargs.get("server_name")
+        if not server_name:
+            return
+        server_name = str(server_name)
         self.logger.debug("Handling before_server_stop for '%s'.", server_name)
 
-        summary = await self.api.server.get_summary(
-            request=GetServerSummaryRequest(server_name=server_name)
-        )
-        player_count = (
-            summary.summary.player_count if summary.status == "success" else 0
-        )
+        player_count = await self._safe_player_count(server_name)
         if player_count > 0:
-
             is_running = await self._is_server_running(server_name)
             if is_running:
                 warning_message = f"Server is stopping in {delay} seconds..."
@@ -141,15 +150,13 @@ class ServerLifecycleNotificationsPlugin(PluginBase):
     async def send_delete_warning(self, **kwargs: Any) -> None:
         """Sends a final warning before server data is deleted if the server is running."""
 
-        server_name = str(kwargs.get("server_name"))
+        server_name = kwargs.get("server_name")
+        if not server_name:
+            return
+        server_name = str(server_name)
         self.logger.debug("Handling before_delete_server_data for '%s'.", server_name)
 
-        summary = await self.api.server.get_summary(
-            request=GetServerSummaryRequest(server_name=server_name)
-        )
-        player_count = (
-            summary.summary.player_count if summary.status == "success" else 0
-        )
+        player_count = await self._safe_player_count(server_name)
         if player_count > 0:
             await self._send_ingame_message(
                 server_name,
@@ -161,7 +168,10 @@ class ServerLifecycleNotificationsPlugin(PluginBase):
     async def send_update_notification(self, **kwargs: Any) -> None:
         """Notifies players before a server update begins."""
 
-        server_name = str(kwargs.get("server_name"))
+        server_name = kwargs.get("server_name")
+        if not server_name:
+            return
+        server_name = str(server_name)
         target_version = kwargs.get("target_version")
         self.logger.debug(
             "Handling before_server_update for '%s' to v%s.",
@@ -169,12 +179,7 @@ class ServerLifecycleNotificationsPlugin(PluginBase):
             target_version,
         )
 
-        summary = await self.api.server.get_summary(
-            request=GetServerSummaryRequest(server_name=server_name)
-        )
-        player_count = (
-            summary.summary.player_count if summary.status == "success" else 0
-        )
+        player_count = await self._safe_player_count(server_name)
         if player_count > 0:
             await self._send_ingame_message(
                 server_name,

@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 
 from ...error import (
@@ -25,7 +24,7 @@ from ...error import (
 from ...logging import log_operation_error
 from ...utils.io import load_json, save_json, temporary_directory
 from ...utils.threads import run_in_thread
-from ..files import extract_archive, file_transaction
+from ..files import extract_archive, file_transaction, resolve_contained_path
 from ..manifests import PackManifest
 
 if TYPE_CHECKING:
@@ -81,7 +80,13 @@ class ServerAddons:
             world_name,
             self.server.server_name,
         )
-        world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+        world_dir = str(
+            resolve_contained_path(
+                os.path.join(self.server.paths.server_dir, "worlds"),
+                world_name,
+                single_segment=True,
+            )
+        )
         if not await aiofiles.ospath.isdir(world_dir):
             raise AppFileNotFoundError(world_dir, f"World directory for '{world_name}'")
         physical_bps = await self._scan_physical_packs(world_dir, "behavior_packs")
@@ -132,7 +137,13 @@ class ServerAddons:
             self.logger.info(
                 "Enabling %s pack '%s' in world '%s'.", pack_type, pack_uuid, world_name
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             physical_packs = await self._scan_physical_packs(
                 world_dir, pack_folder_name
@@ -180,46 +191,52 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
             json_filename_basename = os.path.basename(world_json_path)
-            if not await aiofiles.ospath.exists(world_json_path):
-                raise AppFileNotFoundError(
-                    world_json_path,
-                    f"Activation file '{json_filename_basename}' not found.",
-                )
-            packs_list = await self._read_world_activation_json(world_json_path)
-            if not packs_list:
-                raise UserInputError(
-                    f"No {pack_type} packs are currently enabled for world '{world_name}'."
-                )
-            found = False
-            for i, existing_pack_entry in enumerate(packs_list):
-                if (
-                    isinstance(existing_pack_entry, dict)
-                    and existing_pack_entry.get("pack_id") == pack_uuid
-                ):
-                    packs_list[i]["subpack"] = subpack_name
-                    found = True
-                    break
-            if not found:
-                raise UserInputError(
-                    f"Pack '{pack_uuid}' is not currently active. You must enable it first."
-                )
-            try:
-                lock = self.server.get_file_lock(world_json_path)
-                async with lock:
+            lock = self.server.get_file_lock(world_json_path)
+            async with lock:
+                if not await aiofiles.ospath.exists(world_json_path):
+                    raise AppFileNotFoundError(
+                        world_json_path,
+                        f"Activation file '{json_filename_basename}' not found.",
+                    )
+                packs_list = await self._read_world_activation_json(world_json_path)
+                if not packs_list:
+                    raise UserInputError(
+                        f"No {pack_type} packs are currently enabled for world '{world_name}'."
+                    )
+                found = False
+                for i, existing_pack_entry in enumerate(packs_list):
+                    if (
+                        isinstance(existing_pack_entry, dict)
+                        and existing_pack_entry.get("pack_id") == pack_uuid
+                    ):
+                        packs_list[i]["subpack"] = subpack_name
+                        found = True
+                        break
+                if not found:
+                    raise UserInputError(
+                        f"Pack '{pack_uuid}' is not currently active. You must enable it first."
+                    )
+                try:
                     await save_json(packs_list, world_json_path, indent=2)
-                self.logger.debug(
-                    "Successfully wrote updated subpack '%s' to '%s'.",
-                    subpack_name,
-                    json_filename_basename,
-                )
-            except OSError as e:
-                raise FileOperationError(
-                    f"Failed to write world pack JSON '{json_filename_basename}': {e}"
-                ) from e
+                    self.logger.debug(
+                        "Successfully wrote updated subpack '%s' to '%s'.",
+                        subpack_name,
+                        json_filename_basename,
+                    )
+                except OSError as e:
+                    raise FileOperationError(
+                        f"Failed to write world pack JSON '{json_filename_basename}': {e}"
+                    ) from e
 
     async def disable_addon(
         self, pack_uuid: str, pack_type: str, world_name: Optional[str] = None
@@ -243,7 +260,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
             await self._remove_pack_from_world_json(world_json_path, pack_uuid)
@@ -266,38 +289,44 @@ class ServerAddons:
             self.logger.info(
                 "Reordering %s packs in world '%s'.", pack_type, world_name
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
-            original_packs_list = await self._read_world_activation_json(
-                world_json_path
-            )
-            original_uuids = [
-                p.get("pack_id") for p in original_packs_list if p.get("pack_id")
-            ]
-            if set(uuids) != set(original_uuids):
-                raise UserInputError(
-                    "The provided UUID list does not contain the exact same set of active UUIDs. Disabling/Enabling must be done via their respective endpoints."
+            lock = self.server.get_file_lock(world_json_path)
+            async with lock:
+                original_packs_list = await self._read_world_activation_json(
+                    world_json_path
                 )
-            if len(uuids) != len(original_uuids):
-                raise UserInputError("The provided UUID list contains duplicates.")
-            pack_map = {
-                p.get("pack_id"): p for p in original_packs_list if p.get("pack_id")
-            }
-            new_packs_list = [pack_map[uuid] for uuid in uuids]
-            try:
-                lock = self.server.get_file_lock(world_json_path)
-                async with lock:
+                original_uuids = [
+                    p.get("pack_id") for p in original_packs_list if p.get("pack_id")
+                ]
+                if set(uuids) != set(original_uuids):
+                    raise UserInputError(
+                        "The provided UUID list does not contain the exact same set of active UUIDs. Disabling/Enabling must be done via their respective endpoints."
+                    )
+                if len(uuids) != len(original_uuids):
+                    raise UserInputError("The provided UUID list contains duplicates.")
+                pack_map = {
+                    p.get("pack_id"): p for p in original_packs_list if p.get("pack_id")
+                }
+                new_packs_list = [pack_map[uuid] for uuid in uuids]
+                try:
                     await save_json(new_packs_list, world_json_path, indent=2)
-                self.logger.info(
-                    "Successfully reordered %s packs in world '%s'.",
-                    pack_type,
-                    world_name,
-                )
-            except OSError as e:
-                raise FileOperationError(
-                    f"Failed to write reordered activation file: {e}"
-                ) from e
+                    self.logger.info(
+                        "Successfully reordered %s packs in world '%s'.",
+                        pack_type,
+                        world_name,
+                    )
+                except OSError as e:
+                    raise FileOperationError(
+                        f"Failed to write reordered activation file: {e}"
+                    ) from e
 
     async def export_addon(
         self,
@@ -326,7 +355,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             physical_packs = await self._scan_physical_packs(
                 world_dir, pack_folder_name
@@ -395,7 +430,13 @@ class ServerAddons:
                 pack_uuid,
                 world_name,
             )
-            world_dir = os.path.join(self.server.paths.server_dir, "worlds", world_name)
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
             pack_folder_name = f"{pack_type}_packs"
             physical_packs = await self._scan_physical_packs(
                 world_dir, pack_folder_name
@@ -946,8 +987,9 @@ class ServerAddons:
         Physical-only packs are ``INACTIVE``; activation-only packs are ``ORPHANED``.
         """
         results = []
+        valid_activated = [entry for entry in activated if isinstance(entry, dict)]
         activated_uuids = {
-            entry["pack_id"] for entry in activated if "pack_id" in entry
+            entry["pack_id"] for entry in valid_activated if "pack_id" in entry
         }
         for p_pack in physical:
             status = "ACTIVE" if p_pack["uuid"] in activated_uuids else "INACTIVE"
@@ -961,7 +1003,8 @@ class ServerAddons:
             }
             if status == "ACTIVE":
                 entry = next(
-                    (a for a in activated if a.get("pack_id") == p_pack["uuid"]), None
+                    (a for a in valid_activated if a.get("pack_id") == p_pack["uuid"]),
+                    None,
                 )
                 if entry and "subpack" in entry:
                     pack_info["active_subpack"] = entry["subpack"]
@@ -970,7 +1013,7 @@ class ServerAddons:
         orphaned_uuids = activated_uuids - physical_uuids
         for orphan_uuid in orphaned_uuids:
             orphan_entry = next(
-                (a for a in activated if a.get("pack_id") == orphan_uuid), None
+                (a for a in valid_activated if a.get("pack_id") == orphan_uuid), None
             )
             orphan_version = (
                 orphan_entry.get("version", [0, 0, 0]) if orphan_entry else [0, 0, 0]
@@ -983,12 +1026,17 @@ class ServerAddons:
                     "status": "ORPHANED",
                 }
             )
-        activated_order = [
-            entry["pack_id"] for entry in activated if "pack_id" in entry
-        ]
+        activated_order = list(
+            dict.fromkeys(
+                entry["pack_id"] for entry in valid_activated if "pack_id" in entry
+            )
+        )
         active_packs = []
         for uuid in activated_order:
-            found = next((r for r in results if r["uuid"] == uuid), None)
+            found = next(
+                (r for r in results if r["uuid"] == uuid and r["status"] == "ACTIVE"),
+                None,
+            )
             if found:
                 active_packs.append(found)
         inactive_packs = [r for r in results if r["status"] != "ACTIVE"]
@@ -1000,34 +1048,36 @@ class ServerAddons:
     ) -> None:
         """Remove a UUID from the world activation file if present."""
         json_filename = os.path.basename(world_json_file_path)
-        if not await aiofiles.ospath.exists(world_json_file_path):
-            self.logger.debug(
-                "Activation file '%s' not found. Nothing to remove.", json_filename
+        lock = self.server.get_file_lock(world_json_file_path)
+        async with lock:
+            if not await aiofiles.ospath.exists(world_json_file_path):
+                self.logger.debug(
+                    "Activation file '%s' not found. Nothing to remove.", json_filename
+                )
+                return
+            original_packs_list = await self._read_world_activation_json(
+                world_json_file_path
             )
-            return
-        original_packs_list = await self._read_world_activation_json(
-            world_json_file_path
-        )
-        if not original_packs_list:
-            return
-        updated_packs_list = [
-            p for p in original_packs_list if p.get("pack_id") != pack_uuid
-        ]
-        if len(original_packs_list) == len(updated_packs_list):
-            self.logger.debug(
-                "Pack UUID '%s' not found in '%s'. No changes made.",
-                pack_uuid,
-                json_filename,
-            )
-            return
-        try:
-            lock = self.server.get_file_lock(world_json_file_path)
-            async with lock:
+            if not original_packs_list:
+                return
+            updated_packs_list = [
+                p for p in original_packs_list if p.get("pack_id") != pack_uuid
+            ]
+            if len(original_packs_list) == len(updated_packs_list):
+                self.logger.debug(
+                    "Pack UUID '%s' not found in '%s'. No changes made.",
+                    pack_uuid,
+                    json_filename,
+                )
+                return
+            try:
                 await save_json(updated_packs_list, world_json_file_path, indent=2)
-            self.logger.debug(
-                "Removed pack '%s' from activation file '%s'.", pack_uuid, json_filename
-            )
-        except OSError as e:
-            raise FileOperationError(
-                f"Failed to write updated activation file '{json_filename}': {e}"
-            ) from e
+                self.logger.debug(
+                    "Removed pack '%s' from activation file '%s'.",
+                    pack_uuid,
+                    json_filename,
+                )
+            except OSError as e:
+                raise FileOperationError(
+                    f"Failed to write updated activation file '{json_filename}': {e}"
+                ) from e

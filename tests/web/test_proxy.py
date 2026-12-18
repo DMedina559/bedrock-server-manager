@@ -216,7 +216,7 @@ async def test_login_refresh_logout_proxy_cookie_policy(
         client.cookies.set("access_token_cookie", token)
         headers["X-CSRF-Token"] = login.headers["X-BSM-CSRF-Token"]
         refresh = await client.post("/auth/reauth", headers=headers)
-        logout = await client.get("/auth/logout", headers=headers)
+        logout = await client.post("/auth/logout", headers=headers)
         for response in (login, refresh, logout):
             assert response.status_code == 200
             cookie = response.headers["set-cookie"]
@@ -307,7 +307,8 @@ async def test_cors_policy_comes_from_database(app_context):
                 headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
             )
             assert response.status_code == (200 if allowed else 400)
-            assert response.headers.get("access-control-allow-origin") == allowed
+            expected_acao = "*" if "*" in origins else allowed
+            assert response.headers.get("access-control-allow-origin") == expected_acao
             if "*" not in origins:
                 legacy = await client.options(
                     "/api/setup/status",

@@ -69,7 +69,8 @@ async def test_reauth_and_logout_flows(
     auth_client: AsyncClient, unauth_client: AsyncClient, test_admin_user
 ):
     """Test reauth, remember_me reauth, logout, and unauthorized access."""
-    assert (await unauth_client.get("/auth/logout")).status_code == 401
+    assert (await unauth_client.get("/auth/logout")).status_code == 405
+    assert (await unauth_client.post("/auth/logout")).status_code == 401
     unauth_reauth = await unauth_client.post("/auth/reauth")
     assert unauth_reauth.status_code == 401
     assert "Not authenticated" in unauth_reauth.json()["error"]["message"]
@@ -88,7 +89,7 @@ async def test_reauth_and_logout_flows(
     assert "access_token" in rem_reauth.json()
     assert "access_token_cookie" in rem_reauth.cookies
 
-    logout_resp = await auth_client.get("/auth/logout")
+    logout_resp = await auth_client.post("/auth/logout")
     assert logout_resp.status_code == 200
     assert logout_resp.json()["status"] == "success"
     set_cookie_header = logout_resp.headers.get("set-cookie", "")

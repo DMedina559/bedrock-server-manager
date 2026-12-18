@@ -31,7 +31,7 @@ volumes:
 
 Start with `docker compose up -d` and inspect `docker compose logs bsm`. Open the host's port 11325 to reach BSM. The HTTP port is separate from Minecraft's UDP game ports; publish the configured game ports for each server. Review firewall exposure before using this example on a public host.
 
-The image starts the web host using `HOST` and `PORT`. Its backend installation includes external-database extras; `BSM_DB_URL` selects another database. Database storage outside these volumes needs its own backup policy.
+The image starts the web host using `HOST` and `PORT`, and includes a built-in `HEALTHCHECK` (`bedrock-server-manager web health --quiet`) that probes `/api/health` over loopback using the local runtime readiness token. Its backend installation includes external-database extras; `BSM_DB_URL` selects another database. Database storage outside these volumes needs its own backup policy.
 
 ## Stop, upgrade, and run local recovery commands
 
@@ -40,8 +40,9 @@ Use `docker compose stop` to stop the container deliberately. BSM handles gracef
 To run local administration or account-recovery commands inside the container, pass the container's `BSM_CONFIG_DIR` (`/config`):
 
 ```sh
-docker compose exec bsm bedrock-server-manager --config-dir /config reset-password --username admin
-docker compose exec bsm bedrock-server-manager --config-dir /config reset-mfa --username admin
+docker compose exec bsm bedrock-server-manager --config-dir /config web health
+docker compose exec bsm bedrock-server-manager --config-dir /config reset-password admin
+docker compose exec bsm bedrock-server-manager --config-dir /config reset-mfa admin
 docker compose exec bsm bedrock-server-manager --config-dir /config database status
 ```
 

@@ -136,6 +136,11 @@ class WebSettings(SettingsRecord):
         default=None,
         description="Optional Content-Security-Policy-Report-Only header; test integrations before enforcement.",
     )
+    max_content_upload_bytes: int = Field(
+        default=4 * 1024 * 1024 * 1024,
+        ge=1,
+        description="Maximum size in bytes for uploaded content files (.mcworld, .mcpack, .mcaddon).",
+    )
 
     @field_validator("frame_ancestors", "csp_report_only")
     @classmethod
@@ -239,9 +244,7 @@ class BackupSchedule(SettingsRecord):
 
 
 class ScheduledTask(BackupSchedule):
-    task: str = Field(
-        pattern=r"^(backup|verify|[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+)$", max_length=160
-    )
+    task: str = Field(pattern=r"^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$", max_length=160)
     server_name: str = Field(min_length=1, max_length=160)
     options: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -324,12 +327,6 @@ class SettingsState(BaseModel):
         self._dirty = True
         if key:
             self._dirty_keys.add(key)
-
-    def remove_dirty_key(self, key: str) -> None:
-        self._dirty_keys.discard(key)
-        if not self._dirty_keys:
-            self._dirty = False
-            self._dirty_since = None
 
     def clear_dirty(self) -> None:
         self._dirty = False
@@ -471,6 +468,8 @@ class SettingsState(BaseModel):
             "security": self.security.model_dump(),
             "lifecycle": self.lifecycle.model_dump(),
             "diagnostics": self.diagnostics.model_dump(),
+            "scheduler": self.scheduler.model_dump(mode="json"),
+            "events": self.events.model_dump(mode="json"),
             "custom": copy.deepcopy(self.custom),
             "plugin_settings": copy.deepcopy(self.plugin_settings),
         }

@@ -5,8 +5,6 @@ This module provides endpoints for:
 - Handling the creation of the first user (System Admin).
 """
 
-import logging
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from jose import jwt
 
@@ -19,11 +17,6 @@ from ..auth import (
 from ..cookies import deliver_session
 from ..deps import get_app_context
 from ..schemas import SetupStatusResponse, TokenResponse, UserLoginPayload
-
-# bedrock_server_manager/web/routers/setup.py
-
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/setup", tags=["Application Setup"])
 

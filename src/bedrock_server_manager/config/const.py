@@ -12,9 +12,6 @@ from importlib.metadata import PackageNotFoundError, version
 package_name: str = "bedrock-server-manager"
 """The official package name on PyPI."""
 
-app_author: str = "bedrock-server-manager"
-"""The author name used by `platformdirs` to construct config paths."""
-
 executable_name: str = package_name
 """The name of the main executable script for the application."""
 

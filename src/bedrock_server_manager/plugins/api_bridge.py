@@ -1,6 +1,3 @@
-from .event_api import PluginEventAPI
-from .operation_api import PluginOperationAPI
-
 # bedrock_server_manager/plugins/api_bridge.py
 """A bridge to safely expose core application APIs to plugins."""
 
@@ -11,7 +8,6 @@ from copy import deepcopy
 from typing import (
     TYPE_CHECKING,
     Any,
-    Awaitable,
     Callable,
     Dict,
     List,
@@ -19,6 +15,9 @@ from typing import (
     TypeVar,
     cast,
 )
+
+from .event_api import PluginEventAPI
+from .operation_api import PluginOperationAPI
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -95,9 +94,15 @@ def api_method(
 
     def decorator(func: F) -> F:
         module_name = getattr(func, "__module__", "")
-        # Extract submodule name (e.g., 'bedrock_server_manager.api.server' -> 'server')
+        # Require strict core API package origin: bedrock_server_manager.api.<domain>
         parts = module_name.split(".")
-        api_domain = parts[-1] if "api" in parts else None
+        api_domain = (
+            parts[2]
+            if len(parts) == 3
+            and parts[0] == "bedrock_server_manager"
+            and parts[1] == "api"
+            else None
+        )
 
         if api_domain not in ALLOWED_API_MODULES:
             logger.warning(
@@ -109,12 +114,15 @@ def api_method(
             return func
 
         if name in _api_registry:
-            logger.warning(
-                "API Registration: Overwriting existing API function '%s' with '%s.%s'.",
-                name,
-                module_name,
-                func.__name__,
-            )
+            existing_func = _api_registry[name][0]
+            if getattr(existing_func, "__module__", "") != module_name:
+                logger.warning(
+                    "API Registration rejected: cannot overwrite '%s' with '%s.%s'.",
+                    name,
+                    module_name,
+                    func.__name__,
+                )
+                return func
 
         requires_context = False
         requires_plugin_name = False
@@ -219,19 +227,15 @@ def create_app_api(
         if app_context is None:
             raise RuntimeError("Runtime capabilities require application context")
         functions: dict[str, Callable[..., Any]] = {
-            "register_http_permission": runtime_capabilities.register_http_permission,
-            "register_diagnostic_provider": runtime_capabilities.register_diagnostic_provider,
             "report_task_progress": runtime_capabilities.report_task_progress,
             "report_task_stage": runtime_capabilities.report_task_stage,
             "run_task": runtime_capabilities.run_task,
-            "register_scheduled_task": runtime_capabilities.register_scheduled_task,
             "register_api_task": runtime_capabilities.register_api_task,
             "read_plugin_file": runtime_capabilities.read_plugin_file,
             "write_plugin_file": runtime_capabilities.write_plugin_file,
             "get_plugin_data_path": runtime_capabilities.get_plugin_data_path,
             "get_system_path": runtime_capabilities.get_system_path,
             "server_lifecycle_manager": server_lifecycle_manager,
-            "websocket_register_data_provider": runtime_capabilities.register_data_provider,
         }
         function = functions[name]
         signature = inspect.signature(function)
@@ -328,11 +332,11 @@ def create_app_api(
                     from ..api.contract import get_contract
                     from .scopes import require_plugin_permission
 
-                    contract = get_contract(api_function)
-                    if contract is None or app_context is None:
+                    if app_context is None:
                         raise RuntimeError(
                             "Conditional permissions require a typed contract and context"
                         )
+                    contract = get_contract(api_function)
                     request = contract[0].model_validate(
                         bound.arguments.get("request", {})
                     )
@@ -404,7 +408,7 @@ def create_app_api(
             app_context, plugin_name, PluginScope.DIAGNOSTICS_READ
         )
 
-    event_listener, event_sender, event_dispatcher = create_event_capabilities(
+    event_dispatcher = create_event_capabilities(
         plugin_name,
         (
             events
@@ -418,8 +422,6 @@ def create_app_api(
     return AppAPI(
         plugin_name,
         api_dispatcher,
-        event_listener,
-        event_sender,
         is_core,
         runtime_dispatcher,
         event_dispatcher,
@@ -436,19 +438,15 @@ class CapabilityNamespace:
     def __getattr__(self, name: str) -> Callable[..., Any]:
         if self._domain == "runtime":
             names = {
-                "register_diagnostic_provider": "register_diagnostic_provider",
                 "report_task_progress": "report_task_progress",
                 "report_task_stage": "report_task_stage",
                 "run_task": "run_task",
-                "register_scheduled_task": "register_scheduled_task",
                 "register_api_task": "register_api_task",
-                "register_http_permission": "register_http_permission",
                 "read_plugin_file": "read_plugin_file",
                 "write_plugin_file": "write_plugin_file",
                 "get_plugin_data_path": "get_plugin_data_path",
                 "get_system_path": "get_system_path",
                 "server_lifecycle_manager": "server_lifecycle_manager",
-                "register_data_provider": "websocket_register_data_provider",
             }
             if name not in names or self._api._runtime_dispatcher is None:
                 raise AttributeError(f"Unknown runtime capability: {name}")
@@ -566,16 +564,12 @@ class AppAPI:
         self,
         plugin_name: str,
         api_dispatcher: Callable[[str], Callable[..., Any]],
-        event_listener: Callable[..., Any],
-        event_sender: Callable[..., Awaitable[Any]],
         is_core: bool = False,
         runtime_dispatcher: Optional[Callable[[str], Callable[..., Any]]] = None,
         event_dispatcher: Optional[Callable[..., Any]] = None,
     ):
         self._plugin_name: str = plugin_name
         self._api_dispatcher = api_dispatcher
-        self._event_listener = event_listener
-        self._event_sender = event_sender
         self._event_dispatcher = event_dispatcher
         self._is_core: bool = is_core
         self._runtime_dispatcher = runtime_dispatcher
@@ -600,47 +594,6 @@ class AppAPI:
             if name not in self._namespaces:
                 self._namespaces[name] = CapabilityNamespace(self, name)
             return self._namespaces[name]
-        entry = _api_registry.get(name)
-        if entry is not None:
-            if not entry[1] and not self._is_core:
-                return self._api_dispatcher(name)
-            domain = entry[4]
-            scoped_method = next(
-                (m for m, reg in _api_methods().get(domain, {}).items() if reg == name),
-                name,
-            )
-            logger.warning(
-                "Plugin '%s' used deprecated unscoped API 'self.api.%s'; use 'self.api.%s.%s' instead. Unscoped self.api usage will be removed in a future version.",
-                self._plugin_name,
-                name,
-                domain,
-                scoped_method,
-            )
-            return self._api_dispatcher(name)
-
-        runtime_names = {
-            "register_diagnostic_provider",
-            "report_task_progress",
-            "report_task_stage",
-            "run_task",
-            "register_scheduled_task",
-            "register_api_task",
-            "register_http_permission",
-            "read_plugin_file",
-            "write_plugin_file",
-            "get_plugin_data_path",
-            "get_system_path",
-            "server_lifecycle_manager",
-            "register_data_provider",
-        }
-        if name in runtime_names and self._runtime_dispatcher is not None:
-            logger.warning(
-                "Plugin '%s' used deprecated unscoped runtime capability 'self.api.%s'; use 'self.api.runtime.%s' instead. Unscoped self.api usage will be removed in a future version.",
-                self._plugin_name,
-                name,
-                name,
-            )
-            return getattr(self.runtime, name)
 
         raise AttributeError(f"Use a typed API namespace instead of '{name}'")
 
@@ -707,23 +660,17 @@ class AppAPI:
                         "required_scope": required_scope,
                         "access": deepcopy(getattr(func, "__bsm_plugin_access__", {})),
                         "is_async": inspect.iscoroutinefunction(func),
-                        "contract_version": 2 if contract else 1,
-                        "request_model": contract[0].__name__ if contract else None,
-                        "request_schema": (
-                            contract[0].model_json_schema(mode="validation")
-                            if contract
-                            else None
+                        "contract_version": 2,
+                        "request_model": contract[0].__name__,
+                        "request_schema": contract[0].model_json_schema(
+                            mode="validation"
                         ),
-                        "response_model": contract[1].__name__ if contract else None,
-                        "response_schema": (
-                            contract[1].model_json_schema(mode="serialization")
-                            if contract
-                            else None
+                        "response_model": contract[1].__name__,
+                        "response_schema": contract[1].model_json_schema(
+                            mode="serialization"
                         ),
-                        "error_schema": (
-                            APIErrorResponse.model_json_schema(mode="serialization")
-                            if contract
-                            else None
+                        "error_schema": APIErrorResponse.model_json_schema(
+                            mode="serialization"
                         ),
                     }
                 )
@@ -751,19 +698,3 @@ class AppAPI:
                     }
                 )
         return api_details
-
-    def listen_for_event(self, event_name: str, callback: Callable[..., None]):
-        """Deprecated unscoped event listener helper; prefer ``@app_event`` or ``self.api.events.listen()``."""
-        logger.warning(
-            "Plugin '%s' used deprecated unscoped 'self.api.listen_for_event()'; use '@app_event' or 'self.api.events.listen()' instead. Unscoped self.api usage will be removed in a future version.",
-            self._plugin_name,
-        )
-        self._event_listener(event_name, callback)
-
-    async def send_event(self, event_name: str, *args: Any, **kwargs: Any):
-        """Deprecated unscoped event emitter helper; prefer ``self.api.events.emit()``."""
-        logger.warning(
-            "Plugin '%s' used deprecated unscoped 'self.api.send_event()'; use 'self.api.events.emit()' instead. Unscoped self.api usage will be removed in a future version.",
-            self._plugin_name,
-        )
-        await self._event_sender(event_name, *args, **kwargs)

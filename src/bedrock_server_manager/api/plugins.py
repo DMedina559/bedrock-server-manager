@@ -8,7 +8,6 @@ from pydantic import ValidationError
 from ..context import AppContext
 from ..error import BSMError, UserInputError
 from ..events import trigger_event
-from ..logging import log_operation_error
 from ..models.plugins import (
     EventDispatchSummary,
     GetPluginSettingRequest,
@@ -46,44 +45,38 @@ async def get_plugin_statuses(
 ) -> GetPluginStatusesResponse:
     """Return the statuses and metadata of all discovered plugins."""
     logger.debug("Attempting to get plugin statuses.")
-    try:
-        pm = app_context.plugin_manager
-        await pm._synchronize_config_with_disk()
-        statuses = {}
-        for name, config in pm.plugin_config.items():
-            plugin = pm.get_plugin(name)
-            p_class = pm._discovered_classes.get(name)
-            if plugin is not None:
-                perms = plugin_permissions(plugin)
-            elif p_class is not None:
-                perms = plugin_permissions(p_class)
-            else:
-                perms = normalize_permissions(config.get("permissions")) or frozenset()
-            statuses[name] = {
-                **config,
-                "permissions": sorted(perms),
-                "status": pm.get_plugin_status(name),
-                "has_global_settings": name
-                in app_context.plugin_service.global_settings_models,
-                "has_server_settings": name
-                in app_context.plugin_service.server_settings_models,
-                "has_settings": bool(
-                    app_context.plugin_service.get_settings(name)
-                    or (
-                        name in app_context.plugin_service.settings_models
-                        and app_context.plugin_service.settings_models[
-                            name
-                        ].model_fields
-                    )
-                ),
-            }
-        logger.debug("Retrieved data for %s plugins.", len(statuses))
-        return GetPluginStatusesResponse.model_validate(
-            {"status": "success", "plugins": statuses.copy()}
-        )
-    except Exception as e:
-        log_operation_error(logger, "Failed to get plugin statuses: %s", e, error=e)
-        raise
+    pm = app_context.plugin_manager
+    await pm._synchronize_config_with_disk()
+    statuses = {}
+    for name, config in pm.plugin_config.items():
+        plugin = pm.get_plugin(name)
+        p_class = pm._discovered_classes.get(name)
+        if plugin is not None:
+            perms = plugin_permissions(plugin)
+        elif p_class is not None:
+            perms = plugin_permissions(p_class)
+        else:
+            perms = normalize_permissions(config.get("permissions")) or frozenset()
+        statuses[name] = {
+            **config,
+            "permissions": sorted(perms),
+            "status": pm.get_plugin_status(name),
+            "has_global_settings": name
+            in app_context.plugin_service.global_settings_models,
+            "has_server_settings": name
+            in app_context.plugin_service.server_settings_models,
+            "has_settings": bool(
+                app_context.plugin_service.get_settings(name)
+                or (
+                    name in app_context.plugin_service.settings_models
+                    and app_context.plugin_service.settings_models[name].model_fields
+                )
+            ),
+        }
+    logger.debug("Retrieved data for %s plugins.", len(statuses))
+    return GetPluginStatusesResponse.model_validate(
+        {"status": "success", "plugins": statuses.copy()}
+    )
 
 
 @api_method("set_plugin_status", expose_to_plugins=False)
@@ -99,37 +92,25 @@ async def set_plugin_status(
     plugin_name = request.target_plugin_name
     enabled = request.enabled
     logger.debug("Setting status for plugin '%s' to %s.", plugin_name, enabled)
-    try:
-        pm = app_context.plugin_manager
-        await pm._synchronize_config_with_disk()
-        if plugin_name not in pm.plugin_config:
-            raise UserInputError(
-                f"Plugin '{plugin_name}' not found or not discoverable."
-            )
-        if not isinstance(pm.plugin_config.get(plugin_name), dict):
-            raise BSMError(
-                f"Plugin '{plugin_name}' has an invalid configuration. Please try reloading plugins."
-            )
-        if enabled:
-            changed = await pm.enable_plugin(plugin_name, load_immediately=True)
-        else:
-            changed = await pm.disable_plugin(plugin_name, unload_immediately=True)
-        if not changed:
-            raise BSMError(
-                f"Could not change runtime status for plugin '{plugin_name}'."
-            )
-        action = "enabled" if enabled else "disabled"
-        logger.info("Plugin '%s' successfully %s.", plugin_name, action)
-        return SetPluginStatusResponse(
-            status="success", message=f"Plugin '{plugin_name}' has been {action}."
+    pm = app_context.plugin_manager
+    await pm._synchronize_config_with_disk()
+    if plugin_name not in pm.plugin_config:
+        raise UserInputError(f"Plugin '{plugin_name}' not found or not discoverable.")
+    if not isinstance(pm.plugin_config.get(plugin_name), dict):
+        raise BSMError(
+            f"Plugin '{plugin_name}' has an invalid configuration. Please try reloading plugins."
         )
-    except UserInputError:
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger, "Failed to set status for plugin '%s': %s", plugin_name, e, error=e
-        )
-        raise
+    if enabled:
+        changed = await pm.enable_plugin(plugin_name, load_immediately=True)
+    else:
+        changed = await pm.disable_plugin(plugin_name, unload_immediately=True)
+    if not changed:
+        raise BSMError(f"Could not change runtime status for plugin '{plugin_name}'.")
+    action = "enabled" if enabled else "disabled"
+    logger.info("Plugin '%s' successfully %s.", plugin_name, action)
+    return SetPluginStatusResponse(
+        status="success", message=f"Plugin '{plugin_name}' has been {action}."
+    )
 
 
 @api_method("reload_plugin", expose_to_plugins=False)
@@ -139,22 +120,15 @@ async def reload_single_plugin(
     """Reloads a single plugin by name."""
     plugin_name = request.target_plugin_name
     logger.debug("Attempting to reload plugin '%s'.", plugin_name)
-    try:
-        pm = app_context.plugin_manager
-        success = await pm.reload_plugin(plugin_name)
-        if success:
-            logger.info("Plugin '%s' reloaded successfully.", plugin_name)
-            return ReloadSinglePluginResponse(
-                status="success",
-                message=f"Plugin '{plugin_name}' reloaded successfully.",
-            )
-        else:
-            raise BSMError(f"Failed to reload plugin '{plugin_name}'.")
-    except Exception as e:
-        log_operation_error(
-            logger, "Failed to reload plugin '%s': %s", plugin_name, e, error=e
-        )
-        raise
+    pm = app_context.plugin_manager
+    success = await pm.reload_plugin(plugin_name)
+    if not success:
+        raise BSMError(f"Failed to reload plugin '{plugin_name}'.")
+    logger.info("Plugin '%s' reloaded successfully.", plugin_name)
+    return ReloadSinglePluginResponse(
+        status="success",
+        message=f"Plugin '{plugin_name}' reloaded successfully.",
+    )
 
 
 @api_method("reload_plugins", expose_to_plugins=False)
@@ -163,16 +137,12 @@ async def reload_plugins(
 ) -> ReloadPluginsResponse:
     """Triggers the plugin manager to unload all active plugins and"""
     logger.debug("Attempting to reload all plugins.")
-    try:
-        pm = app_context.plugin_manager
-        await pm.reload()
-        logger.info("Plugins reloaded successfully.")
-        return ReloadPluginsResponse(
-            status="success", message="Plugins have been reloaded successfully."
-        )
-    except Exception as e:
-        log_operation_error(logger, "Failed to reload plugins: %s", e, error=e)
-        raise
+    pm = app_context.plugin_manager
+    await pm.reload()
+    logger.info("Plugins reloaded successfully.")
+    return ReloadPluginsResponse(
+        status="success", message="Plugins have been reloaded successfully."
+    )
 
 
 @api_method("trigger_external_app_event", expose_to_plugins=False)
@@ -216,15 +186,6 @@ async def trigger_external_app_event(
         raise UserInputError(
             "Custom event payload does not match its declared contract"
         ) from error
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error triggering custom event '%s': %s",
-            event_name,
-            e,
-            error=e,
-        )
-        raise
 
 
 @api_method(

@@ -392,7 +392,7 @@ async def test_invalid_session_cookie_cleanup_selective(auth_client, app_context
     assert "set-cookie" not in bearer_resp.headers
 
 
-async def test_theme_bypass_exact_boundaries(unauth_client, test_app):
+async def test_theme_bypass_exact_boundaries(unauth_client, test_app, test_user):
     @test_app.get("/themes/custom.css")
     async def theme_file(request: Request):
         return {"current_user": request.state.current_user}

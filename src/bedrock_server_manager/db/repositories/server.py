@@ -5,9 +5,8 @@ Repository for managing Server database entity persistence.
 from typing import List, Optional, cast
 
 from pydantic import JsonValue
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 from sqlalchemy.orm.attributes import flag_modified
 
 from ...state.models import ServerConfigState, json_equal
@@ -72,12 +71,20 @@ class ServerRepository:
             session.add(server_record)
 
     async def delete_server(self, session: AsyncSession, server_name: str) -> bool:
-        """Delete a server record and its associated bans from the database."""
+        """Delete a server record and its associated bans and access grants from the database."""
+        from ..models import ServerAccessGrant
+
         db_server = await self.get_server_by_name(session, server_name)
         if db_server:
             await session.execute(
                 delete(ServerBan).filter(ServerBan.server_id == db_server.id)
             )
+            if db_server.access_id:
+                await session.execute(
+                    delete(ServerAccessGrant).where(
+                        ServerAccessGrant.server_id == db_server.access_id
+                    )
+                )
             await session.delete(db_server)
             return True
         return False

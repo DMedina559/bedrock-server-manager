@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 
 from ...error import (
@@ -29,6 +28,7 @@ from ..files import (
     atomic_world_archive,
     extract_archive,
     file_transaction,
+    resolve_contained_path,
 )
 from ..system import base as system_base
 
@@ -59,7 +59,11 @@ class ServerWorlds:
             raise ConfigParseError(
                 f"Active world name ('{active_world_name}') received from get_world_name() is invalid for server '{self.server.server_name}'."
             )
-        return os.path.join(self._worlds_base_dir_in_server, active_world_name)
+        return str(
+            resolve_contained_path(
+                self._worlds_base_dir_in_server, active_world_name, single_segment=True
+            )
+        )
 
     async def extract_mcworld(
         self, mcworld_file_path: str, target_world_dir_name: str
@@ -77,9 +81,16 @@ class ServerWorlds:
                 raise MissingArgumentError(
                     "Target world directory name cannot be empty."
                 )
-            full_target_extract_dir = os.path.join(
-                self._worlds_base_dir_in_server, target_world_dir_name
-            )
+            if os.path.isabs(target_world_dir_name):
+                full_target_extract_dir = os.path.normpath(target_world_dir_name)
+            else:
+                full_target_extract_dir = str(
+                    resolve_contained_path(
+                        self._worlds_base_dir_in_server,
+                        target_world_dir_name,
+                        single_segment=True,
+                    )
+                )
             mcworld_filename = os.path.basename(mcworld_file_path)
             self.logger.debug(
                 "Server '%s': Preparing to extract '%s' into world directory '%s'.",
@@ -150,8 +161,12 @@ class ServerWorlds:
         async with run.save_session(
             timeout=timeout, poll_interval=poll_interval
         ) as file_list_with_sizes:
-            full_source_world_dir = os.path.join(
-                self._worlds_base_dir_in_server, world_dir_name
+            full_source_world_dir = str(
+                resolve_contained_path(
+                    self._worlds_base_dir_in_server,
+                    world_dir_name,
+                    single_segment=True,
+                )
             )
 
             def _copy_and_truncate_world(
@@ -246,8 +261,12 @@ class ServerWorlds:
                 )
             if not target_mcworld_file_path:
                 raise MissingArgumentError("Target .mcworld file path cannot be empty.")
-            full_source_world_dir = os.path.join(
-                self._worlds_base_dir_in_server, world_dir_name
+            full_source_world_dir = str(
+                resolve_contained_path(
+                    self._worlds_base_dir_in_server,
+                    world_dir_name,
+                    single_segment=True,
+                )
             )
             mcworld_filename = os.path.basename(target_mcworld_file_path)
             self.logger.debug(

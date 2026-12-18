@@ -1,7 +1,6 @@
 """Prepare an isolated destination without automatically applying a restore."""
 
 import json
-import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,10 +10,9 @@ from ..models.install import InstallNewServerRequest
 from ..utils.io import temporary_directory
 from ..utils.server import core_validate_server_name_format
 from ..utils.threads import run_in_thread
-from .archive import write_archive
+from .archive import publish_archive, write_archive
 from .credentials import key_id, private_directory
 from .models import PREFIXES
-from .recovery import sync_tree
 from .server import inventory
 
 
@@ -139,8 +137,7 @@ async def prepare_copy(request, context) -> PrepareBackupCopyResponse:
                 await run_in_thread(
                     destination.unpack_snapshot, temporary, verify, password
                 )
-                await run_in_thread(sync_tree, temporary)
-                await run_in_thread(os.replace, temporary, root / filename)
+                await run_in_thread(publish_archive, temporary, root / filename)
                 await run_in_thread(
                     destination._record_verified, root / filename, manifest
                 )

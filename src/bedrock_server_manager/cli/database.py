@@ -1,6 +1,7 @@
 import json
 import logging
-import shutil
+import os
+import sqlite3
 from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
@@ -14,12 +15,31 @@ from sqlalchemy import create_engine, inspect, select
 from ..context import AppContext
 from ..db import models
 from ..db.backup import backup_database, get_current_db_revision, restore_database
-from ..db.database import run_migrations_downgrade, run_migrations_upgrade
+from ..db.database import (
+    REMOVED_PRE_4_0_REVISIONS,
+    run_migrations_downgrade,
+    run_migrations_upgrade,
+)
 from ..logging import log_operation_error
 from ..utils.general import run_async
 from .utils import assert_bsm_offline_cli
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_db(app_context: AppContext):
+    """Initialize the database engine without running auto-migrations."""
+    app_context.db.initialize()
+    return app_context.db
+
+
+def _resolve_backup_dir(app_context: AppContext) -> str:
+    """Resolve the backups directory without requiring AppContext.load()."""
+    if app_context._state is not None:
+        configured = app_context.settings.get("paths.backups")
+        if configured:
+            return str(configured)
+    return str(Path(app_context.data_dir) / "backups")
 
 
 @click.group()
@@ -33,8 +53,9 @@ def database():
 def db_status(ctx: click.Context):
     """Displays current database version and migration status."""
     app_context: AppContext = ctx.obj["app_context"]
-    current_rev = run_async(get_current_db_revision(app_context.db.engine))
-    head_rev = app_context.db._get_head_revision()
+    db = _ensure_db(app_context)
+    current_rev = run_async(get_current_db_revision(db.engine))
+    head_rev = db._get_head_revision()
 
     click.echo(f"Current Database Revision: {current_rev or 'Unstamped / None'}")
     click.echo(f"Latest Available Head Revision: {head_rev or 'Unknown'}")
@@ -42,7 +63,7 @@ def db_status(ctx: click.Context):
         click.secho("Database is up to date!", fg="green")
     else:
         click.secho(
-            "Database pending upgrade. Run 'bsm database upgrade' to update.",
+            "Database pending upgrade. Run 'bedrock-server-manager database upgrade' to update.",
             fg="yellow",
         )
 
@@ -59,24 +80,24 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
     """Upgrades the database to the latest version, stamping it if necessary."""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database upgrade")
+    db = _ensure_db(app_context)
     alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
     alembic_cfg = Config(str(alembic_ini_path))
     alembic_cfg.set_main_option("skip_logging_config", "true")
 
     # --- Backup Database ---
-    sync_db_url = app_context.db._get_sync_db_url()
-    alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url)
+    sync_db_url = db._get_sync_db_url()
+    alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url.replace("%", "%%"))
 
     click.echo("Creating database backup before upgrading...")
     try:
-        backup_dir = app_context.settings.get("paths.backups")
+        backup_dir = _resolve_backup_dir(app_context)
         Path(backup_dir).mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         output = f"{backup_dir}/db_data_backup_{timestamp}.json"
-        run_async(backup_database(app_context.db, output))
+        run_async(backup_database(db, output))
         click.secho(f"Database data backup successful! Saved to {output}", fg="green")
     except Exception as e:
-
         click.secho(f"Failed to create database backup: {e}", fg="red")
         if not yes and not click.confirm(
             "Do you want to continue without a backup?", default=False
@@ -86,94 +107,136 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
     # --- Run Migrations ---
     try:
         sync_engine = create_engine(sync_db_url, hide_parameters=True)
+        try:
+            with sync_engine.begin() as connection:
+                alembic_cfg.attributes["connection"] = connection
 
-        with sync_engine.begin() as connection:
-            alembic_cfg.attributes["connection"] = connection
+                # Handle missing or empty alembic_version table for unstamped databases.
+                inspector = inspect(connection)
+                is_managed = inspector.has_table("alembic_version")
+                current_rev = None
+                if is_managed:
+                    from sqlalchemy import text
 
-            # Check if the database is at the latest revision. If not, stamp it.
-            # This handles both missing alembic_version table and empty table cases.
-            inspector = inspect(connection)
-            is_managed = inspector.has_table("alembic_version")
-            current_rev = None
-            if is_managed:
-                from sqlalchemy import text
+                    current_rev = connection.execute(
+                        text("SELECT version_num FROM alembic_version")
+                    ).scalar_one_or_none()
 
-                current_rev = connection.execute(
-                    text("SELECT version_num FROM alembic_version")
-                ).scalar_one_or_none()
-
-            if not is_managed or not current_rev:
-                message = (
-                    "Unmanaged database detected."
-                    if not is_managed
-                    else "Database is missing revision hash."
-                )
-
-                # Detect if the database has old columns or not.
-                has_config_column = False
-                if inspector.has_table("plugins"):
-                    columns = [c["name"] for c in inspector.get_columns("plugins")]
-                    if "config" in columns:
-                        has_config_column = True
-                if inspector.has_table("servers") and not has_config_column:
-                    columns = [c["name"] for c in inspector.get_columns("servers")]
-                    if "config" in columns:
-                        has_config_column = True
-
-                if has_config_column:
+                if current_rev in REMOVED_PRE_4_0_REVISIONS:
                     click.secho(
-                        f"{message} Stamping with the baseline migration version...",
-                        fg="yellow",
+                        f"Database is at pre-4.0 revision '{current_rev}'. "
+                        "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                        "Please upgrade to Bedrock Server Manager 4.0.x first.",
+                        fg="red",
                     )
-                    # Stamp with the initial schema baseline so subsequent migrations can run
-                    if is_managed:
-                        from sqlalchemy import text
+                    raise click.Abort()
 
-                        connection.execute(text("DELETE FROM alembic_version"))
-                        connection.execute(
-                            text(
-                                "INSERT INTO alembic_version (version_num) VALUES ('f2a7eb2d7c36')"
-                            )
+                if not is_managed or not current_rev:
+                    message = (
+                        "Unmanaged database detected."
+                        if not is_managed
+                        else "Database is missing revision hash."
+                    )
+
+                    has_legacy_config = any(
+                        inspector.has_table(tbl)
+                        and "config" in {c["name"] for c in inspector.get_columns(tbl)}
+                        for tbl in ("plugins", "servers")
+                    )
+                    if has_legacy_config:
+                        click.secho(
+                            f"{message} Pre-4.0 database schemas are no longer supported for direct upgrade. "
+                            "Please upgrade to Bedrock Server Manager 4.0.x first.",
+                            fg="red",
                         )
-                    else:
-                        command.stamp(alembic_cfg, "f2a7eb2d7c36")
-                    click.secho("Database stamped with baseline.", fg="green")
-                elif inspector.has_table("server_bans") or inspector.has_table("users"):
-                    click.secho(
-                        f"{message} Database appears to be fully upgraded but unstamped. Stamping with latest version...",
-                        fg="yellow",
-                    )
-                    # Stamp with the latest migration since create_all() already created it
-                    if is_managed:
-                        from alembic.script import ScriptDirectory
+                        raise click.Abort()
 
-                        script = ScriptDirectory.from_config(alembic_cfg)
-                        head_rev = script.get_current_head()
-                        if head_rev:
+                    has_4_0_baseline = (
+                        inspector.has_table("users")
+                        and inspector.has_table("plugin_settings")
+                        and inspector.has_table("diagnostic_history")
+                        and {"owner", "code", "outcome", "operation_id"}.issubset(
+                            {
+                                c["name"]
+                                for c in inspector.get_columns("diagnostic_history")
+                            }
+                        )
+                    )
+
+                    stamp_rev: str | None = None
+                    if inspector.has_table("passkey_credentials") and has_4_0_baseline:
+                        user_cols = {c["name"] for c in inspector.get_columns("users")}
+                        plugin_cols = (
+                            {c["name"] for c in inspector.get_columns("plugins")}
+                            if inspector.has_table("plugins")
+                            else set()
+                        )
+                        sched_cols = (
+                            {c["name"] for c in inspector.get_columns("schedules")}
+                            if inspector.has_table("schedules")
+                            else set()
+                        )
+                        if (
+                            "last_seen" in user_cols
+                            or "description" in plugin_cols
+                            or "legacy_server" in sched_cols
+                        ):
+                            stamp_rev = "g83c712e49a0"
+                        else:
+                            stamp_rev = "head"
+                    elif inspector.has_table("schedules") and has_4_0_baseline:
+                        stamp_rev = "f72c401a908b"
+                    elif has_4_0_baseline:
+                        stamp_rev = "e4d63b721a90"
+                    elif any(
+                        inspector.has_table(tbl)
+                        for tbl in ("users", "server_bans", "plugins", "servers")
+                    ):
+                        click.secho(
+                            f"{message} Pre-4.0 database schema detected (missing 4.0 tables or columns). "
+                            "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                            "Please upgrade to Bedrock Server Manager 4.0.x first.",
+                            fg="red",
+                        )
+                        raise click.Abort()
+
+                    if stamp_rev is not None:
+                        target_rev = (
+                            db._get_head_revision()
+                            if stamp_rev == "head"
+                            else stamp_rev
+                        )
+                        click.secho(
+                            f"{message} Stamping database at detected revision '{target_rev}'...",
+                            fg="yellow",
+                        )
+                        if is_managed and target_rev:
                             from sqlalchemy import text
 
                             connection.execute(text("DELETE FROM alembic_version"))
                             connection.execute(
                                 text(
-                                    f"INSERT INTO alembic_version (version_num) VALUES ('{head_rev}')"
-                                )
+                                    "INSERT INTO alembic_version (version_num) VALUES (:rev)"
+                                ),
+                                {"rev": target_rev},
                             )
+                        else:
+                            command.stamp(alembic_cfg, stamp_rev)
+                        click.secho(
+                            f"Database stamped at revision '{target_rev}'.", fg="green"
+                        )
                     else:
-                        command.stamp(alembic_cfg, "head")
-                    click.secho("Database stamped with latest.", fg="green")
-                else:
-                    # Brand new empty DB that somehow reached here without _ensure_tables_created catching it
-                    click.secho(
-                        "Empty database detected. Running migrations from scratch...",
-                        fg="yellow",
-                    )
+                        click.secho(
+                            "Empty database detected. Running migrations from scratch...",
+                            fg="yellow",
+                        )
+        finally:
+            sync_engine.dispose()
 
-            # Upgrade Database
-            click.echo("Running database upgrade...")
-            run_async(run_migrations_upgrade(app_context.db))
-            click.echo("Database upgrade complete.")
-
-        sync_engine.dispose()
+        # Upgrade Database after releasing the sync write transaction/lock
+        click.echo("Running database upgrade...")
+        run_async(run_migrations_upgrade(app_context.db))
+        click.echo("Database upgrade complete.")
 
         # --- Check for Admin User ---
         async def _check_admin():
@@ -188,6 +251,8 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
             click.secho("\nWarning: No admin user found in the database.", fg="yellow")
             click.echo("Please run the web server to create an initial admin user.")
 
+    except click.Abort:
+        raise
     except Exception as e:
         error_msg = str(e)
         if not error_msg:
@@ -216,12 +281,13 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
     """Downgrades the database to a previous version."""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database downgrade")
+    db = _ensure_db(app_context)
     alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
     alembic_cfg = Config(str(alembic_ini_path))
     alembic_cfg.set_main_option("skip_logging_config", "true")
 
-    sync_db_url = app_context.db._get_sync_db_url()
-    alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url)
+    sync_db_url = db._get_sync_db_url()
+    alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url.replace("%", "%%"))
 
     click.secho(
         "WARNING: Downgrading the database can lead to data loss.",
@@ -234,21 +300,47 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
         raise click.Abort()
 
     # --- Backup Database ---
-    if sync_db_url.startswith("sqlite:///"):
-        db_path = sync_db_url.split("sqlite:///")[1]
-        backup_dir = app_context.settings.get("paths.backups")
-        Path(backup_dir).mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_path = f"{backup_dir}/db_backup_pre_downgrade_{timestamp}.sqlite3"
-        try:
-            shutil.copy(db_path, backup_path)
-            click.secho(f"Database backed up to {backup_path}", fg="green")
-        except Exception as e:
-            click.secho(f"Failed to create database backup: {e}", fg="red")
-            if not click.confirm(
-                "Do you want to continue without a backup?", default=False
-            ):
-                raise click.Abort()
+    if sync_db_url.startswith("sqlite:"):
+        from sqlalchemy.engine.url import make_url
+
+        db_path = make_url(sync_db_url).database
+        backup_dir = _resolve_backup_dir(app_context)
+        if db_path and db_path != ":memory:" and backup_dir:
+            Path(backup_dir).mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            backup_path = str(
+                Path(backup_dir) / f"db_backup_pre_downgrade_{timestamp}.sqlite3"
+            )
+            try:
+                with sqlite3.connect(db_path) as src_conn:
+                    with sqlite3.connect(backup_path) as dst_conn:
+                        src_conn.backup(dst_conn)
+                if os.name != "nt":
+                    os.chmod(backup_path, 0o600)
+                click.secho(f"Database backed up to {backup_path}", fg="green")
+            except Exception as e:
+                click.secho(f"Failed to create database backup: {e}", fg="red")
+                if not yes and not click.confirm(
+                    "Do you want to continue without a backup?", default=False
+                ):
+                    raise click.Abort()
+    else:
+        backup_dir = _resolve_backup_dir(app_context)
+        if backup_dir:
+            Path(backup_dir).mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            backup_path = str(
+                Path(backup_dir) / f"db_backup_pre_downgrade_{timestamp}.json"
+            )
+            try:
+                run_async(backup_database(db, backup_path))
+                click.secho(f"Database backed up to {backup_path}", fg="green")
+            except Exception as e:
+                click.secho(f"Failed to create database backup: {e}", fg="red")
+                if not yes and not click.confirm(
+                    "Do you want to continue without a backup?", default=False
+                ):
+                    raise click.Abort()
 
     try:
         click.echo(f"Running database downgrade to revision: {revision}...")
@@ -271,10 +363,10 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
 def backup_db(ctx: click.Context, output: str | None):
     """Backups all database records to a JSON file."""
     app_context: AppContext = ctx.obj["app_context"]
-    source_db = app_context.db
+    source_db = _ensure_db(app_context)
 
     if not output:
-        backup_dir = app_context.settings.get("paths.backups")
+        backup_dir = _resolve_backup_dir(app_context)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         output = f"{backup_dir}/db_data_backup_{timestamp}.json"
 
@@ -308,7 +400,7 @@ def restore_db(ctx: click.Context, input: str):
     """Restores database records from a JSON file. Wipes existing data!"""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database restore")
-    target_db = app_context.db
+    target_db = _ensure_db(app_context)
 
     click.secho("Database Restore Utility", fg="cyan", bold=True)
     click.echo(f"This utility will restore data from: {input}")

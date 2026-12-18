@@ -7,9 +7,9 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from bedrock_server_manager.api.models.common import StateRevision
 from bedrock_server_manager.db.models import Server
 from bedrock_server_manager.error import ConfigurationError
+from bedrock_server_manager.models.common import StateRevision
 from bedrock_server_manager.state import (
     AppState,
     PluginInfoState,
@@ -98,7 +98,6 @@ def test_app_state_and_substates_in_memory():
         enabled=True,
         version="1.0.0",
         author="BSM",
-        description="Backup plugin",
     )
     plugin_state.set(p_info)
     assert plugin_state.is_dirty and "backup_plugin" in plugin_state.dirty_plugins

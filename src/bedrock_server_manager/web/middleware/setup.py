@@ -11,12 +11,9 @@ async def setup_check_middleware(request: Request, call_next):
     allowed paths (like static assets or the setup SPA itself).
     """
     # Paths that should be accessible even if setup is not complete
-    allowed_paths = [
-        "/api/setup/status",  # API status check
-        "/api/setup/create-first-user",  # API create user
+    allowed_paths = (
         "/setup/status",
         "/setup/create-first-user",
-        "/app",  # The SPA itself
         "/themes",
         "/favicon.ico",
         "/site.webmanifest",
@@ -26,23 +23,15 @@ async def setup_check_middleware(request: Request, call_next):
         "/audit-log",
         "/docs",
         "/openapi.json",
-    ]
+        "/image",
+        "/api",
+        "/app",
+    )
 
     req_path = route_path(request.scope)
 
-    # Allow static assets to pass through
     if (
-        req_path.startswith("/app/assets")
-        or req_path.startswith("/app/image")
-        or req_path.startswith("/image")
-    ):
-        response = await call_next(request)
-        return response
-
-    if (
-        not req_path.startswith("/api")
-        and not req_path.startswith("/app")
-        and not any(req_path.startswith(p) for p in allowed_paths)
+        not any(req_path == p or req_path.startswith(p + "/") for p in allowed_paths)
         and await request.app.state.app_context.check_setup()
     ):
         app_url = request.url_for("serve_spa")

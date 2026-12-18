@@ -197,12 +197,12 @@ class PluginEventAPI:
         name: str,
         callback: Callable[..., Any],
         *,
-        mode: str = "legacy",
+        mode: str = "kwargs",
         **options: Any,
     ) -> EventSubscriptionScope:
         """Temporarily register with `with` or `async with`; always clean up on exit."""
-        if mode not in {"legacy", "hook", "observer"}:
-            raise ValueError("Subscription mode must be legacy, hook, or observer")
+        if mode not in {"kwargs", "hook", "observer"}:
+            raise ValueError("Subscription mode must be kwargs, hook, or observer")
         return EventSubscriptionScope(
             lambda: self._dispatch(
                 "subscription", name, callback, mode=mode, **options

@@ -58,8 +58,8 @@ class Scheduler:
     async def _configurations(self, server_name=None):
         rows = await self.repository.list()
         return {
-            name: (config, state, server)
-            for name, config, state, server in rows
+            name: (config, state)
+            for name, config, state in rows
             if server_name is None or config["server_name"] == server_name
         }
 
@@ -70,7 +70,7 @@ class Scheduler:
         definitions = await self.configurations(server_name)
         histories = await self.repository.histories(definitions)
         now = datetime.now(timezone.utc)
-        for name, (config, record, legacy) in definitions.items():
+        for name, (config, record) in definitions.items():
             try:
                 self.context.get_server(
                     config["server_name"], require_installation=False
@@ -93,7 +93,6 @@ class Scheduler:
                     schedule_id=name,
                     configuration=config,
                     available=available,
-                    legacy=bool(legacy),
                     next_run_at=(
                         future[0].isoformat()
                         if future and config["enabled"] and available
@@ -205,7 +204,9 @@ class Scheduler:
     async def delete(self, name):
         async with self._settings_lock:
             previous = (await self.configurations()).get(name)
-            if previous and previous[1].get("status") == "running":
+            if previous and (
+                previous[1].get("lease") or previous[1].get("status") == "running"
+            ):
                 from ..error import UserInputError
 
                 raise UserInputError(
@@ -227,11 +228,7 @@ class Scheduler:
         owner = (
             definition.owner
             if definition is not None
-            else (
-                "application"
-                if ":" not in config["task"]
-                else "plugin:" + config["task"].split(":", 1)[0]
-            )
+            else "plugin:" + config["task"].split(":", 1)[0]
         )
         with self.context.events.operations.scope(
             "scheduler.run", server_name=server.server_name
@@ -338,7 +335,7 @@ class Scheduler:
                 if definitions is not None
                 else await self.configurations(name)
             )
-            for identifier, (config, state, legacy) in entries.items():
+            for identifier, (config, state) in entries.items():
                 try:
                     definition = self.tasks.get_task_definition(config["task"])
                     if definition is None:
@@ -421,7 +418,7 @@ class Scheduler:
             previous = rows.get(request.schedule_id)
             if previous is None:
                 raise UserInputError("Schedule does not exist")
-            config, _, _ = previous
+            config, _ = previous
             if request.revision is not None and signature(config) != request.revision:
                 raise UserInputError("Schedule changed; refresh before trying again")
             if request.action in ("pause", "resume"):
@@ -468,9 +465,7 @@ class Scheduler:
 
         entries = self.context.state.scheduler.records
         enabled = [
-            (config, state)
-            for config, state, legacy in entries.values()
-            if config["enabled"]
+            (config, state) for config, state in entries.values() if config["enabled"]
         ]
         from ..utils.timezones import resolve_timezone
 
@@ -528,8 +523,7 @@ class Scheduler:
                     if key not in ("kind", "last_error_type")
                 },
                 "running_executions": sum(
-                    bool(state.get("lease"))
-                    for config, state, legacy in entries.values()
+                    bool(state.get("lease")) for config, state in entries.values()
                 ),
                 "concurrency_limit": self._limit,
                 "queued_workers": max(0, len(self._jobs) - self._limit),
@@ -544,7 +538,8 @@ class Scheduler:
             self.task is not None
             and not self.task.done()
             and self._last_tick_monotonic is not None
-            and time.monotonic() - self._last_tick_monotonic < 180
+            and time.monotonic() - self._last_tick_monotonic
+            < max(180, self._interval * 3)
             and self.last_error_type is None
         )
 

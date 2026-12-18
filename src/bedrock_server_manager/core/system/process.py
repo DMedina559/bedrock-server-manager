@@ -487,7 +487,7 @@ async def get_verified_bedrock_process(
                         state.recovered_pids[key] = pid
                     state.last_negative_scan.pop(key, None)
                     return process
-            except ServerProcessError:
+            except (ServerProcessError, psutil.NoSuchProcess):
                 pass
             if not await remove_pid_file_if_exists(pid_file_path):
                 raise FileOperationError(

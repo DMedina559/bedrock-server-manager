@@ -51,6 +51,8 @@ async def get_custom_zips(
     app_context: AppContext = Depends(get_app_context),
 ) -> CustomZipsResponse:
     download_dir = app_context.settings.get("paths.downloads")
+    if not isinstance(download_dir, str) or not download_dir:
+        raise BSMError("DOWNLOAD_DIR setting is missing or empty in configuration.")
 
     custom_dir = os.path.join(download_dir, "custom")
     if not await aiofiles.ospath.isdir(custom_dir):
@@ -83,13 +85,17 @@ async def put_prune_downloads(
     if not download_cache_base_dir:
         raise BSMError("DOWNLOAD_DIR setting is missing or empty in configuration.")
 
-    full_download_dir_path = os.path.normpath(
-        os.path.join(download_cache_base_dir, payload.directory)
-    )
+    from ...core.files import resolve_contained_path
+    from ...utils.threads import run_in_thread
 
-    if not os.path.abspath(full_download_dir_path).startswith(
-        os.path.abspath(download_cache_base_dir) + os.sep
-    ):
+    try:
+        resolved_target = await run_in_thread(
+            resolve_contained_path,
+            download_cache_base_dir,
+            payload.directory,
+            reject_symlink=True,
+        )
+    except BSMError as exc:
         logger.error(
             "API Prune Downloads: Security violation - Invalid directory path '%s'.",
             payload.directory,
@@ -97,7 +103,9 @@ async def put_prune_downloads(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid directory path: Path is outside the allowed download cache base directory.",
-        )
+        ) from exc
+
+    full_download_dir_path = str(resolved_target)
 
     if not await aiofiles.ospath.isdir(full_download_dir_path):
         logger.warning(
@@ -158,10 +166,17 @@ async def post_install_server(  # noqa: C901
                 detail="Select a ZIP filename from the custom downloads directory.",
             )
         download_dir = app_context.settings.get("paths.downloads")
-        custom_dir = os.path.join(download_dir, "custom")
-        custom_dir = os.path.realpath(custom_dir)
-        server_zip_path = os.path.realpath(
-            os.path.join(custom_dir, payload.server_zip_path)
+        if not isinstance(download_dir, str) or not download_dir:
+            raise BSMError("DOWNLOAD_DIR setting is missing or empty in configuration.")
+        from ...utils.threads import run_in_thread
+
+        def _resolve_custom_zip(base: str, filename: str) -> tuple[str, str]:
+            c_dir = os.path.realpath(os.path.join(base, "custom"))
+            z_path = os.path.realpath(os.path.join(c_dir, filename))
+            return c_dir, z_path
+
+        custom_dir, server_zip_path = await run_in_thread(
+            _resolve_custom_zip, download_dir, payload.server_zip_path
         )
         if os.path.commonpath([custom_dir, server_zip_path]) != custom_dir:
             raise HTTPException(

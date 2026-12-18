@@ -16,7 +16,7 @@ from bedrock_server_manager.events.operations import (
     OperationService,
 )
 
-SOURCE = "from bedrock_server_manager import PluginBase\nclass Probe(PluginBase):\n    version = '1.0'\n"
+SOURCE = "from bedrock_server_manager import PluginBase\nclass Probe(PluginBase):\n    version = '1.0'\n    permissions = ['diagnostics:read']\n"
 
 
 class Payload(BaseModel):
@@ -342,7 +342,7 @@ async def test_activity_rejects_invalid_url_limits(admin_auth_client, limit):
 def test_plugin_activity_request_keeps_strict_integer_validation():
     from pydantic import ValidationError
 
-    from bedrock_server_manager.api.models.diagnostics import (
+    from bedrock_server_manager.models.diagnostics import (
         GetDiagnosticActivityRequest,
     )
 
