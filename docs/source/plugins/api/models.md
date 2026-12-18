@@ -3470,7 +3470,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     },
     "kind": {
       "enum": [
-        "legacy",
+        "kwargs",
         "hook",
         "observer"
       ],

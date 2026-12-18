@@ -320,7 +320,7 @@ require another plugin.
 
 IDs and ordering references must be nonempty identifiers of at most 160 characters
 including their namespace. Repeating the same typed callback registration with the
-same payload model and options reuses its token, as legacy registration does.
+same payload model and options reuses its token, as `kwargs` registration does.
 Different payload models remain distinct registrations.
 
 `@app_event` accepts the same `filters`, `listener_id`, `before`, and `after`
@@ -336,7 +336,7 @@ async with self.api.events.subscription(
     await perform_work()
 ```
 
-Scopes also support ordinary `with`. Modes are `legacy` (the default), `hook`, and
+Scopes also support ordinary `with`. Modes are `kwargs` (the default), `hook`, and
 `observer`. Registration happens on entry. Exit releases that scope's registration
 on success, exceptions, or task cancellation. Identical overlapping scopes share a
 listener until their last scope exits. A permanent registration of the same

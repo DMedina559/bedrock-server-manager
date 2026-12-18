@@ -79,7 +79,7 @@ class Subscription:
     listener_id: str | None = None
     before: tuple[str, ...] = ()
     after: tuple[str, ...] = ()
-    kind: str = "legacy"
+    kind: str = "kwargs"
     callback_identity: tuple[int, ...] | None = None
     timeout_seconds: float | None = None
 
@@ -155,7 +155,7 @@ class EventBus:
         listener_id: str | None = None,
         before: tuple[str, ...] = (),
         after: tuple[str, ...] = (),
-        kind: str = "legacy",
+        kind: str = "kwargs",
         callback_identity: tuple[int, ...] | None = None,
         temporary: bool = False,
         timeout_seconds: float | None = None,
@@ -1042,7 +1042,7 @@ class EventBus:
                     or (not observer and subscription.kind == "hook" and not visible)
                     or (
                         not observer
-                        and subscription.kind == "legacy"
+                        and subscription.kind == "kwargs"
                         and declared_private
                         and not visible
                     )

@@ -210,7 +210,7 @@ def create_event_capabilities(
             return typed_listener(*args, **kwargs)
         if action == "subscription":
             mode = kwargs.pop("mode")
-            if mode == "legacy":
+            if mode == "kwargs":
                 return event_listener(*args, temporary=True, **kwargs)
             return typed_listener(
                 *args, observer=mode == "observer", temporary=True, **kwargs
