@@ -1,6 +1,7 @@
 """Reusable Pydantic types and utilities for plugin settings schemas and evolution."""
 
 import logging
+from types import UnionType
 from typing import (
     Annotated,
     Any,
@@ -38,7 +39,7 @@ def resolve_model_class(annotation: Any) -> type[BaseModel] | None:
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return annotation
     origin = get_origin(annotation)
-    if origin is Union:
+    if origin in (Union, UnionType):
         for arg in get_args(annotation):
             if (
                 arg is not type(None)

@@ -1,6 +1,7 @@
 """Serializable contracts shared by API and HTTP domains; no runtime dependencies."""
 
 from enum import StrEnum
+from functools import lru_cache
 from importlib.resources import files
 from typing import Annotated, ClassVar, Literal, Self
 
@@ -13,7 +14,6 @@ from pydantic import (
     JsonValue,
     SecretStr,
     StringConstraints,
-    TypeAdapter,
     model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
@@ -47,7 +47,7 @@ Password = Annotated[
 ]
 
 
-COMMON_PASSWORDS = frozenset(
+_BASE_COMMON_PASSWORDS = frozenset(
     {
         "password",
         "password1",
@@ -70,15 +70,25 @@ COMMON_PASSWORDS = frozenset(
         "changemechangeme",
     }
 )
-# Immutable packaged public data, not an authorization or user-credential cache.
-COMMON_PASSWORDS = COMMON_PASSWORDS | frozenset(
-    line.casefold()
-    for line in files("bedrock_server_manager")
-    .joinpath("data/common-passwords.txt")
-    .read_text(encoding="utf-8")
-    .splitlines()
-    if line
-)
+
+
+@lru_cache(maxsize=1)
+def _load_common_passwords() -> frozenset[str]:
+    """Lazily load immutable packaged public password blocklist (>= 8 chars)."""
+    return _BASE_COMMON_PASSWORDS | frozenset(
+        line.casefold()
+        for line in files("bedrock_server_manager")
+        .joinpath("data/common-passwords.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if len(line) >= 8
+    )
+
+
+def __getattr__(name: str) -> frozenset[str]:
+    if name == "COMMON_PASSWORDS":
+        return _load_common_passwords()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def validate_new_password(value: SecretStr) -> SecretStr:
@@ -87,7 +97,7 @@ def validate_new_password(value: SecretStr) -> SecretStr:
         raise ValueError(
             "Use at least 8 characters; a memorable passphrase works well."
         )
-    if text.casefold() in COMMON_PASSWORDS or len(set(text)) < 4:
+    if text.casefold() in _load_common_passwords() or len(set(text)) < 4:
         raise ValueError("Choose a less common password or passphrase.")
     return validate_password_size(value)
 
@@ -183,52 +193,6 @@ class FailedItem(DataContract):
 ItemResult = Annotated[
     CompletedItem | SkippedItem | FailedItem, Field(discriminator="outcome")
 ]
-_ITEM: TypeAdapter[ItemResult] = TypeAdapter(ItemResult)
-
-
-class ComponentResults(DataContract):
-    components: dict[str, ItemResult] = Field(default_factory=dict)
-
-    outcome: Literal["completed", "partial", "failed", "noop"] = "noop"
-
-    @model_validator(mode="before")
-    @classmethod
-    def derive_outcome(cls, data: object) -> object:
-        if isinstance(data, dict):
-            data = dict(data)
-            raw_items = data.get("components", {})
-            if not isinstance(raw_items, dict):
-                return data
-            items = {
-                key: _ITEM.validate_python(value) for key, value in raw_items.items()
-            }
-            data["components"] = items
-            completed = any(item.outcome == "completed" for item in items.values())
-            failed = any(item.outcome == "failed" for item in items.values())
-            expected = (
-                "partial"
-                if completed and failed
-                else "failed" if failed else "completed" if completed else "noop"
-            )
-            if "outcome" in data and data["outcome"] != expected:
-                raise ValueError("Aggregate outcome must match its components.")
-            data["outcome"] = expected
-        return data
-
-    @model_validator(mode="after")
-    def coherent_outcome(self) -> Self:
-        completed = any(
-            item.outcome == "completed" for item in self.components.values()
-        )
-        failed = any(item.outcome == "failed" for item in self.components.values())
-        expected = (
-            "partial"
-            if completed and failed
-            else "failed" if failed else "completed" if completed else "noop"
-        )
-        if self.outcome != expected:
-            raise ValueError("Aggregate outcome must match its components.")
-        return self
 
 
 class CleanupResult(DataContract):
@@ -349,10 +313,6 @@ PackType = Annotated[
     Literal["behavior", "resource"],
     BeforeValidator(lambda value: value.lower() if isinstance(value, str) else value),
 ]
-BackupType = Annotated[
-    Literal["world", "properties", "allowlist", "permissions", "all"],
-    BeforeValidator(lambda value: value.lower() if isinstance(value, str) else value),
-]
 
 
 class SuccessResponse(APIResponse):
@@ -423,7 +383,6 @@ class ErrorEnvelope(APIResponse):
 
 
 __all__ = [
-    "COMMON_PASSWORDS",
     "DataContract",
     "FailureInfo",
     "ClassifiedFailure",
@@ -431,7 +390,6 @@ __all__ = [
     "SkippedItem",
     "FailedItem",
     "ItemResult",
-    "ComponentResults",
     "CleanupResult",
     "DeliveryResult",
     "BanMutation",
@@ -453,7 +411,6 @@ __all__ = [
     "ServerName",
     "PermissionLevel",
     "PackType",
-    "BackupType",
     "SuccessResponse",
     "ActionResponse",
     "PlayerInfo",

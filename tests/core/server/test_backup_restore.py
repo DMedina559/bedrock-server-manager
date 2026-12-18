@@ -15,18 +15,6 @@ async def test_server_backup_directory(real_bedrock_server, app_context):
     assert server.backups.server_backup_directory == expected_dir
 
 
-async def test_legacy_config_backup_restores(real_bedrock_server):
-    from pathlib import Path
-
-    server = real_bedrock_server
-    directory = Path(server.backups.server_backup_directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    backup = directory / "server_backup_20250101_120000.properties"
-    backup.write_text("level-name=legacy\n")
-    await server.backups.restore_config(str(backup))
-    assert await server.get_world_name() == "legacy"
-
-
 """Portable archive capture and selective restore integration coverage."""
 
 

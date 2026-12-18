@@ -142,3 +142,22 @@ async def test_server_ban_repository(db, tmp_path):
     async with storage.transaction() as session:
         bans = await storage.ban_repo.get_bans(session, "banned_srv")
         assert len(bans) == 0
+
+
+async def test_delete_server_with_bans_does_not_trigger_lazy_raise(db, tmp_path):
+    storage = Storage(db, data_dir=str(tmp_path))
+    async with storage.transaction() as session:
+        await storage.server_repo.save_server(
+            session, ServerConfigState(server_name="doomed_srv")
+        )
+    async with storage.transaction() as session:
+        await storage.ban_repo.add_or_update_ban(
+            session, "doomed_srv", "BadPlayer", "xuid_999", "Testing delete"
+        )
+    async with storage.transaction() as session:
+        deleted = await storage.server_repo.delete_server(session, "doomed_srv")
+        assert deleted is True
+    async with storage.transaction() as session:
+        assert (
+            await storage.server_repo.get_server_by_name(session, "doomed_srv") is None
+        )

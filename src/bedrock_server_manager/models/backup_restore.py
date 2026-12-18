@@ -12,7 +12,6 @@ from ..backups.models import (
     BackupKeysInfo,
     BackupSummary,
     Component,
-    ConfigComponent,
     DestinationCleanupPlan,
     RecoveryReport,
     RestorePlan,
@@ -23,26 +22,11 @@ from ..backups.models import (
 from .common import (
     ActionResponse,
     APIRequest,
-    BackupType,
     CleanupResult,
-    ComponentResults,
     NonEmptyStr,
     ServerName,
     SuccessResponse,
 )
-
-
-class RestoreActionPayload(APIRequest):
-    """Request model for triggering a restore action."""
-
-    restore_type: str = Field(
-        ...,
-        description="Type of restore: 'world', 'properties', 'allowlist', 'permissions', or 'all'.",
-    )
-    backup_file: str | None = Field(
-        default=None,
-        description="Name of the backup file (basename) to restore from (required if not 'all').",
-    )
 
 
 class SnapshotCreatePayload(APIRequest):
@@ -85,46 +69,6 @@ class DestinationCleanupPayload(APIRequest):
     token: str | None = None
 
 
-class ListBackupFilesRequest(APIRequest):
-    server_name: ServerName
-    backup_type: BackupType
-
-
-class ListBackupFilesResponse(SuccessResponse):
-    backups: list[str] | dict[str, list[str]]
-
-
-class RestoreAllRequest(APIRequest):
-    server_name: ServerName
-    stop_start_server: bool = True
-
-
-class RestoreAllResponse(ActionResponse):
-    server_name: ServerName
-    details: ComponentResults = Field(default_factory=ComponentResults)
-
-
-class RestoreWorldRequest(APIRequest):
-    server_name: ServerName
-    backup_file_path: NonEmptyStr
-    stop_start_server: bool = True
-
-
-class RestoreWorldResponse(ActionResponse):
-    server_name: ServerName
-
-
-class RestoreConfigFileRequest(APIRequest):
-    server_name: ServerName
-    backup_file_path: NonEmptyStr
-    component: ConfigComponent | None = None
-    stop_start_server: bool = True
-
-
-class RestoreConfigFileResponse(ActionResponse):
-    server_name: ServerName
-
-
 class PruneOldBackupsRequest(APIRequest):
     server_name: ServerName
 
@@ -134,7 +78,7 @@ class PruneOldBackupsResponse(ActionResponse):
     result: CleanupResult = Field(default_factory=CleanupResult)
 
 
-# Unified archive operations. Legacy contracts remain readable during migration.
+# Unified archive operations.
 
 
 class CreateSnapshotRequest(APIRequest):
@@ -258,7 +202,6 @@ class RecoveryReportResponse(SuccessResponse):
 
 
 __all__ = [
-    "RestoreActionPayload",
     "SnapshotCreatePayload",
     "SnapshotInspectPayload",
     "SnapshotPlanPayload",
@@ -268,14 +211,6 @@ __all__ = [
     "DestinationCleanupPayload",
     "BackupKeyInfo",
     "BackupKeysInfo",
-    "ListBackupFilesRequest",
-    "ListBackupFilesResponse",
-    "RestoreAllRequest",
-    "RestoreAllResponse",
-    "RestoreWorldRequest",
-    "RestoreWorldResponse",
-    "RestoreConfigFileRequest",
-    "RestoreConfigFileResponse",
     "PruneOldBackupsRequest",
     "PruneOldBackupsResponse",
     "CreateSnapshotRequest",

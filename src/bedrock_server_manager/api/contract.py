@@ -32,10 +32,7 @@ _OPERATION_STAGES = {
     "import_world": "Importing world",
     "export_world": "Exporting world",
     "reset_world": "Resetting world",
-    "restore_all": "Preparing restore",
     "prune_old_backups": "Pruning backups",
-    "restore_world": "Restoring world",
-    "restore_config_file": "Restoring configuration",
     "create_server_backup": "Preparing backup",
     "delete_server_backup": "Deleting backup",
     "restore_server_snapshot": "Preparing restore",
@@ -50,15 +47,12 @@ _OPERATION_STAGES = {
 
 def get_contract(
     func: Callable[..., Any],
-) -> tuple[type[BaseModel], type[BaseModel]] | None:
-    """Legacy operations have no contract; partial new contracts are errors."""
+) -> tuple[type[BaseModel], type[BaseModel]]:
+    """Return the validated (request, response) Pydantic contract for an API operation."""
     signature = inspect.signature(func)
 
     if "request" not in signature.parameters:
-        annotation = signature.return_annotation
-        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-            raise TypeError(f"API {func.__name__} needs a request model")
-        return None
+        raise TypeError(f"API {func.__name__} needs a request model")
     hints = get_type_hints(inspect.unwrap(func))
     request_type = hints.get("request")
     response_type = hints.get("return")
@@ -87,10 +81,7 @@ def get_contract(
 
 def validate_contract(func: F) -> F:
     """Validate input before events/side effects and output before returning."""
-    contract = get_contract(func)
-    if contract is None:
-        return func
-    request_type, response_type = contract
+    request_type, response_type = get_contract(func)
     signature = inspect.signature(func)
     logger = logging.getLogger(func.__module__)
 

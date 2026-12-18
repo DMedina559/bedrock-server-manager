@@ -46,15 +46,13 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 | Scheduled server tasks | `@scheduled_task(...)` | Register an async handler in the server scheduler (`<plugin_name>:<task>`) |
 | Scheduled API tasks | `scheduled_apis = [...]` | Expose existing `@api_method` APIs or dotted API paths in the scheduler |
 | Diagnostic providers | `@diagnostic_provider(...)` | Contribute bounded async numeric/boolean telemetry to `plugin:<plugin_name>:<name>` |
-| WebSocket data providers | `@data_provider("topic")` / `@websocket_provider("topic")` | Handle WebSocket `request` messages for `topic` (use `"<plugin_name>:..."` by convention) |
+| WebSocket data providers | `@data_provider("topic")` | Handle WebSocket `request` messages for `topic` (use `"<plugin_name>:..."` by convention) |
 | FastAPI routes | `router = APIRouter(...)` or `routers = [...]` | Mount custom authenticated HTTP/UI routes on the web application |
 | Static asset mounts | `static_mounts = [(prefix, path, name)]` | Mount static directories under the plugin web namespace |
 | Capability permissions | `permissions = ["path:servers", "servers:read", ...]` | Declare required API and filesystem capability scopes |
 | HTTP permissions | `http_permissions = [(perm, description, roles[, server_scoped])]` | Register custom `plugin:<plugin_name>:<perm>` HTTP scopes |
 | Typed settings | `settings_model`, `global_settings_model`, `server_settings_model` | Validate plugin, global, and per-server settings and generate web forms |
 | Scoped plugin files | `self.api.runtime.read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` | Read and write private (`<config_dir>/plugins/<plugin_name>/`) or shared (`<config_dir>/plugins/public/`) files |
-
-Imperative registration methods (`get_fastapi_routers()`, `get_static_mounts()`, `api.runtime.register_scheduled_task()`, `api.runtime.register_diagnostic_provider()`, `api.runtime.register_data_provider()`, `api.runtime.register_http_permission()`) and unscoped `self.api.<method>` calls remain supported for backward compatibility, but log deprecation warnings and will be removed in a future release.
 
 ## Diagnostic and WebSocket data providers
 
@@ -65,7 +63,7 @@ Decorate an `async def` method with `@diagnostic_provider("name")` (or `@diagnos
 - Providers **must be asynchronous** (`async def`). Synchronous functions raise a `ValueError` during registration.
 - Return a flat mapping (`dict[str, int | float | bool]`) or `PluginValues(health=..., values={...}, units={...}, labels={...})` with at most 32 keys. Only booleans and finite numbers (`int`, `float`) are accepted; strings, nested objects, `None`, `NaN`, and `Infinity` are rejected so diagnostic snapshots cannot leak secrets or unbounded payloads.
 - Provider `health` defaults to `"unknown"`; pass `health="ok"` or `health="degraded"` on `PluginValues` when the provider has health evidence. Optional `units` may use `"count"`, `"seconds"`, `"milliseconds"`, `"bytes"`, or `"percent"`, and optional `labels` are bounded to 80 characters.
-- Plugins can also read typed diagnostics through `self.api.diagnostics.get_application_diagnostics({})`, `get_diagnostic_history({})`, and `get_diagnostic_report({})` (requires `diagnostics:read` when capability permissions are declared).
+- Plugins can also read typed diagnostics through `self.api.diagnostics.get_application_diagnostics({})`, `get_diagnostic_history({})`, and `get_diagnostic_report({})` (requires `diagnostics:read`).
 
 ```python
 from bedrock_server_manager import PluginBase, diagnostic_provider
@@ -93,9 +91,9 @@ class MyTelemetryPlugin(PluginBase):
         )
 ```
 
-### WebSocket data providers (`@data_provider` / `@websocket_provider`)
+### WebSocket data providers (`@data_provider`)
 
-Decorate an `async def` or synchronous method with `@data_provider("my_plugin:stats")` (aliased as `@websocket_provider`) to answer client `{"action": "request", "topic": "my_plugin:stats", "params": {...}}` frames over `/ws`.
+Decorate an `async def` or synchronous method with `@data_provider("my_plugin:stats")` to answer client `{"action": "request", "topic": "my_plugin:stats", "params": {...}}` frames over `/ws`.
 
 - The `topic` string is registered verbatim in the WebSocket connection manager. Prefix custom topics with `<plugin_name>:` (for example, `"my_plugin:stats"`) so they do not collide with core topics or other plugins.
 - The method receives keyword arguments matching the client's `params` dictionary and returns JSON-serializable data, which BSM sends back to the requesting client in a `{"type": "response", "topic": ..., "data": ...}` frame.
@@ -111,15 +109,13 @@ class MyPlugin(PluginBase):
 ```
 
 Declarations accept lists, tuples, sets, or frozensets of nonempty scope strings.
-Omitting `permissions` or setting it to `None` preserves legacy access to scoped
-APIs for older plugins. An explicit collection opts into capability enforcement:
-`permissions = []` grants no scoped capabilities, and a nonempty collection grants
-only its listed scopes. BSM validates explicit declarations and snapshots the
-legacy mode or immutable scope set when a plugin loads. Changing the declaration
+`PluginBase.permissions` defaults to `[]`, which grants no scoped capabilities; a
+nonempty collection grants only its listed scopes. BSM validates declarations and
+snapshots the immutable scope set when a plugin loads. Changing the declaration
 while the plugin is running does not change its authority; reload the plugin
 to apply declaration changes. Unknown scope names or invalid declaration types
-are rejected and prevent that plugin from loading without interrupting discovery
-of healthy plugins.
+(including `None`) are rejected and prevent that plugin from loading without
+interrupting discovery of healthy plugins.
 
 These declarations describe access through BSM's supported plugin APIs. Plugins
 execute as trusted, in-process Python code and can import Python modules; install
@@ -183,11 +179,10 @@ The root `paths` setting and `paths.plugins` are permanently restricted.
 when called with positional options. A composite API's documented capability
 covers its internal lifecycle work, such as stopping a server during restore.
 
-Direct and scheduled API calls use the same permission mode: omitted/`None`
-declarations retain legacy access, while explicit collections are enforced.
+Direct and scheduled API calls enforce declared capability permissions uniformly.
 Plugin-owned `scheduled_apis` and `api.runtime.register_api_task()` jobs run through the owning
 plugin's bridge, including when a registered function is supplied as a callable.
-Internal APIs cannot be scheduled by plugins, including legacy plugins.
+Internal APIs cannot be scheduled by plugins.
 Custom plugin task callbacks must not request internal `app_context`. Core-owned schedules retain core authority.
 API and runtime handles belong to one plugin load generation: retained handles
 stop working after unload and remain invalid when the same plugin name reloads.
@@ -199,28 +194,31 @@ another plugin's providers. Registration also rejects replacing a provider owned
 by core or another plugin. Registration and provider cleanup use the injected
 plugin identifier, not its display name.
 
-#### APIs without a required capability declaration
+#### Public and conditionally scoped APIs
 
-These methods retain their availability without a scope declaration. The bridge
-still injects identity and enforces its lifetime. Owner-scoped settings operations
-retain their namespace checks; global path settings additionally check the relevant
-`path:*` capability. Shared custom-value setters (`settings.set_custom_global_setting`
-and `server.set_custom_value`) remain unscoped so groups of plugins can share
-`custom.*` settings when needed.
+Public methods require no capability declaration. Conditionally scoped methods
+check capabilities based on the requested scope or key (own `scope="plugin"`
+settings require no capability; `scope="global"` and `scope="server"` check
+`settings:*` / `servers:*`, and `settings.get_global_setting` checks `path:*`
+for `paths.*` keys and `settings:read` otherwise). Shared custom-value setters
+(`settings.set_custom_global_setting` and `server.set_custom_value`) require
+`settings:manage` and `servers:configure`, respectively.
 
-| Domain | Methods |
-|---|---|
-| application | `application.get_system_and_app_info` |
-| plugins | `plugins.get_plugin_setting`, `plugins.set_plugin_setting` |
-| properties | `properties.validate_property_value` |
-| server | `server.set_custom_value` |
-| settings | `settings.get_all_global_settings`, `settings.get_global_setting`, `settings.set_custom_global_setting` |
-| websocket | `websocket.websocket_unregister_data_provider` |
+| Domain | Methods | Access |
+|---|---|---|
+| application | `application.get_system_and_app_info` | Public (no capability required) |
+| properties | `properties.validate_property_value` | Public (no capability required) |
+| plugins | `plugins.get_plugin_setting`, `plugins.set_plugin_setting` | Conditional (`scope="plugin"` unscoped; `global`/`server` require `settings:*` / `servers:*`) |
+| settings | `settings.get_global_setting` | Conditional (`path:*` for `paths.*` keys; `settings:read` otherwise) |
 
 Reading and writing the caller's private plugin files or the shared public plugin
 directory uses the file scope (`private` or `public`) and requires no `path:*`
 declaration. Plugin, global, and server **settings scopes** describe where the
 plugin's own settings are stored; they are separate from capability permissions.
+When multiple plugins need to share settings without a plugin-name prefix, use
+`self.get_custom_setting()` and `self.set_custom_setting()` (which wrap
+`settings.set_custom_global_setting` / `server.set_custom_value` under global or
+per-server `custom.*`).
 
 ## Call typed capabilities
 
@@ -238,6 +236,6 @@ For custom declarations, priorities, delivery limits, waits and diagnostics, use
 
 ## Own and release resources
 
-Declare routes, listeners, scheduled tasks, diagnostic providers, and WebSocket data providers through `PluginBase` attributes and decorators, or use `self.api.runtime` and `self.api.events` when dynamic registration is required. Stop producers and release external resources during unload. Reload can be blocked while an old generation still has outstanding synchronous work.
+Declare routes, listeners, scheduled tasks, diagnostic providers, and WebSocket data providers through `PluginBase` attributes and decorators, or use `self.api.events` when dynamic event subscriptions are required. Stop producers and release external resources during unload. Reload can be blocked while an old generation still has outstanding synchronous work.
 
 Additional guides cover [plugin settings](settings.md), [scheduled tasks](scheduled_tasks.md), [FastAPI routes](fastapi_endpoints.md), [background tasks](task_manager.md), and [native JSON UI](native_json_ui.md). Authenticate custom routes explicitly and validate their requests with Pydantic models.

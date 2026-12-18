@@ -8,9 +8,8 @@ from ..core.player import (
     discover_and_store_players,
     parse_player_string,
 )
-from ..error import BSMError, UserInputError
+from ..error import BSMError
 from ..events import trigger_event
-from ..logging import log_operation_error
 from ..models.player import (
     AddPlayersManuallyRequest,
     AddPlayersManuallyResponse,
@@ -36,28 +35,22 @@ async def add_players_manually(
     storage = app_context.storage
     if storage is None:
         raise BSMError("Storage is not initialized.")
-    try:
-        combined_input = ",".join(player_strings)
-        players_data = parse_player_string(combined_input)
-        unique = {player["xuid"]: player for player in players_data}
-        saved_count = (
-            int(await storage.save_players(list(unique.values()))) if unique else 0
-        )
-        return AddPlayersManuallyResponse.model_validate(
-            {
-                "status": "success",
-                "message": f"{saved_count} player records saved/updated ({len(unique)} unique players submitted).",
-                "count": saved_count,
-                "submitted_count": len(player_strings),
-                "parsed_count": len(players_data),
-                "unique_count": len(unique),
-            }
-        )
-    except UserInputError:
-        raise
-    except Exception as e:
-        log_operation_error(logger, "Unexpected error adding players: %s", e, error=e)
-        raise
+    combined_input = ",".join(player_strings)
+    players_data = parse_player_string(combined_input)
+    unique = {player["xuid"]: player for player in players_data}
+    saved_count = (
+        int(await storage.save_players(list(unique.values()))) if unique else 0
+    )
+    return AddPlayersManuallyResponse.model_validate(
+        {
+            "status": "success",
+            "message": f"{saved_count} player records saved/updated ({len(unique)} unique players submitted).",
+            "count": saved_count,
+            "submitted_count": len(player_strings),
+            "parsed_count": len(players_data),
+            "unique_count": len(unique),
+        }
+    )
 
 
 @api_method("get_all_known_players", required_scope=PluginScope.PLAYERS_READ)
@@ -69,14 +62,10 @@ async def get_all_known_players(
     storage = app_context.storage
     if storage is None:
         raise BSMError("Storage is not initialized.")
-    try:
-        players = list(await storage.get_all_players())
-        return GetAllKnownPlayersResponse.model_validate(
-            {"status": "success", "players": players}
-        )
-    except Exception as e:
-        log_operation_error(logger, "Unexpected error getting players: %s", e, error=e)
-        raise
+    players = list(await storage.get_all_players())
+    return GetAllKnownPlayersResponse.model_validate(
+        {"status": "success", "players": players}
+    )
 
 
 @api_method("scan_and_update_player_db", required_scope=PluginScope.PLAYERS_MANAGE)
@@ -91,20 +80,14 @@ async def scan_and_update_player_db(
     storage = app_context.storage
     if storage is None:
         raise BSMError("Storage is not initialized.")
-    try:
-        base_dir = app_context.settings.get("paths.servers", "")
-        scan_result = await discover_and_store_players(
-            base_dir,
-            server_provider=app_context.prepare_server,
-            storage=app_context.storage,
-        )
-        return ScanAndUpdatePlayerDbResponse(
-            status="partial" if scan_result.scan_errors else "success",
-            message=f"Player discovery found {scan_result.unique_players_submitted_for_saving} unique players; {scan_result.actually_saved_or_updated_in_db} saved/updated.",
-            details=scan_result,
-        )
-    except Exception as e:
-        log_operation_error(
-            logger, "Unexpected error scanning for players: %s", e, error=e
-        )
-        raise
+    base_dir = app_context.settings.get("paths.servers", "")
+    scan_result = await discover_and_store_players(
+        base_dir,
+        server_provider=app_context.prepare_server,
+        storage=app_context.storage,
+    )
+    return ScanAndUpdatePlayerDbResponse(
+        status="partial" if scan_result.scan_errors else "success",
+        message=f"Player discovery found {scan_result.unique_players_submitted_for_saving} unique players; {scan_result.actually_saved_or_updated_in_db} saved/updated.",
+        details=scan_result,
+    )

@@ -1,13 +1,22 @@
-import asyncio
-
 import click
 import questionary
 
 from ..config import bcm_config
 from ..config.const import app_name_title
 from ..context import AppContext
+from ..utils.general import run_async
 from .service import interactive_web_service_workflow
 from .utils import assert_bsm_offline_cli
+
+
+def _ask_or_abort(answer):
+    if answer is None:
+        raise click.Abort()
+    return answer
+
+
+def _is_valid_port(text: str) -> bool:
+    return text.isdigit() and 1 <= int(text) <= 65535
 
 
 @click.command("setup", help="Run an interactive setup to configure the manager.")
@@ -27,28 +36,41 @@ def setup(ctx: click.Context):  # noqa: C901
         current_config = bcm_config.load_config()
 
         # --- Prompt for Data Directory ---
-        default_data_dir = bcm_config.get_config_dir
-        data_dir = questionary.text(
-            "Enter the path for the data directory:",
-            default=current_config.get("data_dir", default_data_dir),
-        ).ask()
+        default_data_dir = bcm_config.get_config_dir()
+        data_dir = _ask_or_abort(
+            questionary.text(
+                "Enter the path for the data directory:",
+                default=current_config.get("data_dir", default_data_dir),
+            ).ask()
+        )
         if data_dir:
             bcm_config.set_config_value("data_dir", data_dir)
             click.secho(f"Data directory set to: {data_dir}", fg="green")
 
         # --- Prompt for Database URL ---
         click.echo("\n--- Database Configuration ---")
-        if questionary.confirm(
-            "Do you want to configure an advanced database connection (e.g., PostgreSQL)?",
-            default=False,
-        ).ask():
-            db_url = questionary.text(
-                "Enter the full database URL (e.g., postgresql://user:pass@host/dbname):",
-                default=current_config.get("db_url", ""),
+        use_advanced_db = _ask_or_abort(
+            questionary.confirm(
+                "Do you want to configure an advanced database connection (e.g., PostgreSQL)?",
+                default=False,
             ).ask()
+        )
+        if use_advanced_db:
+            db_url = _ask_or_abort(
+                questionary.text(
+                    "Enter the full database URL (e.g., postgresql://user:pass@host/dbname):",
+                    default=current_config.get("db_url", ""),
+                ).ask()
+            )
             if db_url:
+                from sqlalchemy.engine.url import make_url
+
                 bcm_config.set_config_value("db_url", db_url)
-                click.secho(f"Database URL set to: {db_url}", fg="green")
+                try:
+                    safe_url = make_url(db_url).render_as_string(hide_password=True)
+                except Exception:
+                    safe_url = "<configured>"
+                click.secho(f"Database URL set to: {safe_url}", fg="green")
         else:
             # If they say no, ensure the db_url is cleared so the default is used
             if "db_url" in current_config:
@@ -57,26 +79,33 @@ def setup(ctx: click.Context):  # noqa: C901
                 bcm_config.save_config(config)
             click.echo("Using the default SQLite database.")
 
-        # --- Load AppContext ---
-        asyncio.run(app_context.load())
-        settings = app_context.settings
+        # --- Load AppContext & Save Web UI Settings in a Single Event Loop ---
+        async def _configure_web_settings() -> tuple[str, str]:
+            await app_context.load()
+            settings = app_context.settings
 
-        # --- Prompt for Web Host and Port ---
-        click.echo("\n--- Web UI Configuration ---")
-        web_host = questionary.text(
-            "Enter the web UI host address:",
-            default=settings.get("web.host", "127.0.0.1"),
-        ).ask()
-        if web_host:
-            asyncio.run(settings.set("web.host", web_host))
+            click.echo("\n--- Web UI Configuration ---")
+            web_host = _ask_or_abort(
+                questionary.text(
+                    "Enter the web UI host address:",
+                    default=settings.get("web.host", "127.0.0.1"),
+                ).ask()
+            )
+            if web_host:
+                await settings.set("web.host", web_host)
 
-        web_port = questionary.text(
-            "Enter the web UI port:",
-            default=str(settings.get("web.port", "11325")),
-            validate=lambda text: text.isdigit(),
-        ).ask()
-        if web_port:
-            asyncio.run(settings.set("web.port", int(web_port)))
+            web_port = _ask_or_abort(
+                questionary.text(
+                    "Enter the web UI port:",
+                    default=str(settings.get("web.port", "11325")),
+                    validate=_is_valid_port,
+                ).ask()
+            )
+            if web_port:
+                await settings.set("web.port", int(web_port))
+            return web_host, web_port
+
+        web_host, web_port = run_async(_configure_web_settings())
 
         click.secho(
             f"Web UI will be hosted at: http://{web_host}:{web_port}", fg="green"
@@ -84,10 +113,13 @@ def setup(ctx: click.Context):  # noqa: C901
 
         # --- Prompt for Service Config ---
         click.echo("\n--- Service Configuration ---")
-        if questionary.confirm(
-            f"Do you want to configure a system service for {app_name_title}?",
-            default=False,
-        ).ask():
+        configure_service = _ask_or_abort(
+            questionary.confirm(
+                f"Do you want to configure a system service for {app_name_title}?",
+                default=False,
+            ).ask()
+        )
+        if configure_service:
             interactive_web_service_workflow(app_context)
         else:
             click.echo(
@@ -97,7 +129,7 @@ def setup(ctx: click.Context):  # noqa: C901
         click.secho(
             "\nSetup complete! Your settings have been saved.", fg="cyan", bold=True
         )
-    except Exception as e:
-        raise click.ClickException("Configuration could not be completed.") from e
     except (click.Abort, KeyboardInterrupt):
         click.secho("\nOperation cancelled.", fg="yellow")
+    except Exception as e:
+        raise click.ClickException("Configuration could not be completed.") from e

@@ -7,16 +7,15 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import aiofiles.ospath
 
-from ...api.models.properties import (
-    ValidatePropertyValueRequest,
-    ValidatePropertyValueResponse,
-)
 from ...error import (
     AppFileNotFoundError,
-    ConfigParseError,
     FileOperationError,
     MissingArgumentError,
     UserInputError,
+)
+from ...models.properties import (
+    ValidatePropertyValueRequest,
+    ValidatePropertyValueResponse,
 )
 from ...utils.io import load_lines, save_lines
 
@@ -217,6 +216,7 @@ def validate_property_value(
                     raise ValueError("Must be between 4 and 12.")
             elif property_name in (
                 "player-idle-timeout",
+                "script-watchdog-timeout",
                 "script-debugger-auto-attach-timeout",
                 "script-watchdog-hang-threshold",
                 "script-watchdog-spike-threshold",
@@ -336,7 +336,7 @@ class ServerProperties:
                         server_properties_path,
                     )
         except OSError as e:
-            raise ConfigParseError(
+            raise FileOperationError(
                 f"Failed to read '{server_properties_path}': {e}"
             ) from e
         return properties
@@ -347,6 +347,14 @@ class ServerProperties:
             if not isinstance(property_key, str) or not property_key:
                 raise MissingArgumentError(
                     "Property key cannot be empty and must be a string."
+                )
+            if (
+                any(ord(c) < 32 or ord(c) == 127 for c in property_key)
+                or "=" in property_key
+                or "#" in property_key
+            ):
+                raise UserInputError(
+                    f"Property key '{property_key}' contains invalid characters."
                 )
             str_value = str(property_value)
             if any((ord(c) < 32 for c in str_value if c != "\t")):
@@ -377,7 +385,12 @@ class ServerProperties:
                 if not stripped_line or stripped_line.startswith("#"):
                     output_lines.append(line_content)
                     continue
-                if stripped_line.startswith(property_key + "="):
+                key_part = (
+                    stripped_line.split("=", 1)[0].strip()
+                    if "=" in stripped_line
+                    else ""
+                )
+                if key_part == property_key:
                     if not property_found_and_set:
                         output_lines.append(new_property_line)
                         property_found_and_set = True

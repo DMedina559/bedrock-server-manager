@@ -35,23 +35,47 @@ async def add_user_to_request(request: Request, call_next):
         return await call_next(request)
 
     # 2. Normal auth lookup for API and Page requests
-    user = await get_current_user_optional(request)
-    request.state.current_user = user
-    request.state.authentication_resolved = True
-    from ..authorization import current_authorization, operation_permissions
+    from fastapi import HTTPException
 
-    authorization = getattr(request.state, "authorization", None)
-    csrf = None
-    session_id = getattr(request.state, "session_id", None)
-    if user is not None and session_id:
-        secret = await get_jwt_secret_key(request.app.state.app_context.settings)
-        csrf = hmac.new(
-            secret.encode(), ("csrf:" + session_id).encode(), hashlib.sha256
-        ).hexdigest()
-    unsafe = request.method not in {"GET", "HEAD", "OPTIONS"} or path == "/auth/logout"
+    from ...error import BSMError
+    from ...failures import classify_failure
+    from ...models.common import APIErrorResponse, ErrorEnvelope
+
+    try:
+        user = await get_current_user_optional(request)
+        request.state.current_user = user
+        request.state.authentication_resolved = True
+        from ..authorization import current_authorization, operation_permissions
+
+        authorization = getattr(request.state, "authorization", None)
+        csrf = None
+        session_id = getattr(request.state, "session_id", None)
+        if user is not None and session_id:
+            secret = await get_jwt_secret_key(request.app.state.app_context.settings)
+            csrf = hmac.new(
+                secret.encode(), ("csrf:" + session_id).encode(), hashlib.sha256
+            ).hexdigest()
+    except (HTTPException, BSMError) as error:
+        failure = classify_failure(error)
+        return JSONResponse(
+            status_code=failure.status_code,
+            content=ErrorEnvelope(
+                error=APIErrorResponse.model_validate(failure.error.model_dump())
+            ).model_dump(mode="json"),
+        )
+    unsafe = request.method not in {"GET", "HEAD", "OPTIONS"}
     if unsafe:
         origin = request.headers.get("origin")
-        allowed = request.app.state.app_context.settings.get("web.cors_origins", ())
+        raw_allowed = request.app.state.app_context.settings.get("web.cors_origins", ())
+        allowed = (
+            [raw_allowed]
+            if isinstance(raw_allowed, str)
+            else (
+                list(raw_allowed)
+                if isinstance(raw_allowed, (list, tuple, set, frozenset))
+                else []
+            )
+        )
         establishing = path in {
             "/auth/token",
             "/auth/passkey/options",

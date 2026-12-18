@@ -109,8 +109,7 @@ def _sync_json_load(filepath: str) -> Any:
     """Executes synchronously within a worker thread to safely parse JSON files."""
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Target JSON file not found: {filepath}")
-    with open(filepath, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(read_text_file(filepath))
 
 
 async def save_json(data: Any, filepath: str, indent: int = 4) -> None:
@@ -151,8 +150,7 @@ def _sync_lines_load(filepath: str) -> List[str]:
     """Executes synchronously within a worker thread to safely read lines from a file."""
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Target file not found: {filepath}")
-    with open(filepath, "r", encoding="utf-8") as f:
-        return f.readlines()
+    return read_text_file(filepath).splitlines(keepends=True)
 
 
 async def save_lines(lines: List[str], filepath: str) -> None:

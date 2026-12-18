@@ -4,10 +4,9 @@ Repository for managing Plugin database entity persistence.
 
 from typing import Any, List, cast
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from ...state.models import PluginInfoState
 from ..models import Plugin, PluginSetting
@@ -30,7 +29,6 @@ class PluginRepository:
                 enabled=bool(p.enabled),
                 version=str(p.version) if p.version else None,
                 author=str(p.author) if p.author else None,
-                description=str(p.description) if p.description else None,
             )
             plugins.append(p_info)
         return plugins
@@ -45,14 +43,12 @@ class PluginRepository:
             plugin_record.enabled = p_info.enabled
             plugin_record.version = p_info.version
             plugin_record.author = p_info.author
-            plugin_record.description = p_info.description
         else:
             plugin_record = Plugin(
                 plugin_name=p_info.plugin_name,
                 enabled=p_info.enabled,
                 version=p_info.version,
                 author=p_info.author,
-                description=p_info.description,
             )
             session.add(plugin_record)
 

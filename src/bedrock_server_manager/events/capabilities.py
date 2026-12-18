@@ -17,7 +17,7 @@ def create_event_capabilities(
     *,
     is_core: bool = False,
     require_diagnostics: Callable[[], None] | None = None,
-) -> tuple[Callable[..., Any], Callable[..., Any], Callable[..., Any]]:
+) -> Callable[..., Any]:
     event_owner = "application" if is_core else f"plugin:{plugin_name}"
     event_generation = bus.owner_generation(event_owner) if bus else 0
 
@@ -72,11 +72,12 @@ def create_event_capabilities(
             raise RuntimeError("Event bus is unavailable")
         if not callable(callback):
             raise TypeError("Event listener must be callable")
-        definition = bus.registry.definition(name) if name != "*" else None
-        if (
-            definition is not None
-            and bus.registry.declared(name)
-            and not (
+
+        def _ensure_event_visible(name: str) -> None:
+            if bus is None or name == "*":
+                return
+            definition = bus.registry.definition(name)
+            if bus.registry.declared(name) and not (
                 is_core
                 or definition.public
                 or definition.owner == event_owner
@@ -84,9 +85,10 @@ def create_event_capabilities(
                     definition.owner == "application"
                     and definition.phase == "lifecycle"
                 )
-            )
-        ):
-            raise PermissionError("Event contract is private to another plugin")
+            ):
+                raise PermissionError("Event contract is private to another plugin")
+
+        _ensure_event_visible(name)
         if payload_model is not None and (
             not isinstance(payload_model, type)
             or not issubclass(payload_model, BaseModel)
@@ -151,6 +153,18 @@ def create_event_capabilities(
         require_event_owner()
         if bus is None:
             raise RuntimeError("Event bus is unavailable")
+        if event_name != "*" and bus.registry.declared(event_name):
+            definition = bus.registry.definition(event_name)
+            if not (
+                is_core
+                or definition.public
+                or definition.owner == event_owner
+                or (
+                    definition.owner == "application"
+                    and definition.phase == "lifecycle"
+                )
+            ):
+                raise PermissionError("Event contract is private to another plugin")
         return bus.subscribe(
             event_name,
             callback,
@@ -196,7 +210,7 @@ def create_event_capabilities(
             return typed_listener(*args, **kwargs)
         if action == "subscription":
             mode = kwargs.pop("mode")
-            if mode == "legacy":
+            if mode == "kwargs":
                 return event_listener(*args, temporary=True, **kwargs)
             return typed_listener(
                 *args, observer=mode == "observer", temporary=True, **kwargs
@@ -252,6 +266,23 @@ def create_event_capabilities(
         if action == "once":
             return event_listener(*args, once=True, **kwargs)
         if action == "wait_for":
+            event_name = args[0] if args else kwargs.get("event_name")
+            if (
+                isinstance(event_name, str)
+                and event_name != "*"
+                and bus.registry.declared(event_name)
+            ):
+                definition = bus.registry.definition(event_name)
+                if not (
+                    is_core
+                    or definition.public
+                    or definition.owner == event_owner
+                    or (
+                        definition.owner == "application"
+                        and definition.phase == "lifecycle"
+                    )
+                ):
+                    raise PermissionError("Event contract is private to another plugin")
             return bus.wait_for(
                 *args,
                 owner=event_owner,
@@ -297,4 +328,4 @@ def create_event_capabilities(
             return bus.registry.definition(name)
         raise ValueError(f"Unknown event capability: {action}")
 
-    return event_listener, event_sender, event_dispatcher
+    return event_dispatcher

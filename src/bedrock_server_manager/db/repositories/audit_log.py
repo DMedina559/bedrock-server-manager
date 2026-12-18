@@ -5,8 +5,8 @@ Repository for managing AuditLog database entity operations.
 from typing import List
 
 from pydantic import Field, JsonValue
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from ...state.models import PersistentRecord
 from ..models import AuditLog

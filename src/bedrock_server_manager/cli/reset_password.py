@@ -18,8 +18,7 @@ def reset_password_command(ctx, username: str):
     async def _reset():
         success = await app_context.user_service.reset_password(username, password)
         if not success:
-            click.secho(f"Error: User '{username}' not found.", fg="red")
-            return
+            raise click.ClickException(f"User '{username}' not found.")
 
         click.secho(
             f"Password for user '{username}' has been reset successfully.",

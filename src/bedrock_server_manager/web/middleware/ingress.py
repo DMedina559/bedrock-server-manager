@@ -14,7 +14,7 @@ def normalize_ingress_path(value: str) -> str:
     if (
         not value.startswith("/")
         or value.startswith("//")
-        or any(c in decoded for c in "\\?#")
+        or any(c in decoded for c in "\\?#<>\"'")
         or any(ord(c) <= 32 or ord(c) == 127 for c in decoded)
         or any(part in (".", "..") for part in decoded.split("/"))
         or "//" in decoded
@@ -75,6 +75,6 @@ class IngressMiddleware:
             scope["root_path"] = unquote(prefix)
             # ASGI paths are decoded; raw_path retains the external URL escapes.
             scope["path"] = unquote(prefix) + scope["path"]
-            if "raw_path" in scope:
+            if scope.get("raw_path") is not None:
                 scope["raw_path"] = prefix.encode("ascii") + scope["raw_path"]
         await self.app(scope, receive, send)

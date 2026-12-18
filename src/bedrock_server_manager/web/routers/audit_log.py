@@ -2,7 +2,6 @@
 FastAPI router for viewing audit logs.
 """
 
-import logging
 from typing import Annotated, List
 
 from fastapi import APIRouter, Depends, Query, Security
@@ -12,11 +11,6 @@ from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import AuditLogResponse, UserResponse
-
-# bedrock_server_manager/web/routers/audit_log.py
-
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/audit-log", tags=["Audit Logs"])
 

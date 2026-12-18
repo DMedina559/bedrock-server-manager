@@ -2,7 +2,7 @@
 """Application settings backed by typed state and durable storage."""
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 if TYPE_CHECKING:
     from ..db.storage import Storage
@@ -30,11 +30,6 @@ class Settings:
         self.config_dir = config_dir
         self.app_context = app_context
         self._jwt_signing_credential: Optional[str] = None
-
-    @property
-    def _settings(self) -> Dict[str, Any]:
-        """Compatibility snapshot derived from live state, never a second cache."""
-        return self.state.settings.to_dict() if self.app_context is not None else {}
 
     @property
     def state(self) -> "AppState":

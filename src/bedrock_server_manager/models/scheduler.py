@@ -21,7 +21,6 @@ class ScheduleEntry(APIResponse):
     schedule_id: str
     configuration: ScheduleConfigurationView
     available: bool
-    legacy: bool = False
     next_run_at: str | None = None
     revision: str | None = None
     next_attempt_at: str | None = None

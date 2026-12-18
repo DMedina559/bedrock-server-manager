@@ -13,12 +13,10 @@ from typing import Optional
 from ..context import AppContext
 from ..core.downloader import prune_old_downloads
 from ..error import (
-    BSMError,
     IncompleteOperationError,
     UserInputError,
 )
 from ..events import trigger_event
-from ..logging import log_operation_error
 from ..models.misc import (
     PruneDownloadCacheRequest,
     PruneDownloadCacheResponse,
@@ -97,45 +95,19 @@ async def prune_download_cache(
             download_dir,
             effective_keep,
         )
-        try:
-            result = await prune_old_downloads(
-                download_dir=download_dir, download_keep=effective_keep
-            )
-            if result.outcome == "failed":
-                raise IncompleteOperationError("Download retention failed.", result)
-            return PruneDownloadCacheResponse(
-                status=(
-                    "partial"
-                    if result.failures
-                    else "skipped" if result.outcome == "noop" else "success"
-                ),
-                message=f"Download retention {result.outcome}: {len(result.deleted)} deleted, {len(result.failures)} failed.",
-                result=result,
-            )
-        except BSMError as e:
-            log_operation_error(
-                logger,
-                "Failed to prune download cache '%s': %s",
-                download_dir,
-                e,
-                error=e,
-            )
-            raise
-        except Exception as e:
-            log_operation_error(
-                logger,
-                "Unexpected error pruning download cache '%s': %s",
-                download_dir,
-                e,
-                error=e,
-            )
-            raise
-    except UserInputError:
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger, "Unexpected error in prune_download_cache: %s", e, error=e
+        result = await prune_old_downloads(
+            download_dir=download_dir, download_keep=effective_keep
         )
-        raise
+        if result.outcome == "failed":
+            raise IncompleteOperationError("Download retention failed.", result)
+        return PruneDownloadCacheResponse(
+            status=(
+                "partial"
+                if result.failures
+                else "skipped" if result.outcome == "noop" else "success"
+            ),
+            message=f"Download retention {result.outcome}: {len(result.deleted)} deleted, {len(result.failures)} failed.",
+            result=result,
+        )
     finally:
         _misc_lock.release()

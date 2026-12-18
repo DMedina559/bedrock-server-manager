@@ -135,7 +135,7 @@ async def test_task_subscription_replays_completed_owner_snapshot(
     websocket_client, app_context, test_user, dummy_server_zip, tmp_path, wait_for_task
 ):
     from bedrock_server_manager.api.install import install_new_server
-    from bedrock_server_manager.api.models import InstallNewServerRequest
+    from bedrock_server_manager.models import InstallNewServerRequest
 
     archive = dummy_server_zip(target_dir=tmp_path)
     task_id = await app_context.task_manager.run_task(

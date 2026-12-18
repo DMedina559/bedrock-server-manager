@@ -19,12 +19,15 @@ async def test_settings_initialization_and_load_defaults(
     assert settings.app_context == app_context
     assert settings.config_dir is not None
     assert settings.data_dir is not None
-    assert settings._settings["web"]["port"] == app_context.settings.get("web.port")
+    assert settings.state.settings.to_dict()["web"]["port"] == app_context.settings.get(
+        "web.port"
+    )
 
     await settings.load()
-    assert "web" in settings._settings
+    snapshot = settings.state.settings.to_dict()
+    assert "web" in snapshot
     assert settings.get("web.cors_origins") == ()
-    assert "port" in settings._settings["web"]
+    assert "port" in snapshot["web"]
     assert settings.get("paths.servers") is not None
     assert settings.get("web.port") == 11325
     assert settings.get("does.not.exist", "fallback") == "fallback"
@@ -267,7 +270,7 @@ async def test_cors_validation_is_atomic_and_serializes_as_json(app_context):
     assert app_context.settings.get("web.cors_origins") == (
         "https://dashboard.example",
     )
-    assert app_context.settings._settings["web"]["cors_origins"] == [
+    assert app_context.settings.state.settings.to_dict()["web"]["cors_origins"] == [
         "https://dashboard.example"
     ]
     for invalid in (["https://dashboard.example/path"], ["javascript:alert(1)"], "*"):

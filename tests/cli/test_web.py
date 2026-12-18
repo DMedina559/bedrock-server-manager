@@ -98,3 +98,189 @@ def test_stop_web_server_error(runner, app_context, monkeypatch):
 
     assert result.exit_code == 1  # Abort
     assert "Failed to stop web server: Could not stop" in result.output
+
+
+def test_web_health_healthy_and_json_and_quiet(runner, tmp_path, monkeypatch):
+    import json
+
+    from bedrock_server_manager.web.process import LocalHealthResult
+
+    healthy = LocalHealthResult(
+        healthy=True,
+        reason="Application is ready and healthy",
+        status_code=200,
+        payload={
+            "ready": True,
+            "lifecycle": "ready",
+            "health": "healthy",
+            "instance_id": "abc",
+            "pid": 123,
+        },
+    )
+    monkeypatch.setattr(
+        "bedrock_server_manager.cli.web.check_local_health",
+        AsyncMock(return_value=healthy),
+    )
+
+    res = runner.invoke(web, ["health"], obj={"config_dir": str(tmp_path)})
+    assert res.exit_code == 0
+    assert "Healthy:" in res.output
+
+    res_json = runner.invoke(
+        web, ["health", "--json"], obj={"config_dir": str(tmp_path)}
+    )
+    assert res_json.exit_code == 0
+    parsed = json.loads(res_json.output)
+    assert parsed["healthy"] is True
+    assert parsed["status_code"] == 200
+
+    res_quiet = runner.invoke(
+        web, ["health", "--quiet"], obj={"config_dir": str(tmp_path)}
+    )
+    assert res_quiet.exit_code == 0
+    assert res_quiet.output == ""
+
+
+def test_web_health_unhealthy_exits_nonzero(runner, tmp_path, monkeypatch):
+    from bedrock_server_manager.web.process import LocalHealthResult
+
+    unhealthy = LocalHealthResult(
+        healthy=False,
+        reason="Control file not found",
+    )
+    monkeypatch.setattr(
+        "bedrock_server_manager.cli.web.check_local_health",
+        AsyncMock(return_value=unhealthy),
+    )
+
+    res = runner.invoke(web, ["health", "--quiet"], obj={"config_dir": str(tmp_path)})
+    assert res.exit_code == 1
+    assert res.output == ""
+
+
+def test_cli_web_health_and_stop_skip_logging_and_app_context(
+    runner, tmp_path, monkeypatch
+):
+    """Lightweight web commands must not initialize file logging or AppContext."""
+    from bedrock_server_manager.__main__ import create_cli_app
+
+    def forbid(*args, **kwargs):
+        raise AssertionError("Should not initialize logging or AppContext")
+
+    monkeypatch.setattr("bedrock_server_manager.__main__.setup_logging", forbid)
+    monkeypatch.setattr("bedrock_server_manager.__main__.AppContext", forbid)
+
+    cli = create_cli_app()
+
+    # Bare invocation prints help and exits 0 without touching logging/DB
+    bare = runner.invoke(cli, [])
+    assert bare.exit_code == 0
+    assert "Usage:" in bare.output
+
+    # web health fails cleanly when no control file exists, without logging/DB
+    health_res = runner.invoke(
+        cli, ["--config-dir", str(tmp_path), "web", "health", "--quiet"]
+    )
+    assert health_res.exit_code == 1
+
+
+async def test_check_local_health_validates_identity_and_status(tmp_path, monkeypatch):
+    import json
+
+    from bedrock_server_manager.web.process import check_local_health
+
+    runtime_dir = tmp_path / "runtime"
+    runtime_dir.mkdir()
+    control = {
+        "instance_id": "inst-1",
+        "pid": 4321,
+        "host": "127.0.0.1",
+        "port": 11325,
+        "token": "shutdown-tok",
+        "readiness_token": "ready-tok",
+    }
+    (runtime_dir / "web_server.control.json").write_text(
+        json.dumps(control), encoding="utf-8"
+    )
+
+    class _FakeResponse:
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    responses = []
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False
+            assert kwargs["follow_redirects"] is False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            assert url == "http://127.0.0.1:11325/api/health"
+            assert headers == {"X-BSM-Readiness-Token": "ready-tok"}
+            return responses.pop(0)
+
+    monkeypatch.setattr("bedrock_server_manager.web.process.AsyncClient", _FakeClient)
+
+    # 1. Healthy & matching identity
+    responses.append(
+        _FakeResponse(
+            200,
+            {
+                "ready": True,
+                "lifecycle": "ready",
+                "health": "healthy",
+                "instance_id": "inst-1",
+                "pid": 4321,
+            },
+        )
+    )
+    res = await check_local_health(str(tmp_path))
+    assert res.healthy is True
+
+    # 2. Degraded health
+    responses.append(
+        _FakeResponse(
+            200,
+            {
+                "ready": True,
+                "lifecycle": "ready",
+                "health": "degraded",
+                "instance_id": "inst-1",
+                "pid": 4321,
+            },
+        )
+    )
+    res = await check_local_health(str(tmp_path))
+    assert res.healthy is False
+
+    # 3. Mismatched pid
+    responses.append(
+        _FakeResponse(
+            200,
+            {
+                "ready": True,
+                "lifecycle": "ready",
+                "health": "healthy",
+                "instance_id": "inst-1",
+                "pid": 9999,
+            },
+        )
+    )
+    res = await check_local_health(str(tmp_path))
+    assert res.healthy is False
+
+    # 4. Redirect / non-200 status
+    responses.append(_FakeResponse(307, {}))
+    res = await check_local_health(str(tmp_path))
+    assert res.healthy is False
+    assert res.status_code == 307

@@ -242,7 +242,9 @@ class Diagnostics:
                 break
             except Exception as e:
                 self._log_failures.report(
-                    "subscriber-monitor", "Subscriber monitor failed: %s", e
+                    "subscriber-monitor",
+                    "Subscriber monitor (%s) failed: %s",
+                    e,
                 )
 
     def _enqueue(self, **values: Any) -> None:
