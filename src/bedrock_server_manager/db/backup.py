@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -132,6 +133,21 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
                 continue
 
             records_data = backup_data[model_name]
+            if model is models.ServerBan:
+                deduped_bans: list[dict[str, Any]] = []
+                seen_pairs: dict[tuple[Any, Any], int] = {}
+                for rec in records_data:
+                    srv_id = rec.get("server_id")
+                    xuid = rec.get("xuid")
+                    if srv_id is not None and xuid is not None:
+                        pair = (srv_id, xuid)
+                        if pair in seen_pairs:
+                            deduped_bans[seen_pairs[pair]] = rec
+                            continue
+                        seen_pairs[pair] = len(deduped_bans)
+                    deduped_bans.append(rec)
+                records_data = deduped_bans
+
             table_cols = getattr(model, "__table__").columns
             valid_col_names = {col.name for col in table_cols}
             new_objects = []
@@ -139,6 +155,16 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
                 row_data = {
                     k: v for k, v in record_dict.items() if k in valid_col_names
                 }
+                if model is models.RegistrationToken and not row_data.get(
+                    "token_digest"
+                ):
+                    raw_token = record_dict.get("token")
+                    if isinstance(raw_token, str) and raw_token:
+                        row_data["token_digest"] = hashlib.sha256(
+                            raw_token.encode("utf-8")
+                        ).hexdigest()
+                    else:
+                        continue
                 # Convert ISO datetime strings back to datetime objects
                 for col in table_cols:
                     col_name = col.name

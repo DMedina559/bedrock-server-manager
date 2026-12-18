@@ -4,6 +4,8 @@ Choose the target backend release and read its release notes before changing a w
 
 ## Prepare
 
+Direct database upgrades are supported from any stable `4.0.x` or newer release. Installations on `3.x` or early `4.0` prereleases must upgrade to a stable `4.0.x` release first before upgrading further.
+
 Record the current package versions, Python interpreter, service account, configuration/data directories and database connection. Back up the bootstrap configuration, database and required data files, plus game worlds and configuration. Preserve external plugin files and settings.
 
 Stop the manager gracefully before replacing packages or moving storage. For containers, stop through Docker so its restart policy does not immediately relaunch the old process.

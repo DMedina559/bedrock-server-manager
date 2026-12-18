@@ -166,3 +166,66 @@ async def test_cli_database_status_does_not_auto_migrate(runner, tmp_path):
     assert result.exit_code == 0, result.output
     assert "Current Database Revision: Unstamped / None" in result.output
     assert "Database pending upgrade." in result.output
+
+
+async def test_cli_database_upgrade_rejects_unstamped_3_10_and_removed_revisions(
+    runner, tmp_path
+):
+    """database upgrade must reject unstamped 3.10 DBs and removed pre-4.0 revision hashes."""
+    import sqlite3
+
+    from bedrock_server_manager.__main__ import create_cli_app
+
+    cfg_dir = tmp_path / "cfg"
+    data_dir = tmp_path / "data"
+
+    # 1. Unstamped 3.10 DB (has users and server_bans, no plugin_settings/diagnostic_history)
+    db_310 = tmp_path / "v310.sqlite3"
+    with sqlite3.connect(db_310) as conn:
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+        conn.execute(
+            "CREATE TABLE server_bans (id INTEGER PRIMARY KEY, server_id INTEGER)"
+        )
+    cli = create_cli_app()
+    res_310 = await run_in_thread(
+        runner.invoke,
+        cli,
+        [
+            "--config-dir",
+            str(cfg_dir),
+            "--data-dir",
+            str(data_dir),
+            "--db-url",
+            f"sqlite:///{db_310.as_posix()}",
+            "database",
+            "upgrade",
+            "--yes",
+        ],
+    )
+    assert res_310.exit_code != 0
+    assert "4.0.x first" in res_310.output
+
+    # 2. Stamped with removed pre-4.0 revision
+    db_removed = tmp_path / "removed_rev.sqlite3"
+    with sqlite3.connect(db_removed) as conn:
+        conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        conn.execute(
+            "INSERT INTO alembic_version (version_num) VALUES ('a85adea2863c')"
+        )
+    res_rev = await run_in_thread(
+        runner.invoke,
+        cli,
+        [
+            "--config-dir",
+            str(cfg_dir),
+            "--data-dir",
+            str(data_dir),
+            "--db-url",
+            f"sqlite:///{db_removed.as_posix()}",
+            "database",
+            "upgrade",
+            "--yes",
+        ],
+    )
+    assert res_rev.exit_code != 0
+    assert "pre-4.0 revision 'a85adea2863c'" in res_rev.output

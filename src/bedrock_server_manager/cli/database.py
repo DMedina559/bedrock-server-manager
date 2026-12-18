@@ -15,7 +15,11 @@ from sqlalchemy import create_engine, inspect, select
 from ..context import AppContext
 from ..db import models
 from ..db.backup import backup_database, get_current_db_revision, restore_database
-from ..db.database import run_migrations_downgrade, run_migrations_upgrade
+from ..db.database import (
+    REMOVED_PRE_4_0_REVISIONS,
+    run_migrations_downgrade,
+    run_migrations_upgrade,
+)
 from ..logging import log_operation_error
 from ..utils.general import run_async
 from .utils import assert_bsm_offline_cli
@@ -118,6 +122,15 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                         text("SELECT version_num FROM alembic_version")
                     ).scalar_one_or_none()
 
+                if current_rev in REMOVED_PRE_4_0_REVISIONS:
+                    click.secho(
+                        f"Database is at pre-4.0 revision '{current_rev}'. "
+                        "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                        "Please upgrade to Bedrock Server Manager 4.0.x first.",
+                        fg="red",
+                    )
+                    raise click.Abort()
+
                 if not is_managed or not current_rev:
                     message = (
                         "Unmanaged database detected."
@@ -138,13 +151,21 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                         )
                         raise click.Abort()
 
-                    stamp_rev: str | None = None
-                    if inspector.has_table("passkey_credentials"):
-                        user_cols = (
-                            {c["name"] for c in inspector.get_columns("users")}
-                            if inspector.has_table("users")
-                            else set()
+                    has_4_0_baseline = (
+                        inspector.has_table("users")
+                        and inspector.has_table("plugin_settings")
+                        and inspector.has_table("diagnostic_history")
+                        and {"owner", "code", "outcome", "operation_id"}.issubset(
+                            {
+                                c["name"]
+                                for c in inspector.get_columns("diagnostic_history")
+                            }
                         )
+                    )
+
+                    stamp_rev: str | None = None
+                    if inspector.has_table("passkey_credentials") and has_4_0_baseline:
+                        user_cols = {c["name"] for c in inspector.get_columns("users")}
                         plugin_cols = (
                             {c["name"] for c in inspector.get_columns("plugins")}
                             if inspector.has_table("plugins")
@@ -163,18 +184,21 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                             stamp_rev = "g83c712e49a0"
                         else:
                             stamp_rev = "head"
-                    elif inspector.has_table("schedules"):
+                    elif inspector.has_table("schedules") and has_4_0_baseline:
                         stamp_rev = "f72c401a908b"
+                    elif has_4_0_baseline:
+                        stamp_rev = "e4d63b721a90"
                     elif any(
                         inspector.has_table(tbl)
-                        for tbl in (
-                            "users",
-                            "server_bans",
-                            "diagnostic_history",
-                            "plugin_settings",
-                        )
+                        for tbl in ("users", "server_bans", "plugins", "servers")
                     ):
-                        stamp_rev = "e4d63b721a90"
+                        click.secho(
+                            f"{message} Pre-4.0 database schema detected (missing 4.0 tables or columns). "
+                            "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                            "Please upgrade to Bedrock Server Manager 4.0.x first.",
+                            fg="red",
+                        )
+                        raise click.Abort()
 
                     if stamp_rev is not None:
                         target_rev = (
@@ -293,6 +317,23 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
                         src_conn.backup(dst_conn)
                 if os.name != "nt":
                     os.chmod(backup_path, 0o600)
+                click.secho(f"Database backed up to {backup_path}", fg="green")
+            except Exception as e:
+                click.secho(f"Failed to create database backup: {e}", fg="red")
+                if not yes and not click.confirm(
+                    "Do you want to continue without a backup?", default=False
+                ):
+                    raise click.Abort()
+    else:
+        backup_dir = _resolve_backup_dir(app_context)
+        if backup_dir:
+            Path(backup_dir).mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            backup_path = str(
+                Path(backup_dir) / f"db_backup_pre_downgrade_{timestamp}.json"
+            )
+            try:
+                run_async(backup_database(db, backup_path))
                 click.secho(f"Database backed up to {backup_path}", fg="green")
             except Exception as e:
                 click.secho(f"Failed to create database backup: {e}", fg="red")

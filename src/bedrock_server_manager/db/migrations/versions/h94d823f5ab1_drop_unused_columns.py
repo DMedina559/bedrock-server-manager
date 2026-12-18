@@ -76,6 +76,7 @@ def upgrade():
             existing_type=sa.DateTime(),
             type_=sa.DateTime(timezone=True),
             existing_nullable=True,
+            postgresql_using="banned_at AT TIME ZONE 'UTC'",
         )
         batch_op.create_unique_constraint(
             "uq_server_bans_server_xuid", ["server_id", "xuid"]
@@ -103,14 +104,18 @@ def upgrade():
             existing_type=sa.DateTime(),
             type_=sa.DateTime(timezone=True),
             existing_nullable=True,
+            postgresql_using="timestamp AT TIME ZONE 'UTC'",
         )
 
     # Reconcile passkey_credentials.credential_id for 4.1.x DBs created with String(1400)
     # and a duplicate inline UNIQUE constraint in addition to ix_passkey_credentials_credential_id.
+    # On MySQL/MariaDB, get_unique_constraints() also returns unique indexes, so explicitly
+    # exclude the canonical ix_passkey_credentials_credential_id index.
     passkey_uqs = [
         uq["name"] or "uq_passkey_credentials_credential_id"
         for uq in inspector.get_unique_constraints("passkey_credentials")
         if uq["column_names"] == ["credential_id"]
+        and uq["name"] != "ix_passkey_credentials_credential_id"
     ]
     cred_col = next(
         (
@@ -121,13 +126,34 @@ def upgrade():
         None,
     )
     cred_length = getattr(cred_col["type"], "length", None) if cred_col else None
-    if passkey_uqs or (cred_length is not None and cred_length != 768):
+    needs_narrowing = cred_length is not None and cred_length != 768
+    if needs_narrowing:
+        passkey_table = sa.table(
+            "passkey_credentials",
+            sa.column("id", sa.String),
+            sa.column("credential_id", sa.String),
+        )
+        oversized = [
+            row.id
+            for row in connection.execute(
+                sa.select(passkey_table.c.id, passkey_table.c.credential_id)
+            )
+            if row.credential_id is not None and len(row.credential_id) > 768
+        ]
+        if oversized:
+            raise RuntimeError(
+                "Cannot narrow passkey_credentials.credential_id to 768 characters: "
+                f"{len(oversized)} existing passkey record(s) exceed 768 characters. "
+                "Remove and re-register those passkeys before upgrading."
+            )
+
+    if passkey_uqs or needs_narrowing:
         with op.batch_alter_table(
             "passkey_credentials", naming_convention=_NAMING_CONVENTION
         ) as batch_op:
             for uq_name in passkey_uqs:
                 batch_op.drop_constraint(uq_name, type_="unique")
-            if cred_length is not None and cred_length != 768:
+            if needs_narrowing:
                 batch_op.alter_column(
                     "credential_id",
                     existing_type=sa.String(cred_length),
@@ -173,6 +199,7 @@ def downgrade():
             existing_type=sa.DateTime(timezone=True),
             type_=sa.DateTime(),
             existing_nullable=True,
+            postgresql_using="timestamp AT TIME ZONE 'UTC'",
         )
         for fk_name in audit_fk_names:
             batch_op.drop_constraint(fk_name, type_="foreignkey")
@@ -197,6 +224,7 @@ def downgrade():
             existing_type=sa.DateTime(timezone=True),
             type_=sa.DateTime(),
             existing_nullable=True,
+            postgresql_using="banned_at AT TIME ZONE 'UTC'",
         )
         for fk_name in ban_fk_names:
             batch_op.drop_constraint(fk_name, type_="foreignkey")

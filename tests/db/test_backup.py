@@ -157,3 +157,48 @@ async def test_restore_database_ignores_dropped_columns(app_context):
             )
         ).scalar_one()
         assert user.role == "admin"
+
+
+async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(app_context):
+    """Restoring a 4.0 JSON backup hashes legacy plaintext tokens and deduplicates bans."""
+    import hashlib
+
+    from bedrock_server_manager.db.models import RegistrationToken, ServerBan
+
+    raw_token = "legacy-4-0-invite-token"
+    expected_digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    backup_data = {
+        "Server": [{"id": 1, "server_name": "legacy_srv"}],
+        "ServerBan": [
+            {
+                "id": 1,
+                "server_id": 1,
+                "player_name": "OldName",
+                "xuid": "xuid_dup",
+                "reason": "old",
+            },
+            {
+                "id": 2,
+                "server_id": 1,
+                "player_name": "NewName",
+                "xuid": "xuid_dup",
+                "reason": "new",
+            },
+        ],
+        "RegistrationToken": [
+            {"id": 1, "token": raw_token, "role": "user", "expires": 9999999999},
+            {"id": 2, "token": None, "role": "user", "expires": 9999999999},
+        ],
+    }
+
+    await restore_database(app_context.db, backup_data)
+
+    async with app_context.db.session_manager() as session:
+        tokens = (await session.execute(select(RegistrationToken))).scalars().all()
+        assert len(tokens) == 1
+        assert tokens[0].token_digest == expected_digest
+
+        bans = (await session.execute(select(ServerBan))).scalars().all()
+        assert len(bans) == 1
+        assert bans[0].player_name == "NewName"
+        assert bans[0].reason == "new"

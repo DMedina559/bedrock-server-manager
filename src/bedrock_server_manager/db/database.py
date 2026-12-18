@@ -26,6 +26,17 @@ from sqlalchemy.orm import DeclarativeBase
 
 from ..error import ConfigurationError
 
+REMOVED_PRE_4_0_REVISIONS = frozenset(
+    {
+        "f2a7eb2d7c36",
+        "a85adea2863c",
+        "b4f56007b674",
+        "7fedd71b1a1a",
+        "c39b8e4271d0",
+        "d1a602f43b71",
+    }
+)
+
 
 class Base(DeclarativeBase):
     pass
@@ -215,7 +226,6 @@ class Database:
             autoflush=False,
         )
         self._tables_created = False
-        self._init_lock = None
 
     def _run_alembic_upgrade(self) -> None:
         """Runs synchronous Alembic migration command."""
@@ -326,6 +336,12 @@ class Database:
             head_rev = self._get_head_revision()
 
             upgraded = False
+            if current_rev in REMOVED_PRE_4_0_REVISIONS:
+                raise ConfigurationError(
+                    f"Database is at pre-4.0 revision '{current_rev}'. "
+                    "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                    "Upgrade to Bedrock Server Manager 4.0.x first."
+                )
             if has_users and (not has_version or not current_rev):
                 raise ConfigurationError(
                     "Existing database is missing Alembic revision metadata. "
