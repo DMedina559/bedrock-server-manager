@@ -52,6 +52,7 @@ from .credentials import (
     fsync_directory,
     key_id,
     private_directory,
+    protect,
 )
 from .models import (
     APP_COMPONENTS,
@@ -910,20 +911,29 @@ def restore_app_backup(
                     f"Integrity check failed: checksum mismatch for '{f_entry.path}'."
                 )
 
-        # Preflight all selected destinations for symlinks before writing any files
+        # Preflight all selected destinations (including configured roots) for symlinks before writing any files
         excluded_from_cfg = EXCLUDED_DIR_NAMES | {
             "credentials",
             "plugins",
             "db",
         }
+        if restore_components & {"config", "credentials", "data"}:
+            dst_cfg_root = Path(config_dir)
+            if dst_cfg_root.is_symlink():
+                raise ApplicationBackupError(
+                    f"Refusing to restore through symbolic link: {dst_cfg_root}"
+                )
+        if restore_components & {"plugins", "data"}:
+            dst_data_root = Path(data_dir)
+            if dst_data_root.is_symlink():
+                raise ApplicationBackupError(
+                    f"Refusing to restore through symbolic link: {dst_data_root}"
+                )
+
         if "config" in restore_components:
             src_cfg = temp_dir / APP_PREFIXES["config"]
             if src_cfg.is_dir():
                 dst_cfg = Path(config_dir)
-                if dst_cfg.is_symlink():
-                    raise ApplicationBackupError(
-                        f"Refusing to restore through symbolic link: {dst_cfg}"
-                    )
                 for item in src_cfg.iterdir():
                     if item.name in excluded_from_cfg:
                         continue
@@ -1046,8 +1056,16 @@ def restore_app_backup(
                     )
                     rollback_db: Path | None = None
                     if target_db_path.is_file():
-                        rollback_db = temp_dir / "pre_restore.sqlite3"
+                        rollback_db = (
+                            target_db_path.parent
+                            / f".{target_db_path.name}.{uuid4().hex}.pre-restore.sqlite3"
+                        )
                         _backup_sqlite_file(target_db_path, rollback_db)
+                        with rollback_db.open("r+b") as rb_init_fd:
+                            os.fsync(rb_init_fd.fileno())
+                        protect(rollback_db)
+                        fsync_directory(target_db_path.parent)
+                    preserve_rollback = False
                     try:
                         shutil.copy2(raw_sqlite, staged_db)
                         with staged_db.open("r+b") as staged_fd:
@@ -1057,7 +1075,7 @@ def restore_app_backup(
                             sidecar_path.unlink(missing_ok=True)
                         os.replace(staged_db, target_db_path)
                         fsync_directory(target_db_path.parent)
-                    except Exception:
+                    except Exception as replace_exc:
                         if rollback_db is not None and rollback_db.is_file():
                             rollback_stage = (
                                 target_db_path.parent
@@ -1069,16 +1087,26 @@ def restore_app_backup(
                                     os.fsync(rb_fd.fileno())
                                 os.replace(rollback_stage, target_db_path)
                                 fsync_directory(target_db_path.parent)
-                            except Exception:
-                                logger.exception(
-                                    "Failed to restore pre-restore SQLite snapshot for %s",
+                            except Exception as rollback_exc:
+                                preserve_rollback = True
+                                logger.error(
+                                    "Failed to restore pre-restore SQLite snapshot for %s; "
+                                    "recoverable pre-restore snapshot preserved at %s",
                                     target_db_path,
+                                    rollback_db,
+                                    exc_info=rollback_exc,
                                 )
+                                raise ApplicationBackupError(
+                                    f"Database restore failed ({replace_exc}) and automatic rollback also failed ({rollback_exc}). "
+                                    f"Pre-restore SQLite snapshot preserved at: {rollback_db}"
+                                ) from replace_exc
                             finally:
                                 rollback_stage.unlink(missing_ok=True)
                         raise
                     finally:
                         staged_db.unlink(missing_ok=True)
+                        if rollback_db is not None and not preserve_rollback:
+                            rollback_db.unlink(missing_ok=True)
                 elif json_dump.is_file():
                     database_instance.initialize()
                     try:

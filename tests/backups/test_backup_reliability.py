@@ -582,6 +582,7 @@ async def test_prune_allows_pruning_encrypted_only_catalog_when_key_present(
 def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
     tmp_path, monkeypatch
 ):
+    import shutil
     import sqlite3
 
     from bedrock_server_manager.backups import app as app_backup_module
@@ -692,3 +693,64 @@ def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
     rows = [r[0] for r in verify_conn.execute("SELECT val FROM items ORDER BY id")]
     verify_conn.close()
     assert "committed_in_wal" in rows
+
+    # H05: symlinked config_dir root is rejected even when restoring only 'data'
+    real_cfg = tmp_path / "real_cfg"
+    real_cfg.mkdir()
+    symlink_cfg = tmp_path / "symlink_cfg"
+    symlink_cfg.symlink_to(real_cfg)
+    with pytest.raises(ApplicationBackupError, match="symbolic link"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(symlink_cfg),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components={"data"},
+        )
+
+    # H03: persistent os.replace failure with genuine uncheckpointed WAL data preserves snapshot
+    wal_src = tmp_path / "wal_src.db"
+    wal_conn = sqlite3.connect(wal_src)
+    wal_conn.execute("PRAGMA journal_mode=WAL")
+    wal_conn.execute("PRAGMA wal_autocheckpoint=0")
+    wal_conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+    wal_conn.commit()
+    wal_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    wal_conn.execute("INSERT INTO items (val) VALUES ('committed_only_in_wal')")
+    wal_conn.commit()
+
+    crash_db = tmp_path / "crash_target.db"
+    shutil.copy2(wal_src, crash_db)
+    shutil.copy2(Path(f"{wal_src}-wal"), Path(f"{crash_db}-wal"))
+    if Path(f"{wal_src}-shm").exists():
+        shutil.copy2(Path(f"{wal_src}-shm"), Path(f"{crash_db}-shm"))
+    wal_conn.close()
+    assert Path(f"{crash_db}-wal").stat().st_size > 0
+
+    def always_fail_replace(src, dst):
+        if Path(dst) == crash_db:
+            raise PermissionError("persistent lock on target")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(app_backup_module.os, "replace", always_fail_replace)
+    with pytest.raises(
+        ApplicationBackupError, match="Pre-restore SQLite snapshot preserved at:"
+    ) as exc_info:
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=f"sqlite:///{crash_db}",
+            components={"database"},
+        )
+
+    preserved_path = Path(
+        str(exc_info.value).split("Pre-restore SQLite snapshot preserved at: ", 1)[1]
+    )
+    assert preserved_path.is_file()
+    preserved_conn = sqlite3.connect(preserved_path)
+    preserved_rows = [
+        r[0] for r in preserved_conn.execute("SELECT val FROM items ORDER BY id")
+    ]
+    preserved_conn.close()
+    assert "committed_only_in_wal" in preserved_rows

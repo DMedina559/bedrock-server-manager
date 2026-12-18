@@ -557,3 +557,39 @@ async def test_lease_expiry_consistent_across_edit_delete_control_and_recover(
     )
     await service.delete("job")
     assert "job" not in await service.configurations()
+
+
+async def test_live_in_process_schedule_protected_when_lease_expired_and_naive_timestamps(
+    app_context, populated_server, monkeypatch
+):
+    from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.scheduler.runner import has_active_lease
+
+    # Naive and malformed lease timestamps must not raise
+    assert has_active_lease({"lease": "l1", "lease_expires_at": "2099-01-01T00:00:00"})
+    assert has_active_lease({"lease": "l1", "lease_expires_at": 12345})
+
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    expired_exp = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    await service.repository.state(
+        "job",
+        {
+            "lease": "long-running-lease",
+            "lease_expires_at": expired_exp,
+            "status": "running",
+        },
+    )
+    service._active_schedules.add("job")
+    try:
+        diag = await service.diagnostic_snapshot()
+        assert diag.values["running_executions"] == 1
+        assert diag.values["stale_leases"] == 0
+
+        with pytest.raises(UserInputError, match="already running"):
+            await service.control(
+                ControlScheduleRequest(schedule_id="job", action="run_now")
+            )
+        with pytest.raises(UserInputError, match="Wait for the active schedule run"):
+            await service.delete("job")
+    finally:
+        service._active_schedules.discard("job")

@@ -28,9 +28,14 @@ def has_active_lease(record, moment=None) -> bool:
     if not expires:
         return True
     now = moment if moment is not None else datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     try:
-        return bool(now < datetime.fromisoformat(expires))
-    except ValueError:
+        parsed = datetime.fromisoformat(expires)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return bool(now < parsed)
+    except (ValueError, TypeError):
         return True
 
 

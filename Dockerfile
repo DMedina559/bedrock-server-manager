@@ -56,7 +56,7 @@ COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD ["bedrock-server-manager", "web", "health", "--quiet"]
+    CMD ["/docker-entrypoint.sh", "healthcheck"]
 
 # Entrypoint and Command to run the application
 ENTRYPOINT ["/docker-entrypoint.sh"]

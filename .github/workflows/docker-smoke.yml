@@ -1,0 +1,112 @@
+name: Docker Smoke Test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - Dockerfile
+      - docker-entrypoint.sh
+      - pyproject.toml
+      - .github/workflows/docker-smoke.yml
+  push:
+    branches: [dev]
+    paths:
+      - Dockerfile
+      - docker-entrypoint.sh
+      - pyproject.toml
+      - .github/workflows/docker-smoke.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-smoke-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: docker build --build-arg APP_VERSION=0.0.0 -t bsm:smoke .
+
+      - name: Verify non-root default, custom PUID/PGID, PUID=0, --user, and guards
+        run: |
+          set -euo pipefail
+
+          # 1. Default non-root execution (1000:1000, HOME=/home/bsm)
+          out=$(docker run --rm bsm:smoke sh -c 'echo "$(id -u):$(id -g):$HOME"')
+          test "$out" = "1000:1000:/home/bsm"
+
+          # 2. Custom PUID/PGID + nested root-owned volume migration (without following symlinks)
+          tmpdir=$(mktemp -d)
+          mkdir -p "$tmpdir/config/credentials" "$tmpdir/data/servers/world/db"
+          touch "$tmpdir/config/credentials/secret.key" "$tmpdir/data/servers/world/db/CURRENT"
+          out=$(docker run --rm -e PUID=1234 -e PGID=1234 \
+            -e BSM_CONFIG_DIR=/config -e BSM_DATA_DIR=/data \
+            -v "$tmpdir/config:/config" -v "$tmpdir/data:/data" \
+            bsm:smoke sh -c 'echo "$(id -u):$(id -g):$(stat -c %u:%g /data/servers/world/db/CURRENT)"')
+          test "$out" = "1234:1234:1234:1234"
+          rm -rf "$tmpdir"
+
+          # 3. Explicit PUID=0 opt-in
+          out=$(docker run --rm -e PUID=0 -e PGID=0 bsm:smoke id -u)
+          test "$out" = "0"
+
+          # 4. Direct --user execution (Kubernetes runAsNonRoot style)
+          out=$(docker run --rm --user 1000:1000 bsm:smoke sh -c 'echo "$(id -u):$(id -g)"')
+          test "$out" = "1000:1000"
+
+          # 5. Invalid PUID rejected cleanly
+          if docker run --rm -e PUID=notanumber bsm:smoke true 2>/dev/null; then
+            echo "Expected invalid PUID to fail" >&2
+            exit 1
+          fi
+
+          # 6. Legacy /root/.config/bedrock-server-manager guard refuses silent fresh init
+          legacy_dir=$(mktemp -d)
+          touch "$legacy_dir/existing.db"
+          if docker run --rm -v "$legacy_dir:/root/.config/bedrock-server-manager" bsm:smoke true 2>/dev/null; then
+            echo "Expected legacy root-home guard to fail" >&2
+            exit 1
+          fi
+          rm -rf "$legacy_dir"
+
+      - name: Verify live startup, HEALTHCHECK, and graceful shutdown
+        run: |
+          set -euo pipefail
+          cid=$(docker run -d --rm \
+            -e BSM_CONFIG_DIR=/config \
+            -e BSM_DATA_DIR=/data \
+            bsm:smoke start)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+
+          # Wait up to 60s for the entrypoint healthcheck to succeed
+          healthy=0
+          for _ in $(seq 1 30); do
+            if docker exec "$cid" /docker-entrypoint.sh healthcheck; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != "1" ]; then
+            docker logs "$cid"
+            echo "Container failed healthcheck" >&2
+            exit 1
+          fi
+
+          # Verify main process runs as UID 1000
+          uid=$(docker exec "$cid" sh -c 'stat -c %u /proc/1')
+          test "$uid" = "1000"
+
+          # Verify graceful shutdown completes cleanly
+          docker stop --time 30 "$cid"
