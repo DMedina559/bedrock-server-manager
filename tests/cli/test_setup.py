@@ -92,3 +92,24 @@ def test_setup_blocks_when_bsm_running(runner, app_context, monkeypatch):
     assert result.exit_code != 0
     assert "Bedrock Server Manager is currently running (PID 9999)" in result.output
     assert "Setup configuration requires BSM to be stopped first" in result.output
+
+
+def test_setup_rejects_invalid_db_url_before_saving(
+    runner, app_context, monkeypatch, tmp_path
+):
+    """Invalid database URLs must be rejected before writing to bcm_config."""
+    mock_questionary = MagicMock()
+    mock_questionary.text().ask.side_effect = [
+        str(tmp_path / "configured_data"),
+        "://not-a-valid-url",
+    ]
+    mock_questionary.confirm().ask.side_effect = [True]
+    monkeypatch.setattr(
+        "bedrock_server_manager.cli.setup.questionary", mock_questionary
+    )
+
+    before_url = bcm_config.load_config().get("db_url")
+    result = runner.invoke(setup, obj={"app_context": app_context})
+    assert result.exit_code != 0
+    assert "Invalid database URL" in result.output
+    assert bcm_config.load_config().get("db_url") == before_url

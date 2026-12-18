@@ -85,8 +85,9 @@ async def set_properties(
         app_context=app_context,
     ):
         server = app_context.get_server(server_name)
-        for prop_name, prop_value in properties_to_update.items():
-            await server.properties.set_server_property(prop_name, prop_value)
+        async with server.operation_lock:
+            for prop_name, prop_value in properties_to_update.items():
+                await server.properties.set_server_property(prop_name, prop_value)
     return SetPropertiesResponse(
         server_name=server_name,
         status="success",

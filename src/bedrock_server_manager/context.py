@@ -134,6 +134,7 @@ class AppContext:
                 "_resource_monitor",
                 "_log_streamer",
                 "_connection_manager",
+                "_player_identity_writer",
                 "_events",
                 "_api",
                 "_diagnostics",

@@ -65,11 +65,11 @@ def setup(ctx: click.Context):  # noqa: C901
             if db_url:
                 from sqlalchemy.engine.url import make_url
 
-                bcm_config.set_config_value("db_url", db_url)
                 try:
                     safe_url = make_url(db_url).render_as_string(hide_password=True)
-                except Exception:
-                    safe_url = "<configured>"
+                except Exception as exc:
+                    raise click.ClickException(f"Invalid database URL: {exc}") from exc
+                bcm_config.set_config_value("db_url", db_url)
                 click.secho(f"Database URL set to: {safe_url}", fg="green")
         else:
             # If they say no, ensure the db_url is cleared so the default is used
@@ -81,6 +81,13 @@ def setup(ctx: click.Context):  # noqa: C901
 
         # --- Load AppContext & Save Web UI Settings in a Single Event Loop ---
         async def _configure_web_settings() -> tuple[str, str]:
+            if app_context._db is not None:
+                app_context._db.close()
+            app_context._db = None
+            app_context._db_url = None
+            app_context._data_dir = None
+            app_context._pre_app_config_cache = None
+            app_context._settings = None
             await app_context.load()
             settings = app_context.settings
 
@@ -129,6 +136,8 @@ def setup(ctx: click.Context):  # noqa: C901
         click.secho(
             "\nSetup complete! Your settings have been saved.", fg="cyan", bold=True
         )
+    except click.ClickException:
+        raise
     except (click.Abort, KeyboardInterrupt):
         click.secho("\nOperation cancelled.", fg="yellow")
     except Exception as e:
