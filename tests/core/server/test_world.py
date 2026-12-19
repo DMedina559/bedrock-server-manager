@@ -19,7 +19,9 @@ async def test_world_extract_export_import_and_delete(
 
     # Extract mcworld
     extract_dir = tmp_path / "extracted_world"
-    await server.worlds.extract_mcworld(str(zip_path), str(extract_dir))
+    await server.worlds.extract_mcworld(
+        str(zip_path), str(extract_dir), allow_absolute_target=True
+    )
     assert os.path.exists(extract_dir)
     assert os.path.exists(os.path.join(extract_dir, "level.dat"))
 
@@ -151,3 +153,49 @@ async def test_live_export_resume_failure_preserves_outcome(
         assert not target.exists()
         assert "Timed out" in str(failure.value)
         assert "Resuming server saves also failed" in failure.value.__notes__[0]
+
+
+async def test_extract_mcworld_rejects_absolute_target_by_default(
+    real_bedrock_server, tmp_path, valid_mcworld_zip
+):
+    from bedrock_server_manager.error import UserInputError
+
+    outside = tmp_path / "escaped_world"
+    with pytest.raises(UserInputError):
+        await real_bedrock_server.worlds.extract_mcworld(
+            str(valid_mcworld_zip), str(outside)
+        )
+    assert not outside.exists()
+
+
+def test_extract_archive_enforces_actual_decompressed_byte_limit(tmp_path, monkeypatch):
+    from bedrock_server_manager.core import files as core_files
+
+    archive_path = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("big.txt", b"A" * 4096)
+
+    out_dir = tmp_path / "out"
+    # Simulate a crafted archive whose central-directory headers pass validate_archive.
+    monkeypatch.setattr(core_files, "validate_archive", lambda *a, **kw: None)
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        with pytest.raises(zipfile.BadZipFile, match="extracted size exceeds limit"):
+            core_files.extract_archive(zf, out_dir, max_total_bytes=1024)
+
+
+async def test_set_server_folder_permissions_skips_symlinks_on_linux(tmp_path):
+    import platform
+
+    if platform.system() != "Linux":
+        pytest.skip("Linux-only symlink test")
+
+    from bedrock_server_manager.core.system.base import set_server_folder_permissions
+
+    server_dir = tmp_path / "srv"
+    server_dir.mkdir()
+    (server_dir / "server.properties").write_text("level-name=Bedrock level\n")
+    broken_link = server_dir / "dangling_link"
+    broken_link.symlink_to(tmp_path / "does_not_exist")
+
+    # Must succeed without failing on the dangling symlink.
+    await set_server_folder_permissions(str(server_dir))
