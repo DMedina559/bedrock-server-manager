@@ -91,7 +91,7 @@ jobs:
             dmedina559/bedrock-server-manager
           tags: |
             type=ref,event=tag
-            type=raw,value=stable,enable=${{ !github.event.release.prerelease }}
+            type=raw,value=stable,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v7

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-from securetar import SecureTarArchive
+from securetar import SecureTarArchive, SecureTarHeader
 
 from ..config.const import get_installed_version
 from ..db.backup import (
@@ -35,6 +36,7 @@ from .archive import (
     COMPRESSION_LEVELS,
     MAX_BYTES,
     MAX_FILES,
+    MAX_METADATA,
     BoundedTarInfo,
     _CancellableReader,
     add_json,
@@ -45,7 +47,9 @@ from .archive import (
 )
 from .credentials import (
     BackupCredentials,
+    atomic_bytes,
     atomic_json,
+    fsync_directory,
     key_id,
     private_directory,
     protect,
@@ -117,11 +121,23 @@ class AppBackupCatalog:
         archives[summary.backup_id] = summary.model_dump(mode="json")
         self.save(data)
 
-    def record_drill(self, backup_id: str, drill: AppDrillResult) -> None:
+    def record_drill(
+        self,
+        backup_id: str,
+        drill: AppDrillResult,
+        *,
+        filename: str | None = None,
+    ) -> None:
         data = self.load()
         archives = data.setdefault("archives", {})
-        if backup_id in archives:
-            archives[backup_id]["drill"] = drill.model_dump(mode="json")
+        target_key: str | None = backup_id if backup_id in archives else None
+        if target_key is None and filename is not None:
+            for key, entry in archives.items():
+                if isinstance(entry, dict) and entry.get("filename") == filename:
+                    target_key = key
+                    break
+        if target_key is not None:
+            archives[target_key]["drill"] = drill.model_dump(mode="json")
         self.save(data)
 
 
@@ -254,9 +270,17 @@ def create_app_backup(
     """Create a complete, offline application backup archive with SecureTar encryption and component parity."""
     assert_bsm_offline(config_dir, data_dir, db_url)
 
-    selected_components: set[AppComponent] = (
-        set(components) if components else set(APP_COMPONENTS)
-    )
+    if components is None:
+        selected_components: set[AppComponent] = set(APP_COMPONENTS)
+    else:
+        if not components:
+            raise ApplicationBackupError("At least one component must be selected.")
+        invalid = sorted(set(components) - set(APP_COMPONENTS))
+        if invalid:
+            raise ApplicationBackupError(
+                f"Unknown backup component(s): {', '.join(invalid)}."
+            )
+        selected_components = set(components)
 
     now = datetime.now(timezone.utc)
     capture_started = now
@@ -291,7 +315,7 @@ def create_app_backup(
     alembic_rev: str | None = None
 
     with tempfile.TemporaryDirectory(prefix="bsm-app-backup-") as temp_dir_str:
-        temp_dir = Path(temp_dir_str)
+        temp_dir = private_directory(Path(temp_dir_str))
         content_dir = temp_dir / "contents"
         content_dir.mkdir(parents=True, exist_ok=True)
 
@@ -477,6 +501,8 @@ def create_app_backup(
                     else:
                         archive.tar.addfile(info, reader)
 
+            with temp_archive.open("r+b") as archive_fd:
+                os.fsync(archive_fd.fileno())
             publish_archive(temp_archive, output_path)
         finally:
             temp_archive.unlink(missing_ok=True)
@@ -535,6 +561,17 @@ def unpack_app_archive(
             ):
                 raise ApplicationBackupError("Invalid outer container inventory.")
 
+            if hdr.encrypted:
+                encrypted_stream = archive.tar.extractfile(members[1])
+                if encrypted_stream is None:
+                    raise ApplicationBackupError("Missing encrypted payload stream.")
+                with encrypted_stream:
+                    encryption_header = SecureTarHeader.from_bytes(encrypted_stream)
+                if encryption_header.version != 3:
+                    raise ApplicationBackupError("Unsupported encryption format.")
+
+            ensure_free_space(destination, members[1].size)
+
             source = (
                 archive.extract_tar(members[1])
                 if hdr.encrypted
@@ -560,6 +597,13 @@ def unpack_app_archive(
                     packed, mode="r:gz", tarinfo=BoundedTarInfo
                 ) as payload_tar:
                     manifest_member = payload_tar.getmember("manifest.json")
+                    if (
+                        not manifest_member.isfile()
+                        or manifest_member.size > MAX_METADATA
+                    ):
+                        raise ApplicationBackupError(
+                            "Invalid or oversized manifest.json inside application backup."
+                        )
                     f_stream = payload_tar.extractfile(manifest_member)
                     if f_stream is None:
                         raise ApplicationBackupError(
@@ -568,9 +612,18 @@ def unpack_app_archive(
                     manifest = AppBackupManifest.model_validate_json(f_stream.read())
 
                     if materialize:
-                        expected_files = {
-                            safe_name(entry.path): entry for entry in manifest.files
-                        }
+                        expected_files: dict[str, AppBackupFile] = {}
+                        seen_manifest_folded: set[str] = set()
+                        for entry in manifest.files:
+                            clean_entry = safe_name(entry.path)
+                            folded_entry = clean_entry.casefold()
+                            if folded_entry in seen_manifest_folded:
+                                raise ApplicationBackupError(
+                                    f"Duplicate case-folded path in manifest: {entry.path!r}"
+                                )
+                            seen_manifest_folded.add(folded_entry)
+                            expected_files[clean_entry] = entry
+
                         expected_dirs = {safe_name(d) for d in manifest.directories}
                         total_expected_bytes = sum(e.size for e in manifest.files)
                         if (
@@ -584,6 +637,8 @@ def unpack_app_archive(
 
                         extracted_files = 0
                         extracted_bytes = 0
+                        extracted_paths: set[str] = set()
+                        extracted_folded: set[str] = set()
                         for member in payload_tar.getmembers():
                             if member.name == "manifest.json":
                                 continue
@@ -599,10 +654,24 @@ def unpack_app_archive(
                                         f"Unexpected directory entry in archive: {clean_name!r}"
                                     )
                                 target_file.mkdir(parents=True, exist_ok=True)
+                                if os.name != "nt":
+                                    target_file.chmod(0o700)
                             elif member.isreg():
-                                if clean_name not in expected_files:
+                                expected_entry = expected_files.get(clean_name)
+                                if expected_entry is None:
                                     raise ApplicationBackupError(
                                         f"Unexpected file entry in archive: {clean_name!r}"
+                                    )
+                                folded_name = clean_name.casefold()
+                                if folded_name in extracted_folded:
+                                    raise ApplicationBackupError(
+                                        f"Duplicate case-folded file entry in archive: {clean_name!r}"
+                                    )
+                                extracted_folded.add(folded_name)
+                                if member.size != expected_entry.size:
+                                    raise ApplicationBackupError(
+                                        f"File size mismatch for '{clean_name}': "
+                                        f"expected {expected_entry.size}, got {member.size}."
                                     )
                                 extracted_files += 1
                                 if extracted_files > MAX_FILES:
@@ -615,18 +684,41 @@ def unpack_app_archive(
                                     raise ApplicationBackupError(
                                         f"Unable to extract '{clean_name}'."
                                     )
+                                hasher = hashlib.sha256()
+                                file_bytes = 0
                                 with src, open(target_file, "wb") as dst:
                                     while chunk := src.read(ARCHIVE_BUFFER_SIZE):
+                                        file_bytes += len(chunk)
                                         extracted_bytes += len(chunk)
                                         if extracted_bytes > MAX_BYTES:
                                             raise ApplicationBackupError(
                                                 "Archive exceeds maximum uncompressed size."
                                             )
+                                        hasher.update(chunk)
                                         dst.write(chunk)
+                                if file_bytes != expected_entry.size:
+                                    raise ApplicationBackupError(
+                                        f"Extracted size mismatch for '{clean_name}'."
+                                    )
+                                if hasher.hexdigest() != expected_entry.sha256:
+                                    raise ApplicationBackupError(
+                                        f"Integrity check failed: checksum mismatch for '{clean_name}'."
+                                    )
+                                if os.name != "nt":
+                                    target_file.chmod(
+                                        0o700 if expected_entry.executable else 0o600
+                                    )
+                                extracted_paths.add(clean_name)
                             else:
                                 raise ApplicationBackupError(
                                     f"Unsupported archive member type: {member.name!r}"
                                 )
+
+                        missing_files = set(expected_files) - extracted_paths
+                        if missing_files:
+                            raise ApplicationBackupError(
+                                f"Archive is missing expected manifest files: {sorted(missing_files)[0]!r}"
+                            )
                 return manifest
             finally:
                 if packed.is_file():
@@ -746,8 +838,25 @@ def drill_app_backup(
 
     # Save drill in catalog
     catalog = AppBackupCatalog(archive_path.parent)
-    catalog.record_drill(result.backup_id, result)
+    catalog.record_drill(result.backup_id, result, filename=archive_path.name)
     return result
+
+
+def _reject_symlinks(path: Path) -> None:
+    """Reject symbolic links in restore destinations before overwriting."""
+    if path.is_symlink():
+        raise ApplicationBackupError(
+            f"Refusing to restore through symbolic link: {path}"
+        )
+    if path.is_dir():
+        for root, dirs, files in os.walk(path, followlinks=False):
+            root_path = Path(root)
+            for name in dirs + files:
+                candidate = root_path / name
+                if candidate.is_symlink():
+                    raise ApplicationBackupError(
+                        f"Refusing to restore through symbolic link: {candidate}"
+                    )
 
 
 def restore_app_backup(
@@ -774,13 +883,21 @@ def restore_app_backup(
         )
 
         # Determine target components to restore
-        restore_components = (
-            components
-            if components
-            else {c for c, s in manifest.components.items() if s == "included"}
-        )
+        if components is None:
+            restore_components: set[AppComponent] = {
+                c for c, s in manifest.components.items() if s == "included"
+            }
+        else:
+            if not components:
+                raise ApplicationBackupError("At least one component must be selected.")
+            invalid = sorted(set(components) - set(APP_COMPONENTS))
+            if invalid:
+                raise ApplicationBackupError(
+                    f"Unknown restore component(s): {', '.join(invalid)}."
+                )
+            restore_components = set(components)
 
-        # Check integrity of target files
+        # Check integrity of target files (deliberate staged-file readback verification)
         for f_entry in manifest.files:
             if f_entry.component not in restore_components:
                 continue
@@ -794,17 +911,89 @@ def restore_app_backup(
                     f"Integrity check failed: checksum mismatch for '{f_entry.path}'."
                 )
 
+        # Preflight all selected destinations (including configured roots) for symlinks before writing any files
+        excluded_from_cfg = EXCLUDED_DIR_NAMES | {
+            "credentials",
+            "plugins",
+            "db",
+        }
+        if restore_components & {"config", "credentials", "data"}:
+            dst_cfg_root = Path(config_dir)
+            if dst_cfg_root.is_symlink():
+                raise ApplicationBackupError(
+                    f"Refusing to restore through symbolic link: {dst_cfg_root}"
+                )
+        if restore_components & {"plugins", "data"}:
+            dst_data_root = Path(data_dir)
+            if dst_data_root.is_symlink():
+                raise ApplicationBackupError(
+                    f"Refusing to restore through symbolic link: {dst_data_root}"
+                )
+
+        if "config" in restore_components:
+            src_cfg = temp_dir / APP_PREFIXES["config"]
+            if src_cfg.is_dir():
+                dst_cfg = Path(config_dir)
+                for item in src_cfg.iterdir():
+                    if item.name in excluded_from_cfg:
+                        continue
+                    _reject_symlinks(dst_cfg / item.name)
+
+        if "credentials" in restore_components:
+            src_creds = temp_dir / APP_PREFIXES["credentials"]
+            if src_creds.is_dir():
+                dst_creds = Path(config_dir) / "credentials"
+                if dst_creds.is_symlink():
+                    raise ApplicationBackupError(
+                        f"Refusing to restore through symbolic link: {dst_creds}"
+                    )
+                for item in src_creds.iterdir():
+                    if item.is_file():
+                        _reject_symlinks(dst_creds / item.name)
+
+        if "plugins" in restore_components:
+            src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
+            if src_plugins.is_dir():
+                dst_plugins = Path(data_dir) / "plugins"
+                if dst_plugins.is_symlink():
+                    raise ApplicationBackupError(
+                        f"Refusing to restore through symbolic link: {dst_plugins}"
+                    )
+                for item in src_plugins.iterdir():
+                    _reject_symlinks(dst_plugins / item.name)
+
+        if "data" in restore_components:
+            if (temp_dir / APP_PREFIXES["plugins"]).is_dir():
+                _reject_symlinks(Path(config_dir) / "plugins")
+            if (temp_dir / APP_PREFIXES["data"] / "themes").is_dir():
+                _reject_symlinks(Path(data_dir) / "themes")
+
+        target_db_path: Path | None = None
+        database_instance: Database | None = None
+        if "database" in restore_components:
+            src_db_dir = temp_dir / APP_PREFIXES["database"]
+            if src_db_dir.is_dir():
+                database_instance = Database(db_url)
+                sync_url = database_instance._get_sync_db_url()
+                target_db_path = _sqlite_path_from_url(sync_url)
+                if (
+                    (src_db_dir / "database.sqlite3").is_file()
+                    and target_db_path is not None
+                    and (
+                        target_db_path.is_symlink()
+                        or target_db_path.parent.is_symlink()
+                    )
+                ):
+                    raise ApplicationBackupError(
+                        f"Refusing to restore database through symbolic link: {target_db_path}"
+                    )
+
         # 1. Restore Config
         if "config" in restore_components:
             src_cfg = temp_dir / APP_PREFIXES["config"]
             if src_cfg.is_dir():
                 dst_cfg = Path(config_dir)
                 dst_cfg.mkdir(parents=True, exist_ok=True)
-                excluded_from_cfg = EXCLUDED_DIR_NAMES | {
-                    "credentials",
-                    "plugins",
-                    "db",
-                }
                 for item in src_cfg.iterdir():
                     if item.name in excluded_from_cfg:
                         continue
@@ -823,8 +1012,7 @@ def restore_app_backup(
                 for item in src_creds.iterdir():
                     dst_item = dst_creds / item.name
                     if item.is_file():
-                        shutil.copy2(item, dst_item)
-                        protect(dst_item)
+                        atomic_bytes(dst_item, item.read_bytes())
 
         # 3. Restore Plugins (user-installed plugin modules -> data_dir/plugins)
         if "plugins" in restore_components:
@@ -854,44 +1042,82 @@ def restore_app_backup(
                 shutil.copytree(src_themes, dst_themes, dirs_exist_ok=True)
 
         # 5. Restore Database
-        if "database" in restore_components:
+        if "database" in restore_components and database_instance is not None:
             src_db_dir = temp_dir / APP_PREFIXES["database"]
             if src_db_dir.is_dir():
                 raw_sqlite = src_db_dir / "database.sqlite3"
                 json_dump = src_db_dir / "db_data.json"
 
-                database_instance = Database(db_url)
-                database_instance.initialize()
-                try:
-                    sync_url = database_instance._get_sync_db_url()
-                    target_db_path = _sqlite_path_from_url(sync_url)
-                    if raw_sqlite.is_file() and target_db_path is not None:
-                        target_db_path.parent.mkdir(parents=True, exist_ok=True)
-                        database_instance.close()
-                        staged_db = (
-                            target_db_path.parent
-                            / f".{target_db_path.name}.{uuid4().hex}.restore"
+                if raw_sqlite.is_file() and target_db_path is not None:
+                    target_db_path.parent.mkdir(parents=True, exist_ok=True)
+                    staged_db = (
+                        target_db_path.parent
+                        / f".{target_db_path.name}.{uuid4().hex}.restore"
+                    )
+                    rollback_db: Path | None = None
+                    if target_db_path.is_file():
+                        rb_fd_num, rb_path_str = tempfile.mkstemp(
+                            prefix=f".{target_db_path.name}.",
+                            suffix=".pre-restore.sqlite3",
+                            dir=target_db_path.parent,
                         )
-                        try:
-                            shutil.copy2(raw_sqlite, staged_db)
-                            for sidecar in ("-wal", "-shm"):
-                                sidecar_path = Path(f"{target_db_path}{sidecar}")
-                                try:
-                                    sidecar_path.unlink(missing_ok=True)
-                                except PermissionError:
-                                    pass
+                        os.close(rb_fd_num)
+                        rollback_db = Path(rb_path_str)
+                        protect(rollback_db)
+                        _backup_sqlite_file(target_db_path, rollback_db)
+                        with rollback_db.open("r+b") as rb_init_fd:
+                            os.fsync(rb_init_fd.fileno())
+                        fsync_directory(target_db_path.parent)
+                    preserve_rollback = False
+                    try:
+                        shutil.copy2(raw_sqlite, staged_db)
+                        with staged_db.open("r+b") as staged_fd:
+                            os.fsync(staged_fd.fileno())
+                        for sidecar in ("-wal", "-shm", "-journal"):
+                            sidecar_path = Path(f"{target_db_path}{sidecar}")
+                            sidecar_path.unlink(missing_ok=True)
+                        os.replace(staged_db, target_db_path)
+                        fsync_directory(target_db_path.parent)
+                    except Exception as replace_exc:
+                        if rollback_db is not None and rollback_db.is_file():
+                            rollback_stage = (
+                                target_db_path.parent
+                                / f".{target_db_path.name}.{uuid4().hex}.rollback"
+                            )
                             try:
-                                os.replace(staged_db, target_db_path)
-                            except PermissionError:
-                                shutil.copy2(raw_sqlite, target_db_path)
-                        finally:
-                            staged_db.unlink(missing_ok=True)
-                    elif json_dump.is_file():
+                                shutil.copy2(rollback_db, rollback_stage)
+                                with rollback_stage.open("r+b") as rb_fd:
+                                    os.fsync(rb_fd.fileno())
+                                os.replace(rollback_stage, target_db_path)
+                                fsync_directory(target_db_path.parent)
+                            except Exception as rollback_exc:
+                                preserve_rollback = True
+                                logger.error(
+                                    "Failed to restore pre-restore SQLite snapshot for %s; "
+                                    "recoverable pre-restore snapshot preserved at %s",
+                                    target_db_path,
+                                    rollback_db,
+                                    exc_info=rollback_exc,
+                                )
+                                raise ApplicationBackupError(
+                                    f"Database restore failed ({replace_exc}) and automatic rollback also failed ({rollback_exc}). "
+                                    f"Pre-restore SQLite snapshot preserved at: {rollback_db}"
+                                ) from replace_exc
+                            finally:
+                                rollback_stage.unlink(missing_ok=True)
+                        raise
+                    finally:
+                        staged_db.unlink(missing_ok=True)
+                        if rollback_db is not None and not preserve_rollback:
+                            rollback_db.unlink(missing_ok=True)
+                elif json_dump.is_file():
+                    database_instance.initialize()
+                    try:
                         content = json_dump.read_text(encoding="utf-8")
                         backup_data = json.loads(content)
                         run_async(restore_database(database_instance, backup_data))
-                finally:
-                    database_instance.close()
+                    finally:
+                        database_instance.close()
 
     return manifest
 

@@ -422,3 +422,174 @@ def test_forecast_includes_eligible_catch_up_before_first_claim(catch_up, expect
         bool(next_attempt(config, record, START + timedelta(hours=1), "job"))
         is expected
     )
+
+
+async def test_failed_manual_run_does_not_auto_retry_or_block_schedule(
+    app_context, populated_server, monkeypatch
+):
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
+
+    failing_execute = AsyncMock(side_effect=RuntimeError("manual failure"))
+    ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        failing_execute,
+        moment=START - timedelta(minutes=10),
+    )
+    assert ran is True
+    state = await service.repository.state("job")
+    assert state["status"] == "failed"
+    assert state["next_retry_at"] is None
+
+    # Subsequent tick before the scheduled occurrence must NOT auto-retry the failed manual run
+    retry_ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        failing_execute,
+        moment=START - timedelta(minutes=5),
+    )
+    assert retry_ran is False
+    assert failing_execute.await_count == 1
+
+    # When the scheduled calendar occurrence arrives, it runs normally
+    scheduled_execute = AsyncMock()
+    scheduled_ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        scheduled_execute,
+        moment=START + timedelta(minutes=1),
+    )
+    assert scheduled_ran is True
+    assert scheduled_execute.await_count == 1
+
+
+async def test_expired_lease_is_reclaimable(app_context, populated_server, monkeypatch):
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    await service.repository.state(
+        "job",
+        {
+            "lease": "stale-lease-id",
+            "lease_expires_at": (START - timedelta(minutes=5)).isoformat(),
+            "status": "running",
+        },
+    )
+    execute = AsyncMock()
+    ran = await run_schedule(
+        service.repository,
+        "job",
+        config,
+        populated_server,
+        execute,
+        moment=START + timedelta(minutes=1),
+    )
+    assert ran is True
+    assert execute.await_count == 1
+    state = await service.repository.state("job")
+    assert "lease" not in state
+    assert "lease_expires_at" not in state
+    assert state["status"] == "completed"
+
+
+async def test_lease_expiry_consistent_across_edit_delete_control_and_recover(
+    app_context, populated_server, monkeypatch
+):
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    now = datetime.now(timezone.utc)
+
+    # 1. Editing a schedule with an ACTIVE lease preserves both lease and lease_expires_at
+    active_exp = (now + timedelta(minutes=30)).isoformat()
+    await service.repository.state(
+        "job",
+        {
+            "lease": "active-lease",
+            "lease_expires_at": active_exp,
+            "status": "running",
+        },
+    )
+    edited_config = dict(config, time="04:00")
+    await service.repository.save("job", edited_config)
+    edited_state = await service.repository.state("job")
+    assert edited_state["lease"] == "active-lease"
+    assert edited_state["lease_expires_at"] == active_exp
+
+    # 2. Startup recovery clears BOTH lease and lease_expires_at
+    await service.repository.recover()
+    recovered_state = await service.repository.state("job")
+    assert "lease" not in recovered_state
+    assert "lease_expires_at" not in recovered_state
+
+    # 3. Expired lease on a disabled schedule does not block control or delete, and shows as stale
+    expired_exp = (now - timedelta(minutes=10)).isoformat()
+    disabled_config = dict(edited_config, enabled=False)
+    await service.repository.save("job", disabled_config)
+    await service.repository.state(
+        "job",
+        {
+            "lease": "stale-lease",
+            "lease_expires_at": expired_exp,
+            "status": "running",
+        },
+    )
+    diag = await service.diagnostic_snapshot()
+    assert diag.values["running_executions"] == 0
+    assert diag.values["stale_leases"] == 1
+
+    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
+    controlled_state = await service.repository.state("job")
+    assert "lease" not in controlled_state
+    assert controlled_state["requested_slot"].startswith("manual:")
+
+    # Re-apply expired lease and verify delete succeeds
+    await service.repository.state(
+        "job",
+        {
+            "lease": "stale-lease-2",
+            "lease_expires_at": expired_exp,
+            "status": "running",
+        },
+    )
+    await service.delete("job")
+    assert "job" not in await service.configurations()
+
+
+async def test_live_in_process_schedule_protected_when_lease_expired_and_naive_timestamps(
+    app_context, populated_server, monkeypatch
+):
+    from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.scheduler.runner import has_active_lease
+
+    # Naive and malformed lease timestamps must not raise
+    assert has_active_lease({"lease": "l1", "lease_expires_at": "2099-01-01T00:00:00"})
+    assert has_active_lease({"lease": "l1", "lease_expires_at": 12345})
+
+    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    expired_exp = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    await service.repository.state(
+        "job",
+        {
+            "lease": "long-running-lease",
+            "lease_expires_at": expired_exp,
+            "status": "running",
+        },
+    )
+    service._active_schedules.add("job")
+    try:
+        diag = await service.diagnostic_snapshot()
+        assert diag.values["running_executions"] == 1
+        assert diag.values["stale_leases"] == 0
+
+        with pytest.raises(UserInputError, match="already running"):
+            await service.control(
+                ControlScheduleRequest(schedule_id="job", action="run_now")
+            )
+        with pytest.raises(UserInputError, match="Wait for the active schedule run"):
+            await service.delete("job")
+    finally:
+        service._active_schedules.discard("job")

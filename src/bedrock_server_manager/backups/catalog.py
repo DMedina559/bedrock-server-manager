@@ -623,11 +623,23 @@ class ManagedBackups:
                 not budget or sum(i.size for i in ordered) <= budget
             ):
                 return CleanupResult(retained=sorted(retained))
-            # Require an unchanged validated capture or a verified recovery point.
+            # Require an unchanged validated capture or a verified recovery point
+            # whose decryption key is available if encrypted.
             # Retention never initiates expensive full extraction implicitly.
+            try:
+                keyring_metadata = self.credentials.metadata()
+                known_keys = {
+                    item["key_id"]
+                    for item in keyring_metadata.get("keys", [])
+                    if isinstance(item, dict) and item.get("key_id")
+                }
+            except Exception:
+                known_keys = set()
             usable = None
             for item in ordered:
                 try:
+                    if item.encrypted and item.key_id not in known_keys:
+                        continue
                     record = metadata.get(item.filename, {})
                     trusted = (
                         item.verification.status == "verified"

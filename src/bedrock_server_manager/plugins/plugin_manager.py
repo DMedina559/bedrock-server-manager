@@ -387,15 +387,17 @@ class PluginManager:
         return ui_routes
 
     @staticmethod
-    def _event_owners(plugin: PluginBase) -> set[str]:
-        return {
-            f"plugin:{name}"
-            for name in (
-                getattr(getattr(plugin, "api", None), "_plugin_name", None),
-                getattr(plugin, "name", None),
-            )
-            if name
-        }
+    def _event_owners(plugin: PluginBase) -> tuple[str, ...]:
+        owners: list[str] = []
+        for name in (
+            getattr(getattr(plugin, "api", None), "_plugin_name", None),
+            getattr(plugin, "name", None),
+        ):
+            if name:
+                owner = f"plugin:{name}"
+                if owner not in owners:
+                    owners.append(owner)
+        return tuple(owners)
 
     async def dispatch_event(
         self, target_plugin: PluginBase, event_name: str, *args: Any, **kwargs: Any
@@ -414,14 +416,14 @@ class PluginManager:
             and not getattr(method, "_app_event_names", None)
         ):
             temporary = self.events.subscribe(
-                event_name, method, owner=next(iter(owners)), active=False
+                event_name, method, owner=owners[0], active=False
             )
         try:
             await self.events.emit(
                 event_name,
                 kwargs,
                 *args,
-                target_owners=owners,
+                target_owners=set(owners),
                 strict=lifecycle,
                 public=False,
             )
@@ -907,9 +909,9 @@ class PluginManager:
 
         return [p for p in sorted_plugins if p in plugin_classes]
 
-    def get_granted_permissions(self, plugin_name: str) -> frozenset[str]:
-        """Return the immutable capability permission set granted to a loaded plugin."""
-        return self._granted_permissions.get(plugin_name, frozenset())
+    def get_granted_permissions(self, plugin_name: str) -> frozenset[str] | None:
+        """Return the immutable capability permission set granted to a loaded plugin, or None if unknown."""
+        return self._granted_permissions.get(plugin_name)
 
     def _validate_plugin_permissions(
         self, plugin_name: str, instance: PluginBase, plugin_logger: logging.Logger

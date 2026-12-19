@@ -65,11 +65,18 @@ class SchedulerRepository:
                     )
                 )
             elif row.configuration != config:
+                from ...scheduler.runner import has_active_lease
+
                 row.configuration = config
-                lease = row.state.get("lease")
+                previous_state = dict(row.state)
                 row.state = self._activation(config)
-                if lease:
-                    row.state = dict(row.state, lease=lease)
+                if has_active_lease(previous_state):
+                    preserved = {"lease": previous_state["lease"]}
+                    if previous_state.get("lease_expires_at"):
+                        preserved["lease_expires_at"] = previous_state[
+                            "lease_expires_at"
+                        ]
+                    row.state = dict(row.state, **preserved)
 
     @staticmethod
     def _activation(config):
@@ -153,10 +160,13 @@ class SchedulerRepository:
         return result
 
     async def delete(self, name):
+        from ...scheduler.runner import has_active_lease
+
         async with self._write((name,)) as session:
             row = await session.get(Schedule, name)
             if row is not None and (
-                row.state.get("status") == "running" or row.state.get("lease")
+                has_active_lease(row.state)
+                or (row.state.get("status") == "running" and not row.state.get("lease"))
             ):
                 from ...error import UserInputError
 
@@ -294,11 +304,13 @@ class SchedulerRepository:
                 row.status = "interrupted"
                 row.finished_at = datetime.now(timezone.utc).isoformat()
                 row.error = "Application stopped before the task completed."
+            from ...scheduler.runner import clear_lease
+
             schedules = (await session.execute(select(Schedule))).scalars().all()
             for row in schedules:
                 if row.state.get("status") == "running" or row.state.get("lease"):
                     value = dict(row.state)
-                    value.pop("lease", None)
+                    clear_lease(value)
                     row.state = dict(
                         value,
                         status="interrupted",

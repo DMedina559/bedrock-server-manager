@@ -314,7 +314,12 @@ class PasskeyService:
             return self._passkey_info(row)
 
     async def revoke_passkey(
-        self, owner_id: str, passkey_id: str, *, is_admin_role: bool = False
+        self,
+        owner_id: str,
+        passkey_id: str,
+        *,
+        is_admin_role: bool = False,
+        keep_session_id: str | None = None,
     ) -> None:
         now = int(time.time())
         async with self.context.storage.transaction() as session:
@@ -349,6 +354,9 @@ class PasskeyService:
                         "Administrator MFA is required; enroll a replacement factor or use local recovery",
                     )
             await self.context.session_service.advance_auth_revision(session, owner_id)
+            await self.context.session_service.revoke_in_transaction(
+                session, owner_id, keep_id=keep_session_id
+            )
             row.revoked_at = now
             self.context.session_service.add_event(
                 session,
@@ -356,6 +364,7 @@ class PasskeyService:
                 "passkey_revoked",
                 {"passkey_id": passkey_id, "name": row.name},
             )
+        await self.context.session_service.close_revoked(owner_id)
         await self.context.session_service.publish(owner_id, "passkey_revoked")
 
     async def begin_passkey_authentication(

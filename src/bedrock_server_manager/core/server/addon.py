@@ -663,8 +663,12 @@ class ServerAddons:
                 addon_name,
             )
             active_world_name = await self.server.get_world_name()
-            active_world_dir = os.path.join(
-                self.server.paths.server_dir, "worlds", active_world_name
+            active_world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    active_world_name,
+                    single_segment=True,
+                )
             )
             behavior_packs_target_base = os.path.join(
                 active_world_dir, "behavior_packs"

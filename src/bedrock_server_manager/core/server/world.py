@@ -66,7 +66,11 @@ class ServerWorlds:
         )
 
     async def extract_mcworld(
-        self, mcworld_file_path: str, target_world_dir_name: str
+        self,
+        mcworld_file_path: str,
+        target_world_dir_name: str,
+        *,
+        allow_absolute_target: bool = False,
     ) -> str:
         """Validate and extract a world archive, returning its installed directory.
 
@@ -81,7 +85,7 @@ class ServerWorlds:
                 raise MissingArgumentError(
                     "Target world directory name cannot be empty."
                 )
-            if os.path.isabs(target_world_dir_name):
+            if allow_absolute_target and os.path.isabs(target_world_dir_name):
                 full_target_extract_dir = os.path.normpath(target_world_dir_name)
             else:
                 full_target_extract_dir = str(

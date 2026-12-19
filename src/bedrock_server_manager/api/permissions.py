@@ -30,7 +30,8 @@ async def set_permissions(
     player_name = request.player_name
     permission = request.permission
     server = app_context.get_server(server_name)
-    await server.permissions.set_player_permission(xuid, permission, player_name)
+    async with server.operation_lock:
+        await server.permissions.set_player_permission(xuid, permission, player_name)
     return SetPermissionsResponse(
         server_name=server_name,
         status="success",
