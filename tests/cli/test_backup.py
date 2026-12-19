@@ -10,6 +10,8 @@ from bedrock_server_manager.utils.threads import run_in_thread
 @pytest.fixture
 def invoke_backup(app_context, runner):
     async def invoke(*arguments):
+        if arguments and arguments[0] == "restore" and app_context._db is not None:
+            await app_context._db.shutdown()
         return await run_in_thread(
             runner.invoke,
             backup,
