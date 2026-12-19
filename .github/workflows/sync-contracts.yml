@@ -16,7 +16,11 @@ concurrency:
 
 jobs:
   sync-local:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -27,7 +31,6 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.workflow_run.head_sha || 'dev' }}
-          token: ${{ steps.auth.outputs.token }}
           persist-credentials: false
 
       - uses: DMedina559/.github/actions/setup-python-env@main
@@ -44,7 +47,7 @@ jobs:
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            pre-commit run --all-files || true
+            pre-commit run --all-files || pre-commit run --all-files
             python scripts/check_api_callers.py
             python scripts/generate_plugin_api.py --check
           else
@@ -87,7 +90,11 @@ jobs:
             chore
 
   export-and-dispatch:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
