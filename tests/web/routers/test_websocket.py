@@ -62,6 +62,32 @@ async def test_websocket_auth_via_cookie(
         assert json.loads(await socket.recv())["status"] == "success"
 
 
+@pytest.mark.parametrize("header", ["Basic invalid", "Bearer invalid", "Bearer"])
+async def test_websocket_invalid_header_never_falls_back_to_cookie(
+    websocket_client, unauth_client, app_context, test_user, header
+):
+    token = await create_access_token(app_context, {"sub": test_user.username})
+    unauth_client.cookies.set("access_token_cookie", token)
+    async with websocket_client(additional_headers={"Authorization": header}) as socket:
+        await socket.send(json.dumps({"action": "authenticate"}))
+        with pytest.raises(ConnectionClosed) as failure:
+            await socket.recv()
+        assert failure.value.rcvd.code == 1008
+
+
+async def test_websocket_rejects_ambiguous_header_and_frame(
+    websocket_client, app_context, test_user
+):
+    token = await create_access_token(app_context, {"sub": test_user.username})
+    async with websocket_client(
+        additional_headers={"Authorization": f"Bearer {token}"}
+    ) as socket:
+        await socket.send(json.dumps({"action": "authenticate", "token": token}))
+        with pytest.raises(ConnectionClosed) as failure:
+            await socket.recv()
+        assert failure.value.rcvd.code == 1008
+
+
 async def test_websocket_providers_report_results_and_safe_failures(
     websocket_client, app_context, test_user
 ):

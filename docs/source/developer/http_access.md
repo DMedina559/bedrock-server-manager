@@ -134,7 +134,7 @@ owner's **current** role and server assignments. Revocation, expiry, disabling o
 deleting the owner, and role reductions take effect on subsequent requests and
 socket deliveries. Integration credentials cannot manage accounts, permissions,
 or credentials, and cannot exchange themselves for an unrestricted JWT.
-They must be supplied as bearer headers or the WebSocket authentication frame,
+They must be supplied as HTTP or WebSocket bearer headers or the WebSocket authentication frame,
 never cookies or URL parameters. Swagger's IntegrationToken bearer scheme accepts
 a pasted named credential. Logging out of a client discards its local copy;
 revocation is an explicit, separate operation.
@@ -162,16 +162,19 @@ Connect to the WebSocket endpoint at `/ws` and send an authentication frame with
 
 ```json
 {
+  "action": "authenticate",
   "token": "bsm_it_your_token_here"
 }
 ```
+
+Alternatively, supply `Authorization: Bearer bsm_it_...` in the WebSocket upgrade headers and send only `{"action": "authenticate"}`. Do not supply credentials in both places.
 
 BSM validates the token, binds the connection to the principal and its authorized scopes, and returns an authentication confirmation:
 
 ```json
 {
-  "type": "auth_success",
-  "user": { "username": "admin", "role": "admin" }
+  "status": "success",
+  "message": "Authenticated successfully"
 }
 ```
 

@@ -267,8 +267,9 @@ async def test_task_reads_do_not_cross_integration_credentials(
     ).status_code == 404
 
 
+@pytest.mark.parametrize("header_auth", [False, True])
 async def test_websocket_token_topics_and_revocation(
-    admin_auth_client, websocket_client, app_context, access_servers
+    admin_auth_client, websocket_client, app_context, access_servers, header_auth
 ):
     import json
 
@@ -279,10 +280,12 @@ async def test_websocket_token_topics_and_revocation(
         permissions=["account:read", "servers:read"],
         server_ids=[access_servers["alpha"]],
     )
-    async with websocket_client() as socket:
-        await socket.send(
-            json.dumps({"action": "authenticate", "token": issued["token"]})
-        )
+    headers = {"Authorization": f"Bearer {issued['token']}"} if header_auth else {}
+    frame = {"action": "authenticate"}
+    if not header_auth:
+        frame["token"] = issued["token"]
+    async with websocket_client(additional_headers=headers) as socket:
+        await socket.send(json.dumps(frame))
         assert json.loads(await socket.recv())["status"] == "success"
         for topic, expected in (
             ("resource-monitor:alpha", "success"),
