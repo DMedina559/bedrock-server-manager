@@ -23,20 +23,12 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: Resolve sync token
-        id: auth
-        uses: DMedina559/.github/actions/get-sync-token@main
-        with:
-          app-id: ${{ secrets.SYNC_APP_ID }}
-          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-          repositories: bedrock-server-manager
-          fallback-token: ${{ secrets.CROSS_REPO_TOKEN || github.token }}
-
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || 'dev' }}
           token: ${{ steps.auth.outputs.token }}
+          persist-credentials: false
 
       - uses: DMedina559/.github/actions/setup-python-env@main
         with:
@@ -59,6 +51,26 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "No plugin API or doc changes detected."
           fi
+
+      - name: Resolve sync token
+        if: steps.changes.outputs.changed == 'true'
+        id: auth
+        uses: DMedina559/.github/actions/get-sync-token@main
+        with:
+          app-id: ${{ secrets.SYNC_APP_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          repositories: bedrock-server-manager
+          fallback-token: ${{ secrets.CROSS_REPO_TOKEN || github.token }}
+
+      - name: Validate sync token
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY" --silent || {
+            echo "::error::Sync token is invalid or cannot access the repository."
+            exit 1
+          }
 
       - name: Create or update Pull Request
         if: steps.changes.outputs.changed == 'true'
@@ -99,7 +111,8 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || 'dev' }}
           persist-credentials: false
 
       - uses: DMedina559/.github/actions/setup-python-env@main
@@ -112,7 +125,7 @@ jobs:
           python -m bedrock_server_manager.web.contract --output "$RUNNER_TEMP/openapi.json"
           hash=$(sha256sum "$RUNNER_TEMP/openapi.json" | awk '{print $1}')
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          echo "sha=${{ github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch contract sync to downstream repositories
         uses: actions/github-script@v9
@@ -121,13 +134,18 @@ jobs:
           script: |
             const targets = ['bsm-api-client', 'bsm-frontend', 'minecraft'];
             for (const repo of targets) {
-              await github.rest.repos.createDispatchEvent({
-                owner: 'DMedina559',
-                repo,
-                event_type: 'bsm-contract-updated',
-                client_payload: {
-                  backend_sha: '${{ steps.contract.outputs.sha }}',
-                  contract_hash: '${{ steps.contract.outputs.hash }}'
-                }
-              });
+              try {
+                await github.rest.repos.createDispatchEvent({
+                  owner: 'DMedina559',
+                  repo,
+                  event_type: 'bsm-contract-updated',
+                  client_payload: {
+                    backend_sha: process.env.BACKEND_SHA,
+                    contract_hash: process.env.CONTRACT_HASH
+                  }
+                });
+                core.info(`Dispatched contract sync to ${repo}`);
+              } catch (error) {
+                core.setFailed(`Unable to dispatch contract sync to ${repo}: ${error.message}`);
+              }
             }
