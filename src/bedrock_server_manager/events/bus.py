@@ -1034,18 +1034,10 @@ class EventBus:
                     )
                     or (owners is not None and subscription.owner in owners)
                 )
-                declared_private = (
-                    self.registry.declared(envelope.name) and not definition.public
-                )
                 if private and (
                     (observer and not (subscription.kind == "observer" and visible))
                     or (not observer and subscription.kind == "hook" and not visible)
-                    or (
-                        not observer
-                        and subscription.kind == "kwargs"
-                        and declared_private
-                        and not visible
-                    )
+                    or (not observer and subscription.kind == "kwargs" and not visible)
                 ):
                     continue
                 if subscription.token not in self._subscriptions or (

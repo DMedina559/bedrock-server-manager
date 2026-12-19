@@ -92,11 +92,20 @@ async def test_custom_event_system(app_context, plugin_factory):
         "test:event",
         {"kw": "val", "_triggering_plugin": "sender_plugin"},
         "arg1",
-        public=False,
     )
     assert plugin.received == [
         (("arg1",), {"kw": "val", "_triggering_plugin": "sender_plugin"})
     ]
+
+
+async def test_private_event_blocked_for_kwargs_listener(app_context, plugin_factory):
+    plugin = await plugin_factory("listener", EVENT_PLUGIN)
+    await app_context.events.emit(
+        "test:event",
+        {"secret": "internal"},
+        public=False,
+    )
+    assert plugin.received == []
 
 
 async def test_reload_plugins(app_context, plugin_factory):
@@ -106,9 +115,22 @@ async def test_reload_plugins(app_context, plugin_factory):
     assert manager.get_plugin_status("listener") == "LOADED"
     new_plugin = next(p for p in manager.plugins if p.api._plugin_name == "listener")
     assert new_plugin is not old_plugin
-    await manager.events.emit("test:event", {"payload": "reloaded"}, public=False)
+    await manager.events.emit("test:event", {"payload": "reloaded"})
     assert new_plugin.received == [((), {"payload": "reloaded"})]
     assert old_plugin.received == []
+
+
+def test_event_owners_canonical_order():
+    from types import SimpleNamespace
+
+    from bedrock_server_manager.plugins.plugin_manager import PluginManager
+
+    fake_plugin = SimpleNamespace(
+        name="My Custom Display Name",
+        api=SimpleNamespace(_plugin_name="my_plugin_key"),
+    )
+    owners = PluginManager._event_owners(fake_plugin)  # type: ignore[arg-type]
+    assert owners == ("plugin:my_plugin_key", "plugin:My Custom Display Name")
 
 
 def test_path_traversal_rejection(app_context):

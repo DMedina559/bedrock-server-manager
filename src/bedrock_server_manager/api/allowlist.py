@@ -32,7 +32,8 @@ async def add_to_allowlist(
         "Adding %s player(s) to allowlist for '%s'.", len(new_players_data), server_name
     )
     server = app_context.get_server(server_name)
-    added_count = await server.allowlist.add_to_allowlist(new_players_data)
+    async with server.operation_lock:
+        added_count = await server.allowlist.add_to_allowlist(new_players_data)
     return AddToAllowlistResponse.model_validate(
         {
             "status": "success",
@@ -76,11 +77,12 @@ async def remove_from_allowlist(
         )
     server = app_context.get_server(server_name)
     removed_players, not_found_players = ([], [])
-    for player in player_names:
-        if await server.allowlist.remove_from_allowlist(player):
-            removed_players.append(player)
-        else:
-            not_found_players.append(player)
+    async with server.operation_lock:
+        for player in player_names:
+            if await server.allowlist.remove_from_allowlist(player):
+                removed_players.append(player)
+            else:
+                not_found_players.append(player)
     return RemoveFromAllowlistResponse.model_validate(
         {
             "status": "success",

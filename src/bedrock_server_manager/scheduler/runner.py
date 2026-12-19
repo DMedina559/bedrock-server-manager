@@ -13,9 +13,39 @@ from uuid import uuid4
 from ..logging import log_operation_error
 from .engine import occurrences, signature
 
+LEASE_TTL_SECONDS = 3600
+
 
 class DeferredRun(Exception):
     """Contention postpones work without consuming its retry budget."""
+
+
+def has_active_lease(record, moment=None) -> bool:
+    """Return True when a record holds an unexpired execution lease."""
+    if not record.get("lease"):
+        return False
+    expires = record.get("lease_expires_at")
+    if not expires:
+        return True
+    now = moment if moment is not None else datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    try:
+        parsed = datetime.fromisoformat(expires)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return bool(now < parsed)
+    except (ValueError, TypeError):
+        return True
+
+
+def clear_lease(record) -> None:
+    """Remove lease token and expiration fields from a schedule state record."""
+    record.pop("lease", None)
+    record.pop("lease_expires_at", None)
+
+
+_has_active_lease = has_active_lease
 
 
 def activation(config, moment=None):
@@ -29,13 +59,17 @@ def activation(config, moment=None):
 
 def candidate(config, record, moment, name=""):
     """Choose a pending retry, explicit request, or latest eligible occurrence."""
-    if record.get("lease"):
+    if _has_active_lease(record, moment):
         return None
     if record.get("requested_slot"):
         return record["requested_slot"], moment, True
     if not config["enabled"]:
         return None
-    pending = record.get("status") in ("failed", "interrupted", "deferred")
+    pending = (
+        record.get("status") == "deferred"
+        if record.get("manual")
+        else record.get("status") in ("failed", "interrupted", "deferred")
+    )
     if pending and record.get("slot") and record.get("occurrence_at"):
         occurrence = datetime.fromisoformat(record["occurrence_at"])
         retry = record.get("next_retry_at")
@@ -94,7 +128,8 @@ async def run_schedule(
         record["last_evaluated_at"] = now.isoformat()
         if choice is None:
             if (
-                not record.get("lease")
+                not _has_active_lease(record, now)
+                and not record.get("manual")
                 and record.get("status") in ("failed", "interrupted", "deferred")
                 and record.get("occurrence_at")
                 and now - datetime.fromisoformat(record["occurrence_at"])
@@ -149,6 +184,7 @@ async def run_schedule(
             attempts=attempts + 1,
             begun=True,
             lease=lease,
+            lease_expires_at=(now + timedelta(seconds=LEASE_TTL_SECONDS)).isoformat(),
             status="running",
             next_retry_at=None,
             blocked_reason=None,
@@ -198,6 +234,7 @@ async def run_schedule(
         if record.get("lease") != lease:
             return
         record.pop("lease", None)
+        record.pop("lease_expires_at", None)
         # An edit/pause made during this run owns its new cursor.
         if signature(current) != signature(config):
             return
@@ -215,6 +252,8 @@ async def run_schedule(
                 attempts=max(0, record["attempts"] - 1),
                 blocked_reason="interactive_work",
             )
+        elif record.get("manual"):
+            record.update(next_retry_at=None, blocked_reason=None)
         else:
             record["next_retry_at"] = (
                 (finished + timedelta(seconds=60 * 2 ** record["attempts"])).isoformat()
@@ -229,7 +268,7 @@ async def run_schedule(
             ) - datetime.fromisoformat(record["occurrence_at"]) >= timedelta(days=1):
                 record.update(next_retry_at=None, blocked_reason="retry_expired")
 
-    await repository.mutate(name, finish)
+    await asyncio.shield(repository.mutate(name, finish))
     logger.info(
         "Scheduled run finished: schedule=%s outcome=%s duration_ms=%.3f",
         name,
@@ -243,11 +282,16 @@ async def run_schedule(
 
 def next_attempt(config, record, moment, name):
     """Forecast pending work separately from the next calendar occurrence."""
-    if record.get("lease"):
+    if _has_active_lease(record, moment):
         return None
     try:
         retry = record.get("next_retry_at")
-        if retry and config["enabled"] and record.get("attempts", 0) < 3:
+        if (
+            retry
+            and config["enabled"]
+            and not record.get("manual")
+            and record.get("attempts", 0) < 3
+        ):
             occurrence = datetime.fromisoformat(record["occurrence_at"])
             if moment - occurrence < timedelta(days=1):
                 return retry

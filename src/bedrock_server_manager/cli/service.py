@@ -216,7 +216,11 @@ def service():
     help="Configure as a system-wide service (Linux only, requires sudo).",
 )
 @click.option("--username", help="Username to run the Windows service as.")
-@click.option("--password", help="Password for the user.")
+@click.option(
+    "--password",
+    envvar="BSM_SERVICE_PASSWORD",
+    help="Password for the user (prefer BSM_SERVICE_PASSWORD or interactive prompt).",
+)
 @click.pass_context
 def configure_web_service(
     ctx: click.Context,
@@ -236,6 +240,17 @@ def configure_web_service(
         raise click.Abort()
 
     try:
+        if (
+            password is not None
+            and ctx.get_parameter_source("password")
+            == click.core.ParameterSource.COMMANDLINE
+        ):
+            click.secho(
+                "Warning: passing --password on the command line exposes it in process listings and shell history. "
+                "Prefer BSM_SERVICE_PASSWORD or the interactive prompt.",
+                fg="yellow",
+                err=True,
+            )
         if (
             platform.system() == "Windows"
             and username

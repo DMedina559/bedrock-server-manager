@@ -160,7 +160,7 @@ class UserService:
             owner_id=owner_id,
             revision=revision,
             previous_hash=previous_hash,
-            is_active=active,
+            is_active=bool(active),
             new_password=new_password,
             event_name="password_reset",
         )

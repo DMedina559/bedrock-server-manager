@@ -1174,10 +1174,18 @@ class SessionService:
         return await self.passkeys.rename_passkey(owner_id, passkey_id, name)
 
     async def revoke_passkey(
-        self, owner_id: str, passkey_id: str, *, is_admin_role: bool = False
+        self,
+        owner_id: str,
+        passkey_id: str,
+        *,
+        is_admin_role: bool = False,
+        keep_session_id: str | None = None,
     ) -> None:
         return await self.passkeys.revoke_passkey(
-            owner_id, passkey_id, is_admin_role=is_admin_role
+            owner_id,
+            passkey_id,
+            is_admin_role=is_admin_role,
+            keep_session_id=keep_session_id,
         )
 
     async def begin_passkey_authentication(

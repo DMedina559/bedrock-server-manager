@@ -33,14 +33,10 @@ def clear_session_cookie(response, request):
 
 def is_cookie_mode(request, *, allow_existing: bool = False) -> bool:
     """Return whether the request negotiated or inherited cookie authentication."""
-    header = request.headers.get("x-bsm-auth-mode")
-    if header == "cookie":
+    if allow_existing and getattr(request.state, "credential_source", None) == "cookie":
         return True
-    return (
-        allow_existing
-        and header is None
-        and getattr(request.state, "credential_source", None) == "cookie"
-    )
+    header = request.headers.get("x-bsm-auth-mode")
+    return bool(header == "cookie")
 
 
 def deliver_session(

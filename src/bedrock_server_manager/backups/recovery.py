@@ -207,9 +207,9 @@ class RestoreJournal:
         entry = state["entries"][index]
         target = self.root / entry["target"]
         saved = self.path / str(index)
+        target.parent.mkdir(parents=True, exist_ok=True)
         entry["started"] = True
         atomic_json(self.record, state)
-        target.parent.mkdir(parents=True, exist_ok=True)
         if entry["existed"]:
             os.replace(target, saved)
         if source is not None:
@@ -296,6 +296,8 @@ class RestoreJournal:
             if os.name != "nt":
                 # Persist both sides of a rollback rename before its completion marker.
                 for folder in (target.parent, self.path):
+                    if not folder.exists():
+                        continue
                     descriptor = os.open(folder, os.O_RDONLY)
                     try:
                         os.fsync(descriptor)
