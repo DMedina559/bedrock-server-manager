@@ -10,11 +10,12 @@ BSM exposes a single multiplexed WebSocket endpoint at `/ws` for live server tel
      ```json
      {"action": "authenticate", "token": "<jwt_or_bsm_it_token>"}
      ```
+   - **Bearer header:** send `Authorization: Bearer bsm_it_...` (or a session bearer) with the WebSocket upgrade, then send `{"action": "authenticate"}`. Do not also send a frame token. Invalid explicit headers never fall back to cookies.
    - **Same-origin browser session (HttpOnly cookie):**
      ```json
      {"action": "authenticate"}
      ```
-3. Upon successful authentication, the server replies with `{"status": "authenticated"}`.
+3. Upon successful authentication, the server replies with `{"status": "success", "message": "Authenticated successfully"}`.
 4. Subscribe or unsubscribe to topics at any time:
    ```json
    {"action": "subscribe", "topic": "resource-monitor:survival"}
