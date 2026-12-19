@@ -136,9 +136,16 @@ jobs:
 
       - name: Dispatch contract sync to downstream repositories
         uses: actions/github-script@v9
+        env:
+          BACKEND_SHA: ${{ steps.contract.outputs.sha }}
+          CONTRACT_HASH: ${{ steps.contract.outputs.hash }}
         with:
           github-token: ${{ steps.auth.outputs.token }}
           script: |
+            if (!/^[0-9a-f]{40}$/.test(process.env.BACKEND_SHA || '') ||
+                !/^[0-9a-f]{64}$/.test(process.env.CONTRACT_HASH || '')) {
+              throw new Error('Missing or invalid backend commit SHA or contract hash.');
+            }
             const targets = ['bsm-api-client', 'bsm-frontend', 'minecraft'];
             for (const repo of targets) {
               try {
