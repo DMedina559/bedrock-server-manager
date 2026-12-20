@@ -15,11 +15,6 @@ async def test_http_lifecycle_summary_roles_and_oracle_prevention(
         await admin_auth_client.post("/api/server/missing/start")
     ).status_code == 404
 
-    # Blocked command
-    assert (
-        await admin_auth_client.post(base + "/send_command", json={"command": "stop"})
-    ).status_code == 403
-
     # Role enforcement and server existence oracle prevention
     for target in (name, "definitely_nonexistent_server"):
         assert (

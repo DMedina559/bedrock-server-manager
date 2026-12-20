@@ -81,24 +81,45 @@ async def test_concurrent_mutations_stress(db, tmp_path):
     await storage.flush(state)
     assert not state.is_dirty()
 
-    # Sync auto-assigned DB IDs into state
-    await storage.load_state(state)
+    # Capture expected in-memory values before reloading from DB (ignoring DB-assigned IDs)
+    expected_servers = {
+        f"server_{i}": state.servers.get(f"server_{i}").model_dump(exclude={"id"})
+        for i in range(num_entities)
+    }
+    expected_plugins = {
+        f"plugin_{i}": state.plugins.get(f"plugin_{i}").model_dump(exclude={"id"})
+        for i in range(num_entities)
+    }
+    expected_users = {
+        f"user_{i}": state.users.get(f"user_{i}").model_dump(exclude={"id"})
+        for i in range(num_entities)
+    }
+    expected_retention = state.settings.retention.backups
 
-    # Reload into fresh state and compare DB persisted values with in-memory state exactly
+    # Reload into fresh state and compare DB persisted values with in-memory state
     reloaded_state = AppState()
     await storage.load_state(reloaded_state)
 
     for i in range(num_entities):
         s_name = f"server_{i}"
-        assert reloaded_state.servers.get(s_name) == state.servers.get(s_name)
+        assert (
+            reloaded_state.servers.get(s_name).model_dump(exclude={"id"})
+            == expected_servers[s_name]
+        )
 
         p_name = f"plugin_{i}"
-        assert reloaded_state.plugins.get(p_name) == state.plugins.get(p_name)
+        assert (
+            reloaded_state.plugins.get(p_name).model_dump(exclude={"id"})
+            == expected_plugins[p_name]
+        )
 
         u_name = f"user_{i}"
-        assert reloaded_state.users.get(u_name) == state.users.get(u_name)
+        assert (
+            reloaded_state.users.get(u_name).model_dump(exclude={"id"})
+            == expected_users[u_name]
+        )
 
-    assert reloaded_state.settings.retention.backups == state.settings.retention.backups
+    assert reloaded_state.settings.retention.backups == expected_retention
 
 
 async def test_concurrent_flushes_are_safe(db, tmp_path):
@@ -149,10 +170,11 @@ async def test_mutation_during_write_preserves_dirty_flag(db, tmp_path):
     original_save_server = storage.server_repo.save_server
     save_started = asyncio.Event()
     mutator_acquired = asyncio.Event()
+    mutator_done = asyncio.Event()
 
     async def slow_save_server(session, server_cfg):
         save_started.set()
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(mutator_done.wait(), timeout=5)
         return await original_save_server(session, server_cfg)
 
     async def concurrent_mutator():
@@ -162,6 +184,7 @@ async def test_mutation_during_write_preserves_dirty_flag(db, tmp_path):
             updated_srv = state.servers.get("racing_server")
             updated_srv.status = "RUNNING"
             state.servers.set(updated_srv)
+        mutator_done.set()
 
     with patch.object(storage.server_repo, "save_server", side_effect=slow_save_server):
         flush_task = asyncio.create_task(storage.flush(state))

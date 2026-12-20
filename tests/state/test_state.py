@@ -157,3 +157,33 @@ async def test_changeset_apply_to_storage(db, storage):
         rec = res.scalars().first()
         assert rec is not None
         assert rec.autostart is True
+
+
+def test_maintenance_guard_nested_conflict_and_cleanup():
+    import contextvars
+
+    from bedrock_server_manager.error import OperationConflictError
+    from bedrock_server_manager.state.maintenance import MaintenanceGuard
+
+    guard = MaintenanceGuard()
+    guard.check()
+
+    with guard.hold():
+        # Nested hold in same context succeeds
+        with guard.hold():
+            guard.check()
+        # Independent context is rejected
+        other_ctx = contextvars.Context()
+        with pytest.raises(OperationConflictError):
+            other_ctx.run(guard.check)
+        with pytest.raises(OperationConflictError):
+            other_ctx.run(lambda: guard.hold().__enter__())
+
+    # Released after exiting
+    guard.check()
+
+    # Released even when body raises
+    with pytest.raises(RuntimeError, match="boom"):
+        with guard.hold():
+            raise RuntimeError("boom")
+    guard.check()

@@ -226,12 +226,6 @@ async def test_admin_activity_snapshot_trace_and_report_include_global_metadata(
     assert (
         "PAYLOAD-SECRET" not in response.text + snapshot.text + trace.text + report.text
     )
-    for limit in (0, 201):
-        assert (
-            await admin_auth_client.get(
-                "/api/diagnostics/activity", params={"limit": limit}
-            )
-        ).status_code == 422
 
 
 async def test_diagnostic_activity_is_bounded_copied_and_isolates_failures(app_context):

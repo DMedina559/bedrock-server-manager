@@ -59,8 +59,12 @@ async def test_player_api_manual_and_log_scan(app_context, real_bedrock_server):
         ScanAndUpdatePlayerDbRequest(), app_context=app_context
     )
     assert scan_resp.details.scan_errors == []
-    assert scan_resp.details.unique_players_submitted_for_saving >= 1
+    assert scan_resp.details.unique_players_submitted_for_saving == 2
     players = await get_all_known_players(
         GetAllKnownPlayersRequest(), app_context=app_context
     )
-    assert "Steve" in {player.name for player in players.players}
+    assert {player.xuid: player.name for player in players.players} == {
+        "1234": "Steve",
+        "5678": "Alex",
+        "9999": "NewPlayer",
+    }

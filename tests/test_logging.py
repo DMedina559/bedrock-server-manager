@@ -72,17 +72,10 @@ def test_setup_logging_writes_configured_output(isolated_bcm_config, capsys):
     assert "DEBUG - root - debug message from real configuration" in content
     assert "TestApp v1.0" in content
     assert "Operating System" in content
+    assert "Python Version" in content
     assert "Timestamp" in content
     assert "DEBUG: debug message from real configuration" in capsys.readouterr().out
     assert len([h for h in logger.handlers if getattr(h, "_bsm_handler", False)]) == 2
-
-
-def test_setup_logging_reuses_existing_handlers(isolated_bcm_config):
-    logger = setup_logging()
-    original = tuple(logger.handlers)
-    assert setup_logging() is logger
-    assert tuple(logger.handlers) == original
-    assert len(list((isolated_bcm_config / "logs").glob("*.log"))) == 1
 
 
 def test_setup_logging_falls_back_when_directory_is_a_file(tmp_path, capsys):
@@ -98,26 +91,13 @@ def test_setup_logging_falls_back_when_directory_is_a_file(tmp_path, capsys):
     assert not bsm_logging._logging_configured
 
 
-def test_log_separator(tmp_path):
-    logger = logging.Logger("test_separator")
-    path = tmp_path / "separator.log"
-    handler = logging.FileHandler(path)
-    logger.addHandler(handler)
-    try:
-        log_separator(logger, app_name="TestApp", app_version="1.0")
-        assert "TestApp v1.0" in path.read_text()
-        assert "Python Version" in path.read_text()
-    finally:
-        handler.close()
-        logger.removeHandler(handler)
-
-
 def test_repeated_setup_updates_handler_levels(isolated_bcm_config, capsys):
     logger = setup_logging(log_level="WARNING")
     original = tuple(logger.handlers)
-    setup_logging(log_level="debug")
+    assert setup_logging(log_level="debug") is logger
     logger.debug("new level is active")
     assert tuple(logger.handlers) == original
+    assert len(list((isolated_bcm_config / "logs").glob("*.log"))) == 1
     assert all(
         handler.level == logging.DEBUG
         for handler in original

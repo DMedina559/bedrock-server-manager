@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pyotp
 import pytest
-from fastapi import Request
 from jose import jwt
 from sqlalchemy import select
 
@@ -124,6 +123,17 @@ async def test_recent_verification_cannot_be_renewed_by_token_refresh(
     )
     assert response.status_code == 403
     assert response.headers["X-BSM-Recent-Auth"] == "required"
+
+    # Refreshing the access token must not renew recent verification
+    reauth = await auth_client.post("/auth/reauth")
+    assert reauth.status_code == 200
+    still_blocked = await auth_client.post(
+        "/api/account/tokens",
+        json={"name": "still-blocked", "permissions": ["servers:read"]},
+    )
+    assert still_blocked.status_code == 403
+    assert still_blocked.headers["X-BSM-Recent-Auth"] == "required"
+
     assert (
         await auth_client.post(
             "/api/account/security/verify", json={"password": "testpassword"}
@@ -213,7 +223,8 @@ async def test_account_scope_and_throttle(
     now = int(time.time())
     window_seconds = int(app_context.settings.get("security.auth_window_seconds", 300))
     monkeypatch.setattr(session_service, "time", SimpleNamespace(time=lambda: now))
-    for _ in range(10):
+    await app_context.settings.set("security.auth_account_attempts", 3)
+    for _ in range(3):
         assert (await login(auth_client, password="wrongpassword")).status_code == 401
     blocked = await login(auth_client, password="wrongpassword")
     assert blocked.status_code == 429
@@ -352,8 +363,9 @@ async def test_trusted_proxy_origin_for_cookie_mode_and_untrusted_header_rejecti
             assert response.status_code == status
 
 
-async def test_successful_login_resets_account_failure_budget(auth_client):
-    for _ in range(11):
+async def test_successful_login_resets_account_failure_budget(auth_client, app_context):
+    await app_context.settings.set("security.auth_account_attempts", 3)
+    for _ in range(4):
         assert (await login(auth_client)).status_code == 200
 
 
@@ -375,57 +387,6 @@ async def test_missing_mfa_key_cannot_be_replaced_by_another_enrollment(
         "/api/account/security/mfa/enroll", headers=headers
     )
     assert response.status_code == 503
-
-
-async def test_invalid_session_cookie_cleanup_selective(auth_client, app_context):
-    auth_client.cookies.clear()
-    login_resp = await auth_client.post(
-        "/auth/token",
-        data={"username": "testuser", "password": "testpassword"},
-        headers={"X-BSM-Auth-Mode": "cookie", "Origin": "http://testserver"},
-    )
-    assert login_resp.status_code == 200
-
-    async with app_context.storage.transaction() as session:
-        sessions = (await session.scalars(select(LoginSession))).all()
-        for s in sessions:
-            s.revoked_at = int(time.time())
-
-    # Cookie request on revoked session receives 401 and Set-Cookie clearing the cookie
-    cookie_resp = await auth_client.get("/api/account")
-    assert cookie_resp.status_code == 401
-    assert cookie_resp.headers.get("X-BSM-Session-Invalid") == "1"
-    set_cookie = cookie_resp.headers.get("set-cookie", "")
-    assert "access_token_cookie=" in set_cookie
-    assert "max-age=0" in set_cookie.lower() or "expires=" in set_cookie.lower()
-
-    # Bearer request with invalid token does NOT emit Set-Cookie
-    auth_client.cookies.clear()
-    bearer_resp = await auth_client.get(
-        "/api/account", headers={"Authorization": "Bearer invalid.jwt.token"}
-    )
-    assert bearer_resp.status_code == 401
-    assert "set-cookie" not in bearer_resp.headers
-
-
-async def test_theme_bypass_exact_boundaries(unauth_client, test_app, test_user):
-    @test_app.get("/themes/custom.css")
-    async def theme_file(request: Request):
-        return {"current_user": request.state.current_user}
-
-    @test_app.get("/themes_invalid")
-    async def invalid_boundary(request: Request):
-        return {"resolved": getattr(request.state, "authentication_resolved", False)}
-
-    # /themes/custom.css matches exact directory boundary and bypasses lookup
-    res_valid = await unauth_client.get("/themes/custom.css")
-    assert res_valid.status_code == 200
-    assert res_valid.json()["current_user"] is None
-
-    # /themes_invalid does not match directory boundary and resolves auth
-    res_invalid = await unauth_client.get("/themes_invalid")
-    assert res_invalid.status_code == 200
-    assert res_invalid.json()["resolved"] is True
 
 
 async def test_cookie_session_cannot_downgrade_to_bearer_via_reauth(

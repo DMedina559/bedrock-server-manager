@@ -87,3 +87,26 @@ def test_password_payloads_mask_secrets():
     )
     assert "sample-current" not in repr(payload)
     assert "sample-new secret passphrase" not in payload.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "model,data",
+    [
+        ("UpdateUserRolePayload", {"role": "superadmin"}),
+        ("UpdateUserRolePayload", {"role": "user", "typo": True}),
+        ("GenerateTokenPayload", {"role": "owner"}),
+        ("PluginStatusSetPayload", {"enabled": "true"}),
+        ("PropertiesPayload", {"properties": {"max-players": 10}}),
+        ("ServerSettingItemPayload", {"key": "custom.a", "value": float("nan")}),
+    ],
+)
+def test_http_inputs_reject_invalid_data(model, data):
+    from bedrock_server_manager.web import schemas
+
+    with pytest.raises(ValidationError):
+        getattr(schemas, model).model_validate(data)
+
+
+async def test_unknown_role_rejected_by_http_before_write(admin_auth_client):
+    response = await admin_auth_client.post("/api/users/1/role", json={"role": "owner"})
+    assert response.status_code == 422

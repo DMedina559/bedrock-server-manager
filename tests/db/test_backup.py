@@ -29,7 +29,9 @@ async def test_backup_and_restore_database(app_context, tmp_path):
     # Check metadata
     metadata = json.loads(backup_file.read_text()).get("_metadata", {})
     assert isinstance(metadata, dict)
-    assert "alembic_version" in metadata or len(metadata) == 0
+    assert metadata.get("alembic_version") == await get_current_db_revision(
+        app_context.db.engine
+    )
 
     # Delete data
     async with app_context.db.session_manager() as session:
@@ -243,3 +245,37 @@ async def test_restore_database_rejects_oversized_passkey_without_wiping_db(
             )
         ).scalar_one_or_none()
         assert keeper is not None
+
+
+async def test_backup_and_restore_preserves_datetime_and_fk_rows(app_context, tmp_path):
+    """Backup and restore preserve DateTime columns and parent/child FK rows (User -> AuditLog)."""
+    from datetime import datetime, timezone
+
+    from bedrock_server_manager.db.models import AuditLog
+
+    ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
+    async with app_context.db.session_manager() as session:
+        user = User(username="audit_owner", hashed_password="pw", role="admin")
+        session.add(user)
+        await session.flush()
+        session.add(AuditLog(user_id=user.id, action="TEST_BACKUP", timestamp=ts))
+        await session.commit()
+
+    backup_file = tmp_path / "datetime_backup.json"
+    await backup_database(app_context.db, str(backup_file))
+    raw = json.loads(backup_file.read_text(encoding="utf-8"))
+    assert len(raw["AuditLog"]) == 1
+
+    async with app_context.db.session_manager() as session:
+        await session.execute(delete(AuditLog))
+        await session.execute(delete(User))
+        await session.commit()
+
+    await restore_database(app_context.db, raw)
+
+    async with app_context.db.session_manager() as session:
+        restored = (await session.execute(select(AuditLog))).scalars().first()
+        assert restored is not None
+        assert restored.action == "TEST_BACKUP"
+        assert isinstance(restored.timestamp, datetime)
+        assert restored.timestamp.replace(tzinfo=None) == ts.replace(tzinfo=None)

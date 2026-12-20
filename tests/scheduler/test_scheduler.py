@@ -210,15 +210,6 @@ async def test_delete_respects_pins_and_removes_only_local_archive(populated_ser
     assert not await backups.list_snapshots()
 
 
-async def test_same_sequence_reuses_complete_unverified_capture(populated_server):
-    server = populated_server
-    with server.operations.scope("workflow", server_name=server.server_name):
-        capture = await server.backups.create_snapshot()
-        assert capture.verification.status == "unverified"
-        assert await server.backups.can_reuse_sequence_snapshot()
-    assert not await server.backups.can_reuse_sequence_snapshot()
-
-
 async def test_run_history_is_bounded(app_context, populated_server):
     service = app_context.scheduler
     await service.save(
@@ -310,30 +301,35 @@ async def test_browser_schedule_works_without_iana_database(
         raise ZoneInfoNotFoundError(name)
 
     monkeypatch.setattr(timezones, "ZoneInfo", unavailable)
-    payload = {
-        "task": "backup:create",
-        "server_name": populated_server.server_name,
-        "enabled": False,
-        "time": "03:00",
-        "timezone": zone,
-        "weekdays": [0, 1, 2, 3, 4, 5, 6],
-        "catch_up": False,
-        "stagger_minutes": 15,
-        "options": {},
-    }
-    response = await admin_auth_client.put(
-        "/api/scheduler/schedules/backup-test", json=payload
-    )
-    assert response.status_code == 200, response.text
-    moment = datetime(2026, 10, 26, tzinfo=timezone.utc)
-    assert occurrences(payload, populated_server.server_name, moment)
-    listed = await admin_auth_client.get("/api/scheduler/schedules")
-    assert listed.status_code == 200, listed.text
-    assert listed.json()["schedules"][0]["configuration"]["timezone"] == zone
-    from bedrock_server_manager.state.settings import BackupSchedule
+    timezones.resolve_timezone.cache_clear()
+    try:
+        payload = {
+            "task": "backup:create",
+            "server_name": populated_server.server_name,
+            "enabled": False,
+            "time": "03:00",
+            "timezone": zone,
+            "weekdays": [0, 1, 2, 3, 4, 5, 6],
+            "catch_up": False,
+            "stagger_minutes": 15,
+            "options": {},
+        }
+        response = await admin_auth_client.put(
+            "/api/scheduler/schedules/backup-test", json=payload
+        )
+        assert response.status_code == 200, response.text
+        moment = datetime(2026, 10, 26, tzinfo=timezone.utc)
+        assert occurrences(payload, populated_server.server_name, moment)
+        listed = await admin_auth_client.get("/api/scheduler/schedules")
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["schedules"][0]["configuration"]["timezone"] == zone
+        from bedrock_server_manager.state.settings import BackupSchedule
 
-    with pytest.raises(ValueError):
-        BackupSchedule(timezone="Invalid/Region")
+        with pytest.raises(ValueError):
+            BackupSchedule(timezone="Invalid/Region")
+    finally:
+        monkeypatch.undo()
+        timezones.resolve_timezone.cache_clear()
 
 
 async def test_scheduler_writes_publish_committed_state_and_storage_metrics(

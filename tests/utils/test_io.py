@@ -206,3 +206,40 @@ def test_remove_file_and_read_text_file_windows_sharing_retries(tmp_path, monkey
         fault.setattr(io.time, "sleep", lambda delay: None)
         assert io.read_text_file(str(read_path)) == '{"ok": true}'
     assert len(read_attempts) == 3
+
+
+def test_remove_file_and_read_text_file_exhaustion_and_fail_fast(tmp_path, monkeypatch):
+    path = tmp_path / "locked.json"
+    path.write_text("data", encoding="utf-8")
+
+    # Non-sharing PermissionError (winerror=None) fails fast on attempt 1
+    non_sharing_attempts = 0
+
+    def non_sharing_remove(_target):
+        nonlocal non_sharing_attempts
+        non_sharing_attempts += 1
+        raise PermissionError("EACCES")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(io.os, "remove", non_sharing_remove)
+        fault.setattr(io.time, "sleep", lambda _d: None)
+        with pytest.raises(PermissionError, match="EACCES"):
+            io.remove_file(str(path))
+    assert non_sharing_attempts == 1
+
+    # Sharing conflict that never clears exhausts all retries and raises
+    exhausted_attempts = 0
+
+    def always_locked(_file, *args, **kwargs):
+        nonlocal exhausted_attempts
+        exhausted_attempts += 1
+        err = PermissionError("always locked")
+        err.winerror = 32
+        raise err
+
+    with monkeypatch.context() as fault:
+        fault.setattr("builtins.open", always_locked)
+        fault.setattr(io.time, "sleep", lambda _d: None)
+        with pytest.raises(PermissionError, match="always locked"):
+            io.read_text_file(str(path))
+    assert exhausted_attempts > 1

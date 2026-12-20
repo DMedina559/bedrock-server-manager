@@ -43,8 +43,8 @@ async def test_setup_status_and_create_first_user(
     assert "access_token_cookie" not in create_resp.cookies
 
 
-def test_setup_operations_are_in_openapi(test_app):
-    schema = test_app.openapi()
+def test_setup_operations_are_in_openapi(core_openapi_schema):
+    schema = core_openapi_schema
     assert (
         schema["paths"]["/api/setup/status"]["get"]["operationId"] == "get_setup_status"
     )

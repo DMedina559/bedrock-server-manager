@@ -239,13 +239,22 @@ def test_invalid_save_and_replace_failure_preserve_existing_file(
 
 def test_bootstrap_migration_preserves_unknown_files(isolated_bcm_config):
     root = Path(isolated_bcm_config)
+    bootstrap_file = root / "bootstrap" / "bedrock_server_manager.json"
+    if bootstrap_file.exists():
+        bootstrap_file.unlink()
+    legacy_file = root / "bedrock_server_manager.json"
+    legacy_payload = {"data_dir": str(root / "legacy_data"), "logging_level": "DEBUG"}
+    legacy_file.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
     unknown = root / "custom.json"
-    unknown.write_text("keep")
+    unknown.write_text("keep", encoding="utf-8")
+
     migrated = Path(bcm_config.get_config_path())
-    assert migrated.parent == root / "bootstrap"
+    assert migrated == bootstrap_file
     assert migrated.is_file()
-    assert not (root / "bedrock_server_manager.json").exists()
-    assert unknown.read_text() == "keep"
+    assert json.loads(migrated.read_text(encoding="utf-8")) == legacy_payload
+    assert not legacy_file.exists()
+    assert unknown.read_text(encoding="utf-8") == "keep"
     assert bcm_config.get_config_path() == str(migrated)
 
 
