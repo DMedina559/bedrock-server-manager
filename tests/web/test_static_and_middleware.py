@@ -66,7 +66,9 @@ async def test_auth_body_limit_middleware_edges():
 
     middleware = AuthBodyLimit(inner)
 
-    async def run_request(path: str, headers: list[tuple[bytes, bytes]], chunks: list[bytes]):
+    async def run_request(
+        path: str, headers: list[tuple[bytes, bytes]], chunks: list[bytes]
+    ):
         sent: list[dict] = []
         queue = [
             {
@@ -78,7 +80,11 @@ async def test_auth_body_limit_middleware_edges():
         ]
 
         async def receive():
-            return queue.pop(0) if queue else {"type": "http.request", "body": b"", "more_body": False}
+            return (
+                queue.pop(0)
+                if queue
+                else {"type": "http.request", "body": b"", "more_body": False}
+            )
 
         async def send(msg):
             sent.append(msg)
