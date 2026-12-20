@@ -148,6 +148,8 @@ async def test_swagger_transport_and_ingress(unauth_client):
     assert "plugins: [SwaggerAccessPlugin]" in response.text
     assert "Raw access metadata" in response.text
     assert "bsm-doc-access" in response.text
+    assert 'integrity="sha384-' in response.text
+    assert 'crossorigin="anonymous"' in response.text
 
 
 # Expected static role metadata, including the deliberate addon read expansion.

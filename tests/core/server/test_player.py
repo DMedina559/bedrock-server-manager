@@ -49,7 +49,7 @@ async def test_player_log_parsing_and_scanning(real_bedrock_server):
     assert [e[:3] for e in valid_events] == [("connect", "player1", "12345")]
 
     # Full scan and incremental scan
-    server.player_tracker._last_log_offset = 0
+    server.player_tracker.reset()
     with open(server.paths.server_log_path, "w") as f:
         f.write("[INFO] Player connected: player1, xuid: 12345\n")
 

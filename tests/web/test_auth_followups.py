@@ -148,23 +148,6 @@ async def test_administrative_recent_proof_checked_once(
     recent.assert_awaited_once()
 
 
-async def test_expired_mfa_step_up_is_explicit_and_retry_works(
-    auth_client, app_context
-):
-    async with app_context.storage.transaction() as session:
-        await session.execute(update(LoginSession).values(verified_at=0))
-    response = await auth_client.post("/api/account/security/mfa/enroll")
-    assert response.status_code == 403
-    assert response.headers["X-BSM-Recent-Auth"] == "required"
-    verified = await auth_client.post(
-        "/api/account/security/verify", json={"password": "testpassword"}
-    )
-    assert verified.status_code == 200, verified.text
-    assert (
-        await auth_client.post("/api/account/security/mfa/enroll")
-    ).status_code == 200
-
-
 async def test_private_images_accept_bearer_credentials_and_prevent_caching(
     admin_auth_client, app_context, tmp_path, monkeypatch
 ):

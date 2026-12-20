@@ -32,25 +32,29 @@ def _make_service(monkeypatch, *, run_fn):
 
     svc.runtime = WebRuntime()
     svc.logger = ws_mod.logger
-    svc.ReportServiceStatus = lambda status, **kwargs: statuses.append(status)
-    return svc, statuses, fake_win32service
+    reported_running = threading.Event()
+
+    def report_status(status, **kwargs):
+        statuses.append(status)
+        if status == fake_win32service.SERVICE_RUNNING:
+            reported_running.set()
+
+    svc.ReportServiceStatus = report_status
+    return svc, statuses, fake_win32service, reported_running
 
 
 def test_windows_service_lifecycle_ready_and_stop(monkeypatch):
-    started = threading.Event()
-
     def fake_run_web_server(_ctx, runtime):
         runtime.ready()
-        started.set()
         while not runtime.snapshot().shutdown_requested:
             threading.Event().wait(0.02)
 
-    svc, statuses, win32 = _make_service(monkeypatch, run_fn=fake_run_web_server)
+    svc, statuses, win32, reported_running = _make_service(
+        monkeypatch, run_fn=fake_run_web_server
+    )
 
     def stop_once_ready():
-        assert started.wait(5)
-        # Allow SvcDoRun to observe READY and report RUNNING.
-        threading.Event().wait(0.15)
+        assert reported_running.wait(5)
         svc.SvcStop()
 
     stopper = threading.Thread(target=stop_once_ready, daemon=True)
@@ -73,7 +77,7 @@ def test_windows_service_reports_stopped_on_web_crash(monkeypatch):
     def crashing_run(_ctx, runtime):
         raise RuntimeError("bind failed")
 
-    svc, statuses, win32 = _make_service(monkeypatch, run_fn=crashing_run)
+    svc, statuses, win32, _ = _make_service(monkeypatch, run_fn=crashing_run)
     svc.SvcDoRun()
 
     assert statuses[0] == win32.SERVICE_START_PENDING

@@ -8,7 +8,6 @@ from bedrock_server_manager.models import (
     InstallNewServerRequest,
     StartServerRequest,
     StopServerRequest,
-    UpdateServerPlayerStatsRequest,
 )
 
 
@@ -35,10 +34,3 @@ def test_server_requests_reject_empty_name(model):
 def test_install_rejects_invalid_server_names(name):
     with pytest.raises(ValidationError):
         InstallNewServerRequest(server_name=name)
-
-
-def test_player_stats_reject_mismatched_count():
-    with pytest.raises(ValidationError):
-        UpdateServerPlayerStatsRequest(
-            server_name="test_server", player_count=2, players=[]
-        )

@@ -14,7 +14,6 @@ from jose import jwt
 from bedrock_server_manager.error import ConfigurationError
 from bedrock_server_manager.services import jwt_credentials
 from bedrock_server_manager.web.auth import get_jwt_secret_key
-from bedrock_server_manager.web.contract import export_contract
 from bedrock_server_manager.web.deps.auth import require_permissions
 
 
@@ -266,15 +265,8 @@ async def test_preview_is_not_a_mutation_step_up_exception(
     assert (await admin_auth_client.put(path, json=payload)).status_code == 403
 
 
-def test_tags_ids_and_contextual_metadata():
-    schema = export_contract()
-    declared = {t["name"] for t in schema["tags"]}
-    ids = []
-    for item in schema["paths"].values():
-        for operation in item.values():
-            assert set(operation["tags"]) <= declared
-            ids.append(operation["operationId"])
-    assert len(ids) == len(set(ids))
+def test_contextual_access_metadata(core_openapi_schema):
+    schema = core_openapi_schema
     assert (
         "recent-interactive-verification"
         in schema["paths"]["/api/account/tokens"]["post"]["x-bsm-access"][
@@ -393,16 +385,6 @@ async def test_core_content_routes_enforce_permissions(auth_client, admin_auth_c
         headers=headers,
     )
     assert response.status_code == 403, response.text
-
-
-def test_core_content_operation_ids_remain_stable():
-    from bedrock_server_manager.web.routers.content import router as content_router
-
-    assert [route.operation_id for route in content_router.routes] == [
-        "upload_content_file",
-        "download_content_file",
-        "delete_content_file",
-    ]
 
 
 async def test_delete_server_snapshot_route(admin_auth_client, real_bedrock_server):

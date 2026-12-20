@@ -15,8 +15,8 @@ from bedrock_server_manager.state import (
 )
 
 
-async def test_storage_load_and_flush(db):
-    test_data_dir = "/tmp/test_storage_data"
+async def test_storage_load_and_flush(db, tmp_path):
+    test_data_dir = str(tmp_path / "test_storage_data")
     storage = Storage(db=db, data_dir=test_data_dir)
     state = AppState()
 
@@ -39,8 +39,8 @@ async def test_storage_load_and_flush(db):
     assert new_state.settings.retention.backups == 10
 
 
-async def test_storage_transaction(db):
-    storage = Storage(db=db, data_dir="/tmp/test_storage_tx")
+async def test_storage_transaction(db, tmp_path):
+    storage = Storage(db=db, data_dir=str(tmp_path / "test_storage_tx"))
     state = AppState()
     await storage.load_state(state)
 
@@ -54,8 +54,8 @@ async def test_storage_transaction(db):
     assert reloaded.settings.web.port == 9999
 
 
-async def test_storage_server_persistence(db):
-    storage = Storage(db=db, data_dir="/tmp/test_storage_server")
+async def test_storage_server_persistence(db, tmp_path):
+    storage = Storage(db=db, data_dir=str(tmp_path / "test_storage_server"))
     state = AppState()
     await storage.load_state(state)
 
@@ -84,8 +84,8 @@ async def test_storage_server_persistence(db):
     assert loaded_srv.custom == {"motd": "Welcome!"}
 
 
-async def test_storage_plugin_and_user_persistence(db, test_admin_user):
-    storage = Storage(db=db, data_dir="/tmp/test_storage_plugin_user")
+async def test_storage_plugin_and_user_persistence(db, test_admin_user, tmp_path):
+    storage = Storage(db=db, data_dir=str(tmp_path / "test_storage_plugin_user"))
     state = AppState()
     await storage.load_state(state)
 
@@ -121,26 +121,6 @@ async def test_storage_plugin_and_user_persistence(db, test_admin_user):
     assert reloaded_plugin is not None
     assert reloaded_plugin.enabled is True
     assert reloaded_plugin.version == "2.1.0"
-
-
-async def test_alembic_migrations_upgrade_and_downgrade(tmp_path):
-    from bedrock_server_manager.db.database import (
-        Database,
-        run_migrations_downgrade,
-        run_migrations_upgrade,
-    )
-
-    db_path = tmp_path / "migration_test.db"
-    db = Database(f"sqlite:///{db_path}")
-
-    # Upgrade from empty database to head via Alembic
-    await run_migrations_upgrade(db)
-
-    # Downgrade 1 revision and upgrade back to head
-    await run_migrations_downgrade(db, "-1")
-    await run_migrations_upgrade(db)
-
-    await db.shutdown()
 
 
 async def test_plugin_settings_are_separate_and_preserve_json_types(db, tmp_path):

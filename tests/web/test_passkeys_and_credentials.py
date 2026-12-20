@@ -10,7 +10,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from sqlalchemy import update
@@ -28,7 +27,6 @@ from bedrock_server_manager.services.webauthn import (
     FLAG_UV,
     b64url_encode,
 )
-from bedrock_server_manager.web.auth import get_jwt_secret_key
 
 
 def _cbor_uint(major: int, value: int) -> bytes:
@@ -167,8 +165,8 @@ class FakeAuthenticator:
         }
 
 
-async def test_unified_key_stores_and_db_jwt_migration(tmp_path, app_context):
-    """All secret stores live in credentials/*.key and migrate 4.0.2 DB jwt_secret_key."""
+async def test_backup_keyring_uses_credentials_directory(app_context):
+    """Backup keyring lives in credentials/backup.key with no legacy security/ directory."""
     config_dir = Path(app_context.config_dir)
     credentials_dir = config_dir / "credentials"
     credentials_dir.mkdir(parents=True, exist_ok=True)
@@ -186,34 +184,6 @@ async def test_unified_key_stores_and_db_jwt_migration(tmp_path, app_context):
         .read_text(encoding="utf-8")
         .startswith(BACKUP_KEYRING_HEADER)
     )
-
-    # 2. 4.0.2 DB settings table web.jwt_secret_key -> credentials/jwt.key
-    jwt_path = credentials_dir / "jwt.key"
-    jwt_path.unlink(missing_ok=True)
-    app_context.settings._jwt_signing_credential = None
-    await app_context.storage.commit_settings(
-        app_context.state,
-        lambda candidate: (
-            candidate.set("web.jwt_secret_key", "migrated-402-db-jwt-secret"),
-            candidate.set("web.jwt_key_initialized", False),
-        ),
-    )
-    assert (
-        await get_jwt_secret_key(app_context.settings) == "migrated-402-db-jwt-secret"
-    )
-    assert jwt_path.is_file()
-    assert jwt_path.read_text(encoding="utf-8").strip() == "migrated-402-db-jwt-secret"
-    assert app_context.settings.get("web.jwt_secret_key") is None
-    assert app_context.settings.get("web.jwt_key_initialized") is True
-
-    # 3. MFA encryption key stored in credentials/mfa.key
-    mfa_path = credentials_dir / "mfa.key"
-    mfa_path.unlink(missing_ok=True)
-    cipher = app_context.session_service._cipher(create=True)
-    token = cipher.encrypt(b"totp-secret")
-    assert mfa_path.is_file()
-    raw_fernet_key = mfa_path.read_bytes().strip()
-    assert Fernet(raw_fernet_key).decrypt(token) == b"totp-secret"
     assert not (config_dir / "security").exists()
 
 

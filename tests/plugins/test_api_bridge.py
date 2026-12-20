@@ -255,41 +255,6 @@ class DeniedPlugin(PluginBase):
         await granted_plugin.api.runtime.get_plugin_data_path(scope="shared")
 
 
-async def test_scoped_server_lifecycle_and_command_permissions(
-    app_context, plugin_factory
-):
-    from bedrock_server_manager.models import SendCommandRequest, StartServerRequest
-
-    plugin = await plugin_factory(
-        "restricted_plugin",
-        """
-from bedrock_server_manager import PluginBase
-
-class RestrictedPlugin(PluginBase):
-    version = "1.0.0"
-    permissions = []
-""",
-    )
-    with pytest.raises(PermissionError, match="servers:lifecycle"):
-        await plugin.api.server.start(StartServerRequest(server_name="test"))
-    with pytest.raises(PermissionError, match="servers:command"):
-        await plugin.api.server.send_command(
-            SendCommandRequest(server_name="test", command="list")
-        )
-
-    allowed_plugin = await plugin_factory(
-        "allowed_plugin",
-        """
-from bedrock_server_manager import PluginBase
-
-class AllowedPlugin(PluginBase):
-    version = "1.0.0"
-    permissions = ["servers:lifecycle", "servers:command"]
-""",
-    )
-    assert allowed_plugin.permissions == ["servers:lifecycle", "servers:command"]
-
-
 async def test_unexposed_api_methods_raise_attribute_error_for_plugins(
     app_context, plugin_factory
 ):

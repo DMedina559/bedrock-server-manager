@@ -91,28 +91,30 @@ async def test_add_server_ban_update(app_context, db_session):
     assert ban.reason == "new reason"
 
 
-async def test_add_server_ban_missing_args(app_context):
-    """Test add_server_ban rejects missing core arguments."""
+@pytest.mark.parametrize(
+    ("model", "kwargs"),
+    [
+        (AddServerBanRequest, {"server_name": "", "player_name": "", "xuid": ""}),
+        (RemoveServerBanRequest, {"server_name": "", "xuid": ""}),
+        (GetServerBansRequest, {"server_name": ""}),
+    ],
+    ids=["add", "remove", "get"],
+)
+def test_server_ban_requests_reject_missing_args(model, kwargs):
+    """Ban request models reject empty required fields."""
     with pytest.raises(ValidationError):
-        (
-            await add_server_ban(
-                request=AddServerBanRequest(server_name="", player_name="", xuid=""),
-                app_context=app_context,
-            )
-        ).model_dump(mode="python")
+        model(**kwargs)
 
 
 async def test_add_server_ban_server_missing(app_context):
     """Test add_server_ban handles valid args against a non-existent database server smoothly."""
     with pytest.raises(BSMError):
-        (
-            await add_server_ban(
-                request=AddServerBanRequest(
-                    server_name="ghost_server", player_name="banned", xuid="xuid"
-                ),
-                app_context=app_context,
-            )
-        ).model_dump(mode="python")
+        await add_server_ban(
+            request=AddServerBanRequest(
+                server_name="ghost_server", player_name="banned", xuid="xuid"
+            ),
+            app_context=app_context,
+        )
 
 
 async def test_add_server_ban_no_db(app_context):
@@ -120,14 +122,12 @@ async def test_add_server_ban_no_db(app_context):
     app_context._storage = None
     app_context._server_service = None
     with pytest.raises(BSMError):
-        (
-            await add_server_ban(
-                request=AddServerBanRequest(
-                    server_name="test_server", player_name="banned", xuid="xuid"
-                ),
-                app_context=app_context,
-            )
-        ).model_dump(mode="python")
+        await add_server_ban(
+            request=AddServerBanRequest(
+                server_name="test_server", player_name="banned", xuid="xuid"
+            ),
+            app_context=app_context,
+        )
 
 
 async def test_remove_server_ban_success(app_context, db_session):
@@ -136,29 +136,22 @@ async def test_remove_server_ban_success(app_context, db_session):
     db_session.add(server)
     await db_session.commit()
 
-    (
-        await add_server_ban(
-            request=AddServerBanRequest(
-                server_name="test_server", player_name="bad_player", xuid="xuid123"
-            ),
-            app_context=app_context,
-        )
-    ).model_dump(mode="python")
+    await add_server_ban(
+        request=AddServerBanRequest(
+            server_name="test_server", player_name="bad_player", xuid="xuid123"
+        ),
+        app_context=app_context,
+    )
 
-    result = (
-        await remove_server_ban(
-            request=RemoveServerBanRequest(server_name="test_server", xuid="xuid123"),
-            app_context=app_context,
-        )
-    ).model_dump(mode="python")
-    assert (
-        result["status"] == "success"
-    ), f"API returned an error: {result.get('message')}"
+    result = await remove_server_ban(
+        request=RemoveServerBanRequest(server_name="test_server", xuid="xuid123"),
+        app_context=app_context,
+    )
+    assert result.status == "success", f"API returned an error: {result.message}"
 
     db_session.expire_all()
     res = await db_session.execute(select(ServerBan).filter_by(xuid="xuid123"))
-    ban = res.scalars().first()
-    assert ban is None
+    assert res.scalars().first() is None
 
 
 async def test_remove_server_ban_not_found(app_context, db_session):
@@ -168,25 +161,12 @@ async def test_remove_server_ban_not_found(app_context, db_session):
     await db_session.commit()
 
     with pytest.raises(BSMError):
-        (
-            await remove_server_ban(
-                request=RemoveServerBanRequest(
-                    server_name="test_server", xuid="xuid_missing"
-                ),
-                app_context=app_context,
-            )
-        ).model_dump(mode="python")
-
-
-async def test_remove_server_ban_missing_args(app_context):
-    """Test remove_server_ban traps missing core arguments."""
-    with pytest.raises(ValidationError):
-        (
-            await remove_server_ban(
-                request=RemoveServerBanRequest(server_name="", xuid=""),
-                app_context=app_context,
-            )
-        ).model_dump(mode="python")
+        await remove_server_ban(
+            request=RemoveServerBanRequest(
+                server_name="test_server", xuid="xuid_missing"
+            ),
+            app_context=app_context,
+        )
 
 
 async def test_get_server_bans_success(app_context, db_session):
@@ -195,40 +175,25 @@ async def test_get_server_bans_success(app_context, db_session):
     db_session.add(server)
     await db_session.commit()
 
-    (
-        await add_server_ban(
-            request=AddServerBanRequest(
-                server_name="test_server", player_name="p1", xuid="x1"
-            ),
-            app_context=app_context,
-        )
-    ).model_dump(mode="python")
-    (
-        await add_server_ban(
-            request=AddServerBanRequest(
-                server_name="test_server", player_name="p2", xuid="x2"
-            ),
-            app_context=app_context,
-        )
-    ).model_dump(mode="python")
+    await add_server_ban(
+        request=AddServerBanRequest(
+            server_name="test_server", player_name="p1", xuid="x1"
+        ),
+        app_context=app_context,
+    )
+    await add_server_ban(
+        request=AddServerBanRequest(
+            server_name="test_server", player_name="p2", xuid="x2"
+        ),
+        app_context=app_context,
+    )
 
-    result = (
-        await get_server_bans(
-            request=GetServerBansRequest(server_name="test_server"),
-            app_context=app_context,
-        )
-    ).model_dump(mode="python")
-    assert (
-        result["status"] == "success"
-    ), f"API returned an error: {result.get('message')}"
-    assert len(result["bans"]) == 2
-
-
-async def test_get_server_bans_missing_args(app_context):
-    """Test get_server_bans traps missing core arguments."""
-    with pytest.raises(ValidationError):
-        (
-            await get_server_bans(
-                request=GetServerBansRequest(server_name=""), app_context=app_context
-            )
-        ).model_dump(mode="python")
+    result = await get_server_bans(
+        request=GetServerBansRequest(server_name="test_server"),
+        app_context=app_context,
+    )
+    assert result.status == "success", f"API returned an error: {result.message}"
+    assert {(ban.xuid, ban.player_name) for ban in result.bans} == {
+        ("x1", "p1"),
+        ("x2", "p2"),
+    }

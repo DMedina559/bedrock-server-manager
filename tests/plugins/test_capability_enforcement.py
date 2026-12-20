@@ -63,9 +63,6 @@ def test_permission_catalog_mapping_is_consistent():
     from bedrock_server_manager.web.access_policy import CORE_DESCRIPTIONS, Permission
 
     create_app_api("catalog", None)
-    assert dict(VALID_PERMISSION_SCOPES) == VALID_PERMISSION_SCOPES.copy()
-    assert len(VALID_PERMISSION_SCOPES) == len(dict(VALID_PERMISSION_SCOPES))
-    assert VALID_PERMISSION_SCOPES == dict(VALID_PERMISSION_SCOPES)
     assert "downloads:prune" in VALID_PERMISSION_SCOPES
     assert "servers:logs" in VALID_PERMISSION_SCOPES
     assert "servers:configure" in VALID_PERMISSION_SCOPES

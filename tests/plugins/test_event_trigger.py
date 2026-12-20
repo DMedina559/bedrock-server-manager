@@ -161,3 +161,23 @@ class Canceller(PluginBase):
     }
     assert not executed
     assert not plugin.after_called
+
+
+async def test_event_subscription_scope_sync_async_and_reentry():
+    from bedrock_server_manager.plugins.subscription import EventSubscriptionScope
+
+    cleaned: list[str] = []
+
+    sync_scope = EventSubscriptionScope(lambda: "tok-sync", cleaned.append)
+    with sync_scope as tok:
+        assert tok == "tok-sync"
+        with pytest.raises(RuntimeError, match="entered twice"):
+            sync_scope.__enter__()
+    assert cleaned == ["tok-sync"]
+
+    async_scope = EventSubscriptionScope(lambda: "tok-async", cleaned.append)
+    with pytest.raises(ValueError, match="boom"):
+        async with async_scope as tok:
+            assert tok == "tok-async"
+            raise ValueError("boom")
+    assert cleaned == ["tok-sync", "tok-async"]

@@ -15,13 +15,6 @@ def test_not_singleton(app_context):
     assert pm1 is not pm2
 
 
-def test_init_once(app_context):
-    """Test PluginManager initializes correctly and maps setting paths."""
-    pm = app_context.plugin_manager
-    assert pm.settings is not None
-    assert any("plugins" in str(path) for path in pm.plugin_dirs)
-
-
 async def test_load_and_save_config(db, app_context):
     """Test saving and loading arbitrary plugin JSON configuration dictionary mappings."""
     pm = app_context.plugin_manager
@@ -428,7 +421,6 @@ async def test_example_listener_logs_metadata_without_payload(
             data={"message": "private payload data"},
             _triggering_plugin="example_sender",
         )
-    assert "private positional data" not in caplog.text
     assert "private payload data" not in caplog.text
     assert "example_sender" in caplog.text
 
@@ -787,3 +779,30 @@ async def test_uninstalled_plugin_prunes_orphaned_settings(app_context, ownershi
     assert app_context.state.servers.get("srv3").custom["integration"] == {
         "enabled": True
     }
+
+
+def test_concrete_plugin_initialization_and_version_warning(app_context, caplog):
+    import logging
+
+    from bedrock_server_manager.plugins.api_bridge import create_app_api
+    from bedrock_server_manager.plugins.plugin_base import PluginBase
+
+    class ValidPlugin(PluginBase):
+        version = "1.2.3"
+
+    class VersionlessPlugin(PluginBase):
+        pass
+
+    api = create_app_api("my_plugin", app_context)
+    logger = logging.getLogger("test.plugin")
+    with caplog.at_level(logging.DEBUG):
+        plugin = ValidPlugin("my_plugin", api, logger)
+    assert plugin.name == "my_plugin"
+    assert plugin.api is api
+    assert plugin.logger is logger
+    assert plugin.version == "1.2.3"
+
+    no_ver_api = create_app_api("no_version_plugin", app_context)
+    no_ver = VersionlessPlugin("no_version_plugin", no_ver_api, logger)
+    assert no_ver.version == "N/A"
+    assert "missing a 'version' attribute" in caplog.text

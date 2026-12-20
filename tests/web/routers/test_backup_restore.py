@@ -29,9 +29,6 @@ async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     ).status_code == 403
 
 
-"""HTTP archive operations execute real background tasks and preserve credentials."""
-
-
 async def task_result(client, context, response, wait_for_task):
     assert response.status_code == 202, response.text
     identifier = response.json()["task_id"]

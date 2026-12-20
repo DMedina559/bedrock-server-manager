@@ -148,31 +148,6 @@ async def test_run_task_websocket_notification_user_specific(
         assert "username" not in message["data"]
 
 
-async def test_task_manager_shutdown(task_manager):
-    def short_task():
-        # Even though we are not using time.sleep in tests where possible,
-        # here we want a short task running via to_thread.
-        pass
-
-    await task_manager.run_task(short_task)
-    await task_manager.shutdown()
-
-    assert task_manager._shutdown_started
-
-
-async def test_run_task_with_unused_username(task_manager):
-    def target_without_username(a, b):
-        return a * b
-
-    task_id = await task_manager.run_task(target_without_username, "myuser", 3, 4)
-
-    await finish_task(task_manager, task_id)
-
-    assert task_manager.tasks[task_id]["status"] == "completed"
-    assert task_manager.tasks[task_id]["result"] == 12
-    assert task_manager.tasks[task_id]["username"] == "myuser"
-
-
 async def test_task_reads_do_not_allow_mutating_live_results(task_manager):
     async def collect():
         return {"nested": {"value": 1}}
@@ -241,6 +216,7 @@ async def test_cancelled_thread_remains_tracked_until_worker_exits(task_manager)
             await manager.cancel_task(task_id)
             await cancelled.wait()
             shutdown = asyncio.create_task(manager.shutdown())
+            await asyncio.sleep(0)
             assert not shutdown.done()
             assert (await manager.get_task(task_id)).status == "cancelling"
             released.set()

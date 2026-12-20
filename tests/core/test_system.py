@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import platform
 import stat
 import subprocess
 import sys
@@ -59,11 +60,19 @@ async def test_find_files(tmp_path: Path):
     assert meta2["size"] == 6
 
 
-def test_can_manage_services():
-    """Test checking if user can manage services."""
-    # This is a bit OS dependent. On linux, it depends on whether systemctl is available
-    # and if the user is root or has systemctl. We can just ensure it doesn't crash and returns a bool.
-    assert isinstance(can_manage_services(), bool)
+@pytest.mark.parametrize(
+    ("system", "which_result", "expected"),
+    [
+        ("Linux", "/usr/bin/systemctl", True),
+        ("Linux", None, False),
+        ("Darwin", "/usr/bin/systemctl", False),
+    ],
+)
+def test_can_manage_services(monkeypatch, system, which_result, expected):
+    """Test checking if user can manage services across platforms."""
+    monkeypatch.setattr("platform.system", lambda: system)
+    monkeypatch.setattr("shutil.which", lambda _cmd: which_result)
+    assert can_manage_services() is expected
 
 
 async def test_check_internet_connectivity(mock_http_server):
@@ -77,7 +86,7 @@ async def test_check_internet_connectivity(mock_http_server):
 
 async def test_set_server_folder_permissions_linux(tmp_path: Path):
     """Test setting server folder permissions on Linux."""
-    if os.name != "posix":
+    if platform.system() != "Linux":
         pytest.skip("Linux specific test")
 
     server_dir = tmp_path / "linux_server"
