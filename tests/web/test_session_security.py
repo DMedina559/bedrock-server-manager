@@ -1,6 +1,7 @@
 """Cross-transport session revocation, factor recovery, and cookie boundaries."""
 
 import time
+from types import SimpleNamespace
 
 import pyotp
 import pytest
@@ -9,6 +10,7 @@ from jose import jwt
 from sqlalchemy import select
 
 from bedrock_server_manager.db.models import AccountSecurity, LoginSession
+from bedrock_server_manager.services import session_service
 from tests.web.helpers import login
 
 
@@ -198,7 +200,7 @@ async def test_server_enforces_idle_and_absolute_expiry(auth_client, app_context
 
 
 async def test_account_scope_and_throttle(
-    auth_client, admin_auth_client, test_admin_user
+    auth_client, admin_auth_client, test_admin_user, app_context, monkeypatch
 ):
     assert (
         await auth_client.get(f"/api/access/users/{test_admin_user.id}/sessions")
@@ -207,11 +209,25 @@ async def test_account_scope_and_throttle(
     assert (
         await admin_auth_client.delete(f"/api/account/sessions/{own}")
     ).status_code == 404
+    # Keep the attempts in a single fixed window even on a slow CI runner.
+    now = int(time.time())
+    window_seconds = int(app_context.settings.get("security.auth_window_seconds", 300))
+    monkeypatch.setattr(session_service, "time", SimpleNamespace(time=lambda: now))
     for _ in range(10):
         assert (await login(auth_client, password="wrongpassword")).status_code == 401
     blocked = await login(auth_client, password="wrongpassword")
     assert blocked.status_code == 429
-    assert int(blocked.headers["Retry-After"]) > 0
+    remaining = window_seconds - now % window_seconds
+    assert int(blocked.headers["Retry-After"]) == remaining
+
+    # The failed-login budget remains exhausted until the window actually rolls over.
+    now += remaining - 1
+    blocked = await login(auth_client, password="wrongpassword")
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) == 1
+
+    now += 1
+    assert (await login(auth_client, password="wrongpassword")).status_code == 401
 
 
 async def test_rotation_replaces_only_the_selected_credential_and_preserves_limits(
