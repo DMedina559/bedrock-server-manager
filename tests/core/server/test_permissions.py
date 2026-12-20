@@ -60,12 +60,13 @@ async def test_permissions_unwritable_and_malformed_preservation(real_bedrock_se
             await server.permissions.set_player_permission("123", "operator", "Alex")
         assert path.read_bytes() == before
 
-    path.write_text("[]", encoding="utf-8")
-    os.chmod(permissions_path, 0o444)
-    os.chmod(os.path.dirname(permissions_path), 0o555)
-    try:
-        with pytest.raises(FileOperationError, match="Failed to write permissions"):
-            await server.permissions.set_player_permission("12345", "operator")
-    finally:
-        os.chmod(os.path.dirname(permissions_path), 0o755)
-        os.chmod(permissions_path, 0o644)
+    if getattr(os, "geteuid", lambda: 1)() != 0:
+        path.write_text("[]", encoding="utf-8")
+        os.chmod(permissions_path, 0o444)
+        os.chmod(os.path.dirname(permissions_path), 0o555)
+        try:
+            with pytest.raises(FileOperationError, match="Failed to write permissions"):
+                await server.permissions.set_player_permission("12345", "operator")
+        finally:
+            os.chmod(os.path.dirname(permissions_path), 0o755)
+            os.chmod(permissions_path, 0o644)

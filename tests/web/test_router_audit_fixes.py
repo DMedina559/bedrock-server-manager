@@ -198,7 +198,7 @@ async def test_http_settings_keep_scope_boundaries(
 async def test_plugin_settings_use_their_own_scope(
     auth_client, admin_auth_client, plugin_factory, app_context
 ):
-    from tests.services.test_scoped_plugin_settings import SOURCE
+    from tests.web.helpers import SCOPED_SETTINGS_PLUGIN_SOURCE as SOURCE
 
     await plugin_factory("profiles", SOURCE)
     await app_context.server_service.register_or_update_server("one")
@@ -281,7 +281,7 @@ def test_contextual_access_metadata(core_openapi_schema):
 async def test_server_scoped_plugin_tokens_cannot_cross_servers(
     admin_auth_client, app_context, plugin_factory
 ):
-    from tests.services.test_scoped_plugin_settings import SOURCE
+    from tests.web.helpers import SCOPED_SETTINGS_PLUGIN_SOURCE as SOURCE
 
     await plugin_factory("profiles", SOURCE)
     for name in ("one", "two"):

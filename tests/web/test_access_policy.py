@@ -7,13 +7,12 @@ from httpx2 import ASGITransport, AsyncClient
 from bedrock_server_manager.web.access_metadata import configure_access_schema
 from bedrock_server_manager.web.access_policy import AccessPolicy, Permission
 from bedrock_server_manager.web.auth import create_access_token
-from bedrock_server_manager.web.contract import export_contract
 from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
 
 
-def test_core_schema_is_classified_and_scopes_match():
-    schema = export_contract()
+def test_core_schema_is_classified_and_scopes_match(core_openapi_schema):
+    schema = core_openapi_schema
     policy = AccessPolicy()
     for item in schema["paths"].values():
         for operation in item.values():
@@ -312,8 +311,8 @@ ROLE_BASELINE = {
 }
 
 
-def test_migration_preserves_existing_role_grants():
-    schema = export_contract()
+def test_migration_preserves_existing_role_grants(core_openapi_schema):
+    schema = core_openapi_schema
     operations = {
         operation["operationId"]: operation
         for item in schema["paths"].values()
@@ -332,7 +331,7 @@ def test_migration_preserves_existing_role_grants():
 
 
 async def test_plugin_permission_lifecycle(app_context, test_app, plugin_factory):
-    schema = test_app.openapi()
+    test_app.openapi_schema = {"sentinel": True}
     plugin = await plugin_factory(
         "permission_example",
         """
@@ -347,7 +346,6 @@ class Plugin(PluginBase):
     policy = app_context.plugin_manager.access_policy
     assert "plugin:permission_example:jobs:run" in policy.resolve("moderator")
     assert test_app.openapi_schema is None
-    assert test_app.openapi() is not schema
     assert await app_context.plugin_manager.unload_plugin_by_name("permission_example")
     assert "plugin:permission_example:jobs:run" not in policy.descriptions
     with pytest.raises(AttributeError):

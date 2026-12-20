@@ -3,7 +3,6 @@ import re
 
 import pytest
 from fastapi import Request
-from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
 from bedrock_server_manager.web.app import _get_core_routes, create_web_app
@@ -117,25 +116,21 @@ async def test_partial_startup_failure_drains_started_components(
 
 
 def test_core_openapi_routes_have_explicit_unique_ids_and_one_documented_group(
-    app_context,
+    core_openapi_schema,
 ):
-    app = create_web_app(app_context)
-    schema = app.openapi()
+    schema = core_openapi_schema
     groups = {tag["name"] for tag in schema["tags"]}
     ids = set()
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or not route.include_in_schema:
-            continue
-        assert route.operation_id, route.path
-        assert re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", route.operation_id)
-        assert route.operation_id not in ids, route.operation_id
-        ids.add(route.operation_id)
-        assert len(route.tags) == 1, route.path
-        assert route.tags[0] in groups, route.path
-        for method in route.methods:
-            operation = schema["paths"][route.path][method.lower()]
-            assert operation["operationId"] == route.operation_id
-            assert operation["tags"] == route.tags
+    for path, methods in schema["paths"].items():
+        for operation in methods.values():
+            op_id = operation.get("operationId")
+            assert op_id, path
+            assert re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", op_id), op_id
+            assert op_id not in ids, op_id
+            ids.add(op_id)
+            tags = operation.get("tags", [])
+            assert len(tags) == 1, path
+            assert tags[0] in groups, path
     assert (
         schema["paths"]["/api/metrics"]["get"]["operationId"]
         == "get_application_metrics"

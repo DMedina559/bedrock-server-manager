@@ -6,7 +6,6 @@ import pytest
 
 from bedrock_server_manager.web.contract import (
     contract_changes,
-    export_contract,
     normalize_contract,
 )
 
@@ -57,10 +56,12 @@ def test_normalization_preserves_constraints_and_original_document():
     assert actual["components"] == schema["components"]
 
 
-def test_export_matches_registered_core_routes_without_loading_runtime(app_context):
+def test_export_matches_registered_core_routes_without_loading_runtime(
+    app_context, core_openapi_schema
+):
     from bedrock_server_manager.web.app import create_web_app
 
-    actual = export_contract()
+    actual = core_openapi_schema
     expected = normalize_contract(create_web_app(app_context).openapi())
     assert actual == expected
     assert (

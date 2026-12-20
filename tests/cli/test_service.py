@@ -127,3 +127,24 @@ def test_service_command_rejects_missing_service_manager(invoke, systemd):
     assert result.exit_code == 1
     assert "service manager" in result.output
     assert not systemd.commands
+
+
+def test_service_configure_password_cli_warning_vs_envvar(runner, app_context, systemd):
+    # Passing --password on the command line emits a warning
+    cli_res = runner.invoke(
+        service,
+        ["configure", "--setup-service", "--password", "secret"],
+        obj={"app_context": app_context},
+    )
+    assert cli_res.exit_code == 0, cli_res.output
+    assert "passing --password on the command line" in cli_res.output
+
+    # Passing BSM_SERVICE_PASSWORD via envvar succeeds without the CLI warning
+    env_res = runner.invoke(
+        service,
+        ["configure", "--setup-service"],
+        env={"BSM_SERVICE_PASSWORD": "secret"},
+        obj={"app_context": app_context},
+    )
+    assert env_res.exit_code == 0, env_res.output
+    assert "passing --password on the command line" not in env_res.output

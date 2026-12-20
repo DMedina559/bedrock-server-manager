@@ -84,3 +84,124 @@ async def test_backup_list_prune_and_dry_run_routes(
         admin_auth_client, app_context, pruned, wait_for_task
     )
     assert prune_result["status"] in {"success", "skipped"}
+
+
+async def test_token_revoke_all_and_admin_user_token_routes(
+    admin_auth_client, auth_client, unauth_client, app_context, test_user
+):
+    from tests.web.helpers import expire_recent_auth, issue_token
+
+    tok1 = await issue_token(
+        auth_client, {"name": "Tok1", "permissions": ["account:read"]}
+    )
+    tok2 = await issue_token(
+        auth_client, {"name": "Tok2", "permissions": ["account:read"]}
+    )
+
+    tok1_id = tok1["credential"]["id"]
+    tok2_id = tok2["credential"]["id"]
+
+    # Non-admin denied admin user token endpoints
+    assert (
+        await auth_client.get(f"/api/access/users/{test_user.id}/tokens")
+    ).status_code == 403
+
+    # Admin lists and revokes one token for test_user
+    listed = await admin_auth_client.get(f"/api/access/users/{test_user.id}/tokens")
+    assert listed.status_code == 200, listed.text
+    ids = {item["id"] for item in listed.json()}
+    assert {tok1_id, tok2_id} <= ids
+
+    revoked_one = await admin_auth_client.delete(
+        f"/api/access/users/{test_user.id}/tokens/{tok1_id}"
+    )
+    assert revoked_one.status_code == 200, revoked_one.text
+    assert (
+        await unauth_client.get(
+            "/api/account", headers={"Authorization": f"Bearer {tok1['token']}"}
+        )
+    ).status_code == 401
+
+    # POST /api/account/tokens/revoke-all requires recent interactive auth
+    await expire_recent_auth(app_context)
+    assert (await auth_client.post("/api/account/tokens/revoke-all")).status_code == 403
+    assert (
+        await auth_client.post(
+            "/api/account/security/verify", json={"password": "testpassword"}
+        )
+    ).status_code == 200
+    revoked_all = await auth_client.post("/api/account/tokens/revoke-all")
+    assert revoked_all.status_code == 200, revoked_all.text
+    assert (
+        await unauth_client.get(
+            "/api/account", headers={"Authorization": f"Bearer {tok2['token']}"}
+        )
+    ).status_code == 401
+
+
+async def test_session_rename_bulk_revoke_and_admin_security_routes(
+    admin_auth_client, auth_client, unauth_client, test_user, test_admin_user
+):
+    from tests.web.helpers import enroll_totp, login
+
+    # Create a second login session for test_user
+    second = await login(unauth_client, username=test_user.username)
+    assert second.status_code == 200
+    second_bearer = {"Authorization": f"Bearer {second.json()['access_token']}"}
+    sessions = (await auth_client.get("/api/account/sessions")).json()
+    assert len(sessions) >= 2
+    current_id = (await auth_client.get("/api/account")).json()["session_id"]
+
+    # PATCH /api/account/sessions/{session_id}
+    renamed = await auth_client.patch(
+        f"/api/account/sessions/{current_id}", json={"name": "Workstation"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    refreshed = (await auth_client.get("/api/account/sessions")).json()
+    assert next(s for s in refreshed if s["id"] == current_id)["name"] == "Workstation"
+
+    # POST /api/account/sessions/revoke (mode="others") revokes other session, keeps current
+    revoked_others = await auth_client.post(
+        "/api/account/sessions/revoke", json={"mode": "others"}
+    )
+    assert revoked_others.status_code == 200, revoked_others.text
+    assert (await auth_client.get("/api/account")).status_code == 200
+    assert (
+        await unauth_client.get("/api/account", headers=second_bearer)
+    ).status_code == 401
+
+    # Create another session and let admin revoke it via DELETE /api/access/users/{uid}/sessions/{sid}
+    third = await login(unauth_client, username=test_user.username)
+    assert third.status_code == 200
+    third_bearer = {"Authorization": f"Bearer {third.json()['access_token']}"}
+    third_id = (await unauth_client.get("/api/account", headers=third_bearer)).json()[
+        "session_id"
+    ]
+    assert (
+        await auth_client.delete(
+            f"/api/access/users/{test_user.id}/sessions/{third_id}"
+        )
+    ).status_code == 403
+    admin_rev = await admin_auth_client.delete(
+        f"/api/access/users/{test_user.id}/sessions/{third_id}"
+    )
+    assert admin_rev.status_code == 200, admin_rev.text
+    assert (
+        await unauth_client.get("/api/account", headers=third_bearer)
+    ).status_code == 401
+
+    # GET /api/access/users/{uid}/passkeys
+    assert (
+        await auth_client.get(f"/api/access/users/{test_user.id}/passkeys")
+    ).status_code == 403
+    pks = await admin_auth_client.get(f"/api/access/users/{test_user.id}/passkeys")
+    assert pks.status_code == 200 and pks.json() == []
+
+    # DELETE /api/access/users/{uid}/mfa rejects self-reset (403) and resets another user's MFA
+    assert (
+        await admin_auth_client.delete(f"/api/access/users/{test_admin_user.id}/mfa")
+    ).status_code == 403
+    await enroll_totp(auth_client)
+    reset_mfa = await admin_auth_client.delete(f"/api/access/users/{test_user.id}/mfa")
+    assert reset_mfa.status_code == 200, reset_mfa.text
+    assert (await auth_client.get("/api/account")).status_code == 401

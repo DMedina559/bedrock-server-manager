@@ -1,5 +1,4 @@
 import pytest
-from httpx2 import AsyncClient
 
 
 async def test_ban_round_trip_persists_database(
@@ -37,8 +36,10 @@ async def test_bans_require_admin(
 
 @pytest.mark.parametrize("scoped", [False, True])
 async def test_integration_token_bans_permissions_and_isolation(
-    admin_auth_client, real_bedrock_server, app_context, scoped
+    admin_auth_client, unauth_client, real_bedrock_server, app_context, scoped
 ):
+    from tests.web.helpers import issue_token
+
     payload: dict[str, object] = {
         "name": "Scoped Ban Reader" if scoped else "Bans Monitor",
         "permissions": ["servers:read", "bans:read"],
@@ -50,41 +51,38 @@ async def test_integration_token_bans_permissions_and_isolation(
         assert server_id is not None
         payload["server_ids"] = [server_id]
 
-    issue_resp = await admin_auth_client.post("/api/account/tokens", json=payload)
-    assert issue_resp.status_code == 201, issue_resp.text
-    token = issue_resp.json()["token"]
-
+    token = (await issue_token(admin_auth_client, payload))["token"]
+    headers = {"Authorization": f"Bearer {token}"}
     base = f"/api/server/{real_bedrock_server.server_name}/bans"
-    async with AsyncClient(
-        transport=admin_auth_client._transport,
-        base_url="http://testserver",
-        headers={"Authorization": f"Bearer {token}"},
-    ) as token_client:
-        # Permitted server reads successfully
-        res = await token_client.get(base + "/get")
-        assert res.status_code == 200
 
-        # Adding a ban without bans:manage is forbidden
-        add_res = await token_client.post(
-            base + "/add",
-            json={"player_name": "BadPlayer", "xuid": "99999", "reason": "Testing"},
+    # Permitted server reads successfully
+    res = await unauth_client.get(base + "/get", headers=headers)
+    assert res.status_code == 200
+
+    # Adding a ban without bans:manage is forbidden
+    add_res = await unauth_client.post(
+        base + "/add",
+        json={"player_name": "BadPlayer", "xuid": "99999", "reason": "Testing"},
+        headers=headers,
+    )
+    assert add_res.status_code == 403
+
+    # Removing a ban without bans:manage is forbidden
+    del_res = await unauth_client.request(
+        "DELETE",
+        base + "/remove",
+        json={"xuid": "99999"},
+        headers=headers,
+    )
+    assert del_res.status_code == 403
+
+    if scoped:
+        # Addressing another server is denied without disclosing its ban list
+        cross_res = await unauth_client.get(
+            "/api/server/other_inaccessible_server/bans/get",
+            headers=headers,
         )
-        assert add_res.status_code == 403
-
-        # Removing a ban without bans:manage is forbidden
-        del_res = await token_client.request(
-            "DELETE",
-            base + "/remove",
-            json={"xuid": "99999"},
-        )
-        assert del_res.status_code == 403
-
-        if scoped:
-            # Addressing another server is denied without disclosing its ban list
-            cross_res = await token_client.get(
-                "/api/server/other_inaccessible_server/bans/get"
-            )
-            assert cross_res.status_code == 403
+        assert cross_res.status_code == 403
 
 
 async def test_invalid_ban_does_not_write_database(

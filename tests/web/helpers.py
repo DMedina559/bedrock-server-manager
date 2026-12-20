@@ -61,3 +61,39 @@ async def task_result(client, context, response, wait_for_task):
     body = snapshot.json()
     assert body["status"] == "completed", body
     return body["result"]
+
+
+async def finish_task(manager, task_id):
+    """Await completion of a TaskManager task and drain its background notification tasks."""
+    import asyncio
+
+    async with asyncio.timeout(5):
+        future = manager.futures.get(task_id)
+        if future is not None:
+            await asyncio.gather(future, return_exceptions=True)
+        await asyncio.sleep(0)
+        while manager._background_tasks:
+            updates = list(manager._background_tasks)
+            await asyncio.gather(*updates)
+            manager._background_tasks.difference_update(updates)
+        snapshot = await manager.get_task(task_id)
+        assert snapshot.status in {"completed", "failed", "cancelled"}
+        return snapshot
+
+
+SCOPED_SETTINGS_PLUGIN_SOURCE = """
+from pydantic import BaseModel, ConfigDict, Field
+from bedrock_server_manager import PluginBase
+class Profile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    a: int = Field(default=1, ge=0, le=10)
+    b: bool = False
+class Own(BaseModel):
+    enabled: bool = True
+class TestPlugin(PluginBase):
+    version = "1.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
+    settings_model = Own
+    global_settings_model = Profile
+    server_settings_model = Profile
+"""

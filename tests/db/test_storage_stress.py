@@ -297,12 +297,16 @@ async def test_task_cancellation_during_persistence_or_locking(db, tmp_path):
     lock = state.servers.get_lock("cancelled_srv")
     await lock.acquire()
 
+    waiter_started = asyncio.Event()
+
     async def lock_waiter():
+        waiter_started.set()
         async with lock:
             pass
 
     waiter_task = asyncio.create_task(lock_waiter())
-    await asyncio.sleep(0.01)
+    await waiter_started.wait()
+    await asyncio.sleep(0)
     assert not waiter_task.done()
 
     waiter_task.cancel()
@@ -315,13 +319,15 @@ async def test_task_cancellation_during_persistence_or_locking(db, tmp_path):
     # Test cancellation during DB save and lock reuse recovery
     srv.status = "CHANGING"
     state.servers.set(srv)
+    save_entered = asyncio.Event()
 
     async def hanging_save(session, server_cfg):
+        save_entered.set()
         await asyncio.sleep(10)
 
     with patch.object(storage.server_repo, "save_server", side_effect=hanging_save):
         flush_task = asyncio.create_task(storage.flush(state))
-        await asyncio.sleep(0.01)
+        await asyncio.wait_for(save_entered.wait(), timeout=5)
         flush_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await flush_task

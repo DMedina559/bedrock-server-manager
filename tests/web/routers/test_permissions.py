@@ -42,7 +42,7 @@ async def test_invalid_permission_preserves_disk(
             ]
         },
     )
-    assert response.status_code in {400, 422}
+    assert response.status_code == 422
     assert path.read_bytes() == original
 
 

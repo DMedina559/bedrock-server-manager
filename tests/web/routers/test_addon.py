@@ -45,15 +45,18 @@ async def test_http_addon_install_and_activation(
         )
 
 
-@pytest.mark.parametrize("filename", ["../outside.mcpack", "missing.mcpack"])
+@pytest.mark.parametrize(
+    ("filename", "expected_status"),
+    [("../outside.mcpack", 400), ("missing.mcpack", 404)],
+)
 async def test_http_addon_rejects_unavailable_archive(
-    admin_auth_client, populated_server, filename
+    admin_auth_client, populated_server, filename, expected_status
 ):
     response = await admin_auth_client.post(
         f"/api/server/{populated_server.server_name}/addon/install",
         json={"filename": filename},
     )
-    assert response.status_code in {400, 404, 422}
+    assert response.status_code == expected_status
 
 
 async def test_addon_mutations_require_admin(auth_client, populated_server):

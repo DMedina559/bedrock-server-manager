@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from tests.web.helpers import task_result
+
 
 async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     auth_client, admin_auth_client, real_bedrock_server
@@ -27,16 +29,6 @@ async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     assert (
         await auth_client.get(f"/api/server/{name}/backups/report")
     ).status_code == 403
-
-
-async def task_result(client, context, response, wait_for_task):
-    assert response.status_code == 202, response.text
-    identifier = response.json()["task_id"]
-    await wait_for_task(context, identifier)
-    snapshot = await client.get(f"/api/tasks/status/{identifier}")
-    body = snapshot.json()
-    assert body["status"] == "completed", body
-    return body["result"]
 
 
 async def test_http_create_inspect_plan_restore(
