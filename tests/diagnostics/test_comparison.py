@@ -2,10 +2,14 @@
 
 from bedrock_server_manager.diagnostics.comparison import compare_snapshots
 from bedrock_server_manager.diagnostics.models import (
+    DiagnosticEnvironment,
     DiagnosticSection,
     DiagnosticSnapshot,
+    DiagnosticSummary,
+    PersistenceDiagnostics,
     PluginDiagnostic,
     PluginsDiagnostics,
+    RegistryDiagnostics,
     StorageDiagnostics,
     TransportDiagnostics,
 )
@@ -27,11 +31,31 @@ def _snapshot(
     instance_id: str = "inst-1",
     collected_at: float = 100.0,
     sections: list[DiagnosticSection] | None = None,
+    summary: DiagnosticSummary | None = None,
 ) -> DiagnosticSnapshot:
-    return DiagnosticSnapshot.model_construct(
+    return DiagnosticSnapshot(
         snapshot_id=snapshot_id,
         instance_id=instance_id,
         collected_at=collected_at,
+        summary=summary
+        or DiagnosticSummary(status="ok", ready=True, counts_by_status={"ok": 1}),
+        registry=RegistryDiagnostics(
+            registered=0, pending=0, max_providers=10, max_providers_per_owner=5
+        ),
+        environment=DiagnosticEnvironment(
+            backend_version="4.1.0",
+            python_version="3.12",
+            operating_system="Linux",
+        ),
+        persistence=PersistenceDiagnostics(
+            queued=0,
+            queue_limit=100,
+            dropped=0,
+            write_failures=0,
+            accepting=True,
+            history_limit=1000,
+            retention_days=7,
+        ),
         sections=sections or [],
     )
 
@@ -284,7 +308,7 @@ async def test_health_sampler_lifecycle_transitions_and_errors():
     async def collect():
         if health_state[0] == "boom":
             raise RuntimeError("collect failed")
-        return DiagnosticSnapshot.model_construct(
+        return _snapshot(
             snapshot_id="snap",
             instance_id="inst",
             collected_at=100.0,
