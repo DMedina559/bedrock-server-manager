@@ -181,21 +181,3 @@ def test_extract_archive_enforces_actual_decompressed_byte_limit(tmp_path, monke
     with zipfile.ZipFile(archive_path, "r") as zf:
         with pytest.raises(zipfile.BadZipFile, match="extracted size exceeds limit"):
             core_files.extract_archive(zf, out_dir, max_total_bytes=1024)
-
-
-async def test_set_server_folder_permissions_skips_symlinks_on_linux(tmp_path):
-    import platform
-
-    if platform.system() != "Linux":
-        pytest.skip("Linux-only symlink test")
-
-    from bedrock_server_manager.core.system.base import set_server_folder_permissions
-
-    server_dir = tmp_path / "srv"
-    server_dir.mkdir()
-    (server_dir / "server.properties").write_text("level-name=Bedrock level\n")
-    broken_link = server_dir / "dangling_link"
-    broken_link.symlink_to(tmp_path / "does_not_exist")
-
-    # Must succeed without failing on the dangling symlink.
-    await set_server_folder_permissions(str(server_dir))

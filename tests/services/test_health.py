@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 import pytest_asyncio
 
 from bedrock_server_manager.models.system import GetApplicationHealthResponse
@@ -52,18 +53,47 @@ async def test_health_requires_login_and_checks_database_and_state(
     assert all(check.healthy for check in health.checks.values())
 
 
-async def test_stopped_sampler_is_degraded_then_recovers(
-    auth_client, app_context, running_health_services
+@pytest.mark.parametrize(
+    "check_name", ["metrics", "scheduler", "timezone_data", "process_manager"]
+)
+async def test_subsystem_degrades_then_recovers(
+    auth_client, app_context, running_health_services, monkeypatch, check_name
 ):
-    service = app_context.metrics_service
-    await service.shutdown()
-    response = await auth_client.get("/api/health")
-    assert response.json()["health"] == "degraded"
-    assert not response.json()["checks"]["metrics"]["healthy"]
-    service.start()
-    await service.snapshot()
-    response = await auth_client.get("/api/health")
-    assert response.json()["health"] == "healthy"
+    from bedrock_server_manager.utils import timezones
+
+    if check_name == "metrics":
+        await app_context.metrics_service.shutdown()
+    elif check_name == "scheduler":
+        await app_context.scheduler.shutdown()
+    elif check_name == "timezone_data":
+        monkeypatch.setattr(timezones, "timezone_database_available", lambda: False)
+    elif check_name == "process_manager":
+        app_context.state.runtime.update_server_runtime(
+            "health_test_untracked_server", running=True, pid=123
+        )
+
+    degraded = (await auth_client.get("/api/health")).json()
+    assert degraded["health"] == "degraded"
+    assert not degraded["checks"][check_name]["healthy"]
+    if check_name == "process_manager":
+        assert "console unavailable" in degraded["checks"]["process_manager"]["message"]
+
+    if check_name == "metrics":
+        app_context.metrics_service.start()
+        await app_context.metrics_service.snapshot()
+    elif check_name == "scheduler":
+        app_context.scheduler.start()
+        await wait_for_scheduler(app_context.scheduler)
+    elif check_name == "timezone_data":
+        monkeypatch.setattr(timezones, "timezone_database_available", lambda: True)
+    elif check_name == "process_manager":
+        app_context.state.runtime.update_server_runtime(
+            "health_test_untracked_server", running=False, pid=None
+        )
+
+    recovered = (await auth_client.get("/api/health")).json()
+    assert recovered["checks"][check_name]["healthy"]
+    assert recovered["health"] == "healthy"
 
 
 async def test_database_failure_is_sanitized(auth_client, app_context, monkeypatch):
@@ -103,50 +133,3 @@ async def test_health_and_diagnostics_share_web_readiness(auth_client, app_conte
         ).summary.ready is False
     finally:
         app_context._web_runtime = original
-
-
-async def test_stopped_scheduler_is_degraded_then_recovers(
-    auth_client, app_context, running_health_services
-):
-    scheduler = app_context.scheduler
-    await scheduler.shutdown()
-    health = (await auth_client.get("/api/health")).json()
-    assert health["health"] == "degraded"
-    assert not health["checks"]["scheduler"]["healthy"]
-    assert health["checks"]["metrics"]["healthy"]
-    scheduler.start()
-    await wait_for_scheduler(scheduler)
-    recovered = (await auth_client.get("/api/health")).json()
-    assert recovered["checks"]["scheduler"]["healthy"]
-    assert recovered["health"] == "healthy"
-
-
-async def test_unavailable_timezone_data_is_degraded_then_recovers(
-    auth_client, running_health_services, monkeypatch
-):
-    from bedrock_server_manager.utils import timezones
-
-    monkeypatch.setattr(timezones, "timezone_database_available", lambda: False)
-    health = (await auth_client.get("/api/health")).json()
-    assert health["health"] == "degraded"
-    assert not health["checks"]["timezone_data"]["healthy"]
-    assert health["checks"]["scheduler"]["healthy"]
-    monkeypatch.setattr(timezones, "timezone_database_available", lambda: True)
-    recovered = (await auth_client.get("/api/health")).json()
-    assert recovered["checks"]["timezone_data"]["healthy"]
-    assert recovered["health"] == "healthy"
-
-
-async def test_unhealthy_process_manager_is_degraded_then_recovers(
-    auth_client, running_health_services, app_context
-):
-    srv = "health_test_untracked_server"
-    app_context.state.runtime.update_server_runtime(srv, running=True, pid=123)
-    health = (await auth_client.get("/api/health")).json()
-    assert health["health"] == "degraded"
-    assert not health["checks"]["process_manager"]["healthy"]
-    assert "console unavailable" in health["checks"]["process_manager"]["message"]
-    app_context.state.runtime.update_server_runtime(srv, running=False, pid=None)
-    recovered = (await auth_client.get("/api/health")).json()
-    assert recovered["checks"]["process_manager"]["healthy"]
-    assert recovered["health"] == "healthy"

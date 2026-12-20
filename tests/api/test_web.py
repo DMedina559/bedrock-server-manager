@@ -54,47 +54,59 @@ def test_web_ui_service_api_operations(app_context: AppContext, monkeypatch):
             ),
         ):
             res1 = create_web_ui_service(
-                request=CreateWebUiServiceRequest(autostart=True),
+                request=CreateWebUiServiceRequest(autostart=True, system=True),
                 app_context=app_context,
-            ).model_dump(mode="python")
-            assert res1["status"] == "success"
+            )
+            assert res1.status == "success"
             mock_create.assert_called_once()
-            mock_enable.assert_called_once()
+            assert mock_create.call_args.kwargs["system"] is True
+            mock_enable.assert_called_once_with(system=True)
 
             res2 = create_web_ui_service(
-                request=CreateWebUiServiceRequest(autostart=False),
+                request=CreateWebUiServiceRequest(autostart=False, system=False),
                 app_context=app_context,
-            ).model_dump(mode="python")
-            assert res2["status"] == "success"
-            mock_disable.assert_called_once()
+            )
+            assert res2.status == "success"
+            assert mock_create.call_count == 2
+            assert mock_create.call_args.kwargs["system"] is False
+            mock_disable.assert_called_once_with(system=False)
 
             assert (
                 enable_web_ui_service(
-                    request=EnableWebUiServiceRequest(), app_context=app_context
+                    request=EnableWebUiServiceRequest(system=True),
+                    app_context=app_context,
                 ).status
                 == "success"
             )
+            assert mock_enable.call_count == 2
+            assert mock_enable.call_args.kwargs == {"system": True}
+
             assert (
                 disable_web_ui_service(
-                    request=DisableWebUiServiceRequest(), app_context=app_context
+                    request=DisableWebUiServiceRequest(system=True),
+                    app_context=app_context,
                 ).status
                 == "success"
             )
+            assert mock_disable.call_count == 2
+            assert mock_disable.call_args.kwargs == {"system": True}
+
             assert (
                 remove_web_ui_service(
-                    request=RemoveWebUiServiceRequest(), app_context=app_context
+                    request=RemoveWebUiServiceRequest(system=True),
+                    app_context=app_context,
                 ).status
                 == "success"
             )
-            mock_remove.assert_called_once()
+            mock_remove.assert_called_once_with(system=True)
 
             status_res = get_web_ui_service_status(
                 request=GetWebUiServiceStatusRequest(), app_context=app_context
-            ).model_dump(mode="python")
-            assert status_res["status"] == "success"
-            assert status_res["service_exists"] is True
-            assert status_res["is_active"] is True
-            assert status_res["is_enabled"] is False
+            )
+            assert status_res.status == "success"
+            assert status_res.service_exists is True
+            assert status_res.is_active is True
+            assert status_res.is_enabled is False
 
     monkeypatch.setattr(web, "can_manage_services", lambda: False)
     with pytest.raises(BSMError):

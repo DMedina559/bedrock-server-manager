@@ -57,7 +57,7 @@ async def test_custom_install_rejects_unsafe_paths(admin_auth_client, filename):
             "server_zip_path": filename,
         },
     )
-    assert response.status_code in {400, 422}
+    assert response.status_code == 400
 
 
 async def test_invalid_custom_path_preserves_existing_server(

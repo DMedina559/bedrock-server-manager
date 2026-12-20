@@ -107,6 +107,27 @@ async def test_set_server_folder_permissions_linux(tmp_path: Path):
     assert stat.S_IMODE(sub_dir.stat().st_mode) == 0o775
 
 
+async def test_set_server_folder_permissions_skips_symlinks_on_linux(tmp_path: Path):
+    """Dangling file symlinks and directory symlinks must be skipped without error or traversal."""
+    if platform.system() != "Linux":
+        pytest.skip("Linux-only symlink test")
+
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "secret.txt"
+    outside_file.write_text("do not chmod")
+    os.chmod(outside_file, 0o600)
+
+    server_dir = tmp_path / "srv"
+    server_dir.mkdir()
+    (server_dir / "server.properties").write_text("level-name=Bedrock level\n")
+    (server_dir / "dangling_link").symlink_to(tmp_path / "does_not_exist")
+    (server_dir / "outside_link").symlink_to(outside_dir)
+
+    await set_server_folder_permissions(str(server_dir))
+    assert stat.S_IMODE(outside_file.stat().st_mode) == 0o600
+
+
 async def test_set_server_folder_permissions_windows(tmp_path: Path):
     """Test setting server folder permissions on Windows."""
     if os.name != "nt":
@@ -131,26 +152,19 @@ async def test_set_server_folder_permissions_non_existent():
         await set_server_folder_permissions("does_not_exist_dir")
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Linux specific test")
-@patch("os.chmod", side_effect=OSError)
-async def test_set_server_folder_permissions_os_error_on_chmod(
-    mock_chmod, tmp_path: Path
+@pytest.mark.skipif(platform.system() != "Linux", reason="Linux specific test")
+@pytest.mark.parametrize("func_name", ["chmod", "chown"])
+async def test_set_server_folder_permissions_os_error(
+    func_name, tmp_path: Path, monkeypatch
 ):
-    """Test handling of OSError during chmod on Linux."""
-    server_dir = tmp_path / "err_server"
+    """Test handling of OSError during chmod/chown on Linux."""
+    server_dir = tmp_path / f"err_server_{func_name}"
     server_dir.mkdir()
-    with pytest.raises(PermissionsError):
-        await set_server_folder_permissions(str(server_dir))
 
+    def fail(*_args, **_kwargs):
+        raise OSError("injected failure")
 
-@pytest.mark.skipif(os.name != "posix", reason="Linux specific test")
-@patch("os.chown", side_effect=OSError)
-async def test_set_server_folder_permissions_os_error_on_chown(
-    mock_chown, tmp_path: Path
-):
-    """Test handling of OSError during chown on Linux."""
-    server_dir = tmp_path / "err_server_chown"
-    server_dir.mkdir()
+    monkeypatch.setattr(os, func_name, fail)
     with pytest.raises(PermissionsError):
         await set_server_folder_permissions(str(server_dir))
 

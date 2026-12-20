@@ -229,3 +229,46 @@ async def test_cli_database_upgrade_rejects_unstamped_3_10_and_removed_revisions
     )
     assert res_rev.exit_code != 0
     assert "pre-4.0 revision 'a85adea2863c'" in res_rev.output
+
+
+async def test_database_downgrade_abort_and_pre_downgrade_backup(
+    invoke_database, app_context, runner, monkeypatch
+):
+    import os
+    import stat
+
+    called: list[str] = []
+
+    async def _fake_downgrade(db, revision):
+        called.append(revision)
+
+    monkeypatch.setattr(
+        "bedrock_server_manager.cli.database.run_migrations_downgrade",
+        _fake_downgrade,
+    )
+
+    # Declining confirmation aborts without calling downgrade
+    aborted = await run_in_thread(
+        runner.invoke,
+        database,
+        ["downgrade", "-r", "-1"],
+        input="n\n",
+        obj={"app_context": app_context},
+    )
+    assert aborted.exit_code != 0
+    assert not called
+
+    # Confirming with --yes creates a 0o600 SQLite backup and invokes downgrade
+    result = await invoke_database("downgrade", "-r", "-1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "Database downgrade complete." in result.output
+    assert called == ["-1"]
+
+    backups = list(
+        Path(app_context.settings.get("paths.backups")).glob(
+            "db_backup_pre_downgrade_*.sqlite3"
+        )
+    )
+    assert backups
+    if os.name != "nt":
+        assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600

@@ -374,3 +374,42 @@ async def test_health_sampler_lifecycle_transitions_and_errors():
     assert sampler.status == "running"
     await sampler.close()
     assert sampler.status == "stopped"
+
+
+def test_recent_outcomes_bucketing_and_300s_rollover():
+    from bedrock_server_manager.diagnostics.activity import RecentOutcomes
+
+    now = [1000.0]
+    outcomes = RecentOutcomes(clock=lambda: now[0])
+
+    # Record failures, cancellations, timeouts, and ignored success in initial bucket
+    outcomes.record("storage", "failed", "storage_timeout")
+    outcomes.record("storage", "cancelled", "cancelled_by_user")
+    outcomes.record("storage", "ok", "completed")
+    outcomes.record("plugins", "failed", "load_error")
+
+    snap1 = outcomes.snapshot()
+    assert snap1.failures == 2
+    assert snap1.cancelled == 1
+    assert snap1.timeouts == 1
+    assert snap1.by_subsystem["storage"].failed == 1
+    assert snap1.by_subsystem["storage"].cancelled == 1
+    assert snap1.by_subsystem["storage"].timeouts == 1
+    assert snap1.by_subsystem["plugins"].failed == 1
+
+    # Advance 150s (within 300s window): old bucket still counted alongside new bucket
+    now[0] = 1150.0
+    outcomes.record("plugins", "failed", "plugin_timeout")
+    snap2 = outcomes.snapshot()
+    assert snap2.failures == 3
+    assert snap2.timeouts == 2
+
+    # Advance past 300s from initial bucket (1000 -> 1310): initial bucket rolls off
+    now[0] = 1310.0
+    snap3 = outcomes.snapshot()
+    assert snap3.failures == 1
+    assert snap3.cancelled == 0
+    assert snap3.timeouts == 1
+    assert "storage" not in snap3.by_subsystem
+    assert snap3.by_subsystem["plugins"].failed == 1
+    assert snap3.by_subsystem["plugins"].timeouts == 1

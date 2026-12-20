@@ -8,12 +8,16 @@ async def test_server_dependency_accepts_actual_installation(
         f"/api/server/{real_bedrock_server.server_name}/properties/get"
     )
     assert response.status_code == 200
+    assert "properties" in response.json()
 
 
-@pytest.mark.parametrize("name", ["missing_server", "missing@server"])
+@pytest.mark.parametrize(
+    ("name", "expected_status"),
+    [("missing_server", 404), ("missing@server", 400)],
+)
 async def test_server_dependency_rejects_missing_or_invalid_names(
-    admin_auth_client, name
+    admin_auth_client, name, expected_status
 ):
     response = await admin_auth_client.get(f"/api/server/{name}/properties/get")
-    assert response.status_code in {400, 404}
+    assert response.status_code == expected_status
     assert "error" in response.json()

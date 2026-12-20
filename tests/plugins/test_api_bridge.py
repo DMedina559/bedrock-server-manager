@@ -326,188 +326,218 @@ class UnscopedPlugin(PluginBase):
 """,
     )
 
-    with pytest.raises(PermissionError, match="servers:read"):
-        await unscoped_plugin.api.application.get_all_servers_data(
-            GetAllServersDataRequest()
-        )
-
-    with pytest.raises(PermissionError, match="servers:read"):
-        await unscoped_plugin.api.server.get_setting(
-            GetServerSettingRequest(server_name="test", key="settings.autostart")
-        )
-
-    with pytest.raises(PermissionError, match="servers:configure"):
-        await unscoped_plugin.api.server.set_custom_value(
-            SetServerCustomValueRequest(server_name="test", key="k", value="v")
-        )
-
-    with pytest.raises(PermissionError, match="servers:logs"):
-        await unscoped_plugin.api.server.wait_for_log(
-            WaitForServerLogRequest(server_name="test", text="Ready")
-        )
-
-    with pytest.raises(PermissionError, match="settings:read"):
-        await unscoped_plugin.api.settings.get_global_setting(
-            GetGlobalSettingRequest(key="web.port")
-        )
-
-    with pytest.raises(PermissionError, match="settings:read"):
-        await unscoped_plugin.api.settings.get_all_global_settings({})
-
-    with pytest.raises(PermissionError, match="settings:manage"):
-        await unscoped_plugin.api.settings.set_custom_global_setting(
-            SetCustomGlobalSettingRequest(key="k", value="v")
-        )
-
-    with pytest.raises(PermissionError, match="health:read"):
-        await unscoped_plugin.api.system.get_application_health(
-            GetApplicationHealthRequest()
-        )
-
-    with pytest.raises(PermissionError, match="runtime:metrics"):
-        await unscoped_plugin.api.system.get_application_metrics(
-            GetApplicationMetricsRequest()
-        )
-
-    with pytest.raises(PermissionError, match="servers:install"):
-        await unscoped_plugin.api.install.update_server(
-            UpdateServerRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="properties:read"):
-        await unscoped_plugin.api.properties.get_properties(
-            GetPropertiesRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="properties:manage"):
-        await unscoped_plugin.api.properties.set_properties(
-            SetPropertiesRequest(server_name="test", properties_to_update={})
-        )
-
-    with pytest.raises(PermissionError, match="permissions:read"):
-        await unscoped_plugin.api.permissions.get_permissions(
-            GetPermissionsRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="permissions:manage"):
-        await unscoped_plugin.api.permissions.set_permissions(
+    cases = [
+        (
+            "application",
+            "get_all_servers_data",
+            GetAllServersDataRequest(),
+            "servers:read",
+        ),
+        (
+            "server",
+            "get_setting",
+            GetServerSettingRequest(server_name="test", key="settings.autostart"),
+            "servers:read",
+        ),
+        (
+            "server",
+            "set_custom_value",
+            SetServerCustomValueRequest(server_name="test", key="k", value="v"),
+            "servers:configure",
+        ),
+        (
+            "server",
+            "wait_for_log",
+            WaitForServerLogRequest(server_name="test", text="Ready"),
+            "servers:logs",
+        ),
+        (
+            "settings",
+            "get_global_setting",
+            GetGlobalSettingRequest(key="web.port"),
+            "settings:read",
+        ),
+        ("settings", "get_all_global_settings", {}, "settings:read"),
+        (
+            "settings",
+            "set_custom_global_setting",
+            SetCustomGlobalSettingRequest(key="k", value="v"),
+            "settings:manage",
+        ),
+        (
+            "system",
+            "get_application_health",
+            GetApplicationHealthRequest(),
+            "health:read",
+        ),
+        (
+            "system",
+            "get_application_metrics",
+            GetApplicationMetricsRequest(),
+            "runtime:metrics",
+        ),
+        (
+            "install",
+            "update_server",
+            UpdateServerRequest(server_name="test"),
+            "servers:install",
+        ),
+        (
+            "properties",
+            "get_properties",
+            GetPropertiesRequest(server_name="test"),
+            "properties:read",
+        ),
+        (
+            "properties",
+            "set_properties",
+            SetPropertiesRequest(server_name="test", properties_to_update={}),
+            "properties:manage",
+        ),
+        (
+            "permissions",
+            "get_permissions",
+            GetPermissionsRequest(server_name="test"),
+            "permissions:read",
+        ),
+        (
+            "permissions",
+            "set_permissions",
             SetPermissionsRequest(
                 server_name="test",
                 player_name="player",
                 xuid="123",
                 permission="operator",
-            )
-        )
-
-    with pytest.raises(PermissionError, match="allowlist:read"):
-        await unscoped_plugin.api.allowlist.get_allowlist(
-            GetAllowlistRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="allowlist:manage"):
-        await unscoped_plugin.api.allowlist.add_to_allowlist(
-            AddToAllowlistRequest(server_name="test", new_players_data=[])
-        )
-
-    with pytest.raises(PermissionError, match="bans:read"):
-        await unscoped_plugin.api.ban.get_server_bans(
-            GetServerBansRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="bans:manage"):
-        await unscoped_plugin.api.ban.add_server_ban(
-            AddServerBanRequest(server_name="test", player_name="p", xuid="123")
-        )
-
-    with pytest.raises(PermissionError, match="players:read"):
-        await unscoped_plugin.api.player.get_all_known_players(
-            GetAllKnownPlayersRequest()
-        )
-
-    with pytest.raises(PermissionError, match="players:manage"):
-        await unscoped_plugin.api.player.add_players_manually(
-            AddPlayersManuallyRequest(player_strings=["player:123"])
-        )
-
-    with pytest.raises(PermissionError, match="worlds:read"):
-        await unscoped_plugin.api.world.get_world_name(
-            GetWorldNameRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="worlds:manage"):
-        await unscoped_plugin.api.world.export_world(
-            ExportWorldRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="worlds:reset"):
-        await unscoped_plugin.api.world.reset_world(
-            ResetWorldRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="content:read"):
-        await unscoped_plugin.api.addon.list_available_addons(
-            ListAvailableAddonsRequest()
-        )
-
-    with pytest.raises(PermissionError, match="addons:read"):
-        await unscoped_plugin.api.addon.list_installed_addons(
-            ListInstalledAddonsRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="addons:manage"):
-        await unscoped_plugin.api.addon.enable_addon(
+            ),
+            "permissions:manage",
+        ),
+        (
+            "allowlist",
+            "get_allowlist",
+            GetAllowlistRequest(server_name="test"),
+            "allowlist:read",
+        ),
+        (
+            "allowlist",
+            "add_to_allowlist",
+            AddToAllowlistRequest(server_name="test", new_players_data=[]),
+            "allowlist:manage",
+        ),
+        (
+            "ban",
+            "get_server_bans",
+            GetServerBansRequest(server_name="test"),
+            "bans:read",
+        ),
+        (
+            "ban",
+            "add_server_ban",
+            AddServerBanRequest(server_name="test", player_name="p", xuid="123"),
+            "bans:manage",
+        ),
+        (
+            "player",
+            "get_all_known_players",
+            GetAllKnownPlayersRequest(),
+            "players:read",
+        ),
+        (
+            "player",
+            "add_players_manually",
+            AddPlayersManuallyRequest(player_strings=["player:123"]),
+            "players:manage",
+        ),
+        (
+            "world",
+            "get_world_name",
+            GetWorldNameRequest(server_name="test"),
+            "worlds:read",
+        ),
+        (
+            "world",
+            "export_world",
+            ExportWorldRequest(server_name="test"),
+            "worlds:manage",
+        ),
+        (
+            "world",
+            "reset_world",
+            ResetWorldRequest(server_name="test"),
+            "worlds:reset",
+        ),
+        (
+            "addon",
+            "list_available_addons",
+            ListAvailableAddonsRequest(),
+            "content:read",
+        ),
+        (
+            "addon",
+            "list_installed_addons",
+            ListInstalledAddonsRequest(server_name="test"),
+            "addons:read",
+        ),
+        (
+            "addon",
+            "enable_addon",
             EnableAddonRequest(
                 server_name="test", pack_uuid="uuid", pack_type="behavior"
-            )
-        )
-
-    with pytest.raises(PermissionError, match="backups:read"):
-        await unscoped_plugin.api.backup_restore.list_server_snapshots(
-            ListSnapshotsRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="backups:create"):
-        await unscoped_plugin.api.backup_restore.create_server_backup(
-            CreateSnapshotRequest(server_name="test")
-        )
-
-    with pytest.raises(PermissionError, match="backups:restore"):
-        await unscoped_plugin.api.backup_restore.plan_server_restore(
+            ),
+            "addons:manage",
+        ),
+        (
+            "backup_restore",
+            "list_server_snapshots",
+            ListSnapshotsRequest(server_name="test"),
+            "backups:read",
+        ),
+        (
+            "backup_restore",
+            "create_server_backup",
+            CreateSnapshotRequest(server_name="test"),
+            "backups:create",
+        ),
+        (
+            "backup_restore",
+            "plan_server_restore",
             PlanSnapshotRestoreRequest(
-                server_name="test",
-                backup_id="snap1",
-                components=["world"],
-            )
-        )
-
-    with pytest.raises(PermissionError, match="backups:restore"):
-        await unscoped_plugin.api.backup_restore.restore_server_snapshot(
+                server_name="test", backup_id="snap1", components=["world"]
+            ),
+            "backups:restore",
+        ),
+        (
+            "backup_restore",
+            "restore_server_snapshot",
             RestoreSnapshotRequest(
                 server_name="test",
                 backup_id="snap1",
                 components=["world"],
                 token="tok",
-            )
-        )
+            ),
+            "backups:restore",
+        ),
+        (
+            "backup_restore",
+            "manage_server_snapshot",
+            ManageSnapshotRequest(server_name="test", backup_id="snap1", action="pin"),
+            "backups:manage",
+        ),
+        (
+            "plugins",
+            "get_plugin_statuses",
+            GetPluginStatusesRequest(),
+            "plugins:read",
+        ),
+        ("scheduler", "list_schedules", ListSchedulesRequest(), "scheduler:read"),
+        (
+            "diagnostics",
+            "get_application_diagnostics",
+            GetApplicationDiagnosticsRequest(),
+            "diagnostics:read",
+        ),
+    ]
 
-    with pytest.raises(PermissionError, match="backups:manage"):
-        await unscoped_plugin.api.backup_restore.manage_server_snapshot(
-            ManageSnapshotRequest(
-                server_name="test",
-                backup_id="snap1",
-                action="pin",
-            )
-        )
-
-    with pytest.raises(PermissionError, match="plugins:read"):
-        await unscoped_plugin.api.plugins.get_plugin_statuses(
-            GetPluginStatusesRequest()
-        )
-
-    with pytest.raises(PermissionError, match="scheduler:read"):
-        await unscoped_plugin.api.scheduler.list_schedules(ListSchedulesRequest())
-
-    with pytest.raises(PermissionError, match="diagnostics:read"):
-        await unscoped_plugin.api.diagnostics.get_application_diagnostics(
-            GetApplicationDiagnosticsRequest()
-        )
+    for namespace, method_name, request, expected_scope in cases:
+        method = getattr(getattr(unscoped_plugin.api, namespace), method_name)
+        with pytest.raises(PermissionError, match=expected_scope):
+            await method(request)

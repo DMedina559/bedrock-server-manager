@@ -24,7 +24,6 @@ from bedrock_server_manager.web.authorization import (
     current_authorization,
     operation_permissions,
 )
-from bedrock_server_manager.web.contract import export_contract
 from bedrock_server_manager.web.log_streamer import LogHistoryPage
 from bedrock_server_manager.web.websocket_manager import ConnectionManager
 from tests.web.helpers import issue_token
@@ -42,8 +41,8 @@ async def test_bearer_login_and_failures_are_not_cacheable(unauth_client, test_u
     assert response.headers["Cache-Control"] == "no-store"
 
 
-def test_conditional_access_contract_has_actual_capabilities():
-    document = export_contract()
+def test_conditional_access_contract_has_actual_capabilities(core_openapi_schema):
+    document = core_openapi_schema
     for path, method, permission, local in (
         ("/api/health", "get", "health:read", "LocalReadiness"),
         ("/api/runtime/shutdown", "post", "runtime:shutdown", "APIKeyHeader"),
@@ -368,7 +367,7 @@ async def test_outbound_delivery_authorizes_once_under_lock_and_encodes_filtered
 
 
 async def test_queued_http_work_rechecks_credential_at_start(auth_client, app_context):
-    from tests.services.test_task_service import finish_task
+    from tests.web.helpers import finish_task
 
     for revoke in (False, True):
         issued = await issue(auth_client, ["account:read"])
@@ -434,7 +433,7 @@ async def test_queued_work_cannot_outlive_assignment_resource_or_session(
     from uuid import uuid4
 
     from bedrock_server_manager.web.schemas import UserResponse
-    from tests.services.test_task_service import finish_task
+    from tests.web.helpers import finish_task
 
     await app_context.server_service.register_or_update_server(
         "alpha", status="STOPPED"
@@ -497,7 +496,7 @@ async def test_queued_work_cannot_outlive_assignment_resource_or_session(
 async def test_revocation_does_not_interrupt_work_already_running(
     auth_client, app_context
 ):
-    from tests.services.test_task_service import finish_task
+    from tests.web.helpers import finish_task
 
     issued = await issue(auth_client, ["account:read"])
     user, authorization = await app_context.access_service.authenticate(issued["token"])

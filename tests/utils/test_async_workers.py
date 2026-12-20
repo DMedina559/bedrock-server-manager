@@ -217,17 +217,25 @@ async def test_cancelled_plugin_import_drains_and_cleans_sys_modules(
 
     plugin_dir = tmp_path / "cancel_plugins"
     plugin_dir.mkdir()
-    marker_Event = threading.Event()
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
     release_Event = threading.Event()
     sys.modules["_test_cancel_sync"] = type(
-        "Sync", (), {"entered": marker_Event, "release": release_Event}
+        "Sync",
+        (),
+        {
+            "signal_entered": staticmethod(
+                lambda: loop.call_soon_threadsafe(entered.set)
+            ),
+            "release": release_Event,
+        },
     )()
     try:
         plugin_file = plugin_dir / "slow_import_plugin.py"
         plugin_file.write_text(
             "import _test_cancel_sync\n"
             "from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
-            "_test_cancel_sync.entered.set()\n"
+            "_test_cancel_sync.signal_entered()\n"
             "_test_cancel_sync.release.wait(5)\n"
             "class SlowPlugin(PluginBase):\n"
             "    version = '1.0.0'\n",
@@ -237,11 +245,10 @@ async def test_cancelled_plugin_import_drains_and_cleans_sys_modules(
         pm.plugin_dirs = [plugin_dir]
 
         task = asyncio.create_task(pm.load_plugin_by_name("slow_import_plugin"))
-        while not marker_Event.is_set():
-            await asyncio.sleep(0.01)
+        await asyncio.wait_for(entered.wait(), 5)
 
         task.cancel()
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
         assert not task.done()
         assert pm._lifecycle_lock.locked()
 

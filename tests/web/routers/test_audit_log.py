@@ -2,8 +2,6 @@
 Integration tests for the audit_log router endpoints.
 """
 
-import asyncio
-
 from httpx2 import AsyncClient
 
 from bedrock_server_manager.context import AppContext
@@ -30,15 +28,26 @@ async def test_list_audit_logs_success(
     admin_auth_client: AsyncClient, app_context: AppContext, test_admin_user: UserModel
 ):
     """Test getting audit logs successfully with admin permissions."""
-    # Create some dummy logs using the audit log repository
+    from datetime import datetime, timezone
+
+    from bedrock_server_manager.db.models import AuditLog
+
     async with app_context.storage.transaction() as session:
-        await app_context.storage.audit_log_repo.create_audit_log(
-            session, int(test_admin_user.id), "TEST_ACTION_1", {"key": "value1"}
+        session.add(
+            AuditLog(
+                user_id=int(test_admin_user.id),
+                action="TEST_ACTION_1",
+                details={"key": "value1"},
+                timestamp=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            )
         )
-    await asyncio.sleep(0.1)  # ensure timestamps are different
-    async with app_context.storage.transaction() as session:
-        await app_context.storage.audit_log_repo.create_audit_log(
-            session, int(test_admin_user.id), "TEST_ACTION_2", {"key": "value2"}
+        session.add(
+            AuditLog(
+                user_id=int(test_admin_user.id),
+                action="TEST_ACTION_2",
+                details={"key": "value2"},
+                timestamp=datetime(2026, 1, 1, 12, 0, 1, tzinfo=timezone.utc),
+            )
         )
 
     response = await admin_auth_client.get("/audit-log/list")

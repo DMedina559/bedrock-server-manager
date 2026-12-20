@@ -15,13 +15,13 @@ async def test_global_settings_round_trip_validation_and_roles(
     assert (await admin_auth_client.put("/api/settings/reload")).status_code == 200
     assert app_context.settings.get("retention.downloads") == 7
 
-    for payload in (
-        {"key": "retention.downloads", "value": -1},
-        {"key": "retention.downloads", "value": "invalid"},
-        {"key": "", "value": 1},
+    for payload, expected_status in (
+        ({"key": "retention.downloads", "value": -1}, 400),
+        ({"key": "retention.downloads", "value": "invalid"}, 400),
+        ({"key": "", "value": 1}, 422),
     ):
         response = await admin_auth_client.post("/api/settings/set", json=payload)
-        assert response.status_code in {400, 422}
+        assert response.status_code == expected_status
         assert app_context.settings.get("retention.downloads") == 7
     await app_context.settings.reload()
     assert app_context.settings.get("retention.downloads") == 7

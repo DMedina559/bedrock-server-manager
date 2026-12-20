@@ -38,16 +38,21 @@ async def test_http_world_import_export_and_reset(
 
 
 @pytest.mark.parametrize(
-    "filename", ["../outside.mcworld", "/outside.mcworld", "missing.mcworld"]
+    ("filename", "expected_status"),
+    [
+        ("../outside.mcworld", 400),
+        ("/outside.mcworld", 400),
+        ("missing.mcworld", 404),
+    ],
 )
 async def test_world_import_rejects_unsafe_or_missing_content(
-    admin_auth_client, real_bedrock_server, filename
+    admin_auth_client, real_bedrock_server, filename, expected_status
 ):
     response = await admin_auth_client.post(
         f"/api/server/{real_bedrock_server.server_name}/world/install",
         json={"filename": filename},
     )
-    assert response.status_code in {400, 404, 422}
+    assert response.status_code == expected_status
 
 
 async def test_world_changes_require_admin(auth_client, real_bedrock_server):
