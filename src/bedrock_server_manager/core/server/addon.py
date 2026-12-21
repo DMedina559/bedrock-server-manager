@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -22,7 +23,13 @@ from ...error import (
     UserInputError,
 )
 from ...logging import log_operation_error
-from ...utils.io import load_json, save_json, temporary_directory
+from ...utils.io import (
+    copy_tree_concurrent,
+    get_io_workers,
+    load_json,
+    save_json,
+    temporary_directory,
+)
 from ...utils.threads import run_in_thread
 from ..files import extract_archive, file_transaction, resolve_contained_path
 from ..manifests import PackManifest
@@ -483,9 +490,16 @@ class ServerAddons:
                     os.path.basename(mcaddon_file_path),
                 )
 
-                def _extract():
+                io_workers = get_io_workers(self.server.settings)
+
+                def _extract(cancellation_event: threading.Event | None = None):
                     with zipfile.ZipFile(mcaddon_file_path, "r") as zip_ref:
-                        extract_archive(zip_ref, temp_dir)
+                        extract_archive(
+                            zip_ref,
+                            temp_dir,
+                            cancellation_event=cancellation_event,
+                            max_workers=io_workers,
+                        )
 
                 await run_in_thread(_extract)
                 self.logger.debug(
@@ -603,9 +617,16 @@ class ServerAddons:
             try:
                 self.logger.debug("Extracting '%s' to temp dir...", mcpack_filename)
 
-                def _extract() -> str:
+                io_workers = get_io_workers(self.server.settings)
+
+                def _extract(cancellation_event: threading.Event | None = None) -> str:
                     with zipfile.ZipFile(mcpack_file_path, "r") as zip_ref:
-                        extract_archive(zip_ref, temp_dir)
+                        extract_archive(
+                            zip_ref,
+                            temp_dir,
+                            cancellation_event=cancellation_event,
+                            max_workers=io_workers,
+                        )
                     source_dir = temp_dir
                     if not os.path.isfile(os.path.join(temp_dir, "manifest.json")):
                         entries = os.listdir(temp_dir)
@@ -722,9 +743,15 @@ class ServerAddons:
             existing_physical_packs = await self._scan_physical_packs(
                 active_world_dir, pack_folder_name
             )
+            io_workers = get_io_workers(self.server.settings)
             async with temporary_directory(active_world_dir) as staging:
                 staged_pack = staging / "pack"
-                await run_in_thread(shutil.copytree, extracted_pack_dir, staged_pack)
+                await run_in_thread(
+                    copy_tree_concurrent,
+                    extracted_pack_dir,
+                    staged_pack,
+                    max_workers=io_workers,
+                )
                 async with file_transaction(active_world_dir) as transaction:
                     for existing_pack in existing_physical_packs:
                         if (

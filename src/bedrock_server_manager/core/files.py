@@ -7,12 +7,14 @@ import stat
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Iterable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Callable
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from ..error import FileOperationError, UserInputError
+from ..utils.io import resolve_io_workers, run_concurrent_tasks
 from ..utils.threads import check_cancellation, copy_stream, run_in_thread
 
 logger = logging.getLogger(__name__)
@@ -145,20 +147,15 @@ def extract_archive(
     cancellation_event: threading.Event | None = None,
     *,
     max_total_bytes: int = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+    max_workers: int | None = None,
 ) -> None:
     validate_archive(archive, max_total_bytes=max_total_bytes)
     target_resolved = Path(target).resolve()
-    total_written = 0
+    member_list = list(archive.infolist() if members is None else members)
+    file_tasks: list[tuple[ZipInfo, Path]] = []
+    created_dirs: set[Path] = set()
 
-    def _track_written(chunk: bytes) -> None:
-        nonlocal total_written
-        total_written += len(chunk)
-        if total_written > max_total_bytes:
-            raise BadZipFile(
-                f"Archive extracted size exceeds limit ({max_total_bytes} bytes)."
-            )
-
-    for member in archive.infolist() if members is None else members:
+    for member in member_list:
         check_cancellation(cancellation_event)
         # Normalize Windows separators consistently with validation.
         normalized = member.filename.replace("\\", "/")
@@ -166,11 +163,85 @@ def extract_archive(
         if not destination.resolve().is_relative_to(target_resolved):
             raise BadZipFile(f"Archive entry escapes target: {member.filename!r}")
         if member.is_dir():
-            destination.mkdir(parents=True, exist_ok=True)
+            if destination not in created_dirs:
+                destination.mkdir(parents=True, exist_ok=True)
+                created_dirs.add(destination)
         else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
+            parent = destination.parent
+            if parent not in created_dirs:
+                parent.mkdir(parents=True, exist_ok=True)
+                created_dirs.add(parent)
+            file_tasks.append((member, destination))
+
+    if not file_tasks:
+        return
+
+    workers = resolve_io_workers(max_workers)
+    archive_path = (
+        archive.filename
+        if isinstance(archive.filename, (str, os.PathLike))
+        and os.path.isfile(archive.filename)
+        else None
+    )
+    total_written = 0
+    bytes_lock = threading.Lock()
+
+    def _track_written(chunk: bytes) -> None:
+        nonlocal total_written
+        with bytes_lock:
+            total_written += len(chunk)
+            if total_written > max_total_bytes:
+                raise BadZipFile(
+                    f"Archive extracted size exceeds limit ({max_total_bytes} bytes)."
+                )
+
+    if workers <= 1 or len(file_tasks) <= 1 or archive_path is None:
+        for member, destination in file_tasks:
+            check_cancellation(cancellation_event)
             with archive.open(member) as source, destination.open("wb") as output:
                 copy_stream(source, output, cancellation_event, on_chunk=_track_written)
+        return
+
+    local = threading.local()
+    opened_handles: list[ZipFile] = []
+    handles_lock = threading.Lock()
+
+    def _thread_zip() -> ZipFile:
+        zf: ZipFile | None = getattr(local, "zf", None)
+        if zf is None:
+            zf = ZipFile(archive_path, "r")
+            local.zf = zf
+            with handles_lock:
+                opened_handles.append(zf)
+        return zf
+
+    def _extract_one(task: tuple[ZipInfo, Path], abort_event: threading.Event) -> None:
+        member, destination = task
+        check_cancellation(cancellation_event)
+        if abort_event.is_set():
+            raise InterruptedError("Archive extraction aborted.")
+        zf = _thread_zip()
+
+        def _on_chunk(chunk: bytes) -> None:
+            if abort_event.is_set():
+                raise InterruptedError("Archive extraction aborted.")
+            _track_written(chunk)
+
+        with zf.open(member) as source, destination.open("wb") as output:
+            copy_stream(source, output, cancellation_event, on_chunk=_on_chunk)
+
+    try:
+        run_concurrent_tasks(
+            file_tasks,
+            _extract_one,
+            max_workers=workers,
+            cancellation_event=cancellation_event,
+            thread_name_prefix="bsm-zip-extract",
+        )
+    finally:
+        for handle in opened_handles:
+            with suppress(Exception):
+                handle.close()
 
 
 class FileTransaction:
@@ -266,15 +337,122 @@ async def file_transaction(parent: str | Path) -> AsyncIterator[FileTransaction]
         await run_in_thread(shutil.rmtree, journal)
 
 
-def atomic_world_archive(source: str, target: str) -> None:
+_ZIP_SMALL_FILE_LIMIT = 4 * 1024 * 1024
+
+
+def atomic_world_archive(
+    source: str,
+    target: str,
+    cancellation_event: threading.Event | None = None,
+    *,
+    max_workers: int | None = None,
+) -> None:
+    import time
+    import zipfile
+
+    source_root = Path(source)
     destination = Path(target)
+    workers = resolve_io_workers(max_workers)
+    directories: list[str] = []
+    small_files: list[tuple[Path, str, os.stat_result]] = []
+    large_files: list[tuple[Path, str]] = []
+
+    def _walk(current: Path, rel_prefix: str) -> None:
+        check_cancellation(cancellation_event)
+        with os.scandir(current) as it:
+            entries = sorted(it, key=lambda item: item.name)
+        for entry in entries:
+            check_cancellation(cancellation_event)
+            rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+            child = current / entry.name
+            if entry.is_dir(follow_symlinks=False):
+                directories.append(rel + "/")
+                _walk(child, rel)
+            elif entry.is_file(follow_symlinks=False):
+                st = entry.stat(follow_symlinks=False)
+                if workers > 1 and st.st_size <= _ZIP_SMALL_FILE_LIMIT:
+                    small_files.append((child, rel, st))
+                else:
+                    large_files.append((child, rel))
+
+    _walk(source_root, "")
+
     with tempfile.TemporaryDirectory(
         prefix="bsm-export-", dir=destination.parent
     ) as staging:
-        archive = shutil.make_archive(
-            base_name=str(Path(staging) / "world"),
-            format="zip",
-            root_dir=source,
-            base_dir=".",
-        )
-        os.replace(archive, destination)
+        if cancellation_event is None and (workers <= 1 or len(small_files) <= 1):
+            archive_file = shutil.make_archive(
+                base_name=str(Path(staging) / "world"),
+                format="zip",
+                root_dir=source,
+                base_dir=".",
+            )
+            os.replace(archive_file, destination)
+            return
+
+        archive_path = Path(staging) / "world.zip"
+        with zipfile.ZipFile(
+            archive_path, "w", compression=zipfile.ZIP_DEFLATED
+        ) as archive:
+            for directory in directories:
+                check_cancellation(cancellation_event)
+                archive.writestr(ZipInfo(directory), b"")
+
+            if workers > 1 and len(small_files) > 1:
+                abort_event = threading.Event()
+                effective_workers = min(workers, len(small_files))
+                max_in_flight = effective_workers * 4
+
+                def _read_small(
+                    item: tuple[Path, str, os.stat_result],
+                ) -> tuple[str, bytes, os.stat_result]:
+                    path, rel, st = item
+                    check_cancellation(cancellation_event)
+                    if abort_event.is_set():
+                        raise InterruptedError("World export aborted.")
+                    return rel, path.read_bytes(), st
+
+                with ThreadPoolExecutor(
+                    max_workers=effective_workers,
+                    thread_name_prefix="bsm-world-zip",
+                ) as executor:
+                    in_flight: set[Future[tuple[str, bytes, os.stat_result]]] = set()
+                    it = iter(small_files)
+                    try:
+                        while True:
+                            check_cancellation(cancellation_event)
+                            while len(in_flight) < max_in_flight:
+                                try:
+                                    item = next(it)
+                                except StopIteration:
+                                    break
+                                in_flight.add(executor.submit(_read_small, item))
+                            if not in_flight:
+                                break
+                            done, in_flight = wait(
+                                in_flight, return_when=FIRST_COMPLETED
+                            )
+                            for future in done:
+                                rel, data, st = future.result()
+                                info = ZipInfo(
+                                    rel,
+                                    date_time=time.localtime(st.st_mtime)[:6],
+                                )
+                                info.compress_type = zipfile.ZIP_DEFLATED
+                                info.external_attr = (st.st_mode & 0xFFFF) << 16
+                                archive.writestr(info, data)
+                    except BaseException:
+                        abort_event.set()
+                        for future in in_flight:
+                            future.cancel()
+                        raise
+            else:
+                for path, rel, _ in small_files:
+                    check_cancellation(cancellation_event)
+                    archive.write(path, arcname=rel)
+
+            for path, rel in large_files:
+                check_cancellation(cancellation_event)
+                archive.write(path, arcname=rel)
+
+        os.replace(archive_path, destination)

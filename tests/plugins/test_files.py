@@ -76,14 +76,17 @@ def test_plugin_path_rejects_symlinks(tmp_path):
 
     # Symlinked config_dir
     linked_cfg = tmp_path / "linked_cfg"
-    linked_cfg.symlink_to(outside)
+    try:
+        linked_cfg.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Creating symlinks requires platform support/privileges")
     with pytest.raises(UserInputError, match="symbolic links"):
         plugin_path(str(linked_cfg), "demo_plugin", "a.txt")
 
     # Symlinked plugins root
     cfg1 = tmp_path / "cfg1"
     cfg1.mkdir()
-    (cfg1 / "plugins").symlink_to(outside)
+    (cfg1 / "plugins").symlink_to(outside, target_is_directory=True)
     with pytest.raises(UserInputError, match="symbolic links"):
         plugin_path(str(cfg1), "demo_plugin", "a.txt")
 
