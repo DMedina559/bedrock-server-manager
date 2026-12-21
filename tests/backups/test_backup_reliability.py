@@ -17,6 +17,16 @@ from bedrock_server_manager.scheduler.runner import activation, run_schedule
 from bedrock_server_manager.state.settings import ScheduledTask
 
 
+def _try_symlink(
+    link: Path, target: Path, *, target_is_directory: bool = False
+) -> bool:
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
 @pytest.mark.parametrize("stage", ["all_files", "commit"])
 async def test_process_killed_during_restore_is_recovered(tmp_path, stage):
     root = tmp_path / "server"
@@ -518,16 +528,16 @@ def test_app_backup_restore_rejects_destination_symlink_and_unpack_checks_hash(
     outside_target = tmp_path / "outside.json"
     outside_target.write_text("untouched", encoding="utf-8")
     cfg_file.unlink()
-    cfg_file.symlink_to(outside_target)
-    with pytest.raises(ApplicationBackupError, match="symbolic link"):
-        restore_app_backup(
-            archive_path=archive_path,
-            config_dir=str(config_dir),
-            data_dir=str(data_dir),
-            db_url=db_url,
-            components={"config"},
-        )
-    assert outside_target.read_text(encoding="utf-8") == "untouched"
+    if _try_symlink(cfg_file, outside_target):
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            restore_app_backup(
+                archive_path=archive_path,
+                config_dir=str(config_dir),
+                data_dir=str(data_dir),
+                db_url=db_url,
+                components={"config"},
+            )
+        assert outside_target.read_text(encoding="utf-8") == "untouched"
 
     # Tamper with payload file bytes (same length, different content) and verify unpack catches SHA-256 mismatch
     tampered_archive = tmp_path / "tampered.bsmappbackup"
@@ -651,17 +661,17 @@ def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
     outside = tmp_path / "outside.css"
     outside.write_text("outside", encoding="utf-8")
     (themes_dir / "theme.css").unlink()
-    (themes_dir / "theme.css").symlink_to(outside)
-    with pytest.raises(ApplicationBackupError, match="symbolic link"):
-        restore_app_backup(
-            archive_path=archive_path,
-            config_dir=str(config_dir),
-            data_dir=str(data_dir),
-            db_url=db_url,
-            components={"config", "data"},
-        )
-    assert cfg_file.read_text(encoding="utf-8") == '{"v": 2}'
-    (themes_dir / "theme.css").unlink()
+    if _try_symlink(themes_dir / "theme.css", outside):
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            restore_app_backup(
+                archive_path=archive_path,
+                config_dir=str(config_dir),
+                data_dir=str(data_dir),
+                db_url=db_url,
+                components={"config", "data"},
+            )
+        assert cfg_file.read_text(encoding="utf-8") == '{"v": 2}'
+        (themes_dir / "theme.css").unlink()
 
     # H03: WAL committed data must survive a failed os.replace during database restore
     conn = sqlite3.connect(db_path)
@@ -698,15 +708,15 @@ def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
     real_cfg = tmp_path / "real_cfg"
     real_cfg.mkdir()
     symlink_cfg = tmp_path / "symlink_cfg"
-    symlink_cfg.symlink_to(real_cfg)
-    with pytest.raises(ApplicationBackupError, match="symbolic link"):
-        restore_app_backup(
-            archive_path=archive_path,
-            config_dir=str(symlink_cfg),
-            data_dir=str(data_dir),
-            db_url=db_url,
-            components={"data"},
-        )
+    if _try_symlink(symlink_cfg, real_cfg, target_is_directory=True):
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            restore_app_backup(
+                archive_path=archive_path,
+                config_dir=str(symlink_cfg),
+                data_dir=str(data_dir),
+                db_url=db_url,
+                components={"data"},
+            )
 
     # H03: persistent os.replace failure with genuine uncheckpointed WAL data preserves snapshot
     wal_src = tmp_path / "wal_src.db"

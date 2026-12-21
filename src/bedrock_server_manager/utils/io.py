@@ -6,12 +6,140 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, List
+from typing import Any, List, TypeVar
 
-from .threads import run_in_thread
+from .threads import check_cancellation, run_in_thread
+
+DEFAULT_IO_WORKERS = min(8, max(4, os.cpu_count() or 4))
+MAX_IO_WORKERS = 32
+_T = TypeVar("_T")
+_R = TypeVar("_R")
+
+
+def resolve_io_workers(configured: int | None = None) -> int:
+    """Resolve bulk file I/O concurrency (0/None = auto, 1 = sequential HDD mode)."""
+    if configured is None or configured <= 0:
+        return DEFAULT_IO_WORKERS
+    return min(MAX_IO_WORKERS, int(configured))
+
+
+def get_io_workers(settings: Any = None) -> int:
+    """Read ``general.io_workers`` from a settings object, defaulting to auto."""
+    if settings is None:
+        return DEFAULT_IO_WORKERS
+    try:
+        configured = settings.get("general.io_workers", 0)
+    except Exception:
+        configured = 0
+    return resolve_io_workers(configured)
+
+
+def run_concurrent_tasks(
+    items: Iterable[_T],
+    worker_fn: Callable[[_T, threading.Event], _R],
+    *,
+    max_workers: int | None = None,
+    cancellation_event: threading.Event | None = None,
+    max_in_flight_factor: int = 8,
+    thread_name_prefix: str = "bsm-io",
+    collect_results: bool = False,
+) -> list[_R]:
+    """Run I/O tasks sequentially (workers=1) or in a bounded thread pool."""
+    task_list = list(items)
+    if not task_list:
+        return []
+    workers = resolve_io_workers(max_workers)
+    effective_workers = min(workers, len(task_list)) if len(task_list) > 1 else 1
+    abort_event = threading.Event()
+
+    if effective_workers <= 1:
+        results: list[_R] = []
+        for item in task_list:
+            check_cancellation(cancellation_event)
+            result = worker_fn(item, abort_event)
+            if collect_results:
+                results.append(result)
+        return results
+
+    max_in_flight = max(effective_workers, effective_workers * max_in_flight_factor)
+    ordered_results: list[Any] = [None] * len(task_list) if collect_results else []
+    with ThreadPoolExecutor(
+        max_workers=effective_workers,
+        thread_name_prefix=thread_name_prefix,
+    ) as executor:
+        in_flight: dict[Future[_R], int] = {}
+        task_iter = enumerate(task_list)
+        try:
+            while True:
+                check_cancellation(cancellation_event)
+                while len(in_flight) < max_in_flight:
+                    try:
+                        idx, item = next(task_iter)
+                    except StopIteration:
+                        break
+                    in_flight[executor.submit(worker_fn, item, abort_event)] = idx
+                if not in_flight:
+                    break
+                done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                for future in done:
+                    idx = in_flight.pop(future)
+                    result = future.result()
+                    if collect_results:
+                        ordered_results[idx] = result
+        except BaseException:
+            abort_event.set()
+            for future in in_flight:
+                future.cancel()
+            raise
+    return ordered_results
+
+
+def copy_tree_concurrent(
+    source: str | Path,
+    target: str | Path,
+    cancellation_event: threading.Event | None = None,
+    *,
+    max_workers: int | None = None,
+) -> None:
+    """Copy a directory tree with pre-created dirs and bounded concurrent file copies."""
+    src_root = Path(source)
+    dst_root = Path(target)
+    dst_root.mkdir(parents=True, exist_ok=True)
+    file_pairs: list[tuple[Path, Path]] = []
+
+    def _walk(src_dir: Path, dst_dir: Path) -> None:
+        check_cancellation(cancellation_event)
+        with os.scandir(src_dir) as it:
+            for entry in it:
+                check_cancellation(cancellation_event)
+                child_src = src_dir / entry.name
+                child_dst = dst_dir / entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    child_dst.mkdir(parents=True, exist_ok=True)
+                    _walk(child_src, child_dst)
+                elif entry.is_file(follow_symlinks=False):
+                    file_pairs.append((child_src, child_dst))
+
+    _walk(src_root, dst_root)
+
+    def _copy_pair(pair: tuple[Path, Path], abort_event: threading.Event) -> None:
+        check_cancellation(cancellation_event)
+        if abort_event.is_set():
+            raise InterruptedError("Concurrent directory copy aborted.")
+        shutil.copy2(pair[0], pair[1])
+
+    run_concurrent_tasks(
+        file_pairs,
+        _copy_pair,
+        max_workers=max_workers,
+        cancellation_event=cancellation_event,
+        thread_name_prefix="bsm-copy-tree",
+    )
+
 
 # A fixed lock pool bounds memory while serializing operations on the same path.
 _replacement_locks = tuple(threading.Lock() for _ in range(64))

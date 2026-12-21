@@ -47,6 +47,12 @@ class SettingsRecord(BaseModel):
 
 class GeneralSettings(SettingsRecord):
     timezone: str = "UTC"
+    io_workers: int = Field(
+        default=0,
+        ge=0,
+        le=32,
+        description="Concurrent worker threads for bulk file I/O (backups, restores, and archive extractions). 0 auto-selects based on CPU cores (up to 8); set to 1 for sequential I/O on HDDs.",
+    )
 
     @field_validator("timezone")
     @classmethod

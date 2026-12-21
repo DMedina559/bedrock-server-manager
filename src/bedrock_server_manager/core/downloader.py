@@ -30,7 +30,7 @@ from ..error import (
 )
 from ..failures import classify_failure
 from ..models.common import CleanupResult
-from ..utils.io import temporary_directory
+from ..utils.io import get_io_workers, temporary_directory
 from ..utils.preparation import preparation_stage
 from ..utils.progress import report_stage
 from ..utils.threads import check_cancellation, run_in_thread
@@ -665,6 +665,7 @@ class BedrockDownloader:
             async with temporary_directory(Path(self.server_dir).parent) as staging:
 
                 archive_path = self.zip_file_path
+                io_workers = get_io_workers(self.settings)
 
                 def prepare(cancellation_event: threading.Event | None = None) -> None:
                     with zipfile.ZipFile(archive_path, "r") as archive:
@@ -678,7 +679,13 @@ class BedrockDownloader:
                                 for item in self.PRESERVED_ITEMS_ON_UPDATE
                             )
                         ]
-                        extract_archive(archive, staging, members, cancellation_event)
+                        extract_archive(
+                            archive,
+                            staging,
+                            members,
+                            cancellation_event,
+                            max_workers=io_workers,
+                        )
                         if is_update:
                             self._update_server_properties_from_zip(archive, staging)
 

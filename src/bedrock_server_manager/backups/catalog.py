@@ -7,10 +7,11 @@ import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
     from .credentials import BackupCredentials
+    from .spool import CaptureSpool
 
 from ..error import BackupRestoreError
 from ..events.backup import BackupActivity
@@ -212,7 +213,9 @@ class ManagedBackups:
             raise NotImplementedError
 
         @staticmethod
-        def _check_tree(source: Path) -> None:
+        def _check_tree(
+            source: Path, cancellation_event: threading.Event | None = None
+        ) -> None:
             raise NotImplementedError
 
     async def _notify_backup(self, identifier, action, status, destination=None):
@@ -348,25 +351,43 @@ class ManagedBackups:
             return BackupVerification(status="verified", verified_at=now())
 
     @staticmethod
-    def _validate_recovery_contents(staging, manifest):
+    def _validate_recovery_contents(
+        staging: Path, manifest: Any, spool: "CaptureSpool | None" = None
+    ) -> None:
         from .models import PREFIXES, ServerSettingsExport
 
+        def _has_staged_file(rel_path: str) -> bool:
+            target = staging / rel_path
+            if spool is not None and spool.has_file(target):
+                return True
+            return target.is_file()
+
+        def _read_staged_bytes(rel_path: str) -> bytes:
+            target = staging / rel_path
+            if spool is not None:
+                data = spool.read_bytes(target)
+                if data is not None:
+                    return data
+            return target.read_bytes()
+
         if manifest.components["world"] == "included" and not any(
-            (staging / "world" / name).is_file() for name in ("level.dat", "level.txt")
+            _has_staged_file(f"world/{name}") for name in ("level.dat", "level.txt")
         ):
             raise BackupRestoreError("Backup world metadata is missing.")
         if manifest.components["server.properties"] == "included":
             from .server import UnifiedServerBackups
 
-            UnifiedServerBackups._read_world(staging / PREFIXES["server.properties"])
+            UnifiedServerBackups._read_world_text(
+                _read_staged_bytes(PREFIXES["server.properties"]).decode("utf-8-sig")
+            )
         for component in ("allowlist.json", "permissions.json"):
             if manifest.components[component] == "included" and not isinstance(
-                json.loads((staging / PREFIXES[component]).read_bytes()), list
+                json.loads(_read_staged_bytes(PREFIXES[component])), list
             ):
                 raise BackupRestoreError("Invalid player access configuration.")
         if manifest.components["bsm_settings"] == "included":
             ServerSettingsExport.model_validate_json(
-                (staging / PREFIXES["bsm_settings"]).read_bytes()
+                _read_staged_bytes(PREFIXES["bsm_settings"])
             )
 
     async def annotate_snapshot(self, identifier, label=None, notes=None):
@@ -718,13 +739,26 @@ class ManagedBackups:
             )
 
     def restore_comparison(
-        self, staging, targets, cancellation_event=None, *, manifest=None, hashes=None
+        self,
+        staging,
+        targets,
+        cancellation_event=None,
+        *,
+        manifest=None,
+        hashes=None,
+        max_workers: int | None = None,
     ):
+        from ..utils.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
         from .models import PREFIXES
         from .recovery import settings_export
 
+        io_workers = (
+            resolve_io_workers(max_workers)
+            if max_workers is not None
+            else get_io_workers(self.server.settings)
+        )
         validated = (
-            {staging / item.path: item.sha256 for item in manifest.files}
+            {staging / item.path: (item.size, item.sha256) for item in manifest.files}
             if manifest
             else {}
         )
@@ -732,7 +766,7 @@ class ManagedBackups:
         def checksum(path):
             check_cancellation(cancellation_event)
             if path in validated:
-                return validated[path]
+                return validated[path][1]
             cached = hashes.get(path) if hashes is not None else None
             metadata = path.stat()
             if cached is not None and cached[:2] == (
@@ -742,7 +776,9 @@ class ManagedBackups:
                 return cached[2]
             return digest(path, cancellation_event)
 
-        changes, settings, counts = [], [], {"added": 0, "replaced": 0, "removed": 0}
+        changes: list[RestoreFileChange] = []
+        settings: list[RestoreValueChange] = []
+        counts: dict[str, int] = {"added": 0, "replaced": 0, "removed": 0}
         for component, name in targets.items():
             check_cancellation(cancellation_event)
             if component == "bsm_settings":
@@ -798,19 +834,53 @@ class ManagedBackups:
                 )
 
             old, new = files(target), files(source)
+            overlapping = sorted(old.keys() & new.keys())
+            replaced_map: dict[str, bool] = {}
+
+            def _is_replaced(relative: str, abort_event) -> tuple[str, bool]:
+                check_cancellation(cancellation_event)
+                if abort_event.is_set():
+                    raise InterruptedError("Restore comparison aborted.")
+                old_path = old[relative]
+                new_path = new[relative]
+                old_meta = old_path.stat()
+                new_info = validated.get(new_path)
+                new_size = (
+                    new_info[0] if new_info is not None else new_path.stat().st_size
+                )
+                if old_meta.st_size != new_size:
+                    return relative, True
+                cached = hashes.get(old_path) if hashes is not None else None
+                if cached is not None and cached[:2] == (
+                    old_meta.st_size,
+                    old_meta.st_mtime_ns,
+                ):
+                    old_hash = cached[2]
+                else:
+                    old_hash = digest(old_path, cancellation_event)
+                new_hash = new_info[1] if new_info is not None else checksum(new_path)
+                return relative, old_hash != new_hash
+
+            if overlapping:
+                for relative, is_rep in run_concurrent_tasks(
+                    overlapping,
+                    _is_replaced,
+                    max_workers=io_workers,
+                    cancellation_event=cancellation_event,
+                    thread_name_prefix="bsm-restore-diff",
+                    collect_results=True,
+                ):
+                    replaced_map[relative] = is_rep
+
             for relative in sorted(old.keys() | new.keys()):
                 check_cancellation(cancellation_event)
-                action = (
+                action: Literal["added", "replaced", "removed"] | None = (
                     "added"
                     if relative not in old
                     else (
                         "removed"
                         if relative not in new
-                        else (
-                            "replaced"
-                            if checksum(old[relative]) != checksum(new[relative])
-                            else None
-                        )
+                        else ("replaced" if replaced_map.get(relative) else None)
                     )
                 )
                 if action:
@@ -824,12 +894,15 @@ class ManagedBackups:
                             )
                         )
             if component in ("permissions.json", "allowlist.json"):
+                current_entries: Any
                 try:
-                    before = json.loads(target.read_bytes()) if target.exists() else []
+                    current_entries = (
+                        json.loads(target.read_bytes()) if target.exists() else []
+                    )
                 except (ValueError, UnicodeError):
-                    before = None
-                after = json.loads(source.read_bytes())
-                if before != after:
+                    current_entries = None
+                next_entries = json.loads(source.read_bytes())
+                if current_entries != next_entries:
                     settings.append(
                         RestoreValueChange(
                             component=component,
@@ -839,11 +912,11 @@ class ManagedBackups:
                                 else "operator permissions"
                             ),
                             before=(
-                                f"{len(before)} entries (values hidden)"
-                                if isinstance(before, list)
+                                f"{len(current_entries)} entries (values hidden)"
+                                if isinstance(current_entries, list)
                                 else "Invalid current JSON (values hidden)"
                             ),
-                            after=f"{len(after)} entries (values hidden)",
+                            after=f"{len(next_entries)} entries (values hidden)",
                         )
                     )
             if component == "server.properties":
