@@ -365,7 +365,7 @@ async def test_content_read_inventory_is_safe_and_does_not_grant_mutations(
         await admin_auth_client.post(
             prefix + "/addon/enable",
             headers=headers,
-            json={"pack_uuid": "pack-id", "pack_type": "behavior"},
+            json={"addons": [{"pack_uuid": "pack-id", "pack_type": "behavior"}]},
         )
     ).status_code == 403
 

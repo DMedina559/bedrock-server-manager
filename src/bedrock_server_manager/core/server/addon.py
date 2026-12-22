@@ -9,7 +9,7 @@ import shutil
 import threading
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import aiofiles
 import aiofiles.ospath
@@ -22,7 +22,9 @@ from ...error import (
     MissingArgumentError,
     UserInputError,
 )
+from ...failures import classify_failure
 from ...logging import log_operation_error
+from ...models.common import FailureInfo
 from ...utils.io import (
     copy_tree_concurrent,
     get_io_workers,
@@ -46,6 +48,313 @@ class ServerAddons:
         self.logger = logging.LoggerAdapter(
             logging.getLogger(__name__), {"server_name": server.server_name}
         )
+
+    async def process_addon_files_batch(
+        self, addon_file_paths: List[str]
+    ) -> Tuple[List[str], List[str], Dict[str, FailureInfo]]:
+        """Validate and install a batch of ``.mcaddon`` / ``.mcpack`` archives.
+
+        Returns ``(applied, skipped, failed)`` keyed by file basename (or full path
+        if basenames collide).
+        """
+        async with self.server.operation_lock:
+            applied: List[str] = []
+            skipped: List[str] = []
+            failed: Dict[str, FailureInfo] = {}
+            basenames = [os.path.basename(p) for p in addon_file_paths]
+            use_full_path = len(set(basenames)) != len(basenames)
+            for addon_file_path in addon_file_paths:
+                key = (
+                    addon_file_path
+                    if use_full_path
+                    else os.path.basename(addon_file_path)
+                )
+                try:
+                    await self.process_addon_file(addon_file_path)
+                    applied.append(key)
+                except (
+                    MissingArgumentError,
+                    AppFileNotFoundError,
+                    UserInputError,
+                    ExtractError,
+                    ConfigParseError,
+                    FileOperationError,
+                ) as exc:
+                    self.logger.warning(
+                        "Server '%s': Failed to install addon '%s': %s",
+                        self.server.server_name,
+                        key,
+                        exc,
+                    )
+                    failed[key] = classify_failure(exc).error
+            return applied, skipped, failed
+
+    async def enable_addons_batch(
+        self,
+        addons: List[Tuple[str, str]],
+        world_name: Optional[str] = None,
+    ) -> Tuple[List[str], List[str], Dict[str, FailureInfo]]:
+        """Enable a batch of physically installed addons with one JSON write per pack type."""
+        async with self.server.operation_lock:
+            if world_name is None:
+                world_name = await self.server.get_world_name()
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
+            grouped: Dict[str, List[str]] = {}
+            for pack_uuid, pack_type in addons:
+                if not pack_uuid or not pack_type:
+                    raise MissingArgumentError("Pack UUID and pack type are required.")
+                if pack_type not in ("behavior", "resource"):
+                    raise UserInputError("Pack type must be 'behavior' or 'resource'.")
+                grouped.setdefault(pack_type, []).append(pack_uuid)
+
+            applied: List[str] = []
+            skipped: List[str] = []
+            failed: Dict[str, FailureInfo] = {}
+
+            for pack_type, uuids in grouped.items():
+                pack_folder_name = f"{pack_type}_packs"
+                physical_packs = await self._scan_physical_packs(
+                    world_dir, pack_folder_name
+                )
+                physical_by_uuid = {p["uuid"]: p for p in physical_packs}
+                world_json_path = os.path.join(
+                    world_dir, f"world_{pack_folder_name}.json"
+                )
+                json_basename = os.path.basename(world_json_path)
+                lock = self.server.get_file_lock(world_json_path)
+                async with lock:
+                    packs_list = await self._read_world_activation_json(world_json_path)
+                    modified = False
+                    for pack_uuid in uuids:
+                        target_pack = physical_by_uuid.get(pack_uuid)
+                        if not target_pack:
+                            failed[pack_uuid] = FailureInfo(
+                                code="not_found",
+                                message=(
+                                    f"Pack '{pack_uuid}' not found in {pack_folder_name} "
+                                    f"for world '{world_name}'."
+                                ),
+                            )
+                            continue
+                        pack_version = target_pack["version"]
+                        input_version_tuple = tuple(pack_version)
+                        entry_index = next(
+                            (
+                                i
+                                for i, entry in enumerate(packs_list)
+                                if isinstance(entry, dict)
+                                and entry.get("pack_id") == pack_uuid
+                            ),
+                            None,
+                        )
+                        if entry_index is not None:
+                            existing_version = packs_list[entry_index].get("version")
+                            if (
+                                isinstance(existing_version, list)
+                                and len(existing_version) == 3
+                                and tuple(existing_version) == input_version_tuple
+                            ):
+                                skipped.append(pack_uuid)
+                                continue
+                            packs_list[entry_index] = {
+                                "pack_id": pack_uuid,
+                                "version": pack_version,
+                            }
+                            applied.append(pack_uuid)
+                            modified = True
+                        else:
+                            packs_list.append(
+                                {"pack_id": pack_uuid, "version": pack_version}
+                            )
+                            applied.append(pack_uuid)
+                            modified = True
+                    if modified:
+                        try:
+                            await run_in_thread(
+                                os.makedirs,
+                                os.path.dirname(world_json_path),
+                                exist_ok=True,
+                            )
+                            await save_json(packs_list, world_json_path, indent=2)
+                        except OSError as exc:
+                            raise FileOperationError(
+                                f"Failed to write world pack JSON '{json_basename}': {exc}"
+                            ) from exc
+            return applied, skipped, failed
+
+    async def disable_addons_batch(
+        self,
+        addons: List[Tuple[str, str]],
+        world_name: Optional[str] = None,
+    ) -> Tuple[List[str], List[str], Dict[str, FailureInfo]]:
+        """Disable a batch of addons with one JSON write per pack type."""
+        async with self.server.operation_lock:
+            if world_name is None:
+                world_name = await self.server.get_world_name()
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
+            grouped: Dict[str, List[str]] = {}
+            for pack_uuid, pack_type in addons:
+                if not pack_uuid or not pack_type:
+                    raise MissingArgumentError("Pack UUID and pack type are required.")
+                if pack_type not in ("behavior", "resource"):
+                    raise UserInputError("Pack type must be 'behavior' or 'resource'.")
+                grouped.setdefault(pack_type, []).append(pack_uuid)
+
+            applied: List[str] = []
+            skipped: List[str] = []
+            failed: Dict[str, FailureInfo] = {}
+
+            for pack_type, uuids in grouped.items():
+                pack_folder_name = f"{pack_type}_packs"
+                world_json_path = os.path.join(
+                    world_dir, f"world_{pack_folder_name}.json"
+                )
+                json_basename = os.path.basename(world_json_path)
+                lock = self.server.get_file_lock(world_json_path)
+                async with lock:
+                    if not await aiofiles.ospath.exists(world_json_path):
+                        skipped.extend(uuids)
+                        continue
+                    original_packs_list = await self._read_world_activation_json(
+                        world_json_path
+                    )
+                    active_ids = {
+                        p.get("pack_id")
+                        for p in original_packs_list
+                        if isinstance(p, dict) and p.get("pack_id")
+                    }
+                    to_remove: set[str] = set()
+                    for pack_uuid in uuids:
+                        if pack_uuid in active_ids and pack_uuid not in to_remove:
+                            to_remove.add(pack_uuid)
+                            applied.append(pack_uuid)
+                        else:
+                            skipped.append(pack_uuid)
+                    if to_remove:
+                        updated_packs_list = [
+                            p
+                            for p in original_packs_list
+                            if not (
+                                isinstance(p, dict) and p.get("pack_id") in to_remove
+                            )
+                        ]
+                        try:
+                            await save_json(
+                                updated_packs_list, world_json_path, indent=2
+                            )
+                        except OSError as exc:
+                            raise FileOperationError(
+                                f"Failed to write updated activation file '{json_basename}': {exc}"
+                            ) from exc
+            return applied, skipped, failed
+
+    async def remove_addons_batch(
+        self,
+        addons: List[Tuple[str, str]],
+        world_name: Optional[str] = None,
+    ) -> Tuple[List[str], List[str], Dict[str, FailureInfo]]:
+        """Permanently remove a batch of addons with one JSON write per pack type."""
+        async with self.server.operation_lock:
+            if world_name is None:
+                world_name = await self.server.get_world_name()
+            world_dir = str(
+                resolve_contained_path(
+                    os.path.join(self.server.paths.server_dir, "worlds"),
+                    world_name,
+                    single_segment=True,
+                )
+            )
+            grouped: Dict[str, List[str]] = {}
+            for pack_uuid, pack_type in addons:
+                if not pack_uuid or not pack_type:
+                    raise MissingArgumentError("Pack UUID and pack type are required.")
+                if pack_type not in ("behavior", "resource"):
+                    raise UserInputError("Pack type must be 'behavior' or 'resource'.")
+                grouped.setdefault(pack_type, []).append(pack_uuid)
+
+            applied: List[str] = []
+            skipped: List[str] = []
+            failed: Dict[str, FailureInfo] = {}
+
+            for pack_type, uuids in grouped.items():
+                pack_folder_name = f"{pack_type}_packs"
+                physical_packs = await self._scan_physical_packs(
+                    world_dir, pack_folder_name
+                )
+                physical_by_uuid = {p["uuid"]: p for p in physical_packs}
+                world_json_path = os.path.join(
+                    world_dir, f"world_{pack_folder_name}.json"
+                )
+                json_basename = os.path.basename(world_json_path)
+                lock = self.server.get_file_lock(world_json_path)
+                async with lock:
+                    json_exists = await aiofiles.ospath.exists(world_json_path)
+                    original_packs_list = (
+                        await self._read_world_activation_json(world_json_path)
+                        if json_exists
+                        else []
+                    )
+                    active_ids = {
+                        p.get("pack_id")
+                        for p in original_packs_list
+                        if isinstance(p, dict) and p.get("pack_id")
+                    }
+                    to_remove_from_json: set[str] = set()
+                    for pack_uuid in uuids:
+                        target_pack = physical_by_uuid.get(pack_uuid)
+                        in_json = pack_uuid in active_ids
+                        if target_pack is None and not in_json:
+                            skipped.append(pack_uuid)
+                            continue
+                        if target_pack is not None:
+                            pack_name = target_pack["name"]
+                            pack_source_path = target_pack["path"]
+                            try:
+                                self.logger.debug(
+                                    "Deleting pack folder: %s", pack_source_path
+                                )
+                                await run_in_thread(shutil.rmtree, pack_source_path)
+                            except OSError as exc:
+                                failed[pack_uuid] = FailureInfo(
+                                    code="file_error",
+                                    message=(
+                                        f"Failed to delete addon folder for '{pack_name}': {exc}"
+                                    ),
+                                )
+                                continue
+                        if in_json:
+                            to_remove_from_json.add(pack_uuid)
+                        applied.append(pack_uuid)
+                    if to_remove_from_json:
+                        updated_packs_list = [
+                            p
+                            for p in original_packs_list
+                            if not (
+                                isinstance(p, dict)
+                                and p.get("pack_id") in to_remove_from_json
+                            )
+                        ]
+                        try:
+                            await save_json(
+                                updated_packs_list, world_json_path, indent=2
+                            )
+                        except OSError as exc:
+                            raise FileOperationError(
+                                f"Failed to write updated activation file '{json_basename}': {exc}"
+                            ) from exc
+            return applied, skipped, failed
 
     async def process_addon_file(self, addon_file_path: str) -> None:
         """Validate and install a ``.mcaddon`` or ``.mcpack`` archive."""

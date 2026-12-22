@@ -8,7 +8,6 @@ from typing import Awaitable, Callable, TypeVar
 
 from ..context import AppContext
 from ..error import (
-    AppFileNotFoundError,
     SendCommandError,
     ServerNotRunningError,
 )
@@ -31,6 +30,7 @@ from ..models.addon import (
     UpdateSubpackRequest,
     UpdateSubpackResponse,
 )
+from ..models.common import FailureInfo
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
 from ..utils import list_content_files
@@ -39,11 +39,15 @@ from .server import server_lifecycle_manager
 logger = logging.getLogger(__name__)
 _AddonResponseT = TypeVar(
     "_AddonResponseT",
+    UpdateSubpackResponse,
+    ReorderAddonsResponse,
+)
+_BatchAddonResponseT = TypeVar(
+    "_BatchAddonResponseT",
+    ImportAddonResponse,
     EnableAddonResponse,
     DisableAddonResponse,
-    UpdateSubpackResponse,
     UninstallAddonResponse,
-    ReorderAddonsResponse,
 )
 
 
@@ -54,6 +58,8 @@ async def _run_locked_addon_op(
     response_cls: type[_AddonResponseT],
     action: Callable[[object], Awaitable[None]],
     success_message: str,
+    stop_start_server: bool = False,
+    restart_only_on_success: bool = True,
 ) -> _AddonResponseT:
     """Run an addon mutation under the server operation lock and lifecycle manager."""
     server = app_context.get_server(server_name)
@@ -68,9 +74,9 @@ async def _run_locked_addon_op(
     try:
         async with server_lifecycle_manager(
             server_name,
-            stop_before=True,
-            start_after=True,
-            restart_on_success_only=True,
+            stop_before=stop_start_server,
+            start_after=stop_start_server,
+            restart_on_success_only=restart_only_on_success,
             app_context=app_context,
         ):
             await action(server.addons)
@@ -78,6 +84,69 @@ async def _run_locked_addon_op(
             server_name=server_name,
             status="success",
             message=success_message,
+        )
+    finally:
+        server.operation_lock.release()
+
+
+async def _run_locked_batch_addon_op(
+    *,
+    server_name: str,
+    app_context: AppContext,
+    response_cls: type[_BatchAddonResponseT],
+    item_keys: list[str],
+    action: Callable[
+        [object], Awaitable[tuple[list[str], list[str], dict[str, FailureInfo]]]
+    ],
+    verb_past: str,
+    stop_start_server: bool = False,
+    restart_only_on_success: bool = True,
+    pre_stop_announcement: str | None = None,
+) -> _BatchAddonResponseT:
+    """Run a batch addon mutation under one operation lock and lifecycle cycle."""
+    server = app_context.get_server(server_name)
+    try:
+        await server.operation_lock.acquire(timeout=300)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "An operation for '%s' is already in progress. Skipping concurrent addon batch.",
+            server_name,
+        )
+        return response_cls(
+            server_name=server_name,
+            message="An addon operation is already in progress.",
+            applied=[],
+            skipped=item_keys,
+            failed={},
+        )
+    try:
+        if pre_stop_announcement and stop_start_server and await server.is_running():
+            try:
+                await server.send_command(f"say {pre_stop_announcement}")
+            except (SendCommandError, ServerNotRunningError) as exc:
+                logger.warning(
+                    "Failed to send addon warning to '%s': %s", server_name, exc
+                )
+        async with server_lifecycle_manager(
+            server_name,
+            stop_before=stop_start_server,
+            start_after=stop_start_server,
+            restart_on_success_only=restart_only_on_success,
+            app_context=app_context,
+        ):
+            applied, skipped, failed = await action(server.addons)
+        message = (
+            f"{verb_past} {len(applied)} addon(s) for server '{server_name}' "
+            f"({len(skipped)} skipped, {len(failed)} failed)."
+        )
+        if stop_start_server:
+            message += " Server stop/start cycle handled."
+        return response_cls(
+            server_name=server_name,
+            message=message,
+            applied=applied,
+            skipped=skipped,
+            failed=failed,
         )
     finally:
         server.operation_lock.release()
@@ -100,7 +169,7 @@ async def list_available_addons(
 @trigger_event(
     before="before_addon_import",
     after="after_addon_import",
-    identity_keys=("server_name", "addon_file_path"),
+    identity_keys=("server_name",),
 )
 async def import_addon(
     request: ImportAddonRequest,
@@ -108,15 +177,11 @@ async def import_addon(
     app_context: AppContext,
     plugin_name: str | None = None,
 ) -> ImportAddonResponse:
-    """Installs an addon to a specified Bedrock server."""
+    """Installs one or more addons to a specified Bedrock server in a single batch."""
     from pathlib import Path
 
-    import aiofiles.ospath
-
     server_name = request.server_name
-    addon_file_path = request.addon_file_path
-    stop_start_server = request.stop_start_server
-    restart_only_on_success = request.restart_only_on_success
+    addon_file_paths = list(request.addon_file_paths)
     if plugin_name is not None:
         content_base = app_context.settings.get("paths.content")
         if not content_base:
@@ -124,71 +189,31 @@ async def import_addon(
                 "Content directory is not configured for plugin addon imports."
             )
         allowed = (Path(content_base).expanduser().resolve() / "addons").resolve()
-        requested = Path(addon_file_path).expanduser().resolve()
-        if not requested.is_relative_to(allowed):
-            raise PermissionError(
-                "Plugins may only import addons from the configured content addons directory."
-            )
-        addon_file_path = str(requested)
-    if not await aiofiles.ospath.isfile(addon_file_path):
-        raise AppFileNotFoundError(addon_file_path, "Addon file")
-    server = app_context.get_server(server_name)
-    try:
-        await server.operation_lock.acquire(timeout=300)
-    except asyncio.TimeoutError:
-        logger.warning(
-            "An operation for '%s' is already in progress. Skipping concurrent import.",
-            server_name,
-        )
-        return ImportAddonResponse(
-            server_name=server_name,
-            status="skipped",
-            message="An addon operation is already in progress.",
-        )
-    try:
-        addon_filename = os.path.basename(addon_file_path)
-        logger.debug(
-            "Initiating addon import for '%s' from '%s'. Stop/Start: %s, RestartOnSuccess: %s",
-            server_name,
-            addon_filename,
-            stop_start_server,
-            restart_only_on_success,
-        )
-        if await server.is_running():
-            try:
-                await server.send_command("say Installing addon...")
-            except (SendCommandError, ServerNotRunningError) as e:
-                logger.warning(
-                    "Failed to send addon installation warning to '%s': %s",
-                    server_name,
-                    e,
+        validated_paths: list[str] = []
+        for addon_file_path in addon_file_paths:
+            requested = Path(addon_file_path).expanduser().resolve()
+            if not requested.is_relative_to(allowed):
+                raise PermissionError(
+                    "Plugins may only import addons from the configured content addons directory."
                 )
-        async with server_lifecycle_manager(
-            server_name,
-            stop_before=stop_start_server,
-            start_after=stop_start_server,
-            restart_on_success_only=restart_only_on_success,
-            app_context=app_context,
-        ):
-            logger.debug(
-                "Processing addon file '%s' for server '%s'...",
-                addon_filename,
-                server_name,
-            )
-            await server.addons.process_addon_file(addon_file_path)
-            logger.debug(
-                "Core addon processing completed for '%s' on '%s'.",
-                addon_filename,
-                server_name,
-            )
-        message = f"Addon '{addon_filename}' installed successfully for server '{server_name}'."
-        if stop_start_server:
-            message += " Server stop/start cycle handled."
-        return ImportAddonResponse(
-            server_name=server_name, status="success", message=message
-        )
-    finally:
-        server.operation_lock.release()
+            validated_paths.append(str(requested))
+        addon_file_paths = validated_paths
+
+    basenames = [os.path.basename(p) for p in addon_file_paths]
+    item_keys = addon_file_paths if len(set(basenames)) != len(basenames) else basenames
+    return await _run_locked_batch_addon_op(
+        server_name=server_name,
+        app_context=app_context,
+        response_cls=ImportAddonResponse,
+        item_keys=item_keys,
+        action=lambda addons: addons.process_addon_files_batch(  # type: ignore[attr-defined]
+            addon_file_paths
+        ),
+        verb_past="Installed",
+        stop_start_server=request.stop_start_server,
+        restart_only_on_success=request.restart_only_on_success,
+        pre_stop_announcement="Installing addons...",
+    )
 
 
 @api_method("list_installed_addons", required_scope=PluginScope.ADDONS_READ)
@@ -207,20 +232,22 @@ async def list_installed_addons(
 @trigger_event(
     before="before_addon_enable",
     after="after_addon_enable",
-    identity_keys=("server_name", "pack_uuid"),
+    identity_keys=("server_name",),
 )
 async def enable_addon(
     request: EnableAddonRequest, *, app_context: AppContext
 ) -> EnableAddonResponse:
-    """Enables a disabled addon for a server's active world."""
-    return await _run_locked_addon_op(
+    """Enables one or more disabled addons for a server's active world."""
+    pairs = [(item.pack_uuid, item.pack_type) for item in request.addons]
+    return await _run_locked_batch_addon_op(
         server_name=request.server_name,
         app_context=app_context,
         response_cls=EnableAddonResponse,
-        action=lambda addons: addons.enable_addon(  # type: ignore[attr-defined]
-            pack_uuid=request.pack_uuid, pack_type=request.pack_type
-        ),
-        success_message=f"Successfully enabled pack '{request.pack_uuid}'.",
+        item_keys=[item.pack_uuid for item in request.addons],
+        action=lambda addons: addons.enable_addons_batch(pairs),  # type: ignore[attr-defined]
+        verb_past="Enabled",
+        stop_start_server=request.stop_start_server,
+        restart_only_on_success=request.restart_only_on_success,
     )
 
 
@@ -228,20 +255,22 @@ async def enable_addon(
 @trigger_event(
     before="before_addon_disable",
     after="after_addon_disable",
-    identity_keys=("server_name", "pack_uuid"),
+    identity_keys=("server_name",),
 )
 async def disable_addon(
     request: DisableAddonRequest, *, app_context: AppContext
 ) -> DisableAddonResponse:
-    """Disables an active addon for a server's active world, preserving files."""
-    return await _run_locked_addon_op(
+    """Disables one or more active addons for a server's active world, preserving files."""
+    pairs = [(item.pack_uuid, item.pack_type) for item in request.addons]
+    return await _run_locked_batch_addon_op(
         server_name=request.server_name,
         app_context=app_context,
         response_cls=DisableAddonResponse,
-        action=lambda addons: addons.disable_addon(  # type: ignore[attr-defined]
-            pack_uuid=request.pack_uuid, pack_type=request.pack_type
-        ),
-        success_message=f"Successfully disabled pack '{request.pack_uuid}'.",
+        item_keys=[item.pack_uuid for item in request.addons],
+        action=lambda addons: addons.disable_addons_batch(pairs),  # type: ignore[attr-defined]
+        verb_past="Disabled",
+        stop_start_server=request.stop_start_server,
+        restart_only_on_success=request.restart_only_on_success,
     )
 
 
@@ -265,6 +294,8 @@ async def update_subpack(
             subpack_name=request.subpack_name,
         ),
         success_message=f"Successfully updated subpack for pack '{request.pack_uuid}'.",
+        stop_start_server=request.stop_start_server,
+        restart_only_on_success=request.restart_only_on_success,
     )
 
 
@@ -272,20 +303,22 @@ async def update_subpack(
 @trigger_event(
     before="before_addon_uninstall",
     after="after_addon_uninstall",
-    identity_keys=("server_name", "pack_uuid"),
+    identity_keys=("server_name",),
 )
 async def uninstall_addon(
     request: UninstallAddonRequest, *, app_context: AppContext
 ) -> UninstallAddonResponse:
-    """Uninstalls an addon for a server's active world, deleting its files."""
-    return await _run_locked_addon_op(
+    """Uninstalls one or more addons for a server's active world, deleting their files."""
+    pairs = [(item.pack_uuid, item.pack_type) for item in request.addons]
+    return await _run_locked_batch_addon_op(
         server_name=request.server_name,
         app_context=app_context,
         response_cls=UninstallAddonResponse,
-        action=lambda addons: addons.remove_addon(  # type: ignore[attr-defined]
-            pack_uuid=request.pack_uuid, pack_type=request.pack_type
-        ),
-        success_message=f"Successfully uninstalled pack '{request.pack_uuid}'.",
+        item_keys=[item.pack_uuid for item in request.addons],
+        action=lambda addons: addons.remove_addons_batch(pairs),  # type: ignore[attr-defined]
+        verb_past="Uninstalled",
+        stop_start_server=request.stop_start_server,
+        restart_only_on_success=request.restart_only_on_success,
     )
 
 
@@ -307,4 +340,6 @@ async def reorder_addons(
             uuids=request.uuids, pack_type=request.pack_type
         ),
         success_message=f"Successfully reordered {request.pack_type} packs.",
+        stop_start_server=request.stop_start_server,
+        restart_only_on_success=request.restart_only_on_success,
     )

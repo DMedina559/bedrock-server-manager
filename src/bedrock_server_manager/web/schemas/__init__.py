@@ -1,5 +1,7 @@
 from .addon import (
-    AddonActionPayload,
+    AddonActionItem,
+    AddonBatchActionPayload,
+    AddonInstallPayload,
     AddonReorderPayload,
     AddonSubpackPayload,
 )
@@ -119,7 +121,9 @@ __all__ = [
     "CustomZipsResponse",
     "CustomZipUploadResponse",
     "SetupStatusResponse",
-    "AddonActionPayload",
+    "AddonActionItem",
+    "AddonBatchActionPayload",
+    "AddonInstallPayload",
     "AddonReorderPayload",
     "AddonSubpackPayload",
 ]

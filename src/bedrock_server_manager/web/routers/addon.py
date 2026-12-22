@@ -14,12 +14,12 @@ from ...api import addon as addon_api
 from ...context import AppContext
 from ...error import AppFileNotFoundError
 from ...models import (
-    AddonActionPayload,
+    AddonBatchActionPayload,
+    AddonInstallPayload,
     AddonReorderPayload,
     AddonSubpackPayload,
     DisableAddonRequest,
     EnableAddonRequest,
-    FileNamePayload,
     ImportAddonRequest,
     ListAvailableAddonsRequest,
     ListAvailableAddonsResponse,
@@ -115,7 +115,7 @@ async def get_server_addons(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def post_enable_addon(
-    payload: AddonActionPayload,
+    payload: AddonBatchActionPayload,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.ADDONS_MANAGE]
     ),
@@ -123,20 +123,24 @@ async def post_enable_addon(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """
-    Initiates a background task to enable an addon on a server.
+    Initiates a background task to enable one or more addons on a server.
     """
     identity = current_user.username
-    logger.info("Enable addon for '%s' requested by user '%s'.", server_name, identity)
+    logger.info(
+        "Enable %s addon(s) for '%s' requested by user '%s'.",
+        len(payload.addons),
+        server_name,
+        identity,
+    )
     task_id = await app_context.task_manager.run_task(
         addon_api.enable_addon,
         username=current_user.username,
         app_context=app_context,
-        request=EnableAddonRequest.model_validate(
-            {
-                "server_name": server_name,
-                "pack_uuid": payload.pack_uuid,
-                "pack_type": payload.pack_type,
-            }
+        request=EnableAddonRequest(
+            server_name=server_name,
+            addons=payload.addons,
+            stop_start_server=payload.stop_start_server,
+            restart_only_on_success=payload.restart_only_on_success,
         ),
     )
     return TaskAcceptedResponse(
@@ -153,7 +157,7 @@ async def post_enable_addon(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def post_disable_addon(
-    payload: AddonActionPayload,
+    payload: AddonBatchActionPayload,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.ADDONS_MANAGE]
     ),
@@ -161,20 +165,24 @@ async def post_disable_addon(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """
-    Initiates a background task to disable an addon on a server.
+    Initiates a background task to disable one or more addons on a server.
     """
     identity = current_user.username
-    logger.info("Disable addon for '%s' requested by user '%s'.", server_name, identity)
+    logger.info(
+        "Disable %s addon(s) for '%s' requested by user '%s'.",
+        len(payload.addons),
+        server_name,
+        identity,
+    )
     task_id = await app_context.task_manager.run_task(
         addon_api.disable_addon,
         username=current_user.username,
         app_context=app_context,
-        request=DisableAddonRequest.model_validate(
-            {
-                "server_name": server_name,
-                "pack_uuid": payload.pack_uuid,
-                "pack_type": payload.pack_type,
-            }
+        request=DisableAddonRequest(
+            server_name=server_name,
+            addons=payload.addons,
+            stop_start_server=payload.stop_start_server,
+            restart_only_on_success=payload.restart_only_on_success,
         ),
     )
     return TaskAcceptedResponse(
@@ -210,13 +218,13 @@ async def post_update_subpack(
         addon_api.update_subpack,
         username=current_user.username,
         app_context=app_context,
-        request=UpdateSubpackRequest.model_validate(
-            {
-                "server_name": server_name,
-                "pack_uuid": payload.pack_uuid,
-                "pack_type": payload.pack_type,
-                "subpack_name": subpack_name,
-            }
+        request=UpdateSubpackRequest(
+            server_name=server_name,
+            pack_uuid=payload.pack_uuid,
+            pack_type=payload.pack_type,
+            subpack_name=subpack_name,
+            stop_start_server=payload.stop_start_server,
+            restart_only_on_success=payload.restart_only_on_success,
         ),
     )
     return TaskAcceptedResponse(
@@ -233,7 +241,7 @@ async def post_update_subpack(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def delete_uninstall_addon(
-    payload: AddonActionPayload,
+    payload: AddonBatchActionPayload,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.ADDONS_MANAGE]
     ),
@@ -241,22 +249,24 @@ async def delete_uninstall_addon(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """
-    Initiates a background task to uninstall an addon on a server.
+    Initiates a background task to uninstall one or more addons on a server.
     """
     identity = current_user.username
     logger.info(
-        "Uninstall addon for '%s' requested by user '%s'.", server_name, identity
+        "Uninstall %s addon(s) for '%s' requested by user '%s'.",
+        len(payload.addons),
+        server_name,
+        identity,
     )
     task_id = await app_context.task_manager.run_task(
         addon_api.uninstall_addon,
         username=current_user.username,
         app_context=app_context,
-        request=UninstallAddonRequest.model_validate(
-            {
-                "server_name": server_name,
-                "pack_uuid": payload.pack_uuid,
-                "pack_type": payload.pack_type,
-            }
+        request=UninstallAddonRequest(
+            server_name=server_name,
+            addons=payload.addons,
+            stop_start_server=payload.stop_start_server,
+            restart_only_on_success=payload.restart_only_on_success,
         ),
     )
     return TaskAcceptedResponse(
@@ -291,12 +301,12 @@ async def post_reorder_addons(
         addon_api.reorder_addons,
         username=current_user.username,
         app_context=app_context,
-        request=ReorderAddonsRequest.model_validate(
-            {
-                "server_name": server_name,
-                "uuids": payload.uuids,
-                "pack_type": payload.pack_type,
-            }
+        request=ReorderAddonsRequest(
+            server_name=server_name,
+            uuids=payload.uuids,
+            pack_type=payload.pack_type,
+            stop_start_server=payload.stop_start_server,
+            restart_only_on_success=payload.restart_only_on_success,
         ),
     )
     return TaskAcceptedResponse(
@@ -313,7 +323,7 @@ async def post_reorder_addons(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def post_install_addon(
-    payload: FileNamePayload,
+    payload: AddonInstallPayload,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.ADDONS_MANAGE]
     ),
@@ -321,33 +331,37 @@ async def post_install_addon(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """
-    Initiates a background task to install an addon from a .mcaddon or .mcpack file to a server.
+    Initiates a background task to install one or more addons from .mcaddon or .mcpack files.
     """
     identity = current_user.username
-    selected_filename = payload.filename
+    selected_filenames = payload.files
     logger.info(
-        "Addon install of '%s' for '%s' by user '%s'.",
-        selected_filename,
+        "Addon install of %s file(s) for '%s' by user '%s'.",
+        len(selected_filenames),
         server_name,
         identity,
     )
 
-    full_addon_file_path = str(
-        await resolve_content_file(app_context, "addons", selected_filename)
-    )
+    resolved_paths = [
+        str(await resolve_content_file(app_context, "addons", filename))
+        for filename in selected_filenames
+    ]
 
     task_id = await app_context.task_manager.run_task(
         addon_api.import_addon,
         username=current_user.username,
         app_context=app_context,
-        request=ImportAddonRequest.model_validate(
-            {"server_name": server_name, "addon_file_path": full_addon_file_path}
+        request=ImportAddonRequest(
+            server_name=server_name,
+            addon_file_paths=resolved_paths,
+            stop_start_server=payload.stop_start_server,
+            restart_only_on_success=payload.restart_only_on_success,
         ),
     )
 
     return TaskAcceptedResponse(
         status="accepted",
-        message=f"Addon install from '{selected_filename}' for server '{server_name}' initiated in background.",
+        message=f"Addon install of {len(selected_filenames)} file(s) for server '{server_name}' initiated in background.",
         task_id=task_id,
     )
 

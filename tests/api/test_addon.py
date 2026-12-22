@@ -15,6 +15,7 @@ from bedrock_server_manager.api.addon import (
 )
 from bedrock_server_manager.error import BSMError
 from bedrock_server_manager.models import (
+    AddonActionItem,
     DisableAddonRequest,
     EnableAddonRequest,
     ImportAddonRequest,
@@ -37,15 +38,15 @@ async def test_addon_api_lifecycle_and_error_preservation(
     )
     archive = tmp_path / "broken.mcpack"
     archive.write_bytes(b"not an archive")
-    with pytest.raises(BSMError):
-        await import_addon(
-            ImportAddonRequest(
-                server_name=name,
-                addon_file_path=str(archive),
-                stop_start_server=False,
-            ),
-            app_context=app_context,
-        )
+    broken_result = await import_addon(
+        ImportAddonRequest(
+            server_name=name,
+            addon_file_paths=[str(archive)],
+        ),
+        app_context=app_context,
+    )
+    assert broken_result.status == "failed"
+    assert "broken.mcpack" in broken_result.failed
     assert (
         await list_installed_addons(
             ListInstalledAddonsRequest(server_name=name),
@@ -73,15 +74,16 @@ async def test_addon_api_lifecycle_and_error_preservation(
         == before
     )
 
-    # Full lifecycle
-    await import_addon(
+    # Full lifecycle (defaults to stop_start_server=False)
+    import_res = await import_addon(
         ImportAddonRequest(
             server_name=name,
-            addon_file_path=str(valid_behavior_pack_zip),
-            stop_start_server=False,
+            addon_file_paths=[str(valid_behavior_pack_zip)],
         ),
         app_context=app_context,
     )
+    assert import_res.status == "success"
+    assert len(import_res.applied) == 1
 
     async def packs():
         return (
@@ -101,13 +103,28 @@ async def test_addon_api_lifecycle_and_error_preservation(
     assert addon.uuid in {
         entry["pack_id"] for entry in json.loads(activation.read_text())
     }
-    fields = dict(server_name=name, pack_uuid=addon.uuid, pack_type="behavior")
-    await disable_addon(DisableAddonRequest(**fields), app_context=app_context)
+    item = AddonActionItem(pack_uuid=addon.uuid, pack_type="behavior")
+    disable_res = await disable_addon(
+        DisableAddonRequest(server_name=name, addons=[item]), app_context=app_context
+    )
+    assert disable_res.status == "success"
+    assert disable_res.applied == [addon.uuid]
     assert (
         next(pack for pack in await packs() if pack.uuid == addon.uuid).status
         == "INACTIVE"
     )
-    await enable_addon(EnableAddonRequest(**fields), app_context=app_context)
+    # Disabling again skips cleanly
+    disable_again = await disable_addon(
+        DisableAddonRequest(server_name=name, addons=[item]), app_context=app_context
+    )
+    assert disable_again.status == "skipped"
+    assert disable_again.skipped == [addon.uuid]
+
+    enable_res = await enable_addon(
+        EnableAddonRequest(server_name=name, addons=[item]), app_context=app_context
+    )
+    assert enable_res.status == "success"
+    assert enable_res.applied == [addon.uuid]
     assert (
         next(pack for pack in await packs() if pack.uuid == addon.uuid).status
         == "ACTIVE"
@@ -122,7 +139,11 @@ async def test_addon_api_lifecycle_and_error_preservation(
     assert [entry["pack_id"] for entry in json.loads(activation.read_text())] == list(
         reversed(active)
     )
-    await uninstall_addon(UninstallAddonRequest(**fields), app_context=app_context)
+    uninstall_res = await uninstall_addon(
+        UninstallAddonRequest(server_name=name, addons=[item]), app_context=app_context
+    )
+    assert uninstall_res.status == "success"
+    assert uninstall_res.applied == [addon.uuid]
     assert addon.uuid not in {pack.uuid for pack in await packs()}
 
 
@@ -130,5 +151,6 @@ def test_addon_requests_reject_invalid_pack_type():
     for pack_type in ("invalid", "", "behavior_packs"):
         with pytest.raises(ValidationError):
             EnableAddonRequest(
-                server_name="test_server", pack_uuid="uuid", pack_type=pack_type
+                server_name="test_server",
+                addons=[{"pack_uuid": "uuid", "pack_type": pack_type}],
             )

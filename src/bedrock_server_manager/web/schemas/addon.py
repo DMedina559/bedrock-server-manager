@@ -1,11 +1,15 @@
 from ...models.addon import (
-    AddonActionPayload,
+    AddonActionItem,
+    AddonBatchActionPayload,
+    AddonInstallPayload,
     AddonReorderPayload,
     AddonSubpackPayload,
 )
 
 __all__ = [
-    "AddonActionPayload",
+    "AddonActionItem",
+    "AddonBatchActionPayload",
+    "AddonInstallPayload",
     "AddonReorderPayload",
     "AddonSubpackPayload",
 ]
