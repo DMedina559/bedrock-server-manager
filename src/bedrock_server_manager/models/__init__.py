@@ -144,6 +144,7 @@ from .diagnostics import (
     GetDiagnosticTraceResponse,
 )
 from .install import (
+    CustomZipInfo,
     InstallNewServerRequest,
     InstallNewServerResponse,
     InstallServerPayload,
@@ -369,6 +370,7 @@ __all__ = [
     "CreateSnapshotResponse",
     "CreateWebUiServiceRequest",
     "CreateWebUiServiceResponse",
+    "CustomZipInfo",
     "DataContract",
     "DeleteScheduleRequest",
     "DeleteServerDataRequest",

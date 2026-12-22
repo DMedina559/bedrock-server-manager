@@ -1,8 +1,19 @@
 """Serializable install API and HTTP contracts."""
 
+from datetime import datetime
+
 from pydantic import Field
 
-from .common import ActionResponse, APIRequest, NonEmptyStr, ServerName
+from .common import ActionResponse, APIRequest, DataContract, NonEmptyStr, ServerName
+
+
+class CustomZipInfo(DataContract):
+    """Metadata describing a custom Bedrock server installer ZIP."""
+
+    filename: NonEmptyStr
+    size_bytes: int = Field(ge=0)
+    modified_at: datetime
+    detected_version: NonEmptyStr
 
 
 class InstallServerPayload(APIRequest):
@@ -17,7 +28,7 @@ class InstallServerPayload(APIRequest):
     )
     server_zip_path: str | None = Field(
         default=None,
-        description="Path to a custom ZIP file, if 'CUSTOM' version is selected.",
+        description="Filename of a custom ZIP in the custom downloads directory, if 'CUSTOM' version is selected.",
     )
     overwrite: bool | None = Field(
         default=False,

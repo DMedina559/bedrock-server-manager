@@ -39,6 +39,7 @@ class Permission(StrEnum):
     CONTENT_READ = "content:read"
     ADDONS_READ = "addons:read"
     DOWNLOADS_READ = "downloads:read"
+    DOWNLOADS_MANAGE = "downloads:manage"
     SERVERS_CONFIGURE = "servers:configure"
     SERVERS_INSTALL = "servers:install"
     SERVERS_DELETE = "servers:delete"
@@ -228,6 +229,9 @@ PERMISSION_SPECS = MappingProxyType(
         ),
         Permission.DOWNLOADS_READ: PermissionSpec(
             "Read cached custom server download archives", roles=("moderator", "admin")
+        ),
+        Permission.DOWNLOADS_MANAGE: PermissionSpec(
+            "Upload or delete custom server installer archives"
         ),
         Permission.SERVERS_CONFIGURE: PermissionSpec(
             "Change managed server settings such as automatic updates",

@@ -226,6 +226,8 @@ ROLE_BASELINE = {
     "add_server_ban": ["admin"],
     "remove_server_ban": ["admin"],
     "list_downloads": ["moderator", "admin"],
+    "upload_custom_zip": ["admin"],
+    "delete_custom_zip": ["admin"],
     "prune_downloads": ["admin"],
     "install_server": ["admin"],
     "get_server_settings": ["user", "moderator", "admin"],

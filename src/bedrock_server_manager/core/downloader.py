@@ -9,7 +9,7 @@ import platform
 import re
 import threading
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Optional, Set, Tuple
 
 import aiofiles
@@ -35,6 +35,7 @@ from ..utils.preparation import preparation_stage
 from ..utils.progress import report_stage
 from ..utils.threads import check_cancellation, run_in_thread
 from .files import (
+    _WINDOWS_RESERVED_NAMES,
     extract_archive,
     file_transaction,
     validate_archive,
@@ -46,6 +47,114 @@ if TYPE_CHECKING:
     from ..config.settings import Settings
 
 logger = logging.getLogger(__name__)
+
+SAFE_CUSTOM_ZIP_PATTERN = re.compile(r"^[A-Za-z0-9._\- ]+$")
+
+
+def normalize_custom_zip_filename(filename: str | None) -> str:
+    """Validate and return a safe single-segment ``.zip`` filename for custom installs."""
+    if not filename:
+        raise UserInputError("Custom ZIP filename is required.")
+    if (
+        "/" in filename
+        or "\\" in filename
+        or ".." in filename
+        or filename.startswith(".")
+        or len(filename) > 255
+        or not SAFE_CUSTOM_ZIP_PATTERN.match(filename)
+    ):
+        raise UserInputError("Custom ZIP filename is invalid or too long.")
+    if Path(filename).suffix.lower() != ".zip":
+        raise UserInputError("Custom install archive must be a .zip file.")
+    stem = Path(filename).stem.rstrip(" .").casefold()
+    if not stem or stem in _WINDOWS_RESERVED_NAMES:
+        raise UserInputError("Custom ZIP filename is invalid.")
+    return filename
+
+
+def parse_custom_zip_version(source_path: str | Path) -> str:
+    """Extract a display/installed version string from a custom Bedrock ZIP filename."""
+    name = Path(source_path).name
+    standard_match = re.search(
+        r"bedrock-server-([0-9.]+)\.zip$", name, flags=re.IGNORECASE
+    )
+    if standard_match:
+        version = standard_match.group(1).rstrip(".")
+        if version:
+            return version
+
+    generic_match = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)?)", name)
+    if generic_match:
+        return generic_match.group(1)
+
+    return Path(name).stem
+
+
+def validate_custom_server_zip(path: Path, *, os_name: str | None = None) -> None:
+    """Validate archive safety, CRC integrity, and required Bedrock installer files."""
+    target_os = os_name or platform.system()
+    expected_exe = "bedrock_server.exe" if target_os == "Windows" else "bedrock_server"
+    other_exe = "bedrock_server" if target_os == "Windows" else "bedrock_server.exe"
+
+    try:
+        with zipfile.ZipFile(path, "r") as archive:
+            validate_archive(archive)
+            bad_entry = archive.testzip()
+            if bad_entry is not None:
+                raise UserInputError(
+                    f"Corrupt entry in custom ZIP archive: {bad_entry}"
+                )
+
+            root_files: set[str] = set()
+            nested_executables: set[str] = set()
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                normalized = PurePosixPath(info.filename.replace("\\", "/"))
+                parts = [part for part in normalized.parts if part not in ("", ".")]
+                if len(parts) == 1:
+                    root_files.add(parts[0])
+                elif parts and parts[-1].casefold() in {
+                    expected_exe.casefold(),
+                    other_exe.casefold(),
+                }:
+                    nested_executables.add(parts[-1])
+    except UserInputError:
+        raise
+    except zipfile.BadZipFile as error:
+        raise UserInputError(
+            f"Upload must be a valid Bedrock server ZIP archive: {error}"
+        ) from error
+
+    if target_os == "Windows":
+        root_lookup = {name.casefold() for name in root_files}
+        has_expected_exe = expected_exe.casefold() in root_lookup
+        has_other_exe = other_exe.casefold() in root_lookup
+        has_properties = "server.properties" in root_lookup
+    else:
+        has_expected_exe = expected_exe in root_files
+        has_other_exe = other_exe in root_files
+        has_properties = "server.properties" in root_files
+
+    if not has_expected_exe:
+        if has_other_exe:
+            raise UserInputError(
+                f"Custom server archive contains '{other_exe}', which does not match this host OS ({target_os}); expected '{expected_exe}'."
+            )
+        if any(
+            name.casefold() == expected_exe.casefold() for name in nested_executables
+        ):
+            raise UserInputError(
+                f"Custom server archive contains '{expected_exe}' inside a subdirectory; archive files must be at the ZIP root."
+            )
+        raise UserInputError(
+            f"Custom server archive is missing required executable '{expected_exe}' at the archive root."
+        )
+
+    if not has_properties:
+        raise UserInputError(
+            "Custom server archive is missing required 'server.properties' at the archive root."
+        )
 
 
 async def prune_old_downloads(download_dir: str, download_keep: int) -> CleanupResult:
@@ -350,27 +459,14 @@ class BedrockDownloader:
 
         # If it's a custom zip, try a more general version extraction
         if self._version_type == "CUSTOM":
-            # Try to find any version-like number in the filename (e.g., 1.0.0, 2.3.4.5)
-            match = re.search(r"(\d+\.\d+\.\d+(\.\d+)?)", Path(source_path).name)
-            if match:
-                version = match.group(1)
-                self.logger.debug(
-                    "Extracted version '%s' from custom ZIP name: %s",
-                    version,
-                    source_path,
-                )
-                self.actual_version = version
-                return self.actual_version
-            else:
-                # Fallback for custom zips that don't have a clear version number
-                custom_version = Path(source_path).stem
-                self.logger.warning(
-                    "Could not parse a version number from custom ZIP '%s'. Using filename stem '%s' as version.",
-                    source_path,
-                    custom_version,
-                )
-                self.actual_version = custom_version
-                return self.actual_version
+            version = parse_custom_zip_version(source_path)
+            self.logger.debug(
+                "Extracted version '%s' from custom ZIP name: %s",
+                version,
+                source_path,
+            )
+            self.actual_version = version
+            return self.actual_version
 
         # If it's not a custom zip and didn't match the standard format, it's an error
         raise DownloadError(
