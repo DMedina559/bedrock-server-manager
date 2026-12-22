@@ -8,23 +8,21 @@ You can listen to these events using the `@app_event("event_name")` decorator.
 If an event is **Cancellable**, you can access `kwargs['event']` (which is a `CancellableEvent` object) and call `event.cancel(reason)` to halt the core operation.
 
 ## `after_add_server_ban`
-**Description:** Triggered after 'add_server_ban'. Adds a player to the server ban list.
+**Description:** Triggered after 'add_server_ban'. Adds or updates a batch of players on the server ban list.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, xuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_add_server_ban")
-async def some_function(self, request, player_name, xuid, reason, server_name, result, **kwargs):
+async def some_function(self, request, players, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `AddServerBanRequest` |
-| `player_name` | `str` |
-| `xuid` | `str` |
-| `reason` | `str | None` |
+| `players` | `list[bedrock_server_manager.models.ban.BanPlayerPayload]` |
 | `server_name` | `str` |
 | `result` | `AddServerBanResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -179,24 +177,23 @@ async def some_function(self, request, pack_uuid, pack_type, server_name, result
 
 
 ## `after_allowlist_change`
-**Description:** Triggered after 'remove_from_allowlist'. Remove a list of players from the server's allowlist.
+**Description:** Triggered after 'remove_from_allowlist'. Remove a batch of players from the server's allowlist.
 - **Cancellable:** No
 - **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_allowlist_change")
-async def some_function(self, *, request, server_name, new_players_data=None, result, player_names=None, **kwargs):
+async def some_function(self, request, players, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `AddToAllowlistRequest | RemoveFromAllowlistRequest` |
+| `players` | `list[bedrock_server_manager.models.allowlist.AllowlistPlayerPayload] | list[str]` |
 | `server_name` | `str` |
-| `new_players_data` | `list[bedrock_server_manager.models.allowlist.AllowlistPlayer]` |
 | `result` | `AddToAllowlistResponse | RemoveFromAllowlistResponse` |
-| `player_names` | `list[str]` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -275,24 +272,22 @@ async def some_function(self, request, server_name, stop_if_running, result, **k
 
 
 ## `after_permission_change`
-**Description:** Triggered after 'set_permissions'. Set a player's permission level for a given server.
+**Description:** Triggered after 'set_permissions'. Set permission levels for a batch of players on a given server.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, xuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_permission_change")
-async def some_function(self, request, server_name, xuid, player_name, permission, result, **kwargs):
+async def some_function(self, request, players, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `SetPermissionsRequest` |
+| `players` | `list[bedrock_server_manager.models.permissions.PlayerPermissionPayload]` |
 | `server_name` | `str` |
-| `xuid` | `str` |
-| `player_name` | `str | None` |
-| `permission` | `Literal['visitor', 'member', 'operator']` |
 | `result` | `SetPermissionsResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -434,21 +429,21 @@ async def some_function(self, request, download_dir, keep_count, result, **kwarg
 
 
 ## `after_remove_server_ban`
-**Description:** Triggered after 'remove_server_ban'. Remove a player from the server ban list.
+**Description:** Triggered after 'remove_server_ban'. Remove a batch of players from the server ban list by XUID.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, xuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_remove_server_ban")
-async def some_function(self, request, xuid, server_name, result, **kwargs):
+async def some_function(self, request, players, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `RemoveServerBanRequest` |
-| `xuid` | `str` |
+| `players` | `list[str]` |
 | `server_name` | `str` |
 | `result` | `RemoveServerBanResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -910,23 +905,21 @@ async def some_function(self, server_name, alert_id, message, **kwargs):
 
 
 ## `before_add_server_ban`
-**Description:** Triggered before 'add_server_ban'. Adds a player to the server ban list.
+**Description:** Triggered before 'add_server_ban'. Adds or updates a batch of players on the server ban list.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, xuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_add_server_ban")
-async def some_function(self, request, player_name, xuid, reason, server_name, event, **kwargs):
+async def some_function(self, request, players, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `AddServerBanRequest` |
-| `player_name` | `str` |
-| `xuid` | `str` |
-| `reason` | `str | None` |
+| `players` | `list[bedrock_server_manager.models.ban.BanPlayerPayload]` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -1081,23 +1074,22 @@ async def some_function(self, request, pack_uuid, pack_type, server_name, event,
 
 
 ## `before_allowlist_change`
-**Description:** Triggered before 'remove_from_allowlist'. Remove a list of players from the server's allowlist.
+**Description:** Triggered before 'remove_from_allowlist'. Remove a batch of players from the server's allowlist.
 - **Cancellable:** Yes (`event.cancel()`)
 - **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_allowlist_change")
-async def some_function(self, *, request, server_name, new_players_data=None, player_names=None, event, **kwargs):
+async def some_function(self, request, players, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `AddToAllowlistRequest | RemoveFromAllowlistRequest` |
+| `players` | `list[bedrock_server_manager.models.allowlist.AllowlistPlayerPayload] | list[str]` |
 | `server_name` | `str` |
-| `new_players_data` | `list[bedrock_server_manager.models.allowlist.AllowlistPlayer]` |
-| `player_names` | `list[str]` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1177,24 +1169,22 @@ async def some_function(self, request, server_name, stop_if_running, event, **kw
 
 
 ## `before_permission_change`
-**Description:** Triggered before 'set_permissions'. Set a player's permission level for a given server.
+**Description:** Triggered before 'set_permissions'. Set permission levels for a batch of players on a given server.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, xuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_permission_change")
-async def some_function(self, request, server_name, xuid, player_name, permission, event, **kwargs):
+async def some_function(self, request, players, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `SetPermissionsRequest` |
+| `players` | `list[bedrock_server_manager.models.permissions.PlayerPermissionPayload]` |
 | `server_name` | `str` |
-| `xuid` | `str` |
-| `player_name` | `str | None` |
-| `permission` | `Literal['visitor', 'member', 'operator']` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1312,21 +1302,21 @@ async def some_function(self, request, download_dir, keep_count, event, **kwargs
 
 
 ## `before_remove_server_ban`
-**Description:** Triggered before 'remove_server_ban'. Remove a player from the server ban list.
+**Description:** Triggered before 'remove_server_ban'. Remove a batch of players from the server ban list by XUID.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, xuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_remove_server_ban")
-async def some_function(self, request, xuid, server_name, event, **kwargs):
+async def some_function(self, request, players, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `RemoveServerBanRequest` |
-| `xuid` | `str` |
+| `players` | `list[str]` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |

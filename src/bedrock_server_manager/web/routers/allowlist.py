@@ -44,17 +44,13 @@ async def post_allowlist(
         identity,
         len(payload.players),
     )
-    new_players_data = [
-        {"name": p, "ignoresPlayerLimit": payload.ignoresPlayerLimit}
-        for p in payload.players
-    ]
-    result = await allowlist_api.add_to_allowlist(
-        request=AddToAllowlistRequest.model_validate(
-            {"server_name": server_name, "new_players_data": new_players_data}
+    return await allowlist_api.add_to_allowlist(
+        request=AddToAllowlistRequest(
+            server_name=server_name,
+            players=payload.players,
         ),
         app_context=app_context,
     )
-    return result
 
 
 @router.get(
@@ -89,10 +85,10 @@ async def delete_allowlist(
     server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> RemoveFromAllowlistResponse:
-    result = await allowlist_api.remove_from_allowlist(
-        request=RemoveFromAllowlistRequest.model_validate(
-            {"server_name": server_name, "player_names": payload.players}
+    return await allowlist_api.remove_from_allowlist(
+        request=RemoveFromAllowlistRequest(
+            server_name=server_name,
+            players=payload.players,
         ),
         app_context=app_context,
     )
-    return result

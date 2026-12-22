@@ -1,8 +1,31 @@
 """Serializable allowlist API and HTTP contracts."""
 
-from pydantic import Field
+from typing import Self
 
-from .common import APIRequest, APIResponse, NonEmptyStr, ServerName, SuccessResponse
+from pydantic import Field, model_validator
+
+from .common import (
+    APIRequest,
+    APIResponse,
+    BatchOperationResponse,
+    NonEmptyStr,
+    ServerName,
+    SuccessResponse,
+)
+
+
+def _validate_unique_player_names(names: list[str]) -> None:
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for raw_name in names:
+        key = raw_name.strip().lower()
+        if key in seen:
+            duplicates.append(raw_name)
+        seen.add(key)
+    if duplicates:
+        raise ValueError(
+            f"Duplicate player names are not allowed: {', '.join(duplicates)}"
+        )
 
 
 class AllowlistPlayer(APIResponse):
@@ -11,33 +34,46 @@ class AllowlistPlayer(APIResponse):
     ignoresPlayerLimit: bool = False
 
 
-class AllowlistRemovalDetails(APIResponse):
-    removed: list[str]
-    not_found: list[str]
+class AllowlistPlayerPayload(APIRequest):
+    """Single player entry for allowlist batch addition."""
+
+    name: NonEmptyStr
+    ignoresPlayerLimit: bool = False
+    xuid: NonEmptyStr | None = None
 
 
 class AllowlistAddPayload(APIRequest):
     """Request model for adding players to the allowlist."""
 
-    players: list[str] = Field(..., description="List of player gamertags to add.")
-    ignoresPlayerLimit: bool = Field(
-        default=False, description="Set 'ignoresPlayerLimit' for these players."
+    players: list[AllowlistPlayerPayload] = Field(
+        ..., min_length=1, description="List of players to add to the allowlist."
     )
+
+    @model_validator(mode="after")
+    def unique_player_names(self) -> Self:
+        _validate_unique_player_names([player.name for player in self.players])
+        return self
 
 
 class AllowlistRemovePayload(APIRequest):
     """Request model for removing players from the allowlist."""
 
-    players: list[str] = Field(..., description="List of player gamertags to remove.")
+    players: list[NonEmptyStr] = Field(
+        ..., min_length=1, description="List of player gamertags to remove."
+    )
+
+    @model_validator(mode="after")
+    def unique_player_names(self) -> Self:
+        _validate_unique_player_names(self.players)
+        return self
 
 
-class AddToAllowlistRequest(APIRequest):
+class AddToAllowlistRequest(AllowlistAddPayload):
     server_name: ServerName
-    new_players_data: list[AllowlistPlayer]
 
 
-class AddToAllowlistResponse(SuccessResponse):
-    added_count: int = Field(ge=0)
+class AddToAllowlistResponse(BatchOperationResponse):
+    pass
 
 
 class GetAllowlistRequest(APIRequest):
@@ -48,10 +84,9 @@ class GetAllowlistResponse(SuccessResponse):
     players: list[AllowlistPlayer]
 
 
-class RemoveFromAllowlistRequest(APIRequest):
+class RemoveFromAllowlistRequest(AllowlistRemovePayload):
     server_name: ServerName
-    player_names: list[NonEmptyStr]
 
 
-class RemoveFromAllowlistResponse(SuccessResponse):
-    details: AllowlistRemovalDetails
+class RemoveFromAllowlistResponse(BatchOperationResponse):
+    pass

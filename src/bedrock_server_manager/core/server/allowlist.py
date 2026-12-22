@@ -1,7 +1,7 @@
 """Bedrock allowlist component."""
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 import aiofiles.ospath
 
@@ -64,8 +64,10 @@ class ServerAllowlist:
             )
         return allowlist_entries
 
-    async def add_to_allowlist(self, players_to_add: List[Dict[str, Any]]) -> int:
-        """Adds players to the allowlist asynchronously."""
+    async def add_to_allowlist_batch(
+        self, players_to_add: List[Dict[str, Any]]
+    ) -> Tuple[List[str], List[str]]:
+        """Add players to the allowlist and return ``(applied_names, skipped_names)``."""
         async with self.server.get_file_lock(self.server.paths.allowlist_json_path):
             if not isinstance(players_to_add, list):
                 raise TypeError(
@@ -86,7 +88,8 @@ class ServerAllowlist:
                 for p in current_allowlist
                 if isinstance(p, dict) and p.get("name")
             }
-            added_count = 0
+            applied: List[str] = []
+            skipped: List[str] = []
             for player_entry in players_to_add:
                 if (
                     not isinstance(player_entry, dict)
@@ -99,20 +102,27 @@ class ServerAllowlist:
                     continue
                 player_name = player_entry["name"]
                 if player_name.lower() not in existing_names_lower:
-                    if "ignoresPlayerLimit" not in player_entry:
-                        player_entry["ignoresPlayerLimit"] = False
-                    current_allowlist.append(player_entry)
+                    entry_to_save: Dict[str, Any] = {
+                        "name": player_name,
+                        "ignoresPlayerLimit": bool(
+                            player_entry.get("ignoresPlayerLimit", False)
+                        ),
+                    }
+                    if player_entry.get("xuid"):
+                        entry_to_save["xuid"] = player_entry["xuid"]
+                    current_allowlist.append(entry_to_save)
                     existing_names_lower.add(player_name.lower())
-                    added_count += 1
+                    applied.append(player_name)
                     self.logger.debug(
                         "Player '%s' prepared for allowlist addition.", player_name
                     )
                 else:
+                    skipped.append(player_name)
                     self.logger.debug(
                         "Player '%s' already in allowlist or added in this batch. Skipping.",
                         player_name,
                     )
-            if added_count > 0:
+            if applied:
                 try:
                     await save_json(
                         current_allowlist,
@@ -122,7 +132,7 @@ class ServerAllowlist:
                     self.logger.info(
                         "Successfully updated allowlist for '%s'. %s players added.",
                         self.server.server_name,
-                        added_count,
+                        len(applied),
                     )
                 except OSError as e:
                     raise FileOperationError(
@@ -133,35 +143,50 @@ class ServerAllowlist:
                     "No new players added to allowlist for '%s'.",
                     self.server.server_name,
                 )
-            return added_count
+            return applied, skipped
 
-    async def remove_from_allowlist(self, player_name_to_remove: str) -> bool:
-        """Remove a player from the allowlist asynchronously."""
+    async def add_to_allowlist(self, players_to_add: List[Dict[str, Any]]) -> int:
+        """Adds players to the allowlist asynchronously."""
+        applied, _ = await self.add_to_allowlist_batch(players_to_add)
+        return len(applied)
+
+    async def remove_from_allowlist_batch(
+        self, player_names_to_remove: List[str]
+    ) -> Tuple[List[str], List[str]]:
+        """Remove players from the allowlist and return ``(applied_names, skipped_names)``."""
         async with self.server.get_file_lock(self.server.paths.allowlist_json_path):
-            if not isinstance(player_name_to_remove, str) or not player_name_to_remove:
-                raise MissingArgumentError(
-                    "Player name to remove cannot be empty and must be a string."
-                )
             if not await aiofiles.ospath.isdir(self.server.paths.server_dir):
                 raise AppFileNotFoundError(
                     self.server.paths.server_dir, "Server directory"
                 )
-            self.logger.debug(
-                "Server '%s': Removing player '%s' from allowlist.",
-                self.server.server_name,
-                player_name_to_remove,
-            )
             current_allowlist = await self.get_allowlist()
-            name_lower_to_remove = player_name_to_remove.lower()
-            updated_allowlist = [
-                p
+            existing_names_lower = {
+                p.get("name", "").lower()
                 for p in current_allowlist
-                if not (
-                    isinstance(p, dict)
-                    and p.get("name", "").lower() == name_lower_to_remove
-                )
-            ]
-            if len(updated_allowlist) < len(current_allowlist):
+                if isinstance(p, dict) and p.get("name")
+            }
+            applied: List[str] = []
+            skipped: List[str] = []
+            remove_keys: set[str] = set()
+            for player_name in player_names_to_remove:
+                if not isinstance(player_name, str) or not player_name:
+                    raise MissingArgumentError(
+                        "Player name to remove cannot be empty and must be a string."
+                    )
+                key = player_name.lower()
+                if key in existing_names_lower and key not in remove_keys:
+                    remove_keys.add(key)
+                    applied.append(player_name)
+                else:
+                    skipped.append(player_name)
+            if applied:
+                updated_allowlist = [
+                    p
+                    for p in current_allowlist
+                    if not (
+                        isinstance(p, dict) and p.get("name", "").lower() in remove_keys
+                    )
+                ]
                 try:
                     await save_json(
                         updated_allowlist,
@@ -169,19 +194,21 @@ class ServerAllowlist:
                         indent=4,
                     )
                     self.logger.info(
-                        "Successfully removed '%s' from allowlist for '%s'.",
-                        player_name_to_remove,
+                        "Successfully removed %s player(s) from allowlist for '%s'.",
+                        len(applied),
                         self.server.server_name,
                     )
-                    return True
                 except OSError as e:
                     raise FileOperationError(
                         f"Failed to write allowlist '{self.server.paths.allowlist_json_path}': {e}"
                     ) from e
-            else:
-                self.logger.debug(
-                    "Player '%s' not found in allowlist for '%s'.",
-                    player_name_to_remove,
-                    self.server.server_name,
-                )
-                return False
+            return applied, skipped
+
+    async def remove_from_allowlist(self, player_name_to_remove: str) -> bool:
+        """Remove a player from the allowlist asynchronously."""
+        if not isinstance(player_name_to_remove, str) or not player_name_to_remove:
+            raise MissingArgumentError(
+                "Player name to remove cannot be empty and must be a string."
+            )
+        applied, _ = await self.remove_from_allowlist_batch([player_name_to_remove])
+        return bool(applied)

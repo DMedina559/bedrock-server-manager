@@ -7,8 +7,7 @@ from typing import Any
 
 from bedrock_server_manager import PluginBase, PluginScope, app_event
 from bedrock_server_manager.models import (
-    AddToAllowlistResponse,
-    RemoveFromAllowlistResponse,
+    BatchOperationResponse,
     SendCommandRequest,
 )
 
@@ -69,31 +68,15 @@ class AutoReloadPlugin(PluginBase):
         result = kwargs.get("result")
         self.logger.debug("Handling after_allowlist_change for '%s'.", server_name)
 
-        if getattr(result, "status", None) == "success":
-            # Check if any players were actually added or removed to avoid unnecessary reloads.
-            added_count = (
-                result.added_count if isinstance(result, AddToAllowlistResponse) else 0
+        if isinstance(result, BatchOperationResponse) and result.applied:
+            await self._send_reload_command(
+                server_name,
+                "allowlist reload",
+                "allowlist",
             )
-            removed_players = (
-                result.details.removed
-                if isinstance(result, RemoveFromAllowlistResponse)
-                else []
-            )
-
-            if added_count > 0 or len(removed_players) > 0:
-                await self._send_reload_command(
-                    server_name,
-                    "allowlist reload",
-                    "allowlist",
-                )
-            else:
-                self.logger.debug(
-                    "Allowlist operation for '%s' reported no changes, skipping reload.",
-                    server_name,
-                )
         else:
             self.logger.debug(
-                "Allowlist change for '%s' was not successful, skipping reload.",
+                "Allowlist operation for '%s' applied no changes, skipping reload.",
                 server_name,
             )
 
@@ -105,7 +88,7 @@ class AutoReloadPlugin(PluginBase):
         result = kwargs.get("result")
         self.logger.debug("Handling after_permission_change for '%s'.", server_name)
 
-        if getattr(result, "status", None) == "success":
+        if isinstance(result, BatchOperationResponse) and result.applied:
             await self._send_reload_command(
                 server_name,
                 "permission reload",
@@ -113,6 +96,6 @@ class AutoReloadPlugin(PluginBase):
             )
         else:
             self.logger.debug(
-                "Permission change for '%s' was not successful, skipping reload.",
+                "Permission operation for '%s' applied no changes, skipping reload.",
                 server_name,
             )

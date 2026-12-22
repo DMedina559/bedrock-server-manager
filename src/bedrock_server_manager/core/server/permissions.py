@@ -1,7 +1,7 @@
 """Bedrock permissions component."""
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import aiofiles.ospath
 
@@ -29,31 +29,32 @@ class ServerPermissions:
             logging.getLogger(__name__), {"server_name": server.server_name}
         )
 
-    async def set_player_permission(
-        self, xuid: str, permission_level: str, player_name: Optional[str] = None
-    ) -> None:
-        """Set the permission level for a player asynchronously."""
+    async def set_player_permissions_batch(
+        self, players: List[Dict[str, Any]]
+    ) -> Tuple[List[str], List[str]]:
+        """Set permission levels for a batch of players and return ``(applied_xuids, skipped_xuids)``."""
         async with self.server.get_file_lock(self.server.paths.permissions_json_path):
             if not await aiofiles.ospath.isdir(self.server.paths.server_dir):
                 raise AppFileNotFoundError(
                     self.server.paths.server_dir, "Server directory"
                 )
-            if not xuid:
-                raise MissingArgumentError("Player XUID cannot be empty.")
-            if not permission_level:
-                raise MissingArgumentError("Permission level cannot be empty.")
-            perm_level_lower = permission_level.lower()
             valid_perms = ("operator", "member", "visitor")
-            if perm_level_lower not in valid_perms:
-                raise UserInputError(
-                    f"Invalid permission '{perm_level_lower}'. Must be one of: {valid_perms}"
-                )
-            self.logger.debug(
-                "Server '%s': Setting permission for XUID '%s' to '%s'.",
-                self.server.server_name,
-                xuid,
-                perm_level_lower,
-            )
+            normalized: List[Tuple[str, str, Optional[str]]] = []
+            for item in players:
+                xuid = item.get("xuid")
+                permission_level = item.get("permission")
+                player_name = item.get("name")
+                if not xuid:
+                    raise MissingArgumentError("Player XUID cannot be empty.")
+                if not permission_level:
+                    raise MissingArgumentError("Permission level cannot be empty.")
+                perm_level_lower = str(permission_level).lower()
+                if perm_level_lower not in valid_perms:
+                    raise UserInputError(
+                        f"Invalid permission '{perm_level_lower}'. Must be one of: {valid_perms}"
+                    )
+                normalized.append((str(xuid), perm_level_lower, player_name))
+
             permissions_list: List[Dict[str, Any]] = []
             if await aiofiles.ospath.isfile(self.server.paths.permissions_json_path):
                 try:
@@ -72,29 +73,40 @@ class ServerPermissions:
                     raise FileOperationError(
                         f"Failed to read permissions '{self.server.paths.permissions_json_path}': {e}"
                     ) from e
-            entry_found = False
-            modified = False
-            for entry in permissions_list:
-                if isinstance(entry, dict) and entry.get("xuid") == xuid:
-                    entry_found = True
-                    if entry.get("permission") != perm_level_lower:
-                        entry["permission"] = perm_level_lower
-                        modified = True
-                    if player_name and entry.get("name") != player_name:
-                        entry["name"] = player_name
-                        modified = True
-                    break
-            if not entry_found:
-                effective_name = player_name if player_name else xuid
-                permissions_list.append(
-                    {
-                        "permission": perm_level_lower,
-                        "xuid": xuid,
-                        "name": effective_name,
-                    }
-                )
-                modified = True
-            if modified:
+
+            applied: List[str] = []
+            skipped: List[str] = []
+            any_modified = False
+            for xuid, perm_level_lower, player_name in normalized:
+                entry_found = False
+                modified = False
+                for entry in permissions_list:
+                    if isinstance(entry, dict) and entry.get("xuid") == xuid:
+                        entry_found = True
+                        if entry.get("permission") != perm_level_lower:
+                            entry["permission"] = perm_level_lower
+                            modified = True
+                        if player_name and entry.get("name") != player_name:
+                            entry["name"] = player_name
+                            modified = True
+                        break
+                if not entry_found:
+                    effective_name = player_name if player_name else xuid
+                    permissions_list.append(
+                        {
+                            "permission": perm_level_lower,
+                            "xuid": xuid,
+                            "name": effective_name,
+                        }
+                    )
+                    modified = True
+                if modified:
+                    applied.append(xuid)
+                    any_modified = True
+                else:
+                    skipped.append(xuid)
+
+            if any_modified:
                 try:
                     await save_json(
                         permissions_list,
@@ -102,20 +114,23 @@ class ServerPermissions:
                         indent=4,
                     )
                     self.logger.info(
-                        "Successfully updated permissions for XUID '%s' for '%s'.",
-                        xuid,
+                        "Successfully updated permissions for %s player(s) for '%s'.",
+                        len(applied),
                         self.server.server_name,
                     )
                 except OSError as e:
                     raise FileOperationError(
                         f"Failed to write permissions '{self.server.paths.permissions_json_path}': {e}"
                     ) from e
-            else:
-                self.logger.debug(
-                    "No changes needed for XUID '%s' permissions for '%s'.",
-                    xuid,
-                    self.server.server_name,
-                )
+            return applied, skipped
+
+    async def set_player_permission(
+        self, xuid: str, permission_level: str, player_name: Optional[str] = None
+    ) -> None:
+        """Set the permission level for a player asynchronously."""
+        await self.set_player_permissions_batch(
+            [{"xuid": xuid, "permission": permission_level, "name": player_name}]
+        )
 
     async def get_formatted_permissions(self, storage: Any) -> List[Dict[str, Any]]:
         """Return permissions and maps XUIDs to known player names asynchronously."""

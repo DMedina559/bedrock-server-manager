@@ -12,7 +12,7 @@ await self.api.allowlist.add_to_allowlist(request: bedrock_server_manager.models
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Adds a list of players to the server's allowlist.
+- **Description:** Adds a batch of players to the server's allowlist.
 
 - **Required Permission:** `allowlist:manage`
 
@@ -22,7 +22,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import AddToAllowlistRequest
-request = AddToAllowlistRequest(server_name='example', new_players_data=...)
+request = AddToAllowlistRequest(players=..., server_name='example')
 result = await self.api.allowlist.add_to_allowlist(request)
 ```
 - **Request schema:** [AddToAllowlistRequest](models.md#addtoallowlistrequest)
@@ -74,7 +74,7 @@ await self.api.allowlist.remove_from_allowlist(request: bedrock_server_manager.m
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Remove a list of players from the server's allowlist.
+- **Description:** Remove a batch of players from the server's allowlist.
 
 - **Required Permission:** `allowlist:manage`
 
@@ -84,7 +84,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import RemoveFromAllowlistRequest
-request = RemoveFromAllowlistRequest(server_name='example', player_names=...)
+request = RemoveFromAllowlistRequest(players=..., server_name='example')
 result = await self.api.allowlist.remove_from_allowlist(request)
 ```
 - **Request schema:** [RemoveFromAllowlistRequest](models.md#removefromallowlistrequest)

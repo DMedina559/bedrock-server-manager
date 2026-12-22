@@ -9,9 +9,20 @@ async def test_allowlist_round_trip_persists_players(
 ):
     base = f"/api/server/{real_bedrock_server.server_name}/allowlist"
     response = await admin_auth_client.post(
-        base + "/add", json={"players": ["Steve", "Alex"], "ignoresPlayerLimit": True}
+        base + "/add",
+        json={
+            "players": [
+                {"name": "Steve", "ignoresPlayerLimit": True},
+                {"name": "Alex", "ignoresPlayerLimit": True, "xuid": "25354"},
+            ]
+        },
     )
     assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "success"
+    assert body["applied"] == ["Steve", "Alex"]
+    assert body["skipped"] == []
+
     response = await admin_auth_client.get(base + "/get")
     assert response.status_code == 200
     assert {p["name"] for p in response.json()["players"]} >= {"Steve", "Alex"}
@@ -19,10 +30,15 @@ async def test_allowlist_round_trip_persists_players(
         (Path(real_bedrock_server.paths.server_dir) / "allowlist.json").read_text()
     )
     assert all(p["ignoresPlayerLimit"] for p in disk if p["name"] in {"Steve", "Alex"})
+
     response = await admin_auth_client.request(
         "DELETE", base + "/remove", json={"players": ["Steve", "Missing"]}
     )
     assert response.status_code == 200
+    remove_body = response.json()
+    assert remove_body["status"] == "partial"
+    assert remove_body["applied"] == ["Steve"]
+    assert remove_body["skipped"] == ["Missing"]
     assert "Steve" not in {
         p["name"]
         for p in (await admin_auth_client.get(base + "/get")).json()["players"]
@@ -35,7 +51,7 @@ async def test_allowlist_round_trip_persists_players(
 @pytest.mark.parametrize(
     "method,suffix,payload",
     [
-        ("POST", "/add", {"players": ["Steve"]}),
+        ("POST", "/add", {"players": [{"name": "Steve"}]}),
         ("GET", "/get", None),
         ("DELETE", "/remove", {"players": ["Steve"]}),
     ],
@@ -51,14 +67,22 @@ async def test_allowlist_requires_authentication(
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"players": "invalid"},
+        {"players": []},
+        {"players": [{"name": "Steve"}, {"name": "steve"}]},
+    ],
+)
 async def test_allowlist_invalid_input_preserves_file(
-    admin_auth_client, real_bedrock_server
+    admin_auth_client, real_bedrock_server, payload
 ):
     path = Path(real_bedrock_server.paths.server_dir) / "allowlist.json"
     original = path.read_bytes()
     response = await admin_auth_client.post(
         f"/api/server/{real_bedrock_server.server_name}/allowlist/add",
-        json={"players": "invalid"},
+        json=payload,
     )
     assert response.status_code == 422
     assert path.read_bytes() == original

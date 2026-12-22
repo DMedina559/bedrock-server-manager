@@ -4,33 +4,43 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    "suffix,payload,event_name",
+    "method,suffix,payload,event_name",
     [
-        ("allowlist/add", {"players": ["Steve"]}, "before_allowlist_change"),
         (
+            "POST",
+            "allowlist/add",
+            {"players": [{"name": "Steve"}]},
+            "before_allowlist_change",
+        ),
+        (
+            "POST",
             "properties/set",
             {"properties": {"server-name": "Changed"}},
             "before_properties_change",
         ),
         (
+            "POST",
             "settings/set",
             {"key": "settings.autoupdate", "value": True},
             "before_set_server_setting",
         ),
         (
+            "PUT",
             "permissions/set",
-            {
-                "permissions": [
-                    {"xuid": "123", "name": "Steve", "permission_level": "operator"}
-                ]
-            },
+            {"players": [{"xuid": "123", "name": "Steve", "permission": "operator"}]},
             "before_permission_change",
         ),
-        ("send_command", {"command": "list"}, "before_command_send"),
+        ("POST", "send_command", {"command": "list"}, "before_command_send"),
     ],
 )
 async def test_plugin_cancellation_preserves_conflict_response(
-    admin_auth_client, real_bedrock_server, plugin_factory, suffix, payload, event_name
+    admin_auth_client,
+    real_bedrock_server,
+    plugin_factory,
+    method,
+    suffix,
+    payload,
+    event_name,
 ):
     plugin = await plugin_factory(
         "cancel_operations",
@@ -41,15 +51,14 @@ async def test_plugin_cancellation_preserves_conflict_response(
         event.cancel("private plugin reason")
 
     plugin.api.events.listen(event_name, cancel)
-    response = await admin_auth_client.post(
-        f"/api/server/{real_bedrock_server.server_name}/{suffix}", json=payload
+    response = await admin_auth_client.request(
+        method,
+        f"/api/server/{real_bedrock_server.server_name}/{suffix}",
+        json=payload,
     )
     assert response.status_code == 409
     assert "private plugin reason" not in response.text
-    if suffix == "permissions/set":
-        assert response.json()["error"]["details"]["updated"] == 0
-    else:
-        assert response.json()["error"]["code"] == "operation_canceled"
+    assert response.json()["error"]["code"] == "operation_canceled"
 
 
 async def test_command_domain_failures_keep_http_classification(
