@@ -83,13 +83,14 @@ class ServerAllowlist:
                 len(players_to_add),
             )
             current_allowlist = await self.get_allowlist()
-            existing_names_lower = {
-                p.get("name", "").lower()
+            existing_by_name_lower: Dict[str, Dict[str, Any]] = {
+                p["name"].lower(): p
                 for p in current_allowlist
-                if isinstance(p, dict) and p.get("name")
+                if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]
             }
             applied: List[str] = []
             skipped: List[str] = []
+            processed_in_batch: set[str] = set()
             for player_entry in players_to_add:
                 if (
                     not isinstance(player_entry, dict)
@@ -101,27 +102,57 @@ class ServerAllowlist:
                     )
                     continue
                 player_name = player_entry["name"]
-                if player_name.lower() not in existing_names_lower:
+                key = player_name.lower()
+                if key in processed_in_batch:
+                    skipped.append(player_name)
+                    self.logger.debug(
+                        "Player '%s' already processed in this batch. Skipping.",
+                        player_name,
+                    )
+                    continue
+                processed_in_batch.add(key)
+
+                desired_ignore = bool(player_entry.get("ignoresPlayerLimit", False))
+                desired_xuid = player_entry.get("xuid")
+                existing = existing_by_name_lower.get(key)
+                if existing is None:
                     entry_to_save: Dict[str, Any] = {
                         "name": player_name,
-                        "ignoresPlayerLimit": bool(
-                            player_entry.get("ignoresPlayerLimit", False)
-                        ),
+                        "ignoresPlayerLimit": desired_ignore,
                     }
-                    if player_entry.get("xuid"):
-                        entry_to_save["xuid"] = player_entry["xuid"]
+                    if desired_xuid:
+                        entry_to_save["xuid"] = desired_xuid
                     current_allowlist.append(entry_to_save)
-                    existing_names_lower.add(player_name.lower())
+                    existing_by_name_lower[key] = entry_to_save
                     applied.append(player_name)
                     self.logger.debug(
                         "Player '%s' prepared for allowlist addition.", player_name
                     )
                 else:
-                    skipped.append(player_name)
-                    self.logger.debug(
-                        "Player '%s' already in allowlist or added in this batch. Skipping.",
-                        player_name,
-                    )
+                    modified = False
+                    if existing.get("name") != player_name:
+                        existing["name"] = player_name
+                        modified = True
+                    if (
+                        bool(existing.get("ignoresPlayerLimit", False))
+                        != desired_ignore
+                    ):
+                        existing["ignoresPlayerLimit"] = desired_ignore
+                        modified = True
+                    if desired_xuid and existing.get("xuid") != desired_xuid:
+                        existing["xuid"] = desired_xuid
+                        modified = True
+                    if modified:
+                        applied.append(player_name)
+                        self.logger.debug(
+                            "Player '%s' prepared for allowlist update.", player_name
+                        )
+                    else:
+                        skipped.append(player_name)
+                        self.logger.debug(
+                            "Player '%s' already in allowlist with matching fields. Skipping.",
+                            player_name,
+                        )
             if applied:
                 try:
                     await save_json(
@@ -130,7 +161,7 @@ class ServerAllowlist:
                         indent=4,
                     )
                     self.logger.info(
-                        "Successfully updated allowlist for '%s'. %s players added.",
+                        "Successfully updated allowlist for '%s'. %s player(s) added or updated.",
                         self.server.server_name,
                         len(applied),
                     )
@@ -140,7 +171,7 @@ class ServerAllowlist:
                     ) from e
             else:
                 self.logger.debug(
-                    "No new players added to allowlist for '%s'.",
+                    "No allowlist changes for '%s'.",
                     self.server.server_name,
                 )
             return applied, skipped

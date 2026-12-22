@@ -25,7 +25,7 @@ import pytest
             "before_set_server_setting",
         ),
         (
-            "PUT",
+            "POST",
             "permissions/set",
             {"players": [{"xuid": "123", "name": "Steve", "permission": "operator"}]},
             "before_permission_change",

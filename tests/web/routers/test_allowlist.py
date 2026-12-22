@@ -31,6 +31,30 @@ async def test_allowlist_round_trip_persists_players(
     )
     assert all(p["ignoresPlayerLimit"] for p in disk if p["name"] in {"Steve", "Alex"})
 
+    # Updating an existing player's fields applies; identical entry is skipped.
+    update_response = await admin_auth_client.post(
+        base + "/add",
+        json={
+            "players": [
+                {"name": "Steve", "ignoresPlayerLimit": False, "xuid": "99999"},
+                {"name": "Alex", "ignoresPlayerLimit": True, "xuid": "25354"},
+            ]
+        },
+    )
+    assert update_response.status_code == 200
+    update_body = update_response.json()
+    assert update_body["status"] == "partial"
+    assert update_body["applied"] == ["Steve"]
+    assert update_body["skipped"] == ["Alex"]
+    updated_disk = {
+        p["name"]: p
+        for p in json.loads(
+            (Path(real_bedrock_server.paths.server_dir) / "allowlist.json").read_text()
+        )
+    }
+    assert updated_disk["Steve"]["ignoresPlayerLimit"] is False
+    assert updated_disk["Steve"]["xuid"] == "99999"
+
     response = await admin_auth_client.request(
         "DELETE", base + "/remove", json={"players": ["Steve", "Missing"]}
     )

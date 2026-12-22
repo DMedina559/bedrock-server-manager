@@ -10,7 +10,7 @@ async def test_permission_update_round_trip(admin_auth_client, real_bedrock_serv
         {"xuid": "123", "name": "Player1", "permission": "operator"},
         {"xuid": "456", "name": "Player2", "permission": "visitor"},
     ]
-    response = await admin_auth_client.put(base + "/set", json={"players": players})
+    response = await admin_auth_client.post(base + "/set", json={"players": players})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "success"
@@ -51,7 +51,7 @@ async def test_invalid_permission_preserves_disk(
 ):
     path = Path(real_bedrock_server.paths.server_dir) / "permissions.json"
     original = path.read_bytes()
-    response = await admin_auth_client.put(
+    response = await admin_auth_client.post(
         f"/api/server/{real_bedrock_server.server_name}/permissions/set",
         json=payload,
     )
@@ -64,7 +64,7 @@ async def test_permission_changes_require_moderator(
     unauth_client, auth_client, real_bedrock_server, authenticated, expected
 ):
     client = auth_client if authenticated else unauth_client
-    response = await client.put(
+    response = await client.post(
         f"/api/server/{real_bedrock_server.server_name}/permissions/set",
         json={
             "players": [{"xuid": "123", "name": "Player1", "permission": "operator"}]

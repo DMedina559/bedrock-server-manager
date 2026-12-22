@@ -20,13 +20,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Server Access"])
 
 
-@router.put(
+@router.post(
     "/api/server/{server_name}/permissions/set",
     operation_id="set_permissions",
     response_model=SetPermissionsResponse,
     status_code=status.HTTP_200_OK,
 )
-async def put_permissions_set(
+async def post_permissions_set(
     payload: PermissionsSetPayload,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PERMISSIONS_MANAGE]
