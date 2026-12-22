@@ -31,22 +31,23 @@ async def some_function(self, request, players, server_name, result, **kwargs):
 
 
 ## `after_addon_disable`
-**Description:** Triggered after 'disable_addon'. Disables an active addon for a server's active world, preserving files.
+**Description:** Triggered after 'disable_addon'. Disables one or more active addons for a server's active world, preserving files.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, pack_uuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_addon_disable")
-async def some_function(self, request, pack_uuid, pack_type, server_name, result, **kwargs):
+async def some_function(self, request, addons, stop_start_server, restart_only_on_success, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `DisableAddonRequest` |
-| `pack_uuid` | `str` |
-| `pack_type` | `Literal['behavior', 'resource']` |
+| `addons` | `list[bedrock_server_manager.models.addon.AddonActionItem]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `result` | `DisableAddonResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -55,22 +56,23 @@ async def some_function(self, request, pack_uuid, pack_type, server_name, result
 
 
 ## `after_addon_enable`
-**Description:** Triggered after 'enable_addon'. Enables a disabled addon for a server's active world.
+**Description:** Triggered after 'enable_addon'. Enables one or more disabled addons for a server's active world.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, pack_uuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_addon_enable")
-async def some_function(self, request, pack_uuid, pack_type, server_name, result, **kwargs):
+async def some_function(self, request, addons, stop_start_server, restart_only_on_success, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `EnableAddonRequest` |
-| `pack_uuid` | `str` |
-| `pack_type` | `Literal['behavior', 'resource']` |
+| `addons` | `list[bedrock_server_manager.models.addon.AddonActionItem]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `result` | `EnableAddonResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -79,14 +81,14 @@ async def some_function(self, request, pack_uuid, pack_type, server_name, result
 
 
 ## `after_addon_import`
-**Description:** Triggered after 'import_addon'. Installs an addon to a specified Bedrock server.
+**Description:** Triggered after 'import_addon'. Installs one or more addons to a specified Bedrock server in a single batch.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, addon_file_path`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_addon_import")
-async def some_function(self, request, server_name, addon_file_path, stop_start_server, restart_only_on_success, result, **kwargs):
+async def some_function(self, request, server_name, addon_file_paths, stop_start_server, restart_only_on_success, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -94,7 +96,7 @@ async def some_function(self, request, server_name, addon_file_path, stop_start_
 |----------|------|
 | `request` | `ImportAddonRequest` |
 | `server_name` | `str` |
-| `addon_file_path` | `str` |
+| `addon_file_paths` | `list[str]` |
 | `stop_start_server` | `bool` |
 | `restart_only_on_success` | `bool` |
 | `result` | `ImportAddonResponse` |
@@ -111,7 +113,7 @@ async def some_function(self, request, server_name, addon_file_path, stop_start_
 ### Listener Signature:
 ```python
 @app_event("after_addon_reorder")
-async def some_function(self, request, pack_type, uuids, server_name, result, **kwargs):
+async def some_function(self, request, pack_type, uuids, stop_start_server, restart_only_on_success, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -120,6 +122,8 @@ async def some_function(self, request, pack_type, uuids, server_name, result, **
 | `request` | `ReorderAddonsRequest` |
 | `pack_type` | `Literal['behavior', 'resource']` |
 | `uuids` | `list[str]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `result` | `ReorderAddonsResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -135,7 +139,7 @@ async def some_function(self, request, pack_type, uuids, server_name, result, **
 ### Listener Signature:
 ```python
 @app_event("after_addon_subpack_update")
-async def some_function(self, request, pack_uuid, pack_type, subpack_name, server_name, result, **kwargs):
+async def some_function(self, request, pack_uuid, pack_type, subpack_name, stop_start_server, restart_only_on_success, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -145,6 +149,8 @@ async def some_function(self, request, pack_uuid, pack_type, subpack_name, serve
 | `pack_uuid` | `str` |
 | `pack_type` | `Literal['behavior', 'resource']` |
 | `subpack_name` | `str` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `result` | `UpdateSubpackResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -153,22 +159,23 @@ async def some_function(self, request, pack_uuid, pack_type, subpack_name, serve
 
 
 ## `after_addon_uninstall`
-**Description:** Triggered after 'uninstall_addon'. Uninstalls an addon for a server's active world, deleting its files.
+**Description:** Triggered after 'uninstall_addon'. Uninstalls one or more addons for a server's active world, deleting their files.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `server_name, pack_uuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("after_addon_uninstall")
-async def some_function(self, request, pack_uuid, pack_type, server_name, result, **kwargs):
+async def some_function(self, request, addons, stop_start_server, restart_only_on_success, server_name, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `UninstallAddonRequest` |
-| `pack_uuid` | `str` |
-| `pack_type` | `Literal['behavior', 'resource']` |
+| `addons` | `list[bedrock_server_manager.models.addon.AddonActionItem]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `result` | `UninstallAddonResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -928,22 +935,23 @@ async def some_function(self, request, players, server_name, event, **kwargs):
 
 
 ## `before_addon_disable`
-**Description:** Triggered before 'disable_addon'. Disables an active addon for a server's active world, preserving files.
+**Description:** Triggered before 'disable_addon'. Disables one or more active addons for a server's active world, preserving files.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, pack_uuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_addon_disable")
-async def some_function(self, request, pack_uuid, pack_type, server_name, event, **kwargs):
+async def some_function(self, request, addons, stop_start_server, restart_only_on_success, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `DisableAddonRequest` |
-| `pack_uuid` | `str` |
-| `pack_type` | `Literal['behavior', 'resource']` |
+| `addons` | `list[bedrock_server_manager.models.addon.AddonActionItem]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -952,22 +960,23 @@ async def some_function(self, request, pack_uuid, pack_type, server_name, event,
 
 
 ## `before_addon_enable`
-**Description:** Triggered before 'enable_addon'. Enables a disabled addon for a server's active world.
+**Description:** Triggered before 'enable_addon'. Enables one or more disabled addons for a server's active world.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, pack_uuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_addon_enable")
-async def some_function(self, request, pack_uuid, pack_type, server_name, event, **kwargs):
+async def some_function(self, request, addons, stop_start_server, restart_only_on_success, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `EnableAddonRequest` |
-| `pack_uuid` | `str` |
-| `pack_type` | `Literal['behavior', 'resource']` |
+| `addons` | `list[bedrock_server_manager.models.addon.AddonActionItem]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -976,14 +985,14 @@ async def some_function(self, request, pack_uuid, pack_type, server_name, event,
 
 
 ## `before_addon_import`
-**Description:** Triggered before 'import_addon'. Installs an addon to a specified Bedrock server.
+**Description:** Triggered before 'import_addon'. Installs one or more addons to a specified Bedrock server in a single batch.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, addon_file_path`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_addon_import")
-async def some_function(self, request, server_name, addon_file_path, stop_start_server, restart_only_on_success, event, **kwargs):
+async def some_function(self, request, server_name, addon_file_paths, stop_start_server, restart_only_on_success, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -991,7 +1000,7 @@ async def some_function(self, request, server_name, addon_file_path, stop_start_
 |----------|------|
 | `request` | `ImportAddonRequest` |
 | `server_name` | `str` |
-| `addon_file_path` | `str` |
+| `addon_file_paths` | `list[str]` |
 | `stop_start_server` | `bool` |
 | `restart_only_on_success` | `bool` |
 | `event` | `CancellableEvent` |
@@ -1008,7 +1017,7 @@ async def some_function(self, request, server_name, addon_file_path, stop_start_
 ### Listener Signature:
 ```python
 @app_event("before_addon_reorder")
-async def some_function(self, request, pack_type, uuids, server_name, event, **kwargs):
+async def some_function(self, request, pack_type, uuids, stop_start_server, restart_only_on_success, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1017,6 +1026,8 @@ async def some_function(self, request, pack_type, uuids, server_name, event, **k
 | `request` | `ReorderAddonsRequest` |
 | `pack_type` | `Literal['behavior', 'resource']` |
 | `uuids` | `list[str]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -1032,7 +1043,7 @@ async def some_function(self, request, pack_type, uuids, server_name, event, **k
 ### Listener Signature:
 ```python
 @app_event("before_addon_subpack_update")
-async def some_function(self, request, pack_uuid, pack_type, subpack_name, server_name, event, **kwargs):
+async def some_function(self, request, pack_uuid, pack_type, subpack_name, stop_start_server, restart_only_on_success, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1042,6 +1053,8 @@ async def some_function(self, request, pack_uuid, pack_type, subpack_name, serve
 | `pack_uuid` | `str` |
 | `pack_type` | `Literal['behavior', 'resource']` |
 | `subpack_name` | `str` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -1050,22 +1063,23 @@ async def some_function(self, request, pack_uuid, pack_type, subpack_name, serve
 
 
 ## `before_addon_uninstall`
-**Description:** Triggered before 'uninstall_addon'. Uninstalls an addon for a server's active world, deleting its files.
+**Description:** Triggered before 'uninstall_addon'. Uninstalls one or more addons for a server's active world, deleting their files.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `server_name, pack_uuid`
+- **Identity Keys (for re-entrancy):** `server_name`
 
 ### Listener Signature:
 ```python
 @app_event("before_addon_uninstall")
-async def some_function(self, request, pack_uuid, pack_type, server_name, event, **kwargs):
+async def some_function(self, request, addons, stop_start_server, restart_only_on_success, server_name, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `UninstallAddonRequest` |
-| `pack_uuid` | `str` |
-| `pack_type` | `Literal['behavior', 'resource']` |
+| `addons` | `list[bedrock_server_manager.models.addon.AddonActionItem]` |
+| `stop_start_server` | `bool` |
+| `restart_only_on_success` | `bool` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |

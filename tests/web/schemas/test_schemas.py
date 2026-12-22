@@ -1,7 +1,11 @@
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.web.schemas.addon import AddonActionPayload
+from bedrock_server_manager.web.schemas.addon import (
+    AddonActionItem,
+    AddonBatchActionPayload,
+    AddonInstallPayload,
+)
 from bedrock_server_manager.web.schemas.server import AddPlayersPayload, CommandPayload
 from bedrock_server_manager.web.schemas.users import (
     ChangePasswordPayload,
@@ -35,14 +39,35 @@ def test_add_players_payload_validation():
 
 
 def test_addon_action_payload_validation():
-    """Test AddonActionPayload validates correctly."""
+    """Test batch addon payloads validate correctly."""
     # Valid
-    payload = AddonActionPayload(pack_uuid="123", pack_type="behavior")
-    assert payload.pack_uuid == "123"
+    payload = AddonBatchActionPayload(
+        addons=[AddonActionItem(pack_uuid="123", pack_type="behavior")]
+    )
+    assert payload.addons[0].pack_uuid == "123"
+    assert payload.stop_start_server is False
+    assert payload.restart_only_on_success is True
 
-    # Invalid: missing fields
+    install = AddonInstallPayload(files=["demo.mcpack"])
+    assert install.files == ["demo.mcpack"]
+    assert install.stop_start_server is False
+
+    # Invalid: missing fields, empty list, duplicates
     with pytest.raises(ValidationError):
-        AddonActionPayload(pack_uuid="123")
+        AddonActionItem(pack_uuid="123")
+    with pytest.raises(ValidationError):
+        AddonBatchActionPayload(addons=[])
+    with pytest.raises(ValidationError):
+        AddonBatchActionPayload(
+            addons=[
+                AddonActionItem(pack_uuid="123", pack_type="behavior"),
+                AddonActionItem(pack_uuid="123", pack_type="behavior"),
+            ]
+        )
+    with pytest.raises(ValidationError):
+        AddonInstallPayload(files=[])
+    with pytest.raises(ValidationError):
+        AddonInstallPayload(files=["demo.mcpack", "DEMO.mcpack"])
 
 
 def test_profile_update_payload_validation():

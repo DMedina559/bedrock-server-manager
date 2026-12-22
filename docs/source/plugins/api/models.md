@@ -327,6 +327,39 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## AddonActionItem
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Identifies one installed addon pack for a batch action.",
+  "properties": {
+    "pack_type": {
+      "description": "The type of the pack: 'behavior' or 'resource'.",
+      "enum": [
+        "behavior",
+        "resource"
+      ],
+      "title": "Pack Type",
+      "type": "string"
+    },
+    "pack_uuid": {
+      "description": "The UUID of the pack.",
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Pack Uuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "pack_uuid",
+    "pack_type"
+  ],
+  "title": "AddonActionItem",
+  "type": "object"
+}
+```
+
 ## AllowlistPlayer
 
 ```json
@@ -2847,21 +2880,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "pack_type": {
-      "description": "The type of the pack: 'behavior' or 'resource'.",
-      "enum": [
-        "behavior",
-        "resource"
-      ],
-      "title": "Pack Type",
-      "type": "string"
+    "addons": {
+      "description": "One or more addons to modify in a single batch.",
+      "items": {
+        "$ref": "#/$defs/AddonActionItem"
+      },
+      "minItems": 1,
+      "title": "Addons",
+      "type": "array"
     },
-    "pack_uuid": {
-      "description": "The UUID of the pack.",
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Pack Uuid",
-      "type": "string"
+    "restart_only_on_success": {
+      "default": true,
+      "description": "Only restart the server after stopping if the operation succeeds.",
+      "title": "Restart Only On Success",
+      "type": "boolean"
     },
     "server_name": {
       "examples": [
@@ -2871,11 +2903,16 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "pattern": "^[a-zA-Z0-9_-]+$",
       "title": "Server Name",
       "type": "string"
+    },
+    "stop_start_server": {
+      "default": false,
+      "description": "Stop the server before applying addon changes and restart it afterward.",
+      "title": "Stop Start Server",
+      "type": "boolean"
     }
   },
   "required": [
-    "pack_uuid",
-    "pack_type",
+    "addons",
     "server_name"
   ],
   "title": "DisableAddonRequest",
@@ -2889,6 +2926,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
     "message": {
       "title": "Message",
       "type": "string"
@@ -2902,20 +2953,28 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Server Name",
       "type": "string"
     },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
     "status": {
       "default": "success",
       "enum": [
         "success",
+        "partial",
         "skipped",
-        "partial"
+        "failed"
       ],
       "title": "Status",
       "type": "string"
     }
   },
   "required": [
-    "message",
-    "server_name"
+    "server_name",
+    "message"
   ],
   "title": "DisableAddonResponse",
   "type": "object"
@@ -2928,21 +2987,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "pack_type": {
-      "description": "The type of the pack: 'behavior' or 'resource'.",
-      "enum": [
-        "behavior",
-        "resource"
-      ],
-      "title": "Pack Type",
-      "type": "string"
+    "addons": {
+      "description": "One or more addons to modify in a single batch.",
+      "items": {
+        "$ref": "#/$defs/AddonActionItem"
+      },
+      "minItems": 1,
+      "title": "Addons",
+      "type": "array"
     },
-    "pack_uuid": {
-      "description": "The UUID of the pack.",
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Pack Uuid",
-      "type": "string"
+    "restart_only_on_success": {
+      "default": true,
+      "description": "Only restart the server after stopping if the operation succeeds.",
+      "title": "Restart Only On Success",
+      "type": "boolean"
     },
     "server_name": {
       "examples": [
@@ -2952,11 +3010,16 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "pattern": "^[a-zA-Z0-9_-]+$",
       "title": "Server Name",
       "type": "string"
+    },
+    "stop_start_server": {
+      "default": false,
+      "description": "Stop the server before applying addon changes and restart it afterward.",
+      "title": "Stop Start Server",
+      "type": "boolean"
     }
   },
   "required": [
-    "pack_uuid",
-    "pack_type",
+    "addons",
     "server_name"
   ],
   "title": "EnableAddonRequest",
@@ -2970,6 +3033,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
     "message": {
       "title": "Message",
       "type": "string"
@@ -2983,20 +3060,28 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Server Name",
       "type": "string"
     },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
     "status": {
       "default": "success",
       "enum": [
         "success",
+        "partial",
         "skipped",
-        "partial"
+        "failed"
       ],
       "title": "Status",
       "type": "string"
     }
   },
   "required": [
-    "message",
-    "server_name"
+    "server_name",
+    "message"
   ],
   "title": "EnableAddonResponse",
   "type": "object"
@@ -6156,11 +6241,15 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "addon_file_path": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Addon File Path",
-      "type": "string"
+    "addon_file_paths": {
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Addon File Paths",
+      "type": "array"
     },
     "restart_only_on_success": {
       "default": true,
@@ -6177,14 +6266,14 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "type": "string"
     },
     "stop_start_server": {
-      "default": true,
+      "default": false,
       "title": "Stop Start Server",
       "type": "boolean"
     }
   },
   "required": [
     "server_name",
-    "addon_file_path"
+    "addon_file_paths"
   ],
   "title": "ImportAddonRequest",
   "type": "object"
@@ -6197,6 +6286,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
     "message": {
       "title": "Message",
       "type": "string"
@@ -6210,20 +6313,28 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Server Name",
       "type": "string"
     },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
     "status": {
       "default": "success",
       "enum": [
         "success",
+        "partial",
         "skipped",
-        "partial"
+        "failed"
       ],
       "title": "Status",
       "type": "string"
     }
   },
   "required": [
-    "message",
-    "server_name"
+    "server_name",
+    "message"
   ],
   "title": "ImportAddonResponse",
   "type": "object"
@@ -9812,6 +9923,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Pack Type",
       "type": "string"
     },
+    "restart_only_on_success": {
+      "default": true,
+      "description": "Only restart the server after stopping if the reorder succeeds.",
+      "title": "Restart Only On Success",
+      "type": "boolean"
+    },
     "server_name": {
       "examples": [
         "example"
@@ -9820,6 +9937,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "pattern": "^[a-zA-Z0-9_-]+$",
       "title": "Server Name",
       "type": "string"
+    },
+    "stop_start_server": {
+      "default": false,
+      "description": "Stop the server before reordering addons and restart it afterward.",
+      "title": "Stop Start Server",
+      "type": "boolean"
     },
     "uuids": {
       "description": "The exact list of currently active UUIDs in the new desired order.",
@@ -12785,6 +12908,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Pack Uuid",
       "type": "string"
     },
+    "restart_only_on_success": {
+      "default": true,
+      "description": "Only restart the server after stopping if the update succeeds.",
+      "title": "Restart Only On Success",
+      "type": "boolean"
+    },
     "server_name": {
       "examples": [
         "example"
@@ -12793,6 +12922,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "pattern": "^[a-zA-Z0-9_-]+$",
       "title": "Server Name",
       "type": "string"
+    },
+    "stop_start_server": {
+      "default": false,
+      "description": "Stop the server before updating the subpack and restart it afterward.",
+      "title": "Stop Start Server",
+      "type": "boolean"
     },
     "subpack_name": {
       "description": "The folder name of the subpack to activate.",

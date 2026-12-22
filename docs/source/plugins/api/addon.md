@@ -12,7 +12,7 @@ await self.api.addon.disable_addon(request: bedrock_server_manager.models.addon.
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Disables an active addon for a server's active world, preserving files.
+- **Description:** Disables one or more active addons for a server's active world, preserving files.
 
 - **Required Permission:** `addons:manage`
 
@@ -22,7 +22,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import DisableAddonRequest
-request = DisableAddonRequest(pack_uuid=..., pack_type=..., server_name='example')
+request = DisableAddonRequest(addons=..., server_name='example')
 result = await self.api.addon.disable_addon(request)
 ```
 - **Request schema:** [DisableAddonRequest](models.md#disableaddonrequest)
@@ -43,7 +43,7 @@ await self.api.addon.enable_addon(request: bedrock_server_manager.models.addon.E
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Enables a disabled addon for a server's active world.
+- **Description:** Enables one or more disabled addons for a server's active world.
 
 - **Required Permission:** `addons:manage`
 
@@ -53,7 +53,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import EnableAddonRequest
-request = EnableAddonRequest(pack_uuid=..., pack_type=..., server_name='example')
+request = EnableAddonRequest(addons=..., server_name='example')
 result = await self.api.addon.enable_addon(request)
 ```
 - **Request schema:** [EnableAddonRequest](models.md#enableaddonrequest)
@@ -74,7 +74,7 @@ await self.api.addon.import_addon(request: bedrock_server_manager.models.addon.I
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Installs an addon to a specified Bedrock server.
+- **Description:** Installs one or more addons to a specified Bedrock server in a single batch.
 
 - **Required Permission:** `addons:manage`
 
@@ -84,7 +84,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import ImportAddonRequest
-request = ImportAddonRequest(server_name='example', addon_file_path=...)
+request = ImportAddonRequest(server_name='example', addon_file_paths=...)
 result = await self.api.addon.import_addon(request)
 ```
 - **Request schema:** [ImportAddonRequest](models.md#importaddonrequest)
