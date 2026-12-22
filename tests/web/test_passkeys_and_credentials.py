@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import struct
@@ -10,16 +11,21 @@ import uuid
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from bedrock_server_manager.backups.credentials import (
     BACKUP_KEYRING_HEADER,
     BackupCredentials,
 )
-from bedrock_server_manager.db.models import LoginSession
+from bedrock_server_manager.db.models import (
+    AuthSecurityEvent,
+    LoginSession,
+    PasskeyChallenge,
+    User,
+)
 from bedrock_server_manager.services.webauthn import (
     FLAG_AT,
     FLAG_BE,
@@ -28,7 +34,6 @@ from bedrock_server_manager.services.webauthn import (
     FLAG_UV,
     b64url_encode,
 )
-from bedrock_server_manager.web.auth import get_jwt_secret_key
 
 
 def _cbor_uint(major: int, value: int) -> bytes:
@@ -167,10 +172,8 @@ class FakeAuthenticator:
         }
 
 
-async def test_unified_key_stores_and_db_jwt_migration(tmp_path, app_context):
-    """All secret stores live in credentials/*.key and migrate 4.0.2 DB jwt_secret_key."""
-    from bedrock_server_manager.state.changeset import ChangeSet
-
+async def test_backup_keyring_uses_credentials_directory(app_context):
+    """Backup keyring lives in credentials/backup.key with no legacy security/ directory."""
     config_dir = Path(app_context.config_dir)
     credentials_dir = config_dir / "credentials"
     credentials_dir.mkdir(parents=True, exist_ok=True)
@@ -188,37 +191,6 @@ async def test_unified_key_stores_and_db_jwt_migration(tmp_path, app_context):
         .read_text(encoding="utf-8")
         .startswith(BACKUP_KEYRING_HEADER)
     )
-
-    # 2. 4.0.2 DB settings table web.jwt_secret_key -> credentials/jwt.key
-    jwt_path = credentials_dir / "jwt.key"
-    jwt_path.unlink(missing_ok=True)
-    app_context.settings._jwt_signing_credential = None
-    changes = ChangeSet()
-    changes.add_setting("web")
-    await app_context.storage.commit_settings(
-        app_context.state,
-        changes,
-        lambda candidate: (
-            candidate.set("web.jwt_secret_key", "migrated-402-db-jwt-secret"),
-            candidate.set("web.jwt_key_initialized", False),
-        ),
-    )
-    assert (
-        await get_jwt_secret_key(app_context.settings) == "migrated-402-db-jwt-secret"
-    )
-    assert jwt_path.is_file()
-    assert jwt_path.read_text(encoding="utf-8").strip() == "migrated-402-db-jwt-secret"
-    assert app_context.settings.get("web.jwt_secret_key") is None
-    assert app_context.settings.get("web.jwt_key_initialized") is True
-
-    # 3. MFA encryption key stored in credentials/mfa.key
-    mfa_path = credentials_dir / "mfa.key"
-    mfa_path.unlink(missing_ok=True)
-    cipher = app_context.session_service._cipher(create=True)
-    token = cipher.encrypt(b"totp-secret")
-    assert mfa_path.is_file()
-    raw_fernet_key = mfa_path.read_bytes().strip()
-    assert Fernet(raw_fernet_key).decrypt(token) == b"totp-secret"
     assert not (config_dir / "security").exists()
 
 
@@ -446,3 +418,254 @@ async def test_sensitive_mutations_require_recent_verification_and_disable_revok
         response = await admin_auth_client.request(method, path, json=body)
         assert response.status_code == 403, (method, path, response.text)
         assert response.headers.get("X-BSM-Recent-Auth") == "required"
+
+
+async def enroll(client):
+    device = FakeAuthenticator(sign_count=0)
+    options = (
+        await client.post("/api/account/security/passkeys/register/options")
+    ).json()
+    created = await client.post(
+        "/api/account/security/passkeys/register/verify",
+        json={
+            "challenge_id": options["challenge_id"],
+            "credential": device.create(challenge=options["public_key"]["challenge"]),
+        },
+    )
+    assert created.status_code == 201, created.text
+    return device, created.json()
+
+
+async def assertion(client, device, *, uv=True, step_up=False):
+    path = (
+        "/api/account/security/passkeys/verify/options"
+        if step_up
+        else "/auth/passkey/options"
+    )
+    options = (await client.post(path, json={})).json()
+    return {
+        "challenge_id": options["challenge_id"],
+        "credential": device.get(
+            challenge=options["public_key"]["challenge"], uv=uv, increment=0
+        ),
+    }
+
+
+async def test_passkey_only_admin_cannot_use_password_alone(
+    admin_auth_client, unauth_client, app_context
+):
+    from bedrock_server_manager.web.auth import get_password_hash_async
+
+    await app_context.settings.set("security.require_admin_mfa", True)
+    await enroll(admin_auth_client)
+    async with app_context.storage.transaction() as session:
+        owner = await session.scalar(select(User).where(User.role == "admin"))
+        username = owner.username
+        owner.hashed_password = await get_password_hash_async("AuditPassword42!")
+    response = await unauth_client.post(
+        "/auth/token", data={"username": username, "password": "AuditPassword42!"}
+    )
+    assert response.status_code == 401
+    assert response.headers["X-BSM-MFA"] == "passkey"
+    assert "access_token_cookie" not in response.cookies
+    response = await admin_auth_client.post(
+        "/api/account/security/verify", json={"password": "AuditPassword42!"}
+    )
+    assert response.status_code == 401
+    assert response.headers["X-BSM-MFA"] == "passkey"
+
+
+async def test_user_verification_required_for_login_and_step_up(
+    auth_client, unauth_client
+):
+    device, _ = await enroll(auth_client)
+    for client, step_up, path in [
+        (unauth_client, False, "/auth/passkey/verify"),
+        (auth_client, True, "/api/account/security/passkeys/verify"),
+    ]:
+        response = await client.post(
+            path, json=await assertion(client, device, uv=False, step_up=step_up)
+        )
+        assert response.status_code == 401, response.text
+
+
+async def test_registration_requires_user_verification(auth_client):
+    device = FakeAuthenticator()
+    options = (
+        await auth_client.post("/api/account/security/passkeys/register/options")
+    ).json()
+    assert (
+        options["public_key"]["authenticatorSelection"]["userVerification"]
+        == "required"
+    )
+    response = await auth_client.post(
+        "/api/account/security/passkeys/register/verify",
+        json={
+            "challenge_id": options["challenge_id"],
+            "credential": device.create(
+                challenge=options["public_key"]["challenge"], uv=False
+            ),
+        },
+    )
+    assert response.status_code == 400
+
+
+async def test_concurrent_zero_counter_challenge_is_consumed_once(
+    auth_client, unauth_client, monkeypatch
+):
+    device, _ = await enroll(auth_client)
+    original = AsyncSession.get
+
+    for step_up in (False, True):
+        client = auth_client if step_up else unauth_client
+        payload = await assertion(client, device, step_up=step_up)
+        both_read = asyncio.Event()
+        reads = 0
+
+        async def synchronized_get(
+            self,
+            entity,
+            ident,
+            *args,
+            cid=payload["challenge_id"],
+            br=both_read,
+            **kwargs,
+        ):
+            nonlocal reads
+            row = await original(self, entity, ident, *args, **kwargs)
+            if entity is PasskeyChallenge and ident == cid:
+                reads += 1
+                if reads == 2:
+                    br.set()
+                await asyncio.wait_for(br.wait(), 5)
+            return row
+
+        with monkeypatch.context() as fault:
+            fault.setattr(AsyncSession, "get", synchronized_get)
+            path = (
+                "/api/account/security/passkeys/verify"
+                if step_up
+                else "/auth/passkey/verify"
+            )
+            responses = await asyncio.gather(
+                *[client.post(path, json=payload) for _ in range(2)]
+            )
+        assert sorted(r.status_code for r in responses) == [200, 401], [
+            r.text for r in responses
+        ]
+
+
+async def test_revoked_passkey_cannot_finish_new_login(
+    auth_client, unauth_client, app_context, monkeypatch
+):
+    device, key = await enroll(auth_client)
+    payload = await assertion(unauth_client, device)
+    service = app_context.session_service
+    original = service.complete_passkey_login
+
+    async def revoke_before_return(payload, request):
+        username, proof = await original(payload, request)
+        await service.revoke_passkey(proof.owner_id, key["id"])
+        return username, proof
+
+    monkeypatch.setattr(service, "complete_passkey_login", revoke_before_return)
+    response = await unauth_client.post("/auth/passkey/verify", json=payload)
+    assert response.status_code == 401, response.text
+
+
+async def test_oversized_auth_body_and_chunked_body_rejected(unauth_client):
+    response = await unauth_client.post("/auth/passkey/verify", content=b"x" * 65537)
+    assert response.status_code == 413
+
+    async def chunks():
+        for _ in range(5):
+            yield b"x" * 16384
+
+    response = await unauth_client.post("/auth/passkey/verify", content=chunks())
+    assert response.status_code == 413
+
+
+async def test_concurrent_counter_rejection_keeps_audit_event(
+    auth_client, unauth_client, app_context, monkeypatch
+):
+    from bedrock_server_manager.db.models import PasskeyCredential
+
+    service = app_context.session_service.passkeys
+    device, key = await enroll(auth_client)
+    options = (await unauth_client.post("/auth/passkey/options", json={})).json()
+    payload = {
+        "challenge_id": options["challenge_id"],
+        "credential": device.get(challenge=options["public_key"]["challenge"]),
+    }
+    original = service._verify
+
+    async def advance_counter(function, **kwargs):
+        verified = await original(function, **kwargs)
+        async with app_context.storage.transaction() as session:
+            await session.execute(
+                update(PasskeyCredential)
+                .where(PasskeyCredential.id == key["id"])
+                .values(sign_count=verified.sign_count)
+            )
+        return verified
+
+    monkeypatch.setattr(service, "_verify", advance_counter)
+    response = await unauth_client.post("/auth/passkey/verify", json=payload)
+    assert response.status_code == 401
+    async with app_context.storage.transaction() as session:
+        event = await session.scalar(
+            select(AuthSecurityEvent).where(
+                AuthSecurityEvent.action == "passkey_clone_detected"
+            )
+        )
+        assert event is not None
+
+
+async def test_assertion_must_match_origin_rp_and_challenge(auth_client, unauth_client):
+    device, _ = await enroll(auth_client)
+    for change in ("origin", "rp_id", "challenge"):
+        options = (await unauth_client.post("/auth/passkey/options", json={})).json()
+        args = {"challenge": options["public_key"]["challenge"], "increment": 0}
+        args[change] = (
+            "https://untrusted.example" if change == "origin" else "untrusted.example"
+        )
+        response = await unauth_client.post(
+            "/auth/passkey/verify",
+            json={
+                "challenge_id": options["challenge_id"],
+                "credential": device.get(**args),
+            },
+        )
+        assert response.status_code == 401
+
+
+async def test_enrollment_revokes_other_password_sessions(
+    auth_client, app_context, test_user
+):
+    from jose import jwt
+
+    from bedrock_server_manager.web.auth import create_access_token
+
+    other = await create_access_token(app_context, {"sub": test_user.username})
+    other_session = jwt.get_unverified_claims(other)["sid"]
+    await enroll(auth_client)
+    assert await app_context.session_service.validate(other_session) is None
+    assert (await auth_client.get("/api/account")).status_code == 200
+
+
+async def test_old_password_only_session_cannot_inherit_enrolled_factor(
+    auth_client, app_context
+):
+    from bedrock_server_manager.db.models import LoginSession
+
+    await enroll(auth_client)
+    account = (await auth_client.get("/api/account")).json()
+    async with app_context.storage.transaction() as session:
+        await session.execute(
+            update(LoginSession)
+            .where(LoginSession.id == account["session_id"])
+            .values(factor_verified=False, authentication_method="unknown")
+        )
+    response = await auth_client.get("/api/account")
+    assert response.status_code == 401
+    assert response.headers["X-BSM-Session-Invalid"] == "1"

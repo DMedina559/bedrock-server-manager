@@ -362,7 +362,7 @@ def verify_registration_response(
     aaguid = str(uuid.UUID(bytes=aaguid_bytes))
     cred_len = struct.unpack(">H", auth_data[53:55])[0]
     cred_end = 55 + cred_len
-    if cred_len < 1 or cred_len > 1023 or cred_end >= len(auth_data):
+    if cred_len < 1 or cred_len > 576 or cred_end >= len(auth_data):
         raise WebAuthnError("Invalid attested credential ID length")
     cred_id_bytes = auth_data[55:cred_end]
     cred_id_b64 = b64url_encode(cred_id_bytes)

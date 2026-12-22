@@ -4,8 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.contract import APIResponseValidationError
-from bedrock_server_manager.api.models import APIRequest, APIResponse
 from bedrock_server_manager.events import trigger_event
+from bedrock_server_manager.models import APIRequest, APIResponse
 from bedrock_server_manager.plugins.api_bridge import (
     _api_registry,
     api_method,
@@ -154,3 +154,17 @@ class Observer(PluginBase):
     with pytest.raises(APIResponseValidationError):
         await target({"value": 2}, app_context=app_context)
     assert plugin.events == ["before"]
+
+
+def test_generated_plugin_api_matches_registry():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    subprocess.run(
+        [sys.executable, str(root / "scripts/generate_plugin_api.py"), "--check"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )

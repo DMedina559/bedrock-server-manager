@@ -10,10 +10,12 @@ import shutil
 import stat
 import threading
 import time
+from collections import defaultdict
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import AsyncExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Awaitable, Callable, Literal
+from typing import TYPE_CHECKING, Awaitable, BinaryIO, Callable, Literal
 from uuid import uuid4
 
 from pydantic import SecretStr
@@ -23,7 +25,14 @@ from ..error import BackupRestoreError, ConfigurationError
 from ..events.operations import OperationName, report_operation_stage
 from ..logging import log_operation_error
 from ..models.common import CleanupResult
-from ..utils.io import temporary_directory
+from ..utils.io import (
+    DEFAULT_IO_WORKERS,
+    MAX_IO_WORKERS,
+    get_io_workers,
+    resolve_io_workers,
+    run_concurrent_tasks,
+    temporary_directory,
+)
 from ..utils.progress import report_stage
 from ..utils.threads import check_cancellation, run_in_thread
 from .archive import (
@@ -68,6 +77,12 @@ if TYPE_CHECKING:
     from ..core.bedrock_server import BedrockServer
 
 
+DEFAULT_COPY_WORKERS = DEFAULT_IO_WORKERS
+MAX_COPY_WORKERS = MAX_IO_WORKERS
+SMALL_FILE_BUFFER_LIMIT = 4 * 1024 * 1024
+resolve_copy_workers = resolve_io_workers
+
+
 def is_link(source: Path) -> bool:
     return source.is_symlink() or bool(
         getattr(source.lstat(), "st_file_attributes", 0)
@@ -75,9 +90,8 @@ def is_link(source: Path) -> bool:
     )
 
 
-def _close_copy_stream(stream, work, phase):
-    with work.phase(phase):
-        stream.close()
+def _norm_path_key(path: Path | str) -> str:
+    return os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
 
 
 def copy_source(
@@ -89,223 +103,395 @@ def copy_source(
     inherited_private: bool = False,
     spool: CaptureSpool | None = None,
     stage_callback=None,
+    materialize: bool = True,
+    max_workers: int | None = None,
+    size_limits: dict[Path, int] | dict[str, int] | None = None,
 ) -> None:
-    """Sequential portable copy with aggregate timing and bounded progress."""
-    work = FileWork("Copying backup files", stage_callback)
+    """Portable multi-threaded capture with optional spool-only mode and bounded memory."""
+    if not materialize and spool is None:
+        raise ValueError("Spool-only capture requires a CaptureSpool.")
+    workers = resolve_copy_workers(max_workers)
+    normalized_limits = (
+        {_norm_path_key(key): value for key, value in size_limits.items()}
+        if size_limits
+        else None
+    )
+    work = FileWork("Copying backup files", stage_callback, workers=1)
     status = "failed"
     created_dirs: set[Path] = set()
+    hashes_lock = threading.Lock()
     try:
         work.progress(force=True)
-        _copy_source(
+        file_tasks = _collect_copy_tasks(
             source,
             target,
             cancellation_event,
-            hashes=hashes,
-            inherited_private=inherited_private,
             spool=spool,
             work=work,
             created_dirs=created_dirs,
+            materialize=materialize,
         )
+        effective_workers = min(workers, len(file_tasks)) if len(file_tasks) > 1 else 1
+        work.workers = effective_workers
+        if effective_workers <= 1:
+            for src_path, dst_path, src_stat in file_tasks:
+                _copy_single_file(
+                    src_path,
+                    dst_path,
+                    src_stat,
+                    cancellation_event=cancellation_event,
+                    abort_event=None,
+                    hashes=hashes,
+                    hashes_lock=hashes_lock,
+                    inherited_private=inherited_private,
+                    spool=spool,
+                    work=work,
+                    materialize=materialize,
+                    size_limits=normalized_limits,
+                )
+        else:
+            abort_event = threading.Event()
+            max_in_flight = effective_workers * 8
+            with ThreadPoolExecutor(
+                max_workers=effective_workers,
+                thread_name_prefix="bsm-backup-copy",
+            ) as executor:
+                in_flight: set[Future[None]] = set()
+                task_iter = iter(file_tasks)
+                try:
+                    while True:
+                        check_cancellation(cancellation_event)
+                        while len(in_flight) < max_in_flight:
+                            try:
+                                src_path, dst_path, src_stat = next(task_iter)
+                            except StopIteration:
+                                break
+                            in_flight.add(
+                                executor.submit(
+                                    _copy_single_file,
+                                    src_path,
+                                    dst_path,
+                                    src_stat,
+                                    cancellation_event=cancellation_event,
+                                    abort_event=abort_event,
+                                    hashes=hashes,
+                                    hashes_lock=hashes_lock,
+                                    inherited_private=inherited_private,
+                                    spool=spool,
+                                    work=work,
+                                    materialize=materialize,
+                                    size_limits=normalized_limits,
+                                )
+                            )
+                        if not in_flight:
+                            break
+                        done, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
+                        for future in done:
+                            future.result()
+                except BaseException:
+                    abort_event.set()
+                    for future in in_flight:
+                        future.cancel()
+                    raise
         work.progress(force=True)
         status = "completed"
     finally:
         work.finish(status)
 
 
-def _copy_source(
+def _collect_copy_tasks(
     source: Path,
     target: Path,
-    cancellation_event: threading.Event | None = None,
+    cancellation_event: threading.Event | None,
     *,
-    hashes: dict[Path, tuple[int, int, str]] | None = None,
-    inherited_private: bool = False,
-    spool: CaptureSpool | None = None,
+    spool: CaptureSpool | None,
     work: FileWork,
-    created_dirs: set[Path] | None = None,
-) -> None:
-    """Copy only portable regular files and directories, never following links."""
+    created_dirs: set[Path],
+    materialize: bool,
+) -> list[tuple[Path, Path, os.stat_result]]:
+    """Validate tree safety, record/create directories, and return regular file tasks."""
     check_cancellation(cancellation_event)
     safe_name(source.name)
     with work.phase("metadata"):
-        linked = is_link(source)
-        directory = source.is_dir()
-        regular = source.is_file()
-    if linked:
-        raise BackupRestoreError("Backup sources must not contain symbolic links.")
-    if directory:
-        with work.phase("metadata"):
-            if created_dirs is not None:
-                if target not in created_dirs:
-                    target.mkdir(parents=True, exist_ok=True)
-                    created_dirs.add(target)
-            else:
-                target.mkdir(parents=True, exist_ok=True)
-        with os.scandir(source) as it:
-            for entry in it:
-                _copy_entry(
-                    entry,
-                    source / entry.name,
-                    target / entry.name,
-                    cancellation_event,
-                    hashes=hashes,
-                    inherited_private=inherited_private,
-                    spool=spool,
-                    work=work,
-                    created_dirs=created_dirs,
-                )
-    elif regular:
-        _copy_file_content(
-            source,
-            target,
-            cancellation_event,
-            hashes=hashes,
-            inherited_private=inherited_private,
-            spool=spool,
-            work=work,
-            created_dirs=created_dirs,
-            source_stat=None,
-        )
-    else:
-        raise BackupRestoreError("Backup source is not a regular file or directory.")
-
-
-def _copy_entry(
-    entry: os.DirEntry,
-    source: Path,
-    target: Path,
-    cancellation_event: threading.Event | None = None,
-    *,
-    hashes: dict[Path, tuple[int, int, str]] | None = None,
-    inherited_private: bool = False,
-    spool: CaptureSpool | None = None,
-    work: FileWork,
-    created_dirs: set[Path] | None = None,
-) -> None:
-    check_cancellation(cancellation_event)
-    safe_name(entry.name)
-    with work.phase("metadata"):
-        st = entry.stat(follow_symlinks=False)
-        linked = entry.is_symlink() or bool(
+        st = source.lstat()
+        linked = source.is_symlink() or bool(
             getattr(st, "st_file_attributes", 0)
             & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
         )
-        directory = entry.is_dir(follow_symlinks=False)
-        regular = entry.is_file(follow_symlinks=False)
+        directory = stat.S_ISDIR(st.st_mode)
+        regular = stat.S_ISREG(st.st_mode)
     if linked:
         raise BackupRestoreError("Backup sources must not contain symbolic links.")
-    if directory:
-        with work.phase("metadata"):
-            if created_dirs is not None:
-                if target not in created_dirs:
-                    target.mkdir(parents=True, exist_ok=True)
-                    created_dirs.add(target)
-            else:
-                target.mkdir(parents=True, exist_ok=True)
-        with os.scandir(source) as it:
-            for child in it:
-                _copy_entry(
-                    child,
-                    source / child.name,
-                    target / child.name,
-                    cancellation_event,
-                    hashes=hashes,
-                    inherited_private=inherited_private,
-                    spool=spool,
-                    work=work,
-                    created_dirs=created_dirs,
-                )
-    elif regular:
-        _copy_file_content(
-            source,
-            target,
-            cancellation_event,
-            hashes=hashes,
-            inherited_private=inherited_private,
-            spool=spool,
-            work=work,
-            created_dirs=created_dirs,
-            source_stat=st,
-        )
-    else:
+    if regular:
+        if materialize:
+            parent = target.parent
+            with work.phase("metadata"):
+                if parent not in created_dirs:
+                    parent.mkdir(parents=True, exist_ok=True)
+                    created_dirs.add(parent)
+        return [(source, target, st)]
+    if not directory:
         raise BackupRestoreError("Backup source is not a regular file or directory.")
 
+    tasks: list[tuple[Path, Path, os.stat_result]] = []
 
-def _copy_file_content(
+    def _walk(src_dir: Path, dst_dir: Path) -> None:
+        check_cancellation(cancellation_event)
+        with work.phase("metadata"):
+            if materialize and dst_dir not in created_dirs:
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                created_dirs.add(dst_dir)
+            if spool is not None:
+                spool.record_directory(dst_dir)
+        with os.scandir(src_dir) as it:
+            for entry in it:
+                check_cancellation(cancellation_event)
+                safe_name(entry.name)
+                with work.phase("metadata"):
+                    entry_st = entry.stat(follow_symlinks=False)
+                    entry_linked = entry.is_symlink() or bool(
+                        getattr(entry_st, "st_file_attributes", 0)
+                        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                    )
+                    entry_dir = entry.is_dir(follow_symlinks=False)
+                    entry_reg = entry.is_file(follow_symlinks=False)
+                if entry_linked:
+                    raise BackupRestoreError(
+                        "Backup sources must not contain symbolic links."
+                    )
+                child_src = src_dir / entry.name
+                child_dst = dst_dir / entry.name
+                if entry_dir:
+                    _walk(child_src, child_dst)
+                elif entry_reg:
+                    tasks.append((child_src, child_dst, entry_st))
+                else:
+                    raise BackupRestoreError(
+                        "Backup source is not a regular file or directory."
+                    )
+
+    _walk(source, target)
+    return tasks
+
+
+def _copy_single_file(
     source: Path,
     target: Path,
-    cancellation_event: threading.Event | None = None,
+    source_stat: os.stat_result,
     *,
-    hashes: dict[Path, tuple[int, int, str]] | None = None,
-    inherited_private: bool = False,
-    spool: CaptureSpool | None = None,
+    cancellation_event: threading.Event | None,
+    abort_event: threading.Event | None,
+    hashes: dict[Path, tuple[int, int, str]] | None,
+    hashes_lock: threading.Lock,
+    inherited_private: bool,
+    spool: CaptureSpool | None,
     work: FileWork,
-    created_dirs: set[Path] | None = None,
-    source_stat: os.stat_result | None = None,
+    materialize: bool,
+    size_limits: dict[str, int] | None,
 ) -> None:
-    parent = target.parent
-    with work.phase("metadata"):
-        if created_dirs is not None:
-            if parent not in created_dirs:
-                parent.mkdir(parents=True, exist_ok=True)
-                created_dirs.add(parent)
-        else:
-            parent.mkdir(parents=True, exist_ok=True)
-    hasher = hashlib.sha256() if hashes is not None else None
-    spool_stream = spool.stream if spool is not None else None
-    offset = spool_stream.tell() if spool_stream is not None else 0
+    def _check_abort() -> None:
+        check_cancellation(cancellation_event)
+        if abort_event is not None and abort_event.is_set():
+            raise InterruptedError("Backup capture aborted.")
 
-    def captured(chunk: bytes) -> None:
-        if hasher is not None:
-            hasher.update(chunk)
-        if spool_stream is not None:
-            spool_stream.write(chunk)
+    _check_abort()
+    limit = size_limits.get(_norm_path_key(source)) if size_limits else None
+    executable = bool(source_stat.st_mode & stat.S_IXUSR)
+    expected_size = limit if limit is not None else source_stat.st_size
+    timings: dict[str, float] = {}
 
-    with work.phase("source_open"):
-        stream = source.open("rb")
-    try:
-        with work.phase("target_open"):
-            output = target.open("wb")
-        try:
-            while True:
-                check_cancellation(cancellation_event)
-                with work.phase("read"):
-                    chunk = stream.read(1024 * 1024)
-                if not chunk:
-                    break
-                check_cancellation(cancellation_event)
-                with work.phase("write"):
-                    output.write(chunk)
-                if hasher is not None or spool_stream is not None:
-                    with work.phase("hash_spool"):
-                        captured(chunk)
-                work.bytes += len(chunk)
-                work.progress()
-        finally:
-            with work.phase("target_close"):
-                output.close()
-    finally:
-        with work.phase("source_close"):
+    def _add(name: str, started: float) -> None:
+        timings[name] = timings.get(name, 0.0) + (time.perf_counter() - started)
+
+    started = time.perf_counter()
+    stream = source.open("rb")
+    _add("source_open", started)
+    stream_closed = False
+
+    def _close_source() -> None:
+        nonlocal stream_closed
+        if not stream_closed:
+            stream_closed = True
+            closing = time.perf_counter()
             stream.close()
+            _add("source_close", closing)
 
-    with work.phase("permissions"):
+    try:
+        initial_chunk = b""
+        buffered_complete = False
+        data = b""
+
+        if expected_size <= SMALL_FILE_BUFFER_LIMIT:
+            if limit is not None:
+                parts: list[bytes] = []
+                remaining = limit
+                while remaining > 0:
+                    _check_abort()
+                    t_read = time.perf_counter()
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    _add("read", t_read)
+                    if not chunk:
+                        break
+                    parts.append(chunk)
+                    remaining -= len(chunk)
+                if remaining > 0:
+                    raise BackupRestoreError(
+                        "Live backup source is missing or shorter than reported."
+                    )
+                data = b"".join(parts) if len(parts) != 1 else parts[0]
+                buffered_complete = True
+            else:
+                _check_abort()
+                t_read = time.perf_counter()
+                chunk = stream.read(SMALL_FILE_BUFFER_LIMIT + 1)
+                _add("read", t_read)
+                if len(chunk) <= SMALL_FILE_BUFFER_LIMIT:
+                    data = chunk
+                    buffered_complete = True
+                else:
+                    initial_chunk = chunk
+
+        if buffered_complete:
+            _close_source()
+            _check_abort()
+            digest_hex = ""
+            if spool is not None or hashes is not None:
+                t_hash = time.perf_counter()
+                digest_hex = hashlib.sha256(data).hexdigest()
+                _add("hash_spool", t_hash)
+
+            mtime_ns: int | None = None
+            if materialize:
+                t_open = time.perf_counter()
+                output = target.open("wb")
+                _add("target_open", t_open)
+                try:
+                    if data:
+                        t_write = time.perf_counter()
+                        output.write(data)
+                        _add("write", t_write)
+                finally:
+                    t_close = time.perf_counter()
+                    output.close()
+                    _add("target_close", t_close)
+                t_perm = time.perf_counter()
+                if not (inherited_private and os.name == "nt"):
+                    protect(target)
+                if os.name != "nt" and executable:
+                    target.chmod(0o700)
+                _add("permissions", t_perm)
+                if spool is not None or hashes is not None:
+                    t_meta = time.perf_counter()
+                    mtime_ns = target.stat().st_mtime_ns
+                    _add("metadata", t_meta)
+
+            if spool is not None:
+                t_spool = time.perf_counter()
+                spool.append_bytes(
+                    target,
+                    data,
+                    sha256=digest_hex,
+                    executable=executable,
+                    mtime_ns=mtime_ns,
+                )
+                _add("hash_spool", t_spool)
+
+            if hashes is not None and mtime_ns is not None:
+                with hashes_lock:
+                    hashes[target] = (len(data), mtime_ns, digest_hex)
+
+            work.record_file(bytes_count=len(data), timings=timings)
+            return
+
+        # Large-file streaming path (bounded memory, contiguous spool writes).
+        target_output: BinaryIO | None = None
+        if materialize:
+            t_open = time.perf_counter()
+            target_output = target.open("wb")
+            _add("target_open", t_open)
+        try:
+            if spool is not None:
+                total_bytes, digest_hex, _ = spool.append_stream(
+                    target,
+                    stream,
+                    initial_chunk=initial_chunk,
+                    size_limit=limit,
+                    executable=executable,
+                    cancellation_event=cancellation_event,
+                    abort_event=abort_event,
+                    target_output=target_output,
+                    timings=timings,
+                )
+            else:
+                hasher = hashlib.sha256() if hashes is not None else None
+                total_bytes = 0
+
+                def _write_chunk(buf: bytes) -> None:
+                    nonlocal total_bytes
+                    if not buf:
+                        return
+                    if target_output is not None:
+                        t_write = time.perf_counter()
+                        target_output.write(buf)
+                        _add("write", t_write)
+                    if hasher is not None:
+                        t_hash = time.perf_counter()
+                        hasher.update(buf)
+                        _add("hash_spool", t_hash)
+                    total_bytes += len(buf)
+
+                if initial_chunk:
+                    _check_abort()
+                    _write_chunk(
+                        initial_chunk[:limit] if limit is not None else initial_chunk
+                    )
+                while True:
+                    _check_abort()
+                    if limit is not None:
+                        remaining = limit - total_bytes
+                        if remaining <= 0:
+                            break
+                        to_read = min(1024 * 1024, remaining)
+                    else:
+                        to_read = 1024 * 1024
+                    t_read = time.perf_counter()
+                    chunk = stream.read(to_read)
+                    _add("read", t_read)
+                    if not chunk:
+                        break
+                    _check_abort()
+                    _write_chunk(chunk)
+                if limit is not None and total_bytes < limit:
+                    raise BackupRestoreError(
+                        "Live backup source is missing or shorter than reported."
+                    )
+                digest_hex = hasher.hexdigest() if hasher is not None else ""
+        finally:
+            if target_output is not None:
+                t_close = time.perf_counter()
+                target_output.close()
+                _add("target_close", t_close)
+    finally:
+        _close_source()
+
+    if materialize:
+        t_perm = time.perf_counter()
         if not (inherited_private and os.name == "nt"):
             protect(target)
-        mode = source_stat.st_mode if source_stat is not None else source.stat().st_mode
-        if os.name != "nt" and mode & stat.S_IXUSR:
+        if os.name != "nt" and executable:
             target.chmod(0o700)
+        _add("permissions", t_perm)
+        if spool is not None or hashes is not None:
+            t_meta = time.perf_counter()
+            mtime_ns = target.stat().st_mtime_ns
+            _add("metadata", t_meta)
+            if spool is not None:
+                spool.set_mtime(target, mtime_ns)
+            if hashes is not None:
+                with hashes_lock:
+                    hashes[target] = (total_bytes, mtime_ns, digest_hex)
 
-    work.files += 1
-    work.progress()
-    if spool is not None or hashes is not None:
-        metadata = target.stat()
-        if spool is not None:
-            spool.entries[target] = (metadata.st_size, metadata.st_mtime_ns, offset)
-        if hashes is not None and hasher is not None:
-            hashes[target] = (
-                metadata.st_size,
-                metadata.st_mtime_ns,
-                hasher.hexdigest(),
-            )
+    work.record_file(bytes_count=total_bytes, timings=timings)
 
 
 def _fast_tree_scan(
@@ -343,72 +529,173 @@ def inventory(
     cancellation_event: threading.Event | None = None,
     *,
     hashes: dict[Path, tuple[int, int, str]] | None = None,
+    spool: CaptureSpool | None = None,
 ) -> tuple[list[BackupFile], list[str]]:
+    included = [
+        component for component, state in components.items() if state == "included"
+    ]
+    spooled_dirs: dict[Component, set[Path]] = defaultdict(set)
+    spooled_files: dict[Component, dict[Path, tuple[int, str, bool]]] = defaultdict(
+        dict
+    )
+
+    if spool is not None:
+        exact_map: dict[str, Component] = {PREFIXES[c]: c for c in included}
+        dir_prefixes: list[tuple[str, Component]] = [
+            (PREFIXES[c] + "/", c) for c in included
+        ]
+
+        def _match(rel: str) -> Component | None:
+            comp = exact_map.get(rel)
+            if comp is not None:
+                return comp
+            for prefix_slash, candidate in dir_prefixes:
+                if rel.startswith(prefix_slash):
+                    return candidate
+            return None
+
+        for path in spool.directories:
+            check_cancellation(cancellation_event)
+            try:
+                rel = path.relative_to(staging).as_posix()
+            except ValueError:
+                continue
+            comp = _match(rel)
+            if comp is not None:
+                spooled_dirs[comp].add(path)
+
+        for path, meta in spool.metadata.items():
+            check_cancellation(cancellation_event)
+            try:
+                rel = path.relative_to(staging).as_posix()
+            except ValueError:
+                continue
+            comp = _match(rel)
+            if comp is not None:
+                spooled_files[comp][path] = meta
+
     files = []
     directories = []
-    for component, state in components.items():
-        if state != "included":
-            continue
+    for component in included:
         root = staging / PREFIXES[component]
-        for path, is_d, metadata in _fast_tree_scan(root, cancellation_event):
+        entries: dict[
+            Path, tuple[bool, int, str | None, bool, os.stat_result | None]
+        ] = {}
+        for d_path in spooled_dirs.get(component, ()):
+            entries[d_path] = (True, 0, None, False, None)
+        for f_path, (f_size, f_sha256, f_exec) in spooled_files.get(
+            component, {}
+        ).items():
+            entries[f_path] = (False, f_size, f_sha256, f_exec, None)
+
+        if root.exists():
+            for path, is_d, scan_stat in _fast_tree_scan(root, cancellation_event):
+                if path not in entries:
+                    entries[path] = (
+                        is_d,
+                        scan_stat.st_size,
+                        None,
+                        bool(scan_stat.st_mode & stat.S_IXUSR),
+                        scan_stat,
+                    )
+
+        for path, (is_d, size, spooled_sha, executable, metadata) in sorted(
+            entries.items(), key=lambda item: item[0]
+        ):
             check_cancellation(cancellation_event)
             name = safe_name(path.relative_to(staging).as_posix())
             if is_d:
                 directories.append(name)
             else:
-                cached = hashes.get(path) if hashes is not None else None
-                checksum = (
-                    cached[2]
-                    if cached is not None
-                    and cached[:2] == (metadata.st_size, metadata.st_mtime_ns)
-                    else digest(path, cancellation_event)
-                )
+                if spooled_sha is not None:
+                    checksum = spooled_sha
+                else:
+                    cached = hashes.get(path) if hashes is not None else None
+                    checksum = (
+                        cached[2]
+                        if cached is not None
+                        and metadata is not None
+                        and cached[:2] == (metadata.st_size, metadata.st_mtime_ns)
+                        else digest(path, cancellation_event)
+                    )
                 files.append(
                     BackupFile(
                         path=name,
                         component=component,
-                        size=metadata.st_size,
+                        size=size,
                         sha256=checksum,
-                        executable=bool(metadata.st_mode & stat.S_IXUSR),
+                        executable=executable,
                     )
                 )
     return files, directories
 
 
 def verify_staging(
-    root, manifest, components, cancellation_event=None, stage_callback=None
+    root,
+    manifest,
+    components,
+    cancellation_event=None,
+    stage_callback=None,
+    *,
+    max_workers: int | None = None,
 ):
     """Read back staged files with bounded progress and aggregate I/O timings."""
-    work = FileWork("Checking staged restore checksums", stage_callback)
+    selected = [item for item in manifest.files if item.component in components]
+    workers = resolve_io_workers(max_workers)
+    effective_workers = min(workers, len(selected)) if len(selected) > 1 else 1
+    work = FileWork(
+        "Checking staged restore checksums",
+        stage_callback,
+        workers=effective_workers,
+    )
     status = "failed"
+
+    def _verify_one(item, abort_event: threading.Event) -> None:
+        check_cancellation(cancellation_event)
+        if abort_event.is_set():
+            raise InterruptedError("Staged restore verification aborted.")
+        checksum = hashlib.sha256()
+        timings: dict[str, float] = {}
+        file_bytes = 0
+        t_open = time.perf_counter()
+        stream = (root / item.path).open("rb")
+        timings["open"] = time.perf_counter() - t_open
+        try:
+            while True:
+                check_cancellation(cancellation_event)
+                if abort_event.is_set():
+                    raise InterruptedError("Staged restore verification aborted.")
+                t_read = time.perf_counter()
+                chunk = stream.read(1024 * 1024)
+                timings["read"] = timings.get("read", 0.0) + (
+                    time.perf_counter() - t_read
+                )
+                if not chunk:
+                    break
+                check_cancellation(cancellation_event)
+                t_hash = time.perf_counter()
+                checksum.update(chunk)
+                timings["hash"] = timings.get("hash", 0.0) + (
+                    time.perf_counter() - t_hash
+                )
+                file_bytes += len(chunk)
+        finally:
+            t_close = time.perf_counter()
+            stream.close()
+            timings["close"] = time.perf_counter() - t_close
+        if checksum.hexdigest() != item.sha256:
+            raise BackupRestoreError("Staged restore checksum validation failed.")
+        work.record_file(bytes_count=file_bytes, timings=timings)
+
     try:
         work.progress(force=True)
-        for item in manifest.files:
-            check_cancellation(cancellation_event)
-            if item.component not in components:
-                continue
-            checksum = hashlib.sha256()
-            with work.phase("open"):
-                stream = (root / item.path).open("rb")
-            try:
-                while True:
-                    check_cancellation(cancellation_event)
-                    with work.phase("read"):
-                        chunk = stream.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    check_cancellation(cancellation_event)
-                    with work.phase("hash"):
-                        checksum.update(chunk)
-                    work.bytes += len(chunk)
-                    work.progress()
-            finally:
-                with work.phase("close"):
-                    stream.close()
-            if checksum.hexdigest() != item.sha256:
-                raise BackupRestoreError("Staged restore checksum validation failed.")
-            work.files += 1
-            work.progress()
+        run_concurrent_tasks(
+            selected,
+            _verify_one,
+            max_workers=workers,
+            cancellation_event=cancellation_event,
+            thread_name_prefix="bsm-verify-stage",
+        )
         work.progress(force=True)
         status = "completed"
         return work.files
@@ -417,16 +704,29 @@ def verify_staging(
 
 
 class UnifiedServerBackups(ManagedBackups):
-    """Share one capture implementation between manual and automatic callers."""
+    """Create and restore unified .bsmbackup snapshots for a server."""
 
     server: "BedrockServer"
     logger: logging.LoggerAdapter
 
-    def _directory(self) -> str:
+    def __init__(self, server: "BedrockServer") -> None:
+        self.server = server
+        self.logger = logging.LoggerAdapter(
+            logging.getLogger(__name__), {"server_name": server.server_name}
+        )
+
+    @property
+    def server_backup_directory(self) -> str | None:
         root = self.server.settings.get("paths.backups")
-        if not root:
-            raise ConfigurationError("Backup directory is not configured.")
-        return str(Path(root) / self.server.server_name)
+        return os.path.join(root, self.server.server_name) if root else None
+
+    def _directory(self) -> str:
+        directory = self.server_backup_directory
+        if not directory:
+            raise ConfigurationError(
+                f"Backup directory is not configured for '{self.server.server_name}'."
+            )
+        return directory
 
     async def recovery_state(self) -> RestoreRecoveryState:
         journal = RestoreJournal(self.server)
@@ -480,6 +780,7 @@ class UnifiedServerBackups(ManagedBackups):
             stage_callback=stage_callback,
             read_stats=read_stats,
             durable=durable,
+            max_workers=get_io_workers(self.server.settings),
         )
 
     def resolve_backup(self, identifier: str) -> Path:
@@ -570,13 +871,20 @@ class UnifiedServerBackups(ManagedBackups):
                 time.monotonic() - started,
                 error=error,
             )
-            async with self.server.operation_lock:
-                value = await run_in_thread(self.catalog.load)
-                value.update(
-                    last_failure_at=now(),
-                    last_error="Backup capture failed; inspect application logs.",
+            try:
+                async with self.server.operation_lock:
+                    value = await run_in_thread(self.catalog.load)
+                    value.update(
+                        last_failure_at=now(),
+                        last_error="Backup capture failed; inspect application logs.",
+                    )
+                    await run_in_thread(self.catalog.save, value)
+            except Exception:
+                self.logger.warning(
+                    "Could not persist backup failure metadata for '%s'.",
+                    self.server.server_name,
+                    exc_info=True,
                 )
-                await run_in_thread(self.catalog.save, value)
             raise
 
     async def _create_snapshot(
@@ -765,12 +1073,18 @@ class UnifiedServerBackups(ManagedBackups):
                                 )
                             return False
 
+                        copy_workers = get_io_workers(self.server.settings)
                         if await run_in_thread(_validate_world_source):
                             # Validate the tree without following links before Bedrock's live copy.
                             if running:
                                 await run_in_thread(self._check_tree, source_world)
                                 await self.server.worlds._live_export_world(
-                                    world, "", capture_directory=str(staging / "world")
+                                    world,
+                                    "",
+                                    capture_directory=str(staging / "world"),
+                                    spool=spool,
+                                    hashes=capture_hashes,
+                                    max_workers=copy_workers,
                                 )
                             else:
                                 await run_in_thread(
@@ -780,6 +1094,8 @@ class UnifiedServerBackups(ManagedBackups):
                                     hashes=capture_hashes,
                                     inherited_private=True,
                                     spool=spool,
+                                    materialize=False,
+                                    max_workers=copy_workers,
                                 )
                             states["world"] = "included"
                         sources: tuple[tuple[Component, str], ...] = (
@@ -796,7 +1112,7 @@ class UnifiedServerBackups(ManagedBackups):
                             check_cancellation(cancellation_event)
                             if full:
                                 full_target = staging / PREFIXES["server_directory"]
-                                private_directory(full_target)
+                                spool.record_directory(full_target)
                                 for entry in server_entries(server_root):
                                     check_cancellation(cancellation_event)
                                     copy_source(
@@ -806,6 +1122,8 @@ class UnifiedServerBackups(ManagedBackups):
                                         hashes=capture_hashes,
                                         inherited_private=True,
                                         spool=spool,
+                                        materialize=False,
+                                        max_workers=copy_workers,
                                     )
                                 states["server_directory"] = "included"
                             for component, source_name in sources:
@@ -830,26 +1148,38 @@ class UnifiedServerBackups(ManagedBackups):
                                         hashes=capture_hashes,
                                         inherited_private=True,
                                         spool=spool,
+                                        materialize=False,
+                                        max_workers=copy_workers,
                                     )
                                     states[component] = "included"
                             if "bsm_settings" in chosen:
                                 check_cancellation(cancellation_event)
                                 settings_path = staging / PREFIXES["bsm_settings"]
-                                settings_path.parent.mkdir(parents=True, exist_ok=True)
-                                settings_path.write_text(
-                                    settings_export(self.server).model_dump_json(),
-                                    encoding="utf-8",
+                                encoded = (
+                                    settings_export(self.server)
+                                    .model_dump_json()
+                                    .encode("utf-8")
+                                )
+                                spool.append_bytes(
+                                    settings_path,
+                                    encoded,
+                                    sha256=hashlib.sha256(encoded).hexdigest(),
+                                    executable=False,
                                 )
                                 states["bsm_settings"] = "included"
 
                         await run_in_thread(_capture_other_components)
                     self.logger.debug(
                         "Reusing streaming hashes from %d captured files",
-                        len(capture_hashes),
+                        max(len(capture_hashes), len(spool.metadata)),
                     )
                     await self._stage(progress, "Building backup inventory")
                     files, directories = await run_in_thread(
-                        inventory, staging, states, hashes=capture_hashes
+                        inventory,
+                        staging,
+                        states,
+                        hashes=capture_hashes,
+                        spool=spool,
                     )
                     self.logger.debug(
                         "Backup inventory complete: files=%d directories=%d bytes=%d",
@@ -941,7 +1271,10 @@ class UnifiedServerBackups(ManagedBackups):
                     structure_valid = True
                     try:
                         await run_in_thread(
-                            self._validate_recovery_contents, staging, manifest
+                            self._validate_recovery_contents,
+                            staging,
+                            manifest,
+                            spool=spool,
                         )
                     except Exception:
                         if purpose != "pre_restore":
@@ -1406,14 +1739,18 @@ class UnifiedServerBackups(ManagedBackups):
         return targets, warnings
 
     @staticmethod
-    def _read_world(properties: Path) -> str:
+    def _read_world_text(text: str) -> str:
         world = None
-        for line in properties.read_text(encoding="utf-8-sig").splitlines():
+        for line in text.splitlines():
             if line.strip().startswith("level-name="):
                 world = line.strip().partition("=")[2].strip()
         if not world or Path(safe_name(world)).name != world:
             raise BackupRestoreError("Properties do not identify a valid world.")
         return world
+
+    @classmethod
+    def _read_world(cls, properties: Path) -> str:
+        return cls._read_world_text(properties.read_text(encoding="utf-8-sig"))
 
     def _component_target(self, component, name):
         if component == "server_directory" and name == ".":
@@ -1458,14 +1795,18 @@ class UnifiedServerBackups(ManagedBackups):
             "settings": settings_export(self.server).model_dump(mode="json"),
         }
 
+        io_workers = get_io_workers(self.server.settings)
+        hashes_lock = threading.Lock()
+
         def checksum(source):
             value = digest(source, cancellation_event)
             if hashes is not None:
                 metadata = source.stat()
-                hashes[source] = (metadata.st_size, metadata.st_mtime_ns, value)
+                with hashes_lock:
+                    hashes[source] = (metadata.st_size, metadata.st_mtime_ns, value)
             return value
 
-        fingerprints = {}
+        fingerprints: dict[Component, list[tuple[str, str, int]] | bool] = {}
         recovery_size = 0
         for component, name in targets.items():
             check_cancellation(cancellation_event)
@@ -1473,21 +1814,33 @@ class UnifiedServerBackups(ManagedBackups):
                 continue
             target = self._component_target(component, name)
             paths = self._comparison_paths(component, target, cancellation_event)
-            recovery_size += sum(p.stat().st_size for p in paths if p.is_file())
+            file_paths = [p for p in paths if p.is_file()]
+            recovery_size += sum(p.stat().st_size for p in file_paths)
             # World contents naturally change while running; bind its destination identity instead.
-            fingerprints[component] = (
-                [
-                    (
-                        str(p.relative_to(target.parent)),
-                        checksum(p),
-                        p.stat().st_mode & 0o100,
+            if component != "world":
+
+                def _fingerprint(
+                    source_path: Path, abort_event: threading.Event
+                ) -> tuple[str, str, int]:
+                    check_cancellation(cancellation_event)
+                    if abort_event.is_set():
+                        raise InterruptedError("Restore plan fingerprinting aborted.")
+                    return (
+                        str(source_path.relative_to(target.parent)),
+                        checksum(source_path),
+                        source_path.stat().st_mode & 0o100,
                     )
-                    for p in paths
-                    if p.is_file()
-                ]
-                if component != "world"
-                else target.exists()
-            )
+
+                fingerprints[component] = run_concurrent_tasks(
+                    file_paths,
+                    _fingerprint,
+                    max_workers=io_workers,
+                    cancellation_event=cancellation_event,
+                    thread_name_prefix="bsm-plan-hash",
+                    collect_results=True,
+                )
+            else:
+                fingerprints[component] = target.exists()
         state["files"] = fingerprints
         return (
             hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest(),
@@ -1553,11 +1906,16 @@ class UnifiedServerBackups(ManagedBackups):
                 )
                 volumes = await run_in_thread(restore_capacity, self, manifest, targets)
                 checked = 0
+                io_workers = get_io_workers(self.server.settings)
                 if dry_run and all(volume.sufficient for volume in volumes):
                     # Materialize once on the destination filesystem, then read it back.
                     await report_stage("Checking staged restore checksums")
                     checked = await backup_worker(
-                        verify_staging, staging, manifest, components
+                        verify_staging,
+                        staging,
+                        manifest,
+                        components,
+                        max_workers=io_workers,
                     )
                 await report_stage("Comparing restore contents")
                 changes, counts, settings = await backup_worker(
@@ -1566,6 +1924,7 @@ class UnifiedServerBackups(ManagedBackups):
                     targets,
                     manifest=manifest,
                     hashes=current_hashes,
+                    max_workers=io_workers,
                 )
                 plan = RestorePlan(
                     backup_id=identifier,

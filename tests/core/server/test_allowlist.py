@@ -81,18 +81,19 @@ async def test_allowlist_unwritable_file_and_malformed_preservation(
     allowlist_path = server.paths.allowlist_json_path
     await server.allowlist.add_to_allowlist([{"name": "player1", "xuid": "12345"}])
 
-    os.chmod(allowlist_path, 0o444)
-    os.chmod(os.path.dirname(allowlist_path), 0o555)
-    try:
-        with pytest.raises(FileOperationError, match="Failed to write allowlist"):
-            await server.allowlist.add_to_allowlist(
-                [{"name": "player2", "xuid": "67890"}]
-            )
-        with pytest.raises(FileOperationError, match="Failed to write allowlist"):
-            await server.allowlist.remove_from_allowlist("player1")
-    finally:
-        os.chmod(os.path.dirname(allowlist_path), 0o755)
-        os.chmod(allowlist_path, 0o644)
+    if getattr(os, "geteuid", lambda: 1)() != 0:
+        os.chmod(allowlist_path, 0o444)
+        os.chmod(os.path.dirname(allowlist_path), 0o555)
+        try:
+            with pytest.raises(FileOperationError, match="Failed to write allowlist"):
+                await server.allowlist.add_to_allowlist(
+                    [{"name": "player2", "xuid": "67890"}]
+                )
+            with pytest.raises(FileOperationError, match="Failed to write allowlist"):
+                await server.allowlist.remove_from_allowlist("player1")
+        finally:
+            os.chmod(os.path.dirname(allowlist_path), 0o755)
+            os.chmod(allowlist_path, 0o644)
 
     path = Path(allowlist_path)
     for content in ("{}", "null", "false", "{broken", '[{"unexpected": "value"}]'):

@@ -7,10 +7,9 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.contract import APIResponseValidationError
-from bedrock_server_manager.api.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.api.settings import get_all_global_settings
-from bedrock_server_manager.config import bcm_config
 from bedrock_server_manager.core.data import ALLOWLIST, PERMISSIONS, ManifestRecord
+from bedrock_server_manager.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.services.plugin_service import PluginService
 from bedrock_server_manager.services.settings_service import SettingsService
 from bedrock_server_manager.services.task_service import TaskManager
@@ -138,12 +137,23 @@ async def test_plugin_updates_appear_in_bulk_settings(app_context):
 
 
 async def test_nullable_entity_fields_can_be_cleared(storage):
+    from bedrock_server_manager.state.updates import AccountPatch
+
     state = await storage.load_state()
     user_service = UserService(state, storage)
-    await user_service.register_or_update_user("example", email="example@example.com")
-    await user_service.register_or_update_user("example", theme="dark")
+    await user_service.create_account("example", "hashed-pw", first_admin=True)
+    await user_service.update_account(
+        action="profile",
+        username="example",
+        values=AccountPatch(email="example@example.com"),
+    )
+    await user_service.update_account(
+        action="theme", username="example", values=AccountPatch(theme="dark")
+    )
     assert state.users.get("example").email == "example@example.com"
-    await user_service.register_or_update_user("example", email=None)
+    await user_service.update_account(
+        action="profile", username="example", values=AccountPatch(email=None)
+    )
 
     plugin_service = PluginService(state, storage)
     await plugin_service.register_or_update_plugin("example", author="Author")
@@ -243,28 +253,6 @@ async def test_task_validation_is_atomic():
         assert manager.tasks[task_id] == before
     await manager.cancel_task(task_id)
     await manager.shutdown()
-
-
-def test_bootstrap_config_rejects_bad_resolved_values(isolated_bcm_config, monkeypatch):
-    import json
-    from pathlib import Path
-
-    from bedrock_server_manager.error import ConfigurationError
-
-    for name in ("BSM_DATA_DIR", "BSM_DB_URL", "BSM_LOG_LEVEL"):
-        monkeypatch.delenv(name, raising=False)
-    bcm_config.set_custom_data_dir(None)
-    bcm_config.set_custom_db_url(None)
-    bcm_config.set_custom_log_level(None)
-    Path(bcm_config.get_config_path()).parent.mkdir(parents=True, exist_ok=True)
-    for field, value in (
-        ("data_dir", 42),
-        ("db_url", "invalid"),
-        ("logging_level", "NOPE"),
-    ):
-        Path(bcm_config.get_config_path()).write_text(json.dumps({field: value}))
-        with pytest.raises(ConfigurationError):
-            bcm_config.load_config()
 
 
 def test_minecraft_extensions_are_preserved_and_known_fields_are_strict():

@@ -4,10 +4,17 @@ import json
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..error import BackupRestoreError
+from ..utils.io import (
+    copy_tree_concurrent,
+    get_io_workers,
+    resolve_io_workers,
+    run_concurrent_tasks,
+)
 from ..utils.threads import check_cancellation
 from .archive import safe_name
 from .credentials import atomic_json, private_directory
@@ -31,34 +38,56 @@ def sync_tree(
     *,
     stage_callback=None,
     include_files: bool = True,
+    max_workers: int | None = None,
 ) -> None:
     """Flush replacement files, or only directories after durable writes."""
+    workers = resolve_io_workers(max_workers) if include_files else 1
     work = FileWork(
         "Flushing restore files" if include_files else "Flushing restore directories",
         stage_callback,
+        workers=workers,
     )
     status = "failed"
     try:
         work.progress(force=True)
         with work.phase("metadata"):
             paths = list(tree_paths(path, cancellation_event))
-        for item in paths if include_files else ():
-            check_cancellation(cancellation_event)
-            with work.phase("metadata"):
-                metadata = item.stat()
-                regular = item.is_file()
-            if regular:
-                with work.phase("open"):
-                    stream = item.open("r+b")
+        if include_files:
+            file_items: list[tuple[Path, int]] = []
+            for item in paths:
+                check_cancellation(cancellation_event)
+                with work.phase("metadata"):
+                    if item.is_file():
+                        file_items.append((item, item.stat().st_size))
+
+            def _sync_file(
+                entry: tuple[Path, int], abort_event: threading.Event
+            ) -> None:
+                item, size = entry
+                check_cancellation(cancellation_event)
+                if abort_event.is_set():
+                    raise InterruptedError("File sync aborted.")
+                timings: dict[str, float] = {}
+                t_open = time.perf_counter()
+                stream = item.open("r+b")
+                timings["open"] = time.perf_counter() - t_open
                 try:
-                    with work.phase("fsync"):
-                        os.fsync(stream.fileno())
+                    t_sync = time.perf_counter()
+                    os.fsync(stream.fileno())
+                    timings["fsync"] = time.perf_counter() - t_sync
                 finally:
-                    with work.phase("close"):
-                        stream.close()
-                work.files += 1
-                work.bytes += metadata.st_size
-            work.progress()
+                    t_close = time.perf_counter()
+                    stream.close()
+                    timings["close"] = time.perf_counter() - t_close
+                work.record_file(bytes_count=size, timings=timings)
+
+            run_concurrent_tasks(
+                file_items,
+                _sync_file,
+                max_workers=workers,
+                cancellation_event=cancellation_event,
+                thread_name_prefix="bsm-sync-tree",
+            )
         if os.name != "nt":
             for item in reversed(paths):
                 check_cancellation(cancellation_event)
@@ -207,9 +236,9 @@ class RestoreJournal:
         entry = state["entries"][index]
         target = self.root / entry["target"]
         saved = self.path / str(index)
+        target.parent.mkdir(parents=True, exist_ok=True)
         entry["started"] = True
         atomic_json(self.record, state)
-        target.parent.mkdir(parents=True, exist_ok=True)
         if entry["existed"]:
             os.replace(target, saved)
         if source is not None:
@@ -284,11 +313,12 @@ class RestoreJournal:
                 # Copy the old data while preserving the journal's recovery copy.
                 restored = self.path / f"restore-{index}"
                 remove(restored)
+                io_workers = get_io_workers(getattr(self.server, "settings", None))
                 if saved.is_dir():
-                    shutil.copytree(saved, restored)
+                    copy_tree_concurrent(saved, restored, max_workers=io_workers)
                 else:
                     shutil.copy2(saved, restored)
-                sync_tree(restored)
+                sync_tree(restored, max_workers=io_workers)
                 remove(target)
                 os.replace(restored, target)
             elif not entry["existed"]:
@@ -296,6 +326,8 @@ class RestoreJournal:
             if os.name != "nt":
                 # Persist both sides of a rollback rename before its completion marker.
                 for folder in (target.parent, self.path):
+                    if not folder.exists():
+                        continue
                     descriptor = os.open(folder, os.O_RDONLY)
                     try:
                         os.fsync(descriptor)

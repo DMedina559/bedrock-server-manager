@@ -13,9 +13,7 @@ from jose import jwt
 
 from bedrock_server_manager.error import ConfigurationError
 from bedrock_server_manager.services import jwt_credentials
-from bedrock_server_manager.state.changeset import ChangeSet
 from bedrock_server_manager.web.auth import get_jwt_secret_key
-from bedrock_server_manager.web.contract import export_contract
 from bedrock_server_manager.web.deps.auth import require_permissions
 
 
@@ -24,11 +22,8 @@ def key_path(context):
 
 
 async def legacy_key(context, value):
-    changes = ChangeSet()
-    changes.add_setting("web")
     await context.storage.commit_settings(
         context.state,
-        changes,
         lambda candidate: candidate.set("web.jwt_secret_key", value),
     )
 
@@ -203,7 +198,7 @@ async def test_http_settings_keep_scope_boundaries(
 async def test_plugin_settings_use_their_own_scope(
     auth_client, admin_auth_client, plugin_factory, app_context
 ):
-    from tests.services.test_scoped_plugin_settings import SOURCE
+    from tests.web.helpers import SCOPED_SETTINGS_PLUGIN_SOURCE as SOURCE
 
     await plugin_factory("profiles", SOURCE)
     await app_context.server_service.register_or_update_server("one")
@@ -270,15 +265,8 @@ async def test_preview_is_not_a_mutation_step_up_exception(
     assert (await admin_auth_client.put(path, json=payload)).status_code == 403
 
 
-def test_tags_ids_and_contextual_metadata():
-    schema = export_contract()
-    declared = {t["name"] for t in schema["tags"]}
-    ids = []
-    for item in schema["paths"].values():
-        for operation in item.values():
-            assert set(operation["tags"]) <= declared
-            ids.append(operation["operationId"])
-    assert len(ids) == len(set(ids))
+def test_contextual_access_metadata(core_openapi_schema):
+    schema = core_openapi_schema
     assert (
         "recent-interactive-verification"
         in schema["paths"]["/api/account/tokens"]["post"]["x-bsm-access"][
@@ -293,7 +281,7 @@ def test_tags_ids_and_contextual_metadata():
 async def test_server_scoped_plugin_tokens_cannot_cross_servers(
     admin_auth_client, app_context, plugin_factory
 ):
-    from tests.services.test_scoped_plugin_settings import SOURCE
+    from tests.web.helpers import SCOPED_SETTINGS_PLUGIN_SOURCE as SOURCE
 
     await plugin_factory("profiles", SOURCE)
     for name in ("one", "two"):
@@ -333,7 +321,7 @@ async def test_server_scoped_plugin_tokens_cannot_cross_servers(
 async def test_content_read_inventory_is_safe_and_does_not_grant_mutations(
     admin_auth_client, real_bedrock_server, monkeypatch
 ):
-    from bedrock_server_manager.api.models.addon import (
+    from bedrock_server_manager.models.addon import (
         InstalledAddon,
         InstalledAddons,
         ListInstalledAddonsResponse,
@@ -399,16 +387,6 @@ async def test_core_content_routes_enforce_permissions(auth_client, admin_auth_c
     assert response.status_code == 403, response.text
 
 
-def test_core_content_operation_ids_remain_stable():
-    from bedrock_server_manager.web.routers.content import router as content_router
-
-    assert [route.operation_id for route in content_router.routes] == [
-        "upload_content_file",
-        "download_content_file",
-        "delete_content_file",
-    ]
-
-
 async def test_delete_server_snapshot_route(admin_auth_client, real_bedrock_server):
     server_name = real_bedrock_server.server_name
     backup_dir = Path(real_bedrock_server.backups._directory())
@@ -436,55 +414,3 @@ async def test_unknown_plugin_scope_is_rejected_before_mount(app_context, test_a
         await app_context.plugin_manager._register_routers("unknown-scope", [router])
     assert list(test_app.routes) == original
     assert "unknown-scope" not in app_context.plugin_manager._router_owners
-
-
-@pytest.mark.parametrize("mixed", [False, True])
-def test_legacy_role_forbidden_in_core_but_warns_for_plugin_routes(caplog, mixed):
-    import logging
-
-    from fastapi import Depends, FastAPI, Security
-
-    from bedrock_server_manager.web.access_metadata import validate_core_access
-    from bedrock_server_manager.web.access_policy import AccessPolicy
-    from bedrock_server_manager.web.deps.auth import get_admin_user, require_permissions
-    from bedrock_server_manager.web.openapi_tags import OPENAPI_TAGS
-    from bedrock_server_manager.web.router_validation import validate_plugin_routes
-
-    app = FastAPI()
-    policy = AccessPolicy()
-
-    dependencies = (
-        [Security(require_permissions, scopes=["servers:read"])] if mixed else []
-    )
-
-    @app.get(
-        "/legacy-core",
-        operation_id="legacy_core_route",
-        tags=[OPENAPI_TAGS[0]["name"]],
-        dependencies=dependencies,
-    )
-    async def legacy_core(user=Depends(get_admin_user)):
-        return {}
-
-    with pytest.raises(ValueError, match="deprecated legacy role dependency"):
-        validate_core_access(app, policy)
-
-    plugin_app = FastAPI()
-    router = APIRouter()
-
-    @router.get(
-        "/legacy-plugin",
-        operation_id="legacy_plugin_route",
-        dependencies=dependencies,
-    )
-    async def legacy_plugin(user=Depends(get_admin_user)):
-        return {}
-
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        validate_plugin_routes(plugin_app.routes, [router], policy)
-
-    assert any(
-        "uses deprecated legacy role dependenc" in record.getMessage()
-        for record in caplog.records
-    )

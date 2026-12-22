@@ -110,3 +110,62 @@ def test_reentrant_async_lock_lifecycle():
         assert not lock.locked()
 
     asyncio.run(run_loop_2())
+
+
+async def test_progress_scope_nesting_and_noop():
+    from bedrock_server_manager.utils.progress import progress_scope, report_stage
+
+    # No active reporter is a safe no-op
+    await report_stage("ignored")
+
+    outer: list[str] = []
+    inner: list[str] = []
+
+    async def record_outer(msg: str) -> None:
+        outer.append(msg)
+
+    async def record_inner(msg: str) -> None:
+        inner.append(msg)
+
+    with progress_scope(record_outer):
+        await report_stage("step1")
+        with progress_scope(record_inner):
+            await report_stage("step2")
+        await report_stage("step3")
+
+    await report_stage("ignored_after")
+    assert outer == ["step1", "step3"]
+    assert inner == ["step2"]
+
+
+async def test_run_async_and_reentrant_lock_timeout():
+    from bedrock_server_manager.utils.general import run_async
+    from bedrock_server_manager.utils.threads import run_in_thread
+
+    async def _sample():
+        return "done"
+
+    # Inside a running loop, run_async executes in a dedicated worker thread
+    assert run_async(_sample()) == "done"
+    # Outside any running loop, run_async runs directly via asyncio.run
+    assert await run_in_thread(lambda: run_async(_sample())) == "done"
+
+    # ReentrantAsyncLock raises TimeoutError when contended past timeout
+    lock = ReentrantAsyncLock()
+    acquired = asyncio.Event()
+    release = asyncio.Event()
+
+    async def holder():
+        async with lock:
+            acquired.set()
+            await release.wait()
+
+    holder_task = asyncio.create_task(holder())
+    await acquired.wait()
+    try:
+        with pytest.raises(TimeoutError):
+            await lock.acquire(timeout=0.02)
+        assert lock.waiting == 0
+    finally:
+        release.set()
+        await holder_task

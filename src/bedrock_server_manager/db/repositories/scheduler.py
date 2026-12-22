@@ -39,19 +39,10 @@ class SchedulerRepository:
                     state.scheduler.update_loaded(names, rows)
                 else:
                     state.scheduler.replace_loaded(rows)
-        if state is not None:
-            from ...state.changeset import ChangeSet
-
-            await storage._notify_listeners(
-                state, ChangeSet(schedules_changed=set(names))
-            )
 
     @staticmethod
     def _rows(rows):
-        return [
-            (r.schedule_id, dict(r.configuration), dict(r.state), r.legacy_server)
-            for r in rows
-        ]
+        return [(r.schedule_id, dict(r.configuration), dict(r.state)) for r in rows]
 
     async def list(self):
         async with self.db.session_manager() as session:
@@ -60,12 +51,9 @@ class SchedulerRepository:
                 .scalars()
                 .all()
             )
-            return [
-                (r.schedule_id, dict(r.configuration), dict(r.state), r.legacy_server)
-                for r in rows
-            ]
+            return [(r.schedule_id, dict(r.configuration), dict(r.state)) for r in rows]
 
-    async def save(self, name, config, *, legacy_server=None, initial_state=None):
+    async def save(self, name, config, *, initial_state=None):
         async with self._write((name,)) as session:
             row = await session.get(Schedule, name)
             if row is None:
@@ -74,15 +62,21 @@ class SchedulerRepository:
                         schedule_id=name,
                         configuration=config,
                         state=initial_state or self._activation(config),
-                        legacy_server=legacy_server,
                     )
                 )
             elif row.configuration != config:
+                from ...scheduler.runner import has_active_lease
+
                 row.configuration = config
-                lease = row.state.get("lease")
+                previous_state = dict(row.state)
                 row.state = self._activation(config)
-                if lease:
-                    row.state = dict(row.state, lease=lease)
+                if has_active_lease(previous_state):
+                    preserved = {"lease": previous_state["lease"]}
+                    if previous_state.get("lease_expires_at"):
+                        preserved["lease_expires_at"] = previous_state[
+                            "lease_expires_at"
+                        ]
+                    row.state = dict(row.state, **preserved)
 
     @staticmethod
     def _activation(config):
@@ -138,7 +132,9 @@ class SchedulerRepository:
             rows = (
                 (
                     await session.execute(
-                        select(ranked).where(ranked.c.position <= limit)
+                        select(ranked)
+                        .where(ranked.c.position <= limit)
+                        .order_by(ranked.c.schedule_id, ranked.c.position)
                     )
                 )
                 .mappings()
@@ -164,10 +160,13 @@ class SchedulerRepository:
         return result
 
     async def delete(self, name):
+        from ...scheduler.runner import has_active_lease
+
         async with self._write((name,)) as session:
             row = await session.get(Schedule, name)
             if row is not None and (
-                row.state.get("status") == "running" or row.state.get("lease")
+                has_active_lease(row.state)
+                or (row.state.get("status") == "running" and not row.state.get("lease"))
             ):
                 from ...error import UserInputError
 
@@ -241,7 +240,9 @@ class SchedulerRepository:
                     await session.execute(
                         select(ScheduleRun)
                         .where(ScheduleRun.schedule_id == name)
-                        .order_by(ScheduleRun.started_at.desc())
+                        .order_by(
+                            ScheduleRun.started_at.desc(), ScheduleRun.run_id.desc()
+                        )
                         .limit(limit)
                     )
                 )
@@ -303,11 +304,13 @@ class SchedulerRepository:
                 row.status = "interrupted"
                 row.finished_at = datetime.now(timezone.utc).isoformat()
                 row.error = "Application stopped before the task completed."
+            from ...scheduler.runner import clear_lease
+
             schedules = (await session.execute(select(Schedule))).scalars().all()
             for row in schedules:
                 if row.state.get("status") == "running" or row.state.get("lease"):
                     value = dict(row.state)
-                    value.pop("lease", None)
+                    clear_lease(value)
                     row.state = dict(
                         value,
                         status="interrupted",

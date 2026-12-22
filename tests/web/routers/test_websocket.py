@@ -62,6 +62,32 @@ async def test_websocket_auth_via_cookie(
         assert json.loads(await socket.recv())["status"] == "success"
 
 
+@pytest.mark.parametrize("header", ["Basic invalid", "Bearer invalid", "Bearer"])
+async def test_websocket_invalid_header_never_falls_back_to_cookie(
+    websocket_client, unauth_client, app_context, test_user, header
+):
+    token = await create_access_token(app_context, {"sub": test_user.username})
+    unauth_client.cookies.set("access_token_cookie", token)
+    async with websocket_client(additional_headers={"Authorization": header}) as socket:
+        await socket.send(json.dumps({"action": "authenticate"}))
+        with pytest.raises(ConnectionClosed) as failure:
+            await socket.recv()
+        assert failure.value.rcvd.code == 1008
+
+
+async def test_websocket_rejects_ambiguous_header_and_frame(
+    websocket_client, app_context, test_user
+):
+    token = await create_access_token(app_context, {"sub": test_user.username})
+    async with websocket_client(
+        additional_headers={"Authorization": f"Bearer {token}"}
+    ) as socket:
+        await socket.send(json.dumps({"action": "authenticate", "token": token}))
+        with pytest.raises(ConnectionClosed) as failure:
+            await socket.recv()
+        assert failure.value.rcvd.code == 1008
+
+
 async def test_websocket_providers_report_results_and_safe_failures(
     websocket_client, app_context, test_user
 ):
@@ -135,7 +161,7 @@ async def test_task_subscription_replays_completed_owner_snapshot(
     websocket_client, app_context, test_user, dummy_server_zip, tmp_path, wait_for_task
 ):
     from bedrock_server_manager.api.install import install_new_server
-    from bedrock_server_manager.api.models import InstallNewServerRequest
+    from bedrock_server_manager.models import InstallNewServerRequest
 
     archive = dummy_server_zip(target_dir=tmp_path)
     task_id = await app_context.task_manager.run_task(
@@ -246,12 +272,15 @@ async def test_health_transition_broadcasts_to_subscribers(
             replay = json.loads(await socket.recv())
         assert replay["type"] == "health_update"
 
-        # Trigger subscriber notification (e.g. status transition)
-        app_context.diagnostics.wake_subscribers()
-        if app_context.diagnostics.subscriber_notifier:
-            await app_context.diagnostics.subscriber_notifier()
+        # Trigger a health transition notification and verify broadcast delivery
+        assert app_context.diagnostics.notifier is not None
+        await app_context.diagnostics.notifier(snapshot=None, code="health_transition")
 
-        # If a transition occurred or heartbeat triggered, a frame is delivered
+        async with asyncio.timeout(5):
+            broadcast = json.loads(await socket.recv())
+        assert broadcast["topic"] == "health"
+        assert broadcast["type"] == "health_update"
+        assert "health" in broadcast["data"]
         assert manager.has_subscribers("health")
 
 
@@ -289,3 +318,44 @@ async def test_recovered_process_broadcasts_to_websocket_subscribers(
         finally:
             await server.stop()
             await asyncio.wait_for(child.wait(), 5)
+
+
+async def test_websocket_bearer_jwt_and_rejected_header_and_cookie_integration_token(
+    websocket_client, admin_auth_client, app_context, test_user
+):
+    from websockets.exceptions import ConnectionClosed
+
+    from bedrock_server_manager.web.auth import create_access_token
+
+    # 1. Standard user JWT in Authorization: Bearer header succeeds without frame token
+    jwt_token = await create_access_token(app_context, {"sub": test_user.username})
+    async with websocket_client(
+        additional_headers={"Authorization": f"Bearer {jwt_token}"}
+    ) as socket:
+        await socket.send(json.dumps({"action": "authenticate"}))
+        reply = json.loads(await socket.recv())
+        assert reply["status"] == "success"
+
+    # 2. Malformed 3-part Authorization header is rejected with 1008
+    async with websocket_client(
+        additional_headers={"Authorization": f"Bearer {jwt_token} extra"}
+    ) as socket:
+        await socket.send(json.dumps({"action": "authenticate"}))
+        with pytest.raises(ConnectionClosed) as exc_info:
+            await socket.recv()
+        assert exc_info.value.rcvd.code == 1008
+
+    # 3. Integration token (bsm_it_) passed via cookie without explicit auth is rejected
+    issued = await admin_auth_client.post(
+        "/api/account/tokens",
+        json={"name": "WS Cookie Rejected", "permissions": ["servers:read"]},
+    )
+    assert issued.status_code == 201
+    integration_token = issued.json()["token"]
+    async with websocket_client(
+        additional_headers={"Cookie": f"access_token_cookie={integration_token}"}
+    ) as socket:
+        await socket.send(json.dumps({"action": "authenticate"}))
+        with pytest.raises(ConnectionClosed) as exc_info:
+            await socket.recv()
+        assert exc_info.value.rcvd.code == 1008

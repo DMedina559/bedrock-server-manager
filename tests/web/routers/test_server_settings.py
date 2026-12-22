@@ -24,12 +24,12 @@ async def test_server_settings_round_trip_roles_and_websocket_notifications(
 
     # Invalid server setting preserves state
     original = await real_bedrock_server.get_autoupdate()
-    for payload in (
-        {"key": "settings.autoupdate", "value": "invalid"},
-        {"key": "", "value": True},
+    for payload, expected_status in (
+        ({"key": "settings.autoupdate", "value": "invalid"}, 400),
+        ({"key": "", "value": True}, 422),
     ):
         response = await admin_auth_client.post(base + "/set", json=payload)
-        assert response.status_code in {400, 422}
+        assert response.status_code == expected_status
         assert await real_bedrock_server.get_autoupdate() == original
 
     # Valid round trip survives reload

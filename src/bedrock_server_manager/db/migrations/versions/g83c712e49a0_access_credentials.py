@@ -178,7 +178,7 @@ def upgrade():
         "passkey_credentials",
         sa.Column("id", sa.String(32), primary_key=True),
         sa.Column("owner_id", sa.String(32), nullable=False),
-        sa.Column("credential_id", sa.String(1400), nullable=False, unique=True),
+        sa.Column("credential_id", sa.String(768), nullable=False),
         sa.Column("public_key", sa.Text(), nullable=False),
         sa.Column("sign_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("name", sa.String(100), nullable=False),

@@ -602,9 +602,12 @@ async def revoke_passkey(
     ),
     context: AppContext = Depends(get_app_context),
 ):
-    await require_recent_session(request, user, context)
+    recent = await require_recent_session(request, user, context)
     await context.session_service.revoke_passkey(
-        self_owner(user), passkey_id, is_admin_role=(user.role == "admin")
+        self_owner(user),
+        passkey_id,
+        is_admin_role=(user.role == "admin"),
+        keep_session_id=recent.id,
     )
     return BaseApiResponse(status="success", message="Passkey removed")
 

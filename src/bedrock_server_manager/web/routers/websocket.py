@@ -85,7 +85,21 @@ async def websocket_endpoint(  # noqa: C901
             return
 
         token = auth_frame.token
-        if not token:
+        bearer_headers = websocket.headers.getlist("authorization")
+        if bearer_headers:
+            # Explicit credentials must never fall back to an ambient browser cookie.
+            parts = bearer_headers[0].split()
+            if (
+                len(bearer_headers) != 1
+                or len(parts) != 2
+                or parts[0].lower() != "bearer"
+                or auth_frame.token is not None
+            ):
+                raise WebSocketException(
+                    code=1008, reason="Invalid or ambiguous bearer authentication"
+                )
+            token = parts[1]
+        elif not token:
             origin = websocket.headers.get("origin")
             if origin != browser_origin(websocket):
                 raise WebSocketException(
@@ -102,7 +116,7 @@ async def websocket_endpoint(  # noqa: C901
             return
 
         if token.startswith("bsm_it_"):
-            if not auth_frame.token:
+            if not auth_frame.token and not bearer_headers:
                 raise WebSocketException(
                     code=1008,
                     reason="Integration credentials require explicit authentication",
@@ -266,7 +280,7 @@ async def websocket_endpoint(  # noqa: C901
                 elif topic in {"health", "application-health"}:
                     try:
                         from ...api import system as system_api
-                        from ...api.models.system import GetApplicationHealthRequest
+                        from ...models.system import GetApplicationHealthRequest
 
                         health = await system_api.get_application_health(
                             GetApplicationHealthRequest(), app_context=app_context

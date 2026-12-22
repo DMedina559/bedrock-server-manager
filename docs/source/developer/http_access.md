@@ -13,8 +13,8 @@ shape. Permissions describe static capabilities; task ownership, application-log
 restrictions, local readiness checks and shutdown credentials still apply.
 
 OpenAPI exposes the scope catalog and `x-bsm-access` version 1 on operations.
-Classifications are `public`, `authenticated`, `permission`, `legacy-role`,
-`custom`, and `unknown`. Metadata comes from dependencies and explicit contextual
+Classifications are `public`, `authenticated`, `permission`, `custom`, and
+`unknown`. Metadata comes from dependencies and explicit contextual
 declarations. Unknown plugin policies are never assumed public. `allowed_roles`
 only describes the static policy, not a guarantee that a request succeeds.
 Cookie and bearer security entries are alternatives. Cookie entries have no
@@ -54,10 +54,8 @@ URLs respect the trusted ingress root path. Tokens are not copied from the SPA.
 
 ## Plugins
 
-The helpers `get_current_user`, `get_moderator_user`, `get_admin_user`, and
-`require_permissions` are exported from `bedrock_server_manager` (`get_moderator_user`
-and `get_admin_user` are deprecated legacy role helpers retained for 4.0 plugin
-compatibility; prefer `require_permissions` with explicit scopes).
+The helpers `get_current_user`, `get_current_user_optional`, and
+`require_permissions` are exported from `bedrock_server_manager`.
 
 A plugin may declare custom HTTP permissions on `PluginBase`:
 
@@ -78,15 +76,13 @@ in a route with `Security(require_permissions, scopes=["plugin:example:jobs:run"
 Descriptions and explicit role grants are required; collisions and invalid names
 are rejected. Registration is owned by the plugin, removed on unload or failed
 load, and invalidates OpenAPI. Admin has no implicit bypass for plugin grants.
-This does not change trusted in-process Python plugin access. (The legacy
-`self.api.runtime.register_http_permission()` method remains supported for
-compatibility but logs a deprecation warning.)
+This does not change trusted in-process Python plugin access.
 
 ## Logout
 
 `POST /auth/logout` revokes the current login session and closes its live
-connections. Cookie mode also clears its cookie. The deprecated GET shim remains
-hidden from OpenAPI. Refreshing a JWT retains its session ID and original
+connections. Cookie mode also clears its cookie. Refreshing a JWT retains its
+session ID and original
 absolute deadline. Swagger's local authorization clear only forgets its bearer.
 Account security settings can revoke individual logins, other logins, or every
 login. Integration credentials are managed separately and survive session logout.
@@ -138,7 +134,7 @@ owner's **current** role and server assignments. Revocation, expiry, disabling o
 deleting the owner, and role reductions take effect on subsequent requests and
 socket deliveries. Integration credentials cannot manage accounts, permissions,
 or credentials, and cannot exchange themselves for an unrestricted JWT.
-They must be supplied as bearer headers or the WebSocket authentication frame,
+They must be supplied as HTTP or WebSocket bearer headers or the WebSocket authentication frame,
 never cookies or URL parameters. Swagger's IntegrationToken bearer scheme accepts
 a pasted named credential. Logging out of a client discards its local copy;
 revocation is an explicit, separate operation.
@@ -158,7 +154,7 @@ curl -X POST http://localhost:11325/api/server/start \
   -d '{"server_name": "Survival"}'
 ```
 
-Integration credentials grant access to all core REST APIs and any custom endpoints registered by plugins via `get_fastapi_routers()`, subject to the permissions configured on the token.
+Integration credentials grant access to all core REST APIs and any custom endpoints registered by plugins via `router` or `routers`, subject to the permissions configured on the token.
 
 #### 2. WebSocket authentication (`/ws`)
 
@@ -166,16 +162,19 @@ Connect to the WebSocket endpoint at `/ws` and send an authentication frame with
 
 ```json
 {
+  "action": "authenticate",
   "token": "bsm_it_your_token_here"
 }
 ```
+
+Alternatively, supply `Authorization: Bearer bsm_it_...` in the WebSocket upgrade headers and send only `{"action": "authenticate"}`. Do not supply credentials in both places.
 
 BSM validates the token, binds the connection to the principal and its authorized scopes, and returns an authentication confirmation:
 
 ```json
 {
-  "type": "auth_success",
-  "user": { "username": "admin", "role": "admin" }
+  "status": "success",
+  "message": "Authenticated successfully"
 }
 ```
 
@@ -697,15 +696,14 @@ existing management consumers retain their full inventory. Bundled global conten
 uploads require `content:manage`; bundled download pages/files select `backups:read`
 with server checks or global `content:read` according to their validated request.
 The development event-sender and dynamic-page plugins require `plugins:manage`.
-Legacy third-party role dependencies retain their compatibility behavior.
 
 All core tags are declared in the central catalog. Access metadata includes recent
 verification and ownership conditions; administrative advisory previews are explicitly
 marked read-only and do not consume mutation step-up. Actual mutations still require
 recent verification. Plugin registration preflights duplicate operation IDs and
 normalized method/path bindings before mounting; existing generated plugin IDs are
-frozen verbatim, and new IDs should use stable namespaced snake_case. The legacy
-GET logout operation remains hidden and unchanged. Registration/logout/key-info and
+frozen verbatim, and new IDs should use stable namespaced snake_case.
+Registration/logout/key-info and
 panorama responses have concrete success or binary content declarations. Client
 contracts are regenerated without renaming existing core operation IDs.
 

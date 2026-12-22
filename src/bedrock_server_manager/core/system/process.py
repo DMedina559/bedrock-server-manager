@@ -16,6 +16,7 @@ import aiofiles
 import aiofiles.os
 import aiofiles.ospath
 
+from ...utils.io import read_text_file, remove_file, replace_file
 from ...utils.threads import run_in_thread
 
 try:
@@ -231,8 +232,7 @@ async def write_pid_to_file(pid_file_path: str, pid: int):
 
 def read_process_record(path: str) -> dict[str, Any] | None:
     try:
-        with open(path, encoding="utf-8") as file:
-            record = json.load(file)
+        record = json.loads(read_text_file(path, encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
@@ -269,7 +269,7 @@ async def write_process_record(path: str, record: dict[str, Any]) -> None:
                 json.dump(record, file)
                 file.flush()
                 os.fsync(file.fileno())
-            os.replace(temporary, path)
+            replace_file(temporary, path)
         finally:
             try:
                 os.remove(temporary)
@@ -487,7 +487,7 @@ async def get_verified_bedrock_process(
                         state.recovered_pids[key] = pid
                     state.last_negative_scan.pop(key, None)
                     return process
-            except ServerProcessError:
+            except (ServerProcessError, psutil.NoSuchProcess):
                 pass
             if not await remove_pid_file_if_exists(pid_file_path):
                 raise FileOperationError(
@@ -497,7 +497,7 @@ async def get_verified_bedrock_process(
 
                 def remove_stale_record() -> None:
                     if read_process_record(pid_file_path + ".json") == identity:
-                        os.remove(pid_file_path + ".json")
+                        remove_file(pid_file_path + ".json", missing_ok=True)
 
                 await run_in_thread(remove_stale_record)
             state.recovered_pids.pop(key, None)
@@ -575,7 +575,7 @@ async def remove_pid_file_if_exists(pid_file_path: str) -> bool:
 
     if await aiofiles.ospath.exists(pid_file_path):
         try:
-            await run_in_thread(os.remove, pid_file_path)
+            await run_in_thread(remove_file, pid_file_path, missing_ok=True)
             logger.debug("Removed PID file '%s'.", pid_file_path)
             return True
         except OSError as e:

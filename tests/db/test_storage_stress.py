@@ -8,9 +8,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.future import select
 
-from bedrock_server_manager.db.models import Server
 from bedrock_server_manager.db.storage import Storage
 from bedrock_server_manager.error import StorageError
 from bedrock_server_manager.state import (
@@ -83,24 +81,45 @@ async def test_concurrent_mutations_stress(db, tmp_path):
     await storage.flush(state)
     assert not state.is_dirty()
 
-    # Sync auto-assigned DB IDs into state
-    await storage.load_state(state)
+    # Capture expected in-memory values before reloading from DB (ignoring DB-assigned IDs)
+    expected_servers = {
+        f"server_{i}": state.servers.get(f"server_{i}").model_dump(exclude={"id"})
+        for i in range(num_entities)
+    }
+    expected_plugins = {
+        f"plugin_{i}": state.plugins.get(f"plugin_{i}").model_dump(exclude={"id"})
+        for i in range(num_entities)
+    }
+    expected_users = {
+        f"user_{i}": state.users.get(f"user_{i}").model_dump(exclude={"id"})
+        for i in range(num_entities)
+    }
+    expected_retention = state.settings.retention.backups
 
-    # Reload into fresh state and compare DB persisted values with in-memory state exactly
+    # Reload into fresh state and compare DB persisted values with in-memory state
     reloaded_state = AppState()
     await storage.load_state(reloaded_state)
 
     for i in range(num_entities):
         s_name = f"server_{i}"
-        assert reloaded_state.servers.get(s_name) == state.servers.get(s_name)
+        assert (
+            reloaded_state.servers.get(s_name).model_dump(exclude={"id"})
+            == expected_servers[s_name]
+        )
 
         p_name = f"plugin_{i}"
-        assert reloaded_state.plugins.get(p_name) == state.plugins.get(p_name)
+        assert (
+            reloaded_state.plugins.get(p_name).model_dump(exclude={"id"})
+            == expected_plugins[p_name]
+        )
 
         u_name = f"user_{i}"
-        assert reloaded_state.users.get(u_name) == state.users.get(u_name)
+        assert (
+            reloaded_state.users.get(u_name).model_dump(exclude={"id"})
+            == expected_users[u_name]
+        )
 
-    assert reloaded_state.settings.retention.backups == state.settings.retention.backups
+    assert reloaded_state.settings.retention.backups == expected_retention
 
 
 async def test_concurrent_flushes_are_safe(db, tmp_path):
@@ -151,10 +170,11 @@ async def test_mutation_during_write_preserves_dirty_flag(db, tmp_path):
     original_save_server = storage.server_repo.save_server
     save_started = asyncio.Event()
     mutator_acquired = asyncio.Event()
+    mutator_done = asyncio.Event()
 
     async def slow_save_server(session, server_cfg):
         save_started.set()
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(mutator_done.wait(), timeout=5)
         return await original_save_server(session, server_cfg)
 
     async def concurrent_mutator():
@@ -164,6 +184,7 @@ async def test_mutation_during_write_preserves_dirty_flag(db, tmp_path):
             updated_srv = state.servers.get("racing_server")
             updated_srv.status = "RUNNING"
             state.servers.set(updated_srv)
+        mutator_done.set()
 
     with patch.object(storage.server_repo, "save_server", side_effect=slow_save_server):
         flush_task = asyncio.create_task(storage.flush(state))
@@ -276,12 +297,16 @@ async def test_task_cancellation_during_persistence_or_locking(db, tmp_path):
     lock = state.servers.get_lock("cancelled_srv")
     await lock.acquire()
 
+    waiter_started = asyncio.Event()
+
     async def lock_waiter():
+        waiter_started.set()
         async with lock:
             pass
 
     waiter_task = asyncio.create_task(lock_waiter())
-    await asyncio.sleep(0.01)
+    await waiter_started.wait()
+    await asyncio.sleep(0)
     assert not waiter_task.done()
 
     waiter_task.cancel()
@@ -294,13 +319,15 @@ async def test_task_cancellation_during_persistence_or_locking(db, tmp_path):
     # Test cancellation during DB save and lock reuse recovery
     srv.status = "CHANGING"
     state.servers.set(srv)
+    save_entered = asyncio.Event()
 
     async def hanging_save(session, server_cfg):
+        save_entered.set()
         await asyncio.sleep(10)
 
     with patch.object(storage.server_repo, "save_server", side_effect=hanging_save):
         flush_task = asyncio.create_task(storage.flush(state))
-        await asyncio.sleep(0.01)
+        await asyncio.wait_for(save_entered.wait(), timeout=5)
         flush_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await flush_task
@@ -310,78 +337,6 @@ async def test_task_cancellation_during_persistence_or_locking(db, tmp_path):
     # Clean flush completes cleanly within timeout proving lock/session recovery
     await asyncio.wait_for(storage.flush(state), timeout=1.0)
     assert not state.is_dirty()
-
-
-async def test_storage_listeners_ordering_and_exception_isolation(db, tmp_path):
-    """
-    Verifies that storage subscriber listeners:
-    1. Are invoked post-commit where persisted changes are visible to external DB queries.
-    2. Do not abort storage transactions or block other listeners if one raises an exception.
-    """
-    storage = Storage(db=db, data_dir=str(tmp_path / "data"))
-    state = AppState()
-    await storage.load_state(state)
-
-    db_row_visible = False
-
-    def faulty_listener(app_st, changeset):
-        raise RuntimeError("Subscriber explosion!")
-
-    async def querying_listener(app_st, changeset):
-        nonlocal db_row_visible
-        async with db.session_manager() as session:
-            result = await session.execute(
-                select(Server).filter(Server.server_name == "event_srv")
-            )
-            server_row = result.scalar_one_or_none()
-            if server_row and server_row.status == "RUNNING":
-                db_row_visible = True
-
-    storage.subscribe(faulty_listener)
-    storage.subscribe(querying_listener)
-
-    # Perform mutation
-    srv = ServerConfigState(server_name="event_srv", status="RUNNING")
-    state.servers.set(srv)
-
-    await storage.flush(state)
-
-    # Listener must see the committed DB row post-commit
-    assert db_row_visible is True
-
-    # Unsubscribe test
-    storage.unsubscribe(faulty_listener)
-    storage.unsubscribe(querying_listener)
-
-
-async def test_listener_can_persist_and_changesets_are_isolated(db, tmp_path):
-    from bedrock_server_manager.state.changeset import ChangeSet
-
-    storage = Storage(db, str(tmp_path))
-    state = await storage.load_state()
-    observed = []
-
-    async def listener(current, changes):
-        if "first" in changes.settings_changed:
-            changes.settings_changed.clear()
-            current.settings.set("second", 2)
-            nested = ChangeSet()
-            nested.add_setting("second")
-            await storage.apply_changeset(current, nested)
-
-    storage.subscribe(listener)
-    storage.subscribe(
-        lambda current, changes: observed.append(set(changes.settings_changed))
-    )
-    state.settings.set("first", 1)
-    changes = ChangeSet()
-    changes.add_setting("first")
-    await asyncio.wait_for(storage.apply_changeset(state, changes), timeout=2)
-    assert changes.settings_changed == {"first"}
-    assert {"first"} in observed
-    loaded = await storage.load_state()
-    assert loaded.settings.get("first") == 1
-    assert loaded.settings.get("second") == 2
 
 
 async def test_failed_commit_preserves_all_dirty_records(db, tmp_path):

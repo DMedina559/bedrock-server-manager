@@ -10,7 +10,7 @@ async def test_main_router_redirect_and_spa_serving(
 ):
     """Test root redirect, SPA index.html serving, missing frontend, and asset 404."""
     response = await unauth_client.get("/", follow_redirects=False)
-    assert response.status_code in (302, 307, 308)
+    assert response.status_code == 307
     assert (
         response.headers["location"].endswith("/app")
         or response.headers["location"] == "/app"

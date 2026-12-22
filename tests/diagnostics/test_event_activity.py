@@ -16,7 +16,7 @@ from bedrock_server_manager.events.operations import (
     OperationService,
 )
 
-SOURCE = "from bedrock_server_manager import PluginBase\nclass Probe(PluginBase):\n    version = '1.0'\n"
+SOURCE = "from bedrock_server_manager import PluginBase\nclass Probe(PluginBase):\n    version = '1.0'\n    permissions = ['diagnostics:read']\n"
 
 
 class Payload(BaseModel):
@@ -226,12 +226,6 @@ async def test_admin_activity_snapshot_trace_and_report_include_global_metadata(
     assert (
         "PAYLOAD-SECRET" not in response.text + snapshot.text + trace.text + report.text
     )
-    for limit in (0, 201):
-        assert (
-            await admin_auth_client.get(
-                "/api/diagnostics/activity", params={"limit": limit}
-            )
-        ).status_code == 422
 
 
 async def test_diagnostic_activity_is_bounded_copied_and_isolates_failures(app_context):
@@ -342,7 +336,7 @@ async def test_activity_rejects_invalid_url_limits(admin_auth_client, limit):
 def test_plugin_activity_request_keeps_strict_integer_validation():
     from pydantic import ValidationError
 
-    from bedrock_server_manager.api.models.diagnostics import (
+    from bedrock_server_manager.models.diagnostics import (
         GetDiagnosticActivityRequest,
     )
 

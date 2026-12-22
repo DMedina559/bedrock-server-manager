@@ -9,7 +9,6 @@ This module provides endpoints for:
 - Updating user roles (Admin).
 """
 
-import logging
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Security
@@ -21,11 +20,6 @@ from ..deps import get_app_context
 from ..deps.auth import no_store, require_permissions
 from ..schemas import BaseApiResponse, UpdateUserRolePayload
 from ..schemas import UserResponse as UserSchema
-
-# bedrock_server_manager/web/routers/users.py
-
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/users",

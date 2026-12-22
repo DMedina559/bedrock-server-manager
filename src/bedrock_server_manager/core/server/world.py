@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 
 from ...error import (
@@ -23,12 +22,13 @@ from ...error import (
     MissingArgumentError,
 )
 from ...logging import log_operation_error
-from ...utils.io import temporary_directory
-from ...utils.threads import check_cancellation, copy_stream, run_in_thread
+from ...utils.io import get_io_workers, resolve_io_workers, temporary_directory
+from ...utils.threads import check_cancellation, run_in_thread
 from ..files import (
     atomic_world_archive,
     extract_archive,
     file_transaction,
+    resolve_contained_path,
 )
 from ..system import base as system_base
 
@@ -59,10 +59,18 @@ class ServerWorlds:
             raise ConfigParseError(
                 f"Active world name ('{active_world_name}') received from get_world_name() is invalid for server '{self.server.server_name}'."
             )
-        return os.path.join(self._worlds_base_dir_in_server, active_world_name)
+        return str(
+            resolve_contained_path(
+                self._worlds_base_dir_in_server, active_world_name, single_segment=True
+            )
+        )
 
     async def extract_mcworld(
-        self, mcworld_file_path: str, target_world_dir_name: str
+        self,
+        mcworld_file_path: str,
+        target_world_dir_name: str,
+        *,
+        allow_absolute_target: bool = False,
     ) -> str:
         """Validate and extract a world archive, returning its installed directory.
 
@@ -77,9 +85,16 @@ class ServerWorlds:
                 raise MissingArgumentError(
                     "Target world directory name cannot be empty."
                 )
-            full_target_extract_dir = os.path.join(
-                self._worlds_base_dir_in_server, target_world_dir_name
-            )
+            if allow_absolute_target and os.path.isabs(target_world_dir_name):
+                full_target_extract_dir = os.path.normpath(target_world_dir_name)
+            else:
+                full_target_extract_dir = str(
+                    resolve_contained_path(
+                        self._worlds_base_dir_in_server,
+                        target_world_dir_name,
+                        single_segment=True,
+                    )
+                )
             mcworld_filename = os.path.basename(mcworld_file_path)
             self.logger.debug(
                 "Server '%s': Preparing to extract '%s' into world directory '%s'.",
@@ -92,11 +107,19 @@ class ServerWorlds:
             target = Path(full_target_extract_dir)
             try:
                 await run_in_thread(target.parent.mkdir, parents=True, exist_ok=True)
+                io_workers = get_io_workers(self.server.settings)
                 async with temporary_directory(target.parent) as staging:
 
-                    def prepare() -> None:
+                    def prepare(
+                        cancellation_event: threading.Event | None = None,
+                    ) -> None:
                         with zipfile.ZipFile(mcworld_file_path, "r") as archive:
-                            extract_archive(archive, staging)
+                            extract_archive(
+                                archive,
+                                staging,
+                                cancellation_event=cancellation_event,
+                                max_workers=io_workers,
+                            )
                         entries = list(staging.iterdir())
                         if not any(
                             (
@@ -140,6 +163,10 @@ class ServerWorlds:
         poll_interval: float = 1.0,
         timeout: float = 30.0,
         capture_directory: str | None = None,
+        *,
+        spool=None,
+        hashes=None,
+        max_workers: int | None = None,
     ) -> None:
         """Executes a live world backup using Bedrock server's save hold/query/resume protocol."""
         run = self.server.process.run
@@ -150,8 +177,12 @@ class ServerWorlds:
         async with run.save_session(
             timeout=timeout, poll_interval=poll_interval
         ) as file_list_with_sizes:
-            full_source_world_dir = os.path.join(
-                self._worlds_base_dir_in_server, world_dir_name
+            full_source_world_dir = str(
+                resolve_contained_path(
+                    self._worlds_base_dir_in_server,
+                    world_dir_name,
+                    single_segment=True,
+                )
             )
 
             def _copy_and_truncate_world(
@@ -159,12 +190,48 @@ class ServerWorlds:
             ) -> None:
                 from contextlib import nullcontext
 
-                def copy_file(source, target):
+                from ...backups.archive import safe_name
+                from ...backups.server import copy_source
+
+                effective_workers = (
+                    resolve_io_workers(max_workers)
+                    if max_workers is not None
+                    else get_io_workers(self.server.settings)
+                )
+
+                resolved_world_root = Path(full_source_world_dir).resolve()
+                size_limits: dict[Path, int] = {}
+                for rpath, rsize in file_list_with_sizes:
                     check_cancellation(cancellation_event)
-                    with open(source, "rb") as stream, open(target, "wb") as output:
-                        copy_stream(stream, output, cancellation_event)
-                    shutil.copystat(source, target)
-                    return target
+                    if rsize < 0:
+                        raise BackupRestoreError("Invalid live backup file size.")
+                    clean_rel_path = rpath
+                    if clean_rel_path.startswith(
+                        world_dir_name + "/"
+                    ) or clean_rel_path.startswith(world_dir_name + "\\"):
+                        start_idx = len(world_dir_name) + 1
+                        clean_rel_path = clean_rel_path[start_idx:]
+                    elif "/" in clean_rel_path or "\\" in clean_rel_path:
+                        if not os.path.exists(
+                            os.path.join(full_source_world_dir, clean_rel_path)
+                        ):
+                            parts = re.split("[/\\\\]", clean_rel_path, maxsplit=1)
+                            if len(parts) == 2 and os.path.exists(
+                                os.path.join(full_source_world_dir, parts[1])
+                            ):
+                                clean_rel_path = parts[1]
+                    safe_name(clean_rel_path.replace("\\", "/"))
+                    src_file = os.path.join(full_source_world_dir, clean_rel_path)
+                    if not Path(src_file).resolve().is_relative_to(resolved_world_root):
+                        raise BackupRestoreError("Unsafe live backup source.")
+                    if (
+                        not os.path.isfile(src_file)
+                        or os.path.getsize(src_file) < rsize
+                    ):
+                        raise BackupRestoreError(
+                            "Live backup source is missing or shorter than reported."
+                        )
+                    size_limits[Path(src_file)] = rsize
 
                 with (
                     nullcontext(capture_directory)
@@ -172,57 +239,26 @@ class ServerWorlds:
                     else tempfile.TemporaryDirectory()
                 ) as temp_dir:
                     if os.path.exists(full_source_world_dir):
-                        shutil.copytree(
-                            full_source_world_dir,
-                            temp_dir,
-                            dirs_exist_ok=True,
-                            copy_function=copy_file,
+                        copy_source(
+                            Path(full_source_world_dir),
+                            Path(temp_dir),
+                            cancellation_event,
+                            hashes=hashes,
+                            inherited_private=True,
+                            spool=spool,
+                            materialize=spool is None,
+                            max_workers=effective_workers,
+                            size_limits=size_limits,
                         )
-                    for rpath, rsize in file_list_with_sizes:
-                        check_cancellation(cancellation_event)
-                        if rsize < 0:
-                            raise BackupRestoreError("Invalid live backup file size.")
-                        clean_rel_path = rpath
-                        if clean_rel_path.startswith(
-                            world_dir_name + "/"
-                        ) or clean_rel_path.startswith(world_dir_name + "\\"):
-                            start_idx = len(world_dir_name) + 1
-                            clean_rel_path = clean_rel_path[start_idx:]
-                        elif "/" in clean_rel_path or "\\" in clean_rel_path:
-                            if not os.path.exists(
-                                os.path.join(full_source_world_dir, clean_rel_path)
-                            ):
-                                parts = re.split("[/\\\\]", clean_rel_path, maxsplit=1)
-                                if len(parts) == 2 and os.path.exists(
-                                    os.path.join(full_source_world_dir, parts[1])
-                                ):
-                                    clean_rel_path = parts[1]
-                        from ...backups.archive import safe_name
-
-                        safe_name(clean_rel_path.replace("\\", "/"))
-                        src_file = os.path.join(full_source_world_dir, clean_rel_path)
-                        if (
-                            not Path(src_file)
-                            .resolve()
-                            .is_relative_to(Path(full_source_world_dir).resolve())
-                        ):
-                            raise BackupRestoreError("Unsafe live backup source.")
-                        if (
-                            not os.path.isfile(src_file)
-                            or os.path.getsize(src_file) < rsize
-                        ):
-                            raise BackupRestoreError(
-                                "Live backup source is missing or shorter than reported."
-                            )
-                        dest_file = os.path.join(temp_dir, clean_rel_path)
-                        os.makedirs(os.path.dirname(dest_file), exist_ok=True)
-                        if os.path.exists(src_file):
-                            copy_file(src_file, dest_file)
-                        if os.path.exists(dest_file):
-                            with open(dest_file, "r+b") as f:
-                                f.truncate(rsize)
+                    elif spool is not None:
+                        spool.record_directory(Path(temp_dir))
                     if capture_directory is None:
-                        atomic_world_archive(temp_dir, target_mcworld_file_path)
+                        atomic_world_archive(
+                            temp_dir,
+                            target_mcworld_file_path,
+                            cancellation_event=cancellation_event,
+                            max_workers=effective_workers,
+                        )
 
             await run_in_thread(_copy_and_truncate_world)
             self.logger.info(
@@ -246,8 +282,12 @@ class ServerWorlds:
                 )
             if not target_mcworld_file_path:
                 raise MissingArgumentError("Target .mcworld file path cannot be empty.")
-            full_source_world_dir = os.path.join(
-                self._worlds_base_dir_in_server, world_dir_name
+            full_source_world_dir = str(
+                resolve_contained_path(
+                    self._worlds_base_dir_in_server,
+                    world_dir_name,
+                    single_segment=True,
+                )
             )
             mcworld_filename = os.path.basename(target_mcworld_file_path)
             self.logger.debug(
@@ -282,6 +322,7 @@ class ServerWorlds:
                     atomic_world_archive,
                     full_source_world_dir,
                     target_mcworld_file_path,
+                    max_workers=get_io_workers(self.server.settings),
                 )
             except OSError as error:
                 raise BackupRestoreError(

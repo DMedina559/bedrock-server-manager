@@ -353,7 +353,9 @@ class DiagnosticHistoryStore:
                     latest_by_instance = {row.instance_id: row for row in latest_rows}
                     runs = []
                     for group in groups[:limit]:
-                        latest = latest_by_instance[group.instance_id]
+                        latest = latest_by_instance.get(group.instance_id)
+                        if latest is None:
+                            continue
                         record = DiagnosticRecord.model_validate(latest.record)
                         runs.append(
                             DiagnosticRun(

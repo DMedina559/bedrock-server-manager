@@ -1,11 +1,11 @@
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.models import (
+from bedrock_server_manager.api.permissions import get_permissions, set_permissions
+from bedrock_server_manager.models import (
     GetPermissionsRequest,
     SetPermissionsRequest,
 )
-from bedrock_server_manager.api.permissions import get_permissions, set_permissions
 
 
 async def test_permission_api_updates_real_file(app_context, real_bedrock_server):

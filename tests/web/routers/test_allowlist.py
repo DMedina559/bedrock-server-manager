@@ -60,7 +60,7 @@ async def test_allowlist_invalid_input_preserves_file(
         f"/api/server/{real_bedrock_server.server_name}/allowlist/add",
         json={"players": "invalid"},
     )
-    assert response.status_code in {400, 422}
+    assert response.status_code == 422
     assert path.read_bytes() == original
 
 

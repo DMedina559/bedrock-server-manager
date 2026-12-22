@@ -19,9 +19,10 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
-	"Environment :: Console",
-	"Topic :: Games/Entertainment",
+    "Environment :: Console",
+    "Topic :: Games/Entertainment",
 ]
 
 dependencies = [
@@ -31,18 +32,17 @@ dependencies = [
     "securetar >=2026.10.0,<2027",
     "tzdata >=2025.1",
     "bsm-frontend >=1.4.0,<1.5",
-    "requests >=2.32.3,<2.35",
     "psutil >=7.0.0,<7.3",
     'pywin32 >=310,<313; sys_platform == "win32"',
     "click >=8.2.0,<8.6",
     "questionary >=2.1.0,<2.2",
-    "fastapi >=0.115.0,<0.166",
-    "uvicorn[standard] >=0.35.0,<0.56",
+    "fastapi >=0.115.0,<0.169",
+    "uvicorn[standard] >=0.35.0,<0.59",
     "python-jose[cryptography] >=3.5.0,<3.6",
     "python_multipart >=0.0.20,<0.1",
-    "bcrypt >=5.0.0,<5.1",
+    "bcrypt >=5.0.0,<5.2",
     "sqlalchemy[asyncio] >=2.0.0,<2.2",
-    "platformdirs >=4.3.0,<4.15",
+    "platformdirs >=4.3.0,<4.17",
     "alembic >=1.16,<1.21",
     "aiohttp >=3.14.0,<3.15",
     "aiofiles >=25.1.0,<25.2",
@@ -64,15 +64,13 @@ Changelog = "https://bedrock-server-manager.readthedocs.io/en/latest/changelog.h
 dev = [
     "bsm-test-utils >=1.1.0b1,<1.2",
     "pytest >=8.4.0,<9.3",
-    "pytest-mock >=3.14.0,<3.18",
     "pytest-cov >=6.0.0,<8.0",
     "pytest-asyncio >=1.1.0,<1.6",
-    "types-requests >=2.32.0,<2.34",
     "types-aiofiles >=24.1.0,<25.2",
-    "black >=25.1.0,<26.11",
+    "black >=25.1.0,<26.13",
     "flake8 >=7.3.0,<7.6",
     "isort >=5.13.0,<9.1",
-    "mypy >=1.10.0,<2.5",
+    "mypy >=1.10.0,<2.6",
     "pre-commit >=4.6.0,<4.8",
 ]
 
@@ -158,7 +156,7 @@ exclude_lines = [
 local_scheme = "no-local-version"
 
 [tool.black]
-target-version = ["py311", "py312", "py313", "py314"]
+target-version = ["py311", "py312", "py313", "py314", "py315"]
 
 [tool.isort]
 profile = "black"
@@ -173,7 +171,7 @@ warn_unused_configs = true
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["bedrock_server_manager.api.models.*"]
+module = ["bedrock_server_manager.models.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true

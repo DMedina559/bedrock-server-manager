@@ -7,13 +7,12 @@ from httpx2 import ASGITransport, AsyncClient
 from bedrock_server_manager.web.access_metadata import configure_access_schema
 from bedrock_server_manager.web.access_policy import AccessPolicy, Permission
 from bedrock_server_manager.web.auth import create_access_token
-from bedrock_server_manager.web.contract import export_contract
 from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
 
 
-def test_core_schema_is_classified_and_scopes_match():
-    schema = export_contract()
+def test_core_schema_is_classified_and_scopes_match(core_openapi_schema):
+    schema = core_openapi_schema
     policy = AccessPolicy()
     for item in schema["paths"].values():
         for operation in item.values():
@@ -148,6 +147,8 @@ async def test_swagger_transport_and_ingress(unauth_client):
     assert "plugins: [SwaggerAccessPlugin]" in response.text
     assert "Raw access metadata" in response.text
     assert "bsm-doc-access" in response.text
+    assert 'integrity="sha384-' in response.text
+    assert 'crossorigin="anonymous"' in response.text
 
 
 # Expected static role metadata, including the deliberate addon read expansion.
@@ -225,6 +226,8 @@ ROLE_BASELINE = {
     "add_server_ban": ["admin"],
     "remove_server_ban": ["admin"],
     "list_downloads": ["moderator", "admin"],
+    "upload_custom_zip": ["admin"],
+    "delete_custom_zip": ["admin"],
     "prune_downloads": ["admin"],
     "install_server": ["admin"],
     "get_server_settings": ["user", "moderator", "admin"],
@@ -241,8 +244,6 @@ ROLE_BASELINE = {
     "get_properties": ["moderator", "admin"],
     "get_raw_properties": ["moderator", "admin"],
     "prune_backups": ["moderator", "admin"],
-    "list_server_backups": ["moderator", "admin"],
-    "restore_backup": ["moderator", "admin"],
     "list_server_snapshots": ["moderator", "admin"],
     "create_server_snapshot": ["moderator", "admin"],
     "delete_server_snapshot": ["moderator", "admin"],
@@ -312,8 +313,8 @@ ROLE_BASELINE = {
 }
 
 
-def test_migration_preserves_existing_role_grants():
-    schema = export_contract()
+def test_migration_preserves_existing_role_grants(core_openapi_schema):
+    schema = core_openapi_schema
     operations = {
         operation["operationId"]: operation
         for item in schema["paths"].values()
@@ -332,26 +333,22 @@ def test_migration_preserves_existing_role_grants():
 
 
 async def test_plugin_permission_lifecycle(app_context, test_app, plugin_factory):
-    schema = test_app.openapi()
+    test_app.openapi_schema = {"sentinel": True}
     plugin = await plugin_factory(
         "permission_example",
         """
 from bedrock_server_manager.plugins.plugin_base import PluginBase
 class Plugin(PluginBase):
     version = "1.0.0"
-    def on_load(self):
-        self.api.runtime.register_http_permission(
-            "plugin:permission_example:jobs:run", "Run jobs", ["moderator"]
-        )
+    http_permissions = [
+        ("plugin:permission_example:jobs:run", "Run jobs", ["moderator"]),
+    ]
 """,
     )
     policy = app_context.plugin_manager.access_policy
     assert "plugin:permission_example:jobs:run" in policy.resolve("moderator")
     assert test_app.openapi_schema is None
-    assert test_app.openapi() is not schema
     assert await app_context.plugin_manager.unload_plugin_by_name("permission_example")
     assert "plugin:permission_example:jobs:run" not in policy.descriptions
-    with pytest.raises(Exception):
-        plugin.api.runtime.register_http_permission(
-            "plugin:permission_example:jobs:run", "Stale", ["admin"]
-        )
+    with pytest.raises(AttributeError):
+        _ = plugin.api.runtime.register_http_permission

@@ -6,17 +6,12 @@ from typing import Optional
 
 try:
     import pywintypes
-    import win32file
-    import win32pipe
     import win32service
 
     PYWIN32_AVAILABLE = True
 except ImportError:
     PYWIN32_AVAILABLE = False
-    win32pipe = None
-    win32file = None
     win32service = None
-    win32serviceutil = None
     pywintypes = None
 
 
@@ -128,7 +123,15 @@ def create_windows_service(
                 None,
                 0,
                 None,
-                f".\\{username}" if username else None,
+                (
+                    (
+                        username
+                        if "\\" in username or "@" in username
+                        else f".\\{username}"
+                    )
+                    if username
+                    else None
+                ),
                 password,
             )
             logger.info("Service '%s' created successfully.", service_name)
@@ -147,7 +150,15 @@ def create_windows_service(
                 None,  # LoadOrderGroup
                 0,  # TagId
                 None,  # Dependencies
-                f".\\{username}" if username else None,  # ServiceStartName
+                (
+                    (
+                        username
+                        if "\\" in username or "@" in username
+                        else f".\\{username}"
+                    )
+                    if username
+                    else None
+                ),  # ServiceStartName
                 password,  # Password
                 display_name,  # DisplayName
             )
@@ -309,10 +320,6 @@ def delete_windows_service(service_name: str) -> None:  # noqa: C901
             logger.warning(
                 "Failed to unload perf counters for '%s': %s", service_name, e
             )
-        except ImportError:
-            # This block might be redundant if PYWIN32_HAS_OPTIONAL_MODULES handles it,
-            # but good for safety if perfmon itself is missing specific components.
-            logger.warning("perfmon module not fully available for counter cleanup.")
     else:
         logger.debug(
             "Skipping performance counter cleanup (optional pywin32 modules not found)."
@@ -372,11 +379,6 @@ def delete_windows_service(service_name: str) -> None:  # noqa: C901
             # AttributeError if win32evtlogutil is missing expected function, pywintypes.error for Win32 errors
             logger.warning(
                 "Failed to remove event log source for '%s': %s", service_name, e
-            )
-        except ImportError:
-            # Safety check if win32evtlogutil itself is missing specific components
-            logger.warning(
-                "win32evtlogutil module not fully available for event log cleanup."
             )
     else:
         logger.debug(

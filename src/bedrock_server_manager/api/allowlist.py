@@ -1,9 +1,7 @@
 import logging
 
 from ..context import AppContext
-from ..error import BSMError, FileOperationError
 from ..events import trigger_event
-from ..logging import log_operation_error
 from ..models.allowlist import (
     AddToAllowlistRequest,
     AddToAllowlistResponse,
@@ -33,30 +31,16 @@ async def add_to_allowlist(
     logger.info(
         "Adding %s player(s) to allowlist for '%s'.", len(new_players_data), server_name
     )
-    try:
-        server = app_context.get_server(server_name)
+    server = app_context.get_server(server_name)
+    async with server.operation_lock:
         added_count = await server.allowlist.add_to_allowlist(new_players_data)
-        return AddToAllowlistResponse.model_validate(
-            {
-                "status": "success",
-                "message": f"Successfully added {added_count} new players to the allowlist.",
-                "added_count": added_count,
-            }
-        )
-    except (FileOperationError, TypeError) as e:
-        log_operation_error(
-            logger, "Failed to update allowlist for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error updating allowlist for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    return AddToAllowlistResponse.model_validate(
+        {
+            "status": "success",
+            "message": f"Successfully added {added_count} new players to the allowlist.",
+            "added_count": added_count,
+        }
+    )
 
 
 @api_method("get_allowlist", required_scope=PluginScope.ALLOWLIST_READ)
@@ -64,27 +48,11 @@ async def get_allowlist(
     request: GetAllowlistRequest, *, app_context: AppContext
 ) -> GetAllowlistResponse:
     """Return the current allowlist for a given server."""
-    server_name = request.server_name
-    try:
-        server = app_context.get_server(server_name)
-        players = await server.allowlist.get_allowlist()
-        return GetAllowlistResponse.model_validate(
-            {"status": "success", "players": players}
-        )
-    except BSMError as e:
-        log_operation_error(
-            logger, "Failed to access allowlist for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error reading allowlist for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    server = app_context.get_server(request.server_name)
+    players = await server.allowlist.get_allowlist()
+    return GetAllowlistResponse.model_validate(
+        {"status": "success", "players": players}
+    )
 
 
 @api_method("remove_from_allowlist", required_scope=PluginScope.ALLOWLIST_MANAGE)
@@ -99,44 +67,26 @@ async def remove_from_allowlist(
     """Remove a list of players from the server's allowlist."""
     server_name = request.server_name
     player_names = request.player_names
-    try:
-        if not player_names:
-            return RemoveFromAllowlistResponse.model_validate(
-                {
-                    "status": "success",
-                    "message": "No players specified for removal.",
-                    "details": {"removed": [], "not_found": []},
-                }
-            )
-        server = app_context.get_server(server_name)
-        removed_players, not_found_players = ([], [])
+    if not player_names:
+        return RemoveFromAllowlistResponse.model_validate(
+            {
+                "status": "success",
+                "message": "No players specified for removal.",
+                "details": {"removed": [], "not_found": []},
+            }
+        )
+    server = app_context.get_server(server_name)
+    removed_players, not_found_players = ([], [])
+    async with server.operation_lock:
         for player in player_names:
             if await server.allowlist.remove_from_allowlist(player):
                 removed_players.append(player)
             else:
                 not_found_players.append(player)
-        return RemoveFromAllowlistResponse.model_validate(
-            {
-                "status": "success",
-                "message": "Allowlist update process completed.",
-                "details": {"removed": removed_players, "not_found": not_found_players},
-            }
-        )
-    except BSMError as e:
-        log_operation_error(
-            logger,
-            "Failed to remove players from allowlist for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error removing players for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    return RemoveFromAllowlistResponse.model_validate(
+        {
+            "status": "success",
+            "message": "Allowlist update process completed.",
+            "details": {"removed": removed_players, "not_found": not_found_players},
+        }
+    )

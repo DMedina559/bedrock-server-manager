@@ -17,6 +17,16 @@ from bedrock_server_manager.scheduler.runner import activation, run_schedule
 from bedrock_server_manager.state.settings import ScheduledTask
 
 
+def _try_symlink(
+    link: Path, target: Path, *, target_is_directory: bool = False
+) -> bool:
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
 @pytest.mark.parametrize("stage", ["all_files", "commit"])
 async def test_process_killed_during_restore_is_recovered(tmp_path, stage):
     root = tmp_path / "server"
@@ -339,7 +349,7 @@ async def test_scheduled_capture_uses_backup_hooks(
     app_context, populated_server, monkeypatch
 ):
     from bedrock_server_manager.api.backup_restore import create_server_backup
-    from bedrock_server_manager.api.models.backup_restore import CreateSnapshotRequest
+    from bedrock_server_manager.models.backup_restore import CreateSnapshotRequest
 
     name = populated_server.server_name
     service = app_context.scheduler
@@ -382,3 +392,375 @@ async def test_scheduled_capture_uses_backup_hooks(
         moment=activated + timedelta(hours=1),
     )
     assert seen == ["scheduled"]
+
+
+def test_credentials_rotate_incompatible_keyring_and_stat_cache(tmp_path, monkeypatch):
+    from pydantic import SecretStr
+
+    from bedrock_server_manager.backups import credentials as creds_module
+    from bedrock_server_manager.backups.credentials import (
+        BackupCredentials,
+        KeyRecord,
+        KeyStore,
+        _serialize_keyring,
+        atomic_bytes,
+    )
+
+    creds = BackupCredentials(tmp_path)
+    creds.directory.mkdir(parents=True, exist_ok=True)
+    # Write a structurally valid keyring with a mismatched (incompatible) key_id
+    legacy_store = KeyStore(
+        version=1,
+        active="legacy-mismatched-id",
+        keys=[
+            KeyRecord(
+                key_id="legacy-mismatched-id",
+                secret=SecretStr("legacy-secret-value-1234567890"),
+                created_at="2026-01-01T00:00:00+00:00",
+            )
+        ],
+    )
+    atomic_bytes(creds.path, _serialize_keyring(legacy_store))
+
+    # Rotating must not self-deadlock on the keyring file lock when rotating incompatible store
+    rotated = creds.rotate()
+    assert rotated.key_id
+    assert rotated.key_id != "legacy-mismatched-id"
+    assert creds.get().key_id == rotated.key_id
+
+    # Repeated reads with unchanged file mtime/size should hit the stat cache
+    parse_calls = 0
+    original_parse = creds_module._parse_keyring_bytes
+
+    def counting_parse(raw):
+        nonlocal parse_calls
+        parse_calls += 1
+        return original_parse(raw)
+
+    monkeypatch.setattr(creds_module, "_parse_keyring_bytes", counting_parse)
+    assert creds.get().key_id == rotated.key_id
+    assert creds.metadata()
+    assert parse_calls == 0
+
+
+async def test_prune_skips_encrypted_snapshot_with_missing_key(
+    populated_server, monkeypatch
+):
+    backups = populated_server.backups
+    # Create an unencrypted snapshot (usable without any key)
+    await populated_server.settings.set("backups.encryption", False)
+    unencrypted = await backups.create_snapshot()
+    # Create a newer encrypted snapshot whose key we will subsequently drop from metadata
+    backups.credentials.rotate()
+    await populated_server.settings.set("backups.encryption", True)
+    encrypted = await backups.create_snapshot()
+    assert encrypted.key_id is not None
+
+    await populated_server.settings.set("retention.backups", 1)
+    backups.credentials.path.unlink()
+
+    # Even with retention.backups=1, the usable unencrypted snapshot must be retained
+    result = await backups.prune_managed_snapshots()
+    remaining_names = {s.filename for s in await backups.list_snapshots()}
+    assert unencrypted.filename in remaining_names
+    assert unencrypted.filename in result.retained
+
+
+def test_restore_journal_rollback_handles_missing_parent_dir(populated_server):
+    import json
+
+    from bedrock_server_manager.backups.recovery import RestoreJournal
+
+    journal = RestoreJournal(populated_server)
+    journal.begin(["nonexistent_subdir/file.txt"], restore_settings=False)
+    data = json.loads(journal.record.read_text(encoding="utf-8"))
+    data["entries"] = [
+        {
+            "target": "nonexistent_subdir/file.txt",
+            "existed": False,
+            "backup": None,
+            "started": True,
+            "rolled_back": False,
+        }
+    ]
+    journal._rollback_files(data)
+    assert not (journal.root / "nonexistent_subdir" / "file.txt").exists()
+
+
+def test_app_backup_restore_rejects_destination_symlink_and_unpack_checks_hash(
+    tmp_path, monkeypatch
+):
+    import gzip
+    import io
+    import tarfile
+
+    from bedrock_server_manager.backups.app import (
+        ApplicationBackupError,
+        create_app_backup,
+        restore_app_backup,
+        unpack_app_archive,
+    )
+
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    config_dir.mkdir()
+    data_dir.mkdir()
+    cfg_file = config_dir / "settings.json"
+    cfg_file.write_text('{"ok": true}', encoding="utf-8")
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    archive_path = tmp_path / "app.bsmappbackup"
+
+    monkeypatch.setattr(
+        "bedrock_server_manager.backups.app.check_bsm_offline",
+        lambda *args, **kwargs: (True, None),
+    )
+
+    create_app_backup(
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=db_url,
+        output_path=archive_path,
+        components={"config"},
+        encrypt=False,
+    )
+
+    # Replace destination file with a symlink; restore must refuse
+    outside_target = tmp_path / "outside.json"
+    outside_target.write_text("untouched", encoding="utf-8")
+    cfg_file.unlink()
+    if _try_symlink(cfg_file, outside_target):
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            restore_app_backup(
+                archive_path=archive_path,
+                config_dir=str(config_dir),
+                data_dir=str(data_dir),
+                db_url=db_url,
+                components={"config"},
+            )
+        assert outside_target.read_text(encoding="utf-8") == "untouched"
+
+    # Tamper with payload file bytes (same length, different content) and verify unpack catches SHA-256 mismatch
+    tampered_archive = tmp_path / "tampered.bsmappbackup"
+    with tarfile.open(archive_path, "r") as src_outer:
+        bsm_member = src_outer.getmember("bsm.json")
+        bsm_bytes = src_outer.extractfile(bsm_member).read()
+        payload_member = src_outer.getmember("payload.tar.gz")
+        payload_bytes = src_outer.extractfile(payload_member).read()
+
+    rebuilt_payload = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(payload_bytes), mode="r:gz") as src_inner,
+        gzip.GzipFile(fileobj=rebuilt_payload, mode="wb", mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w|") as dst_inner,
+    ):
+        for member in src_inner.getmembers():
+            data = src_inner.extractfile(member).read() if member.isreg() else b""
+            if member.name.endswith("settings.json"):
+                data = b'{"ok": 1234}'  # same 12-byte length, different hash
+                member.size = len(data)
+            dst_inner.addfile(member, io.BytesIO(data) if member.isreg() else None)
+
+    rebuilt_payload_bytes = rebuilt_payload.getvalue()
+    with tarfile.open(tampered_archive, "w") as dst_outer:
+        bsm_info = tarfile.TarInfo("bsm.json")
+        bsm_info.size = len(bsm_bytes)
+        dst_outer.addfile(bsm_info, io.BytesIO(bsm_bytes))
+        payload_info = tarfile.TarInfo("payload.tar.gz")
+        payload_info.size = len(rebuilt_payload_bytes)
+        dst_outer.addfile(payload_info, io.BytesIO(rebuilt_payload_bytes))
+
+    with pytest.raises(ApplicationBackupError, match="checksum mismatch"):
+        unpack_app_archive(tampered_archive, tmp_path / "unpack_out", materialize=True)
+
+
+async def test_prune_allows_pruning_encrypted_only_catalog_when_key_present(
+    populated_server,
+):
+    backups = populated_server.backups
+    backups.credentials.rotate()
+    await populated_server.settings.set("backups.encryption", True)
+    first = await backups.create_snapshot()
+    second = await backups.create_snapshot()
+    assert first.key_id is not None and second.key_id is not None
+
+    await populated_server.settings.set("retention.backups", 1)
+    result = await backups.prune_managed_snapshots()
+    assert first.filename in result.deleted
+    assert second.filename in result.retained
+
+
+def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
+    tmp_path, monkeypatch
+):
+    import shutil
+    import sqlite3
+
+    from bedrock_server_manager.backups import app as app_backup_module
+    from bedrock_server_manager.backups.app import (
+        ApplicationBackupError,
+        create_app_backup,
+        restore_app_backup,
+    )
+
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    config_dir.mkdir()
+    data_dir.mkdir()
+    cfg_file = config_dir / "settings.json"
+    cfg_file.write_text('{"v": 1}', encoding="utf-8")
+    themes_dir = data_dir / "themes"
+    themes_dir.mkdir()
+    (themes_dir / "theme.css").write_text("body {}", encoding="utf-8")
+
+    db_path = tmp_path / "app.db"
+    db_url = f"sqlite:///{db_path}"
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+    conn.execute("INSERT INTO items (val) VALUES ('from_backup')")
+    conn.commit()
+    conn.close()
+
+    archive_path = tmp_path / "full.bsmappbackup"
+    monkeypatch.setattr(
+        "bedrock_server_manager.backups.app.check_bsm_offline",
+        lambda *args, **kwargs: (True, None),
+    )
+
+    # H11: empty component set rejected at boundary
+    with pytest.raises(ApplicationBackupError, match="At least one component"):
+        create_app_backup(
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            output_path=archive_path,
+            components=set(),
+            encrypt=False,
+        )
+
+    create_app_backup(
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=db_url,
+        output_path=archive_path,
+        components={"config", "data", "database"},
+        encrypt=False,
+    )
+
+    with pytest.raises(ApplicationBackupError, match="At least one component"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components=set(),
+        )
+
+    # H05: symlink in later component ('data') must abort before modifying earlier ('config')
+    cfg_file.write_text('{"v": 2}', encoding="utf-8")
+    outside = tmp_path / "outside.css"
+    outside.write_text("outside", encoding="utf-8")
+    (themes_dir / "theme.css").unlink()
+    if _try_symlink(themes_dir / "theme.css", outside):
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            restore_app_backup(
+                archive_path=archive_path,
+                config_dir=str(config_dir),
+                data_dir=str(data_dir),
+                db_url=db_url,
+                components={"config", "data"},
+            )
+        assert cfg_file.read_text(encoding="utf-8") == '{"v": 2}'
+        (themes_dir / "theme.css").unlink()
+
+    # H03: WAL committed data must survive a failed os.replace during database restore
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("INSERT INTO items (val) VALUES ('committed_in_wal')")
+    conn.commit()
+    conn.close()
+
+    real_replace = app_backup_module.os.replace
+    fail_once = {"failed": False}
+
+    def flaky_replace(src, dst):
+        if not fail_once["failed"] and Path(dst) == db_path:
+            fail_once["failed"] = True
+            raise PermissionError("simulated locked target")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(app_backup_module.os, "replace", flaky_replace)
+    with pytest.raises(PermissionError, match="simulated locked target"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=db_url,
+            components={"database"},
+        )
+
+    verify_conn = sqlite3.connect(db_path)
+    rows = [r[0] for r in verify_conn.execute("SELECT val FROM items ORDER BY id")]
+    verify_conn.close()
+    assert "committed_in_wal" in rows
+
+    # H05: symlinked config_dir root is rejected even when restoring only 'data'
+    real_cfg = tmp_path / "real_cfg"
+    real_cfg.mkdir()
+    symlink_cfg = tmp_path / "symlink_cfg"
+    if _try_symlink(symlink_cfg, real_cfg, target_is_directory=True):
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            restore_app_backup(
+                archive_path=archive_path,
+                config_dir=str(symlink_cfg),
+                data_dir=str(data_dir),
+                db_url=db_url,
+                components={"data"},
+            )
+
+    # H03: persistent os.replace failure with genuine uncheckpointed WAL data preserves snapshot
+    wal_src = tmp_path / "wal_src.db"
+    wal_conn = sqlite3.connect(wal_src)
+    wal_conn.execute("PRAGMA journal_mode=WAL")
+    wal_conn.execute("PRAGMA wal_autocheckpoint=0")
+    wal_conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+    wal_conn.commit()
+    wal_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    wal_conn.execute("INSERT INTO items (val) VALUES ('committed_only_in_wal')")
+    wal_conn.commit()
+
+    crash_db = tmp_path / "crash_target.db"
+    shutil.copy2(wal_src, crash_db)
+    shutil.copy2(Path(f"{wal_src}-wal"), Path(f"{crash_db}-wal"))
+    if Path(f"{wal_src}-shm").exists():
+        shutil.copy2(Path(f"{wal_src}-shm"), Path(f"{crash_db}-shm"))
+    wal_conn.close()
+    assert Path(f"{crash_db}-wal").stat().st_size > 0
+
+    def always_fail_replace(src, dst):
+        if Path(dst) == crash_db:
+            raise PermissionError("persistent lock on target")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(app_backup_module.os, "replace", always_fail_replace)
+    with pytest.raises(
+        ApplicationBackupError, match="Pre-restore SQLite snapshot preserved at:"
+    ) as exc_info:
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=f"sqlite:///{crash_db}",
+            components={"database"},
+        )
+
+    preserved_path = Path(
+        str(exc_info.value).split("Pre-restore SQLite snapshot preserved at: ", 1)[1]
+    )
+    assert preserved_path.is_file()
+    preserved_conn = sqlite3.connect(preserved_path)
+    preserved_rows = [
+        r[0] for r in preserved_conn.execute("SELECT val FROM items ORDER BY id")
+    ]
+    preserved_conn.close()
+    assert "committed_only_in_wal" in preserved_rows

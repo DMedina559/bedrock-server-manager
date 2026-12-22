@@ -77,9 +77,14 @@ def private_directory(path: Path) -> Path:
     return path
 
 
-def credentials_directory(config_dir: str | Path) -> Path:
-    """Return the canonical private directory for all host secret `.key` files."""
-    return private_directory(Path(config_dir) / CREDENTIALS_DIR_NAME)
+def fsync_directory(path: Path) -> None:
+    """Fsync a directory on POSIX systems to make renames durable."""
+    if os.name != "nt":
+        folder = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
 
 
 def atomic_bytes(path: Path, data: bytes) -> None:
@@ -96,37 +101,15 @@ def atomic_bytes(path: Path, data: bytes) -> None:
             os.fsync(stream.fileno())
         os.replace(temporary, path)
         protect(path)
-        if os.name != "nt":
-            folder = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(folder)
-            finally:
-                os.close(folder)
+        fsync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def atomic_json(path: Path, value: Any) -> None:
     """Durably replace a private JSON document without following its symlink."""
-    if path.is_symlink():
-        raise ConfigurationError("Private storage must not be a symbolic link.")
-    descriptor, name = tempfile.mkstemp(prefix=".bsm-", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            protect(temporary)
-            json.dump(value, stream, allow_nan=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        if os.name != "nt":
-            folder = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(folder)
-            finally:
-                os.close(folder)
-    finally:
-        temporary.unlink(missing_ok=True)
+    encoded = json.dumps(value, allow_nan=False).encode("utf-8")
+    atomic_bytes(path, encoded)
 
 
 @contextmanager
@@ -248,6 +231,8 @@ class BackupCredentials:
         self.config_dir = Path(config_dir)
         self.directory = self.config_dir / CREDENTIALS_DIR_NAME
         self.path = self.directory / "backup.key"
+        self._cached_stat: tuple[int, int] | None = None
+        self._cached_store: KeyStore | None = None
 
     def _validate_structure(self, store: KeyStore) -> KeyStore:
         if (
@@ -261,27 +246,59 @@ class BackupCredentials:
             raise ValueError("Invalid backup credential store")
         return store
 
-    def _rotate_incompatible_store(self) -> KeyStore:
-        secret = secrets.token_urlsafe(32)
-        record = KeyRecord(
-            key_id=key_id(secret),
-            secret=SecretStr(secret),
-            created_at=datetime.now(timezone.utc).isoformat(),
-        )
-        store = KeyStore(version=1, active=record.key_id, keys=[record])
-        self._save(store)
-        logger.warning(
-            "Backup keyring %s contained incompatible key identifiers; rotated to a new active backup key (%s). Older encrypted backups will require their original recovery key.",
-            self.path,
-            record.key_id,
-        )
-        return store
+    def _rotate_incompatible_store(self, *, _locked: bool = False) -> KeyStore:
+        def _do_rotate() -> KeyStore:
+            # Re-read under the cross-process lock in case another process already rotated it.
+            if self.path.exists() and not self.path.is_symlink():
+                try:
+                    current = self._validate_structure(
+                        _parse_keyring_bytes(self.path.read_bytes())
+                    )
+                    if all(
+                        key_id(item.secret.get_secret_value()) == item.key_id
+                        for item in current.keys
+                    ):
+                        st = self.path.stat()
+                        self._cached_stat = (st.st_mtime_ns, st.st_size)
+                        self._cached_store = current
+                        return current
+                except Exception:
+                    pass
+                backup_path = self.directory / "backup.key.legacy.bak"
+                if not backup_path.exists():
+                    atomic_bytes(backup_path, self.path.read_bytes())
+            secret = secrets.token_urlsafe(32)
+            record = KeyRecord(
+                key_id=key_id(secret),
+                secret=SecretStr(secret),
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+            store = KeyStore(version=1, active=record.key_id, keys=[record])
+            self._save(store)
+            logger.warning(
+                "Backup keyring %s contained incompatible key identifiers; preserved legacy copy and rotated to a new active backup key (%s). Older encrypted backups will require their original recovery key.",
+                self.path,
+                record.key_id,
+            )
+            return store
 
-    def _load(self) -> KeyStore:
+        if _locked:
+            return _do_rotate()
+        lock_path = self.directory / ".backup.key.lock"
+        with locked_credential_file(lock_path):
+            return _do_rotate()
+
+    def _load(self, *, _locked: bool = False) -> KeyStore:
         private_directory(self.directory)
         if not self.path.exists():
+            self._cached_stat = None
+            self._cached_store = None
             return KeyStore()
         protect(self.path)
+        st = self.path.stat()
+        stat_key = (st.st_mtime_ns, st.st_size)
+        if self._cached_stat == stat_key and self._cached_store is not None:
+            return self._cached_store.model_copy(deep=True)
         try:
             store = self._validate_structure(
                 _parse_keyring_bytes(self.path.read_bytes())
@@ -291,25 +308,33 @@ class BackupCredentials:
         if any(
             key_id(item.secret.get_secret_value()) != item.key_id for item in store.keys
         ):
-            return self._rotate_incompatible_store()
+            return self._rotate_incompatible_store(_locked=_locked)
+        self._cached_stat = stat_key
+        self._cached_store = store.model_copy(deep=True)
         return store
 
     def _save(self, store: KeyStore) -> None:
         atomic_bytes(self.path, _serialize_keyring(store))
+        st = self.path.stat()
+        self._cached_stat = (st.st_mtime_ns, st.st_size)
+        self._cached_store = store.model_copy(deep=True)
 
     def rotate(self) -> KeyRecord:
         with _LOCK:
-            store = self._load()
-            secret = secrets.token_urlsafe(32)
-            record = KeyRecord(
-                key_id=key_id(secret),
-                secret=SecretStr(secret),
-                created_at=datetime.now(timezone.utc).isoformat(),
-            )
-            store.keys.append(record)
-            store.active = record.key_id
-            self._save(store)
-            return record
+            private_directory(self.directory)
+            lock_path = self.directory / ".backup.key.lock"
+            with locked_credential_file(lock_path):
+                store = self._load(_locked=True)
+                secret = secrets.token_urlsafe(32)
+                record = KeyRecord(
+                    key_id=key_id(secret),
+                    secret=SecretStr(secret),
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+                store.keys.append(record)
+                store.active = record.key_id
+                self._save(store)
+                return record
 
     def get(self, identifier: str | None = None) -> KeyRecord:
         with _LOCK:

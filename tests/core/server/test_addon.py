@@ -12,9 +12,9 @@ from bsm_test_utils import (
 )
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.models.addon import ListInstalledAddonsResponse
 from bedrock_server_manager.core.data import SubpackRecord
 from bedrock_server_manager.error import ConfigParseError
+from bedrock_server_manager.models.addon import ListInstalledAddonsResponse
 
 
 async def test_addon_lifecycle_and_subpack_listing(real_bedrock_server):
@@ -153,3 +153,73 @@ def test_subpack_memory_tier_validation():
     for field in ("memory_tier", "memory_performance_tier"):
         with pytest.raises(ValidationError):
             SubpackRecord.model_validate({"folder_name": "default", field: -1})
+
+
+async def test_addon_update_subpack_export_and_world_traversal(
+    real_bedrock_server, tmp_path
+):
+    """Test update_subpack, export_addon, and world_name path traversal rejection."""
+    import zipfile
+
+    from bedrock_server_manager.error import (
+        AppFileNotFoundError,
+        UserInputError,
+    )
+
+    server = real_bedrock_server
+    world_dir = os.path.join(server.paths.server_dir, "worlds", "test_world")
+    rp_dir = os.path.join(world_dir, "resource_packs")
+    os.makedirs(rp_dir, exist_ok=True)
+    rp_path = create_resource_pack(rp_dir, name="exportable", as_zip=False)
+    with open(os.path.join(rp_path, "manifest.json")) as f:
+        rp_uuid = json.load(f)["header"]["uuid"]
+
+    # update_subpack fails before activation
+    with pytest.raises(AppFileNotFoundError):
+        await server.addons.update_subpack(
+            rp_uuid, "resource", "hd_variant", world_name="test_world"
+        )
+
+    await server.addons.enable_addon(rp_uuid, "resource", world_name="test_world")
+
+    # update_subpack rejects non-active pack UUID
+    with pytest.raises(UserInputError, match="not currently active"):
+        await server.addons.update_subpack(
+            "00000000-0000-0000-0000-000000000000",
+            "resource",
+            "hd_variant",
+            world_name="test_world",
+        )
+
+    # update_subpack persists subpack selection for active pack
+    await server.addons.update_subpack(
+        rp_uuid, "resource", "hd_variant", world_name="test_world"
+    )
+    rp_json_path = os.path.join(world_dir, "world_resource_packs.json")
+    with open(rp_json_path) as f:
+        entries = json.load(f)
+    assert entries[0]["pack_id"] == rp_uuid
+    assert entries[0]["subpack"] == "hd_variant"
+
+    # export_addon produces a valid .mcpack archive containing manifest.json
+    export_dir = tmp_path / "exported_addons"
+    exported_path = await server.addons.export_addon(
+        rp_uuid, "resource", str(export_dir), world_name="test_world"
+    )
+    assert exported_path.endswith(".mcpack")
+    assert os.path.isfile(exported_path)
+    with zipfile.ZipFile(exported_path, "r") as zf:
+        assert "manifest.json" in zf.namelist()
+
+    # Path traversal in world_name is rejected across addon operations
+    for bad_world in ("../escape", "nested/world"):
+        with pytest.raises(UserInputError):
+            await server.addons.list_installed_addons(world_name=bad_world)
+        with pytest.raises(UserInputError):
+            await server.addons.update_subpack(
+                rp_uuid, "resource", "hd_variant", world_name=bad_world
+            )
+        with pytest.raises(UserInputError):
+            await server.addons.export_addon(
+                rp_uuid, "resource", str(export_dir), world_name=bad_world
+            )

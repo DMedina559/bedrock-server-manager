@@ -30,6 +30,7 @@ class Scheduler:
         self.context = context
         self.task = None
         self._jobs = {}
+        self._active_schedules: set[str] = set()
         self._slots = asyncio.Semaphore(4)
         self._limit = 4
         self._interval = 60
@@ -58,8 +59,8 @@ class Scheduler:
     async def _configurations(self, server_name=None):
         rows = await self.repository.list()
         return {
-            name: (config, state, server)
-            for name, config, state, server in rows
+            name: (config, state)
+            for name, config, state in rows
             if server_name is None or config["server_name"] == server_name
         }
 
@@ -70,7 +71,7 @@ class Scheduler:
         definitions = await self.configurations(server_name)
         histories = await self.repository.histories(definitions)
         now = datetime.now(timezone.utc)
-        for name, (config, record, legacy) in definitions.items():
+        for name, (config, record) in definitions.items():
             try:
                 self.context.get_server(
                     config["server_name"], require_installation=False
@@ -93,7 +94,6 @@ class Scheduler:
                     schedule_id=name,
                     configuration=config,
                     available=available,
-                    legacy=bool(legacy),
                     next_run_at=(
                         future[0].isoformat()
                         if future and config["enabled"] and available
@@ -199,13 +199,30 @@ class Scheduler:
                 configuration = configuration.model_copy(update={"timezone": zone})
             if previous is None and len(rows) >= 500:
                 raise UserInputError("At most 500 schedules may be configured")
+            if (
+                previous is not None
+                and request.schedule_id in self._active_schedules
+                and configuration.server_name != previous[0].get("server_name")
+            ):
+                raise UserInputError(
+                    "Wait for the active schedule run to finish before changing its server"
+                )
             await self.repository.save(request.schedule_id, configuration.model_dump())
             self._wake.set()
 
     async def delete(self, name):
+        from .runner import has_active_lease
+
         async with self._settings_lock:
             previous = (await self.configurations()).get(name)
-            if previous and previous[1].get("status") == "running":
+            if previous and (
+                name in self._active_schedules
+                or has_active_lease(previous[1])
+                or (
+                    previous[1].get("status") == "running"
+                    and not previous[1].get("lease")
+                )
+            ):
                 from ..error import UserInputError
 
                 raise UserInputError(
@@ -227,51 +244,61 @@ class Scheduler:
         owner = (
             definition.owner
             if definition is not None
-            else (
-                "application"
-                if ":" not in config["task"]
-                else "plugin:" + config["task"].split(":", 1)[0]
-            )
+            else "plugin:" + config["task"].split(":", 1)[0]
         )
-        with self.context.events.operations.scope(
-            "scheduler.run", server_name=server.server_name
-        ) as operation:
-            await self.repository.run(
-                name,
-                slot,
-                run_id=run_id,
-                status="running",
-                correlation_id=current_correlation_id(),
-            )
-            try:
-                await self._execute(config, server, slot, execution=execution)
-            except BaseException as error:
-                failure = error
+        was_active = name in self._active_schedules
+        self._active_schedules.add(name)
+        try:
+            with self.context.events.operations.scope(
+                "scheduler.run", server_name=server.server_name
+            ) as operation:
                 await self.repository.run(
                     name,
                     slot,
                     run_id=run_id,
-                    status=(
-                        "interrupted"
-                        if isinstance(error, asyncio.CancelledError)
-                        else "deferred" if isinstance(error, DeferredRun) else "failed"
-                    ),
-                    error="Scheduled task did not complete; inspect diagnostics and logs.",
+                    status="running",
+                    correlation_id=current_correlation_id(),
                 )
-                raise
-            else:
-                await self.repository.run(name, slot, run_id=run_id, status="completed")
-            finally:
-                if self.context._diagnostics is not None:
-                    self.context._diagnostics.record(
-                        "scheduler",
-                        config["task"],
-                        started=started,
-                        error=failure,
-                        correlation_id=current_correlation_id(),
-                        operation_id=operation.snapshot.operation_id,
-                        owner=owner,
+                try:
+                    await self._execute(config, server, slot, execution=execution)
+                except BaseException as error:
+                    failure = error
+                    await asyncio.shield(
+                        self.repository.run(
+                            name,
+                            slot,
+                            run_id=run_id,
+                            status=(
+                                "interrupted"
+                                if isinstance(error, asyncio.CancelledError)
+                                else (
+                                    "deferred"
+                                    if isinstance(error, DeferredRun)
+                                    else "failed"
+                                )
+                            ),
+                            error="Scheduled task did not complete; inspect diagnostics and logs.",
+                        )
                     )
+                    raise
+                else:
+                    await self.repository.run(
+                        name, slot, run_id=run_id, status="completed"
+                    )
+                finally:
+                    if self.context._diagnostics is not None:
+                        self.context._diagnostics.record(
+                            "scheduler",
+                            config["task"],
+                            started=started,
+                            error=failure,
+                            correlation_id=current_correlation_id(),
+                            operation_id=operation.snapshot.operation_id,
+                            owner=owner,
+                        )
+        finally:
+            if not was_active:
+                self._active_schedules.discard(name)
 
     async def _execute(self, config, server, slot, *, execution=None):
         definition = self.tasks.get_task_definition(config["task"])
@@ -338,7 +365,7 @@ class Scheduler:
                 if definitions is not None
                 else await self.configurations(name)
             )
-            for identifier, (config, state, legacy) in entries.items():
+            for identifier, (config, state) in entries.items():
                 try:
                     definition = self.tasks.get_task_definition(config["task"])
                     if definition is None:
@@ -366,28 +393,34 @@ class Scheduler:
                     async def reconcile(slot, _def=definition):
                         return await _def.reconcile_handler(server, slot)
 
-                    performed = (
-                        await run_schedule(
-                            self.repository,
-                            identifier,
-                            config,
-                            server,
-                            execute,
-                            reconcile=(
-                                reconcile
-                                if definition.reconcile_handler is not None
-                                else None
-                            ),
-                            check_contention=definition.requires_server_lock,
+                    self._active_schedules.add(identifier)
+                    try:
+                        performed = (
+                            await run_schedule(
+                                self.repository,
+                                identifier,
+                                config,
+                                server,
+                                execute,
+                                reconcile=(
+                                    reconcile
+                                    if definition.reconcile_handler is not None
+                                    else None
+                                ),
+                                check_contention=definition.requires_server_lock,
+                            )
+                            or performed
                         )
-                        or performed
-                    )
+                    finally:
+                        self._active_schedules.discard(identifier)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
 
                     def blocked(current, record):
-                        if current == config and not record.get("lease"):
+                        from .runner import has_active_lease
+
+                        if current == config and not has_active_lease(record):
                             record.update(
                                 blocked_reason="preparation_failed",
                                 error="Scheduled work could not be prepared; inspect diagnostics and logs.",
@@ -415,13 +448,14 @@ class Scheduler:
         from uuid import uuid4
 
         from ..error import UserInputError
+        from .runner import clear_lease, has_active_lease
 
         async with self._settings_lock:
             rows = await self.configurations()
             previous = rows.get(request.schedule_id)
             if previous is None:
                 raise UserInputError("Schedule does not exist")
-            config, _, _ = previous
+            config, _ = previous
             if request.revision is not None and signature(config) != request.revision:
                 raise UserInputError("Schedule changed; refresh before trying again")
             if request.action in ("pause", "resume"):
@@ -438,10 +472,16 @@ class Scheduler:
                 )
 
                 def mutate(current, state):
-                    if current != config or state.get("lease"):
+                    if (
+                        current != config
+                        or request.schedule_id in self._active_schedules
+                        or has_active_lease(state)
+                    ):
                         raise UserInputError(
                             "Schedule changed or is already running; refresh first"
                         )
+                    if state.get("lease"):
+                        clear_lease(state)
                     if state.get("requested_slot"):
                         raise UserInputError("A run is already queued")
                     if request.action == "retry":
@@ -465,12 +505,11 @@ class Scheduler:
 
         from ..diagnostics.models import PluginValues, SchedulerDiagnostics
         from ..utils.timezones import timezone_database_available
+        from .runner import has_active_lease
 
         entries = self.context.state.scheduler.records
         enabled = [
-            (config, state)
-            for config, state, legacy in entries.values()
-            if config["enabled"]
+            (config, state) for config, state in entries.values() if config["enabled"]
         ]
         from ..utils.timezones import resolve_timezone
 
@@ -528,8 +567,16 @@ class Scheduler:
                     if key not in ("kind", "last_error_type")
                 },
                 "running_executions": sum(
-                    bool(state.get("lease"))
-                    for config, state, legacy in entries.values()
+                    (schedule_id in self._active_schedules or has_active_lease(state))
+                    for schedule_id, (config, state) in entries.items()
+                ),
+                "stale_leases": sum(
+                    (
+                        bool(state.get("lease"))
+                        and schedule_id not in self._active_schedules
+                        and not has_active_lease(state)
+                    )
+                    for schedule_id, (config, state) in entries.items()
                 ),
                 "concurrency_limit": self._limit,
                 "queued_workers": max(0, len(self._jobs) - self._limit),
@@ -544,7 +591,8 @@ class Scheduler:
             self.task is not None
             and not self.task.done()
             and self._last_tick_monotonic is not None
-            and time.monotonic() - self._last_tick_monotonic < 180
+            and time.monotonic() - self._last_tick_monotonic
+            < max(180, self._interval * 3)
             and self.last_error_type is None
         )
 

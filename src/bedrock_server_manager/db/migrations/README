@@ -1,1 +1,6 @@
-Generic single-database configuration.
+Alembic migration environment for Bedrock Server Manager.
+
+Policy:
+- The baseline revision (`e4d63b721a90`) represents the stable 4.0 schema — the oldest release supported for direct upgrades.
+- Extend the chain linearly within the 4.x lifecycle; only re-baseline when retiring older major-version upgrade paths.
+- Avoid editing released revisions; reconcile schema or dialect fixes in a forward migration and verify zero ORM drift with `alembic.autogenerate.compare_metadata`.

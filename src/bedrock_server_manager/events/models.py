@@ -38,7 +38,7 @@ class EventSubscriptionInfo(EventModel):
     listener_id: str
     name: str
     owner: str
-    kind: Literal["legacy", "hook", "observer"]
+    kind: Literal["kwargs", "hook", "observer"]
     priority: int
     before: tuple[str, ...] = ()
     after: tuple[str, ...] = ()

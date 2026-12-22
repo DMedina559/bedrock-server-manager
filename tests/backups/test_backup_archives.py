@@ -261,7 +261,7 @@ async def test_prepare_new_server_remaps_ports_without_restoring_source(
 ):
     from bedrock_server_manager.api import install
     from bedrock_server_manager.api.backup_restore import prepare_backup_copy
-    from bedrock_server_manager.api.models.backup_restore import (
+    from bedrock_server_manager.models.backup_restore import (
         PrepareBackupCopyRequest,
     )
 
@@ -537,3 +537,351 @@ async def test_live_world_backup_benchmark(
     assert manifest.capture_method == "live"
     assert result.runs[0].verified
     assert result.source_bytes >= spec.total_bytes
+
+
+def test_multithreaded_spool_only_capture_skips_staging_materialization(
+    tmp_path, monkeypatch
+):
+    import hashlib
+
+    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.backups.spool import CaptureSpool
+
+    monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
+
+    source = tmp_path / "src_world"
+    (source / "empty_dir").mkdir(parents=True)
+    (source / "nested" / "deep").mkdir(parents=True)
+
+    expected: dict[str, bytes] = {
+        "empty.bin": b"",
+        "level.dat": b"header-bytes",
+        "large.ldb": b"L" * 16384,
+        "nested/deep/large2.ldb": bytes(range(256)) * 40,
+    }
+    for i in range(40):
+        expected[f"nested/tile_{i:02d}.json"] = f'{{"tile": {i}}}'.encode("utf-8")
+
+    for rel, payload in expected.items():
+        path = source / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    target = staging / "world"
+
+    with CaptureSpool(tmp_path / "captured.bin") as spool:
+        backup_server.copy_source(
+            source,
+            target,
+            spool=spool,
+            materialize=False,
+            max_workers=4,
+        )
+        assert not target.exists()
+        assert (target / "empty_dir") in spool.directories
+        assert (target / "nested" / "deep") in spool.directories
+
+        for rel, payload in expected.items():
+            virtual = target / rel
+            assert spool.has_file(virtual)
+            assert spool.read_bytes(virtual) == payload
+            size, sha256, _ = spool.metadata[virtual]
+            assert size == len(payload)
+            assert sha256 == hashlib.sha256(payload).hexdigest()
+
+        files, dirs = backup_server.inventory(
+            staging, {"world": "included"}, spool=spool
+        )
+        assert "world" in dirs
+        assert "world/empty_dir" in dirs
+        assert "world/nested/deep" in dirs
+        assert len(files) == len(expected)
+        by_path = {item.path: item for item in files}
+        for rel, payload in expected.items():
+            entry = by_path[f"world/{rel}"]
+            assert entry.size == len(payload)
+            assert entry.sha256 == hashlib.sha256(payload).hexdigest()
+
+
+@pytest.mark.parametrize("materialize", [False, True])
+def test_multithreaded_copy_source_size_limits_truncates_small_and_large_files(
+    tmp_path, monkeypatch, materialize
+):
+    import hashlib
+
+    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.backups.spool import CaptureSpool
+
+    monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
+
+    source = tmp_path / "world"
+    source.mkdir()
+    small = source / "level.dat"
+    large = source / "big.ldb"
+    full = source / "untouched.txt"
+    small.write_bytes(b"0123456789ABCDEF")
+    large.write_bytes(b"A" * 10000 + b"B" * 5000)
+    full.write_bytes(b"keep-all")
+
+    target = tmp_path / "out" / "world"
+    limits = {small: 6, large: 9000}
+
+    with CaptureSpool(tmp_path / "captured.bin") as spool:
+        backup_server.copy_source(
+            source,
+            target,
+            spool=spool,
+            materialize=materialize,
+            max_workers=4,
+            size_limits=limits,
+        )
+        assert spool.read_bytes(target / "level.dat") == b"012345"
+        assert spool.read_bytes(target / "big.ldb") == b"A" * 9000
+        assert spool.read_bytes(target / "untouched.txt") == b"keep-all"
+        assert (
+            spool.metadata[target / "big.ldb"][1]
+            == hashlib.sha256(b"A" * 9000).hexdigest()
+        )
+        if materialize:
+            assert (target / "level.dat").read_bytes() == b"012345"
+            assert (target / "big.ldb").read_bytes() == b"A" * 9000
+        else:
+            assert not target.exists()
+
+    with CaptureSpool(tmp_path / "captured_short.bin") as spool:
+        with pytest.raises(BackupRestoreError, match="missing or shorter"):
+            backup_server.copy_source(
+                source,
+                tmp_path / "out2" / "world",
+                spool=spool,
+                materialize=materialize,
+                max_workers=2,
+                size_limits={small: 999},
+            )
+
+
+def test_multithreaded_copy_source_cancellation_and_error_propagation(
+    tmp_path, monkeypatch
+):
+    import threading
+
+    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.backups.spool import CaptureSpool
+
+    source = tmp_path / "many"
+    source.mkdir()
+    for i in range(40):
+        (source / f"f{i:02d}.txt").write_bytes(f"payload-{i}".encode("utf-8"))
+
+    cancel = threading.Event()
+    orig_append = CaptureSpool.append_bytes
+    calls = 0
+
+    def cancelling_append(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls >= 3:
+            cancel.set()
+        return orig_append(self, *args, **kwargs)
+
+    monkeypatch.setattr(CaptureSpool, "append_bytes", cancelling_append)
+    with CaptureSpool(tmp_path / "cancel.bin") as spool:
+        with pytest.raises(InterruptedError):
+            backup_server.copy_source(
+                source,
+                tmp_path / "out_cancel",
+                cancellation_event=cancel,
+                spool=spool,
+                materialize=False,
+                max_workers=4,
+            )
+
+    def failing_append(self, *args, **kwargs):
+        raise OSError("Injected spool write failure")
+
+    monkeypatch.setattr(CaptureSpool, "append_bytes", failing_append)
+    with CaptureSpool(tmp_path / "fail.bin") as spool:
+        with pytest.raises(OSError, match="Injected spool write failure"):
+            backup_server.copy_source(
+                source,
+                tmp_path / "out_fail",
+                spool=spool,
+                materialize=False,
+                max_workers=4,
+            )
+
+
+async def test_snapshot_capture_spools_all_components_without_materializing_contents(
+    populated_server, monkeypatch
+):
+    from bedrock_server_manager.backups import server as backup_server
+
+    server = populated_server
+    observed_staging_entries: list[list[Path]] = []
+    orig_build_payload = backup_server.build_payload
+
+    def spy_build_payload(
+        staging, target, manifest, compression="balanced", *args, **kwargs
+    ):
+        observed_staging_entries.append(list(staging.iterdir()))
+        spool = kwargs.get("spool")
+        assert spool is not None
+        for item in manifest.files:
+            assert spool.has_file(staging / item.path)
+        return orig_build_payload(
+            staging, target, manifest, compression, *args, **kwargs
+        )
+
+    monkeypatch.setattr(backup_server, "build_payload", spy_build_payload)
+
+    for mode in ("world", "selected", "full"):
+        snapshot = await server.backups.create_snapshot(mode=mode, encrypted=False)
+        verified = await server.backups.verify_snapshot(snapshot.backup_id)
+        assert verified.status == "verified"
+
+    assert observed_staging_entries == [[], [], []]
+
+
+async def test_general_io_workers_setting_controls_backup_and_restore_concurrency(
+    populated_server, monkeypatch
+):
+    from pydantic import ValidationError
+
+    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.state.settings import GeneralSettings
+    from bedrock_server_manager.utils.io import (
+        DEFAULT_IO_WORKERS,
+        MAX_IO_WORKERS,
+        resolve_io_workers,
+    )
+
+    assert GeneralSettings().io_workers == 0
+    assert resolve_io_workers(0) == DEFAULT_IO_WORKERS
+    assert resolve_io_workers(1) == 1
+    assert resolve_io_workers(99) == MAX_IO_WORKERS
+    with pytest.raises(ValidationError):
+        GeneralSettings(io_workers=-1)
+    with pytest.raises(ValidationError):
+        GeneralSettings(io_workers=33)
+
+    server = populated_server
+    seen_copy_workers: list[int | None] = []
+    seen_unpack_workers: list[int | None] = []
+    seen_verify_workers: list[int | None] = []
+    orig_copy_source = backup_server.copy_source
+    orig_unpack = backup_server.unpack
+    orig_verify = backup_server.verify_staging
+
+    def spy_copy_source(*args, **kwargs):
+        seen_copy_workers.append(kwargs.get("max_workers"))
+        return orig_copy_source(*args, **kwargs)
+
+    def spy_unpack(*args, **kwargs):
+        seen_unpack_workers.append(kwargs.get("max_workers"))
+        return orig_unpack(*args, **kwargs)
+
+    def spy_verify(*args, **kwargs):
+        seen_verify_workers.append(kwargs.get("max_workers"))
+        return orig_verify(*args, **kwargs)
+
+    monkeypatch.setattr(backup_server, "copy_source", spy_copy_source)
+    monkeypatch.setattr(backup_server, "unpack", spy_unpack)
+    monkeypatch.setattr(backup_server, "verify_staging", spy_verify)
+
+    await server.settings.set("general.io_workers", 1)
+    snapshot = await server.backups.create_snapshot(mode="world", encrypted=False)
+    plan = await server.backups.plan_restore(
+        snapshot.backup_id, ["world"], dry_run=True
+    )
+    assert plan.checked_files > 0
+    assert seen_copy_workers == [1]
+    assert seen_unpack_workers == [1]
+    assert seen_verify_workers == [1]
+
+    seen_copy_workers.clear()
+    seen_unpack_workers.clear()
+    seen_verify_workers.clear()
+    await server.settings.set("general.io_workers", 0)
+    snapshot2 = await server.backups.create_snapshot(mode="world", encrypted=False)
+    plan2 = await server.backups.plan_restore(
+        snapshot2.backup_id, ["world"], dry_run=True
+    )
+    assert plan2.checked_files > 0
+    assert seen_copy_workers == [DEFAULT_IO_WORKERS]
+    assert seen_unpack_workers == [DEFAULT_IO_WORKERS]
+    assert seen_verify_workers == [DEFAULT_IO_WORKERS]
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_extract_archive_and_atomic_world_archive_concurrent(tmp_path, workers):
+    import zipfile
+
+    from bedrock_server_manager.core.files import (
+        atomic_world_archive,
+        extract_archive,
+    )
+    from bedrock_server_manager.utils.io import copy_tree_concurrent
+
+    source = tmp_path / "world_src"
+    (source / "empty_sub").mkdir(parents=True)
+    (source / "resource_packs" / "pack_a").mkdir(parents=True)
+    expected: dict[str, bytes] = {"level.dat": b"world-header"}
+    for i in range(30):
+        expected[f"resource_packs/pack_a/tex_{i:02d}.png"] = (
+            f"png-data-{i}".encode() * 64
+        )
+    for rel, content in expected.items():
+        path = source / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    # Round-trip atomic_world_archive -> extract_archive
+    mcworld = tmp_path / f"export_{workers}.mcworld"
+    atomic_world_archive(str(source), str(mcworld), max_workers=workers)
+
+    extracted = tmp_path / f"extracted_{workers}"
+    with zipfile.ZipFile(mcworld, "r") as zf:
+        extract_archive(zf, extracted, max_workers=workers)
+
+    # Ensure all per-thread ZipFile handles are closed (critical on Windows)
+    mcworld.unlink()
+    assert (extracted / "empty_sub").is_dir()
+    for rel, content in expected.items():
+        assert (extracted / rel).read_bytes() == content
+
+    # Verify copy_tree_concurrent
+    copied = tmp_path / f"copied_{workers}"
+    copy_tree_concurrent(extracted, copied, max_workers=workers)
+    assert (copied / "empty_sub").is_dir()
+    for rel, content in expected.items():
+        assert (copied / rel).read_bytes() == content
+
+
+def test_extract_archive_concurrent_enforces_size_limit_and_bytesio(tmp_path):
+    import zipfile
+
+    from bedrock_server_manager.core.files import extract_archive
+
+    # In-memory BytesIO ZipFile falls back cleanly to sequential extraction
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("a.txt", b"hello")
+        zf.writestr("sub/b.txt", b"world")
+    buf.seek(0)
+    mem_out = tmp_path / "mem_out"
+    with zipfile.ZipFile(buf, "r") as zf:
+        extract_archive(zf, mem_out, max_workers=4)
+    assert (mem_out / "a.txt").read_bytes() == b"hello"
+    assert (mem_out / "sub" / "b.txt").read_bytes() == b"world"
+
+    # Concurrent size limit enforcement on disk archive
+    big_zip = tmp_path / "big.zip"
+    with zipfile.ZipFile(big_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for i in range(10):
+            zf.writestr(f"f{i}.bin", b"X" * 1024)
+    with zipfile.ZipFile(big_zip, "r") as zf:
+        with pytest.raises(zipfile.BadZipFile, match="exceeds limit"):
+            extract_archive(zf, tmp_path / "boom", max_total_bytes=2048, max_workers=4)
+    big_zip.unlink()

@@ -19,17 +19,24 @@ restricted connection. Set `web.forwarded_allow_ips` to the immediate proxy's
 IP address or CIDR, for example `192.168.1.1` for an OPNsense router or
 `127.0.0.1` for a local add-on Nginx proxy. Avoid `*` unless the backend is
 accessible only to trusted proxies. BSM checks the immediate peer before
-processing `X-Forwarded-For`, `X-Forwarded-Proto`, or `X-Ingress-Path` for HTTP
-and WebSocket requests. Uvicorn's outer proxy-header processing is disabled;
-the application owns this policy so the original peer remains available.
+processing `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`,
+`X-Forwarded-Prefix`, or legacy `X-Ingress-Path` for HTTP and WebSocket
+requests. Uvicorn's outer proxy-header processing is disabled; the application
+owns this policy so the original peer remains available.
 
 For Home Assistant ingress or a subpath deployment, the gateway must **strip
-the external prefix** before forwarding and set `X-Ingress-Path` to that
-prefix. For example, the external URL `/api/hassio_ingress/token/app/` is
-forwarded as `/app/`, with `X-Ingress-Path: /api/hassio_ingress/token`.
-Preserving the prefix in the forwarded request is not supported. A trailing
-slash on the header is normalized; malformed prefixes are rejected. Untrusted
-clients' forwarding headers are ignored.
+the external prefix** before forwarding and set `X-Forwarded-Prefix` (or legacy
+`X-Ingress-Path`) to that prefix. For example, the external URL
+`/api/hassio_ingress/token/app/` is forwarded as `/app/`, with
+`X-Forwarded-Prefix: /api/hassio_ingress/token`. When both headers are present
+(such as Home Assistant 2026.12+), `X-Forwarded-Prefix` takes precedence and is
+applied once; an empty `X-Forwarded-Prefix` falls back to `X-Ingress-Path`.
+Note that Home Assistant releases prior to 2026.12 do not overwrite client-sent
+`X-Forwarded-Prefix` headers—if running behind an older Home Assistant release,
+either require Home Assistant 2026.12+ or clear `X-Forwarded-Prefix` in your
+add-on proxy until upgraded. Preserving the prefix in the forwarded request is
+not supported. A trailing slash on the header is normalized; malformed prefixes
+are rejected. Untrusted clients' forwarding headers are ignored.
 
 The frontend receives its prefix through the single `app-asset-base` element
 in the served HTML. API, WebSocket, router, and asset URLs use that runtime
@@ -49,7 +56,7 @@ http://:8088 {
     redir /api/hassio_ingress/test-token /api/hassio_ingress/test-token/ 302
     handle_path /api/hassio_ingress/test-token/* {
         reverse_proxy 192.168.1.100:11325 {
-            header_up X-Ingress-Path /api/hassio_ingress/test-token
+            header_up X-Forwarded-Prefix /api/hassio_ingress/test-token
         }
     }
     handle {
@@ -62,7 +69,7 @@ Replace the upstream IP, trust the router's upstream source IP in BSM, and
 open `http://ROUTER_IP:8088/api/hassio_ingress/test-token/`. To test HTTPS, use
 a TLS-enabled domain in Caddy instead. In the OPNsense plugin GUI, configure
 a `handle_path` handler for `/api/hassio_ingress/test-token/*` and attach a
-`header_up X-Ingress-Path /api/hassio_ingress/test-token` header. Test nested
+`header_up X-Forwarded-Prefix /api/hassio_ingress/test-token` header. Test nested
 page refreshes, redirects, downloads, themes, plugin content, and live updates.
 
 HTML and token responses use `Cache-Control: no-store`. Fingerprinted build

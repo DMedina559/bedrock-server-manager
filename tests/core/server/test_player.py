@@ -49,7 +49,7 @@ async def test_player_log_parsing_and_scanning(real_bedrock_server):
     assert [e[:3] for e in valid_events] == [("connect", "player1", "12345")]
 
     # Full scan and incremental scan
-    server.player_tracker._last_log_offset = 0
+    server.player_tracker.reset()
     with open(server.paths.server_log_path, "w") as f:
         f.write("[INFO] Player connected: player1, xuid: 12345\n")
 
@@ -66,18 +66,18 @@ async def test_player_log_parsing_and_scanning(real_bedrock_server):
     assert [p["name"] for p in all_players] == ["player1", "player2"]
 
 
-async def test_update_online_players(real_bedrock_server, dummy_player_command):
+async def test_live_online_players(real_bedrock_server, dummy_player_command):
     server = real_bedrock_server
     await server.start()
     xuid = "2535413537906883"
     player = "IntegrationPlayer"
     await server.send_command(dummy_player_command("PLAYER_JOIN", player, xuid))
     async with asyncio.timeout(5):
-        while not await server.player_tracker.update_online_players():
+        while not server.players:
             await asyncio.sleep(0.01)
     assert server.players == [{"name": player, "xuid": xuid}]
     await server.send_command(dummy_player_command("PLAYER_LEAVE", player, xuid))
     async with asyncio.timeout(5):
-        while await server.player_tracker.update_online_players():
+        while server.players:
             await asyncio.sleep(0.01)
     assert server.players == []

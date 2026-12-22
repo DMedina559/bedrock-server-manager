@@ -95,11 +95,14 @@ class LogStreamer:
                 for topic in active_topics:
                     if topic.startswith("server_log:") and subscriptions.get(topic):
                         server_name = topic.split(":", 1)[1]
-                        server = (
-                            self.server_provider(server_name)
-                            if callable(self.server_provider)
-                            else None
-                        )
+                        try:
+                            server = (
+                                self.server_provider(server_name)
+                                if callable(self.server_provider)
+                                else None
+                            )
+                        except Exception:
+                            server = None
                         if server:
                             runs = server.process.console_runs
                             if runs:
@@ -117,7 +120,14 @@ class LogStreamer:
                 async def deliver(job):
                     async with delivery_slots:
                         callback, arguments = job
-                        await callback(*arguments)
+                        try:
+                            await callback(*arguments)
+                        except Exception as delivery_error:
+                            self._failures.report(
+                                f"log-delivery:{arguments[0] if arguments else 'unknown'}",
+                                "Log delivery (%s) failed: %s",
+                                delivery_error,
+                            )
 
                 delivery_slots = asyncio.Semaphore(16)
                 if deliveries:
@@ -129,9 +139,13 @@ class LogStreamer:
                         and subscriptions.get(topic)
                         and callable(self.server_provider)
                     ):
-                        server = self.server_provider(topic.split(":", 1)[1])
-                        for run in server.process.console_runs:
-                            watched.add((topic, run.log_path))
+                        try:
+                            server = self.server_provider(topic.split(":", 1)[1])
+                        except Exception:
+                            server = None
+                        if server is not None:
+                            for run in server.process.console_runs:
+                                watched.add((topic, run.log_path))
                 for key in list(self.file_positions):
                     if key not in watched:
                         self.file_positions.pop(key, None)
@@ -190,6 +204,7 @@ class LogStreamer:
             offset = max(0, cursor - start)
             pending = len(decoder.getstate()[0])
             text = decoder.decode(data[offset:])
+            file_id = await asyncio.to_thread(self._file_id, run.log_path, stat)
             await self.connection_manager.broadcast_to_topic(
                 topic,
                 {
@@ -198,7 +213,7 @@ class LogStreamer:
                     "data": text,
                     "start": start + offset - pending,
                     "end": end - len(decoder.getstate()[0]),
-                    "file_id": self._file_id(run.log_path, stat),
+                    "file_id": file_id,
                     "generation": run.generation,
                     "live": not run.closed.is_set(),
                     "gap": start > cursor,
@@ -250,7 +265,7 @@ class LogStreamer:
         if topic.startswith("server_log:") and callable(self.server_provider):
             server = self.server_provider(topic.split(":", 1)[1])
             if server is not None:
-                return server.process.log_path
+                return await asyncio.to_thread(lambda: server.process.log_path)
         return None
 
     @staticmethod
@@ -267,7 +282,7 @@ class LogStreamer:
             raise FileNotFoundError("Log is unavailable.")
         async with aiofiles.open(path, "rb") as file:
             stat = await asyncio.to_thread(os.fstat, file.fileno())
-            identity = self._file_id(path, stat)
+            identity = await asyncio.to_thread(self._file_id, path, stat)
             if file_id is not None and file_id != identity:
                 raise ValueError("Log file changed; reload the viewer.")
             end = stat.st_size if before is None else before
@@ -323,6 +338,7 @@ class LogStreamer:
                 self.file_positions[key] = end
                 self._file_identities[key] = identity
                 if new_content:
+                    file_id = await asyncio.to_thread(self._file_id, file_path, stat)
                     await self.connection_manager.broadcast_to_topic(
                         topic,
                         {
@@ -331,7 +347,7 @@ class LogStreamer:
                             "data": new_content,
                             "start": current_pos - pending,
                             "end": end - len(decoder.getstate()[0]),
-                            "file_id": self._file_id(file_path, stat),
+                            "file_id": file_id,
                         },
                     )
             self._failures.recover(file_path)

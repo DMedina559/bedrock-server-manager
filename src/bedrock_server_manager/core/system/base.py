@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 import aiofiles
-import aiofiles.os
 import aiofiles.ospath
 import aiohttp
 
@@ -160,10 +159,14 @@ async def set_server_folder_permissions(server_dir: str) -> None:  # noqa: C901
                 for root, dirs, files in os.walk(server_dir, topdown=True):
                     for d in dirs:
                         dir_path = os.path.join(root, d)
+                        if os.path.islink(dir_path):
+                            continue
                         os.chown(dir_path, current_uid, current_gid)  # type: ignore[attr-defined]
                         os.chmod(dir_path, 0o775)
                     for f in files:
                         file_path = os.path.join(root, f)
+                        if os.path.islink(file_path):
+                            continue
                         os.chown(file_path, current_uid, current_gid)  # type: ignore[attr-defined]
                         # The main executable needs execute permissions.
                         if os.path.basename(file_path) == "bedrock_server":
@@ -378,8 +381,13 @@ class ProcessResourceMonitor:
                 self._cleanup_stale_processes()
                 self._last_cleanup = time.monotonic()
             cached = self._processes.get(process.pid)
-            if cached is not None and cached.create_time() != process.create_time():
-                self._processes.pop(process.pid, None)
+            if cached is not None:
+                try:
+                    if cached.create_time() != process.create_time():
+                        self._processes.pop(process.pid, None)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    self._processes.pop(process.pid, None)
+                    return None
             return self._get_stats(process)
 
     def _get_stats(self, process: "psutil.Process") -> Optional[Dict[str, Any]]:
@@ -421,7 +429,7 @@ class ProcessResourceMonitor:
 
                 create_time = cached_process.create_time()  # timestamp
                 current_timestamp = time.time()
-                uptime_seconds = current_timestamp - create_time
+                uptime_seconds = max(0.0, current_timestamp - create_time)
                 uptime_str = str(timedelta(seconds=int(uptime_seconds)))
 
                 return {

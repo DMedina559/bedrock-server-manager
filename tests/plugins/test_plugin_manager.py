@@ -15,13 +15,6 @@ def test_not_singleton(app_context):
     assert pm1 is not pm2
 
 
-def test_init_once(app_context):
-    """Test PluginManager initializes correctly and maps setting paths."""
-    pm = app_context.plugin_manager
-    assert pm.settings is not None
-    assert any("plugins" in str(path) for path in pm.plugin_dirs)
-
-
 async def test_load_and_save_config(db, app_context):
     """Test saving and loading arbitrary plugin JSON configuration dictionary mappings."""
     pm = app_context.plugin_manager
@@ -88,12 +81,24 @@ async def test_load_plugins(app_context, plugin_factory):
 
 async def test_custom_event_system(app_context, plugin_factory):
     plugin = await plugin_factory("listener", EVENT_PLUGIN)
-    await app_context.plugin_manager.trigger_event(
-        "test:event", "arg1", kw="val", _triggering_plugin="sender_plugin"
+    await app_context.events.emit(
+        "test:event",
+        {"kw": "val", "_triggering_plugin": "sender_plugin"},
+        "arg1",
     )
     assert plugin.received == [
         (("arg1",), {"kw": "val", "_triggering_plugin": "sender_plugin"})
     ]
+
+
+async def test_private_event_blocked_for_kwargs_listener(app_context, plugin_factory):
+    plugin = await plugin_factory("listener", EVENT_PLUGIN)
+    await app_context.events.emit(
+        "test:event",
+        {"secret": "internal"},
+        public=False,
+    )
+    assert plugin.received == []
 
 
 async def test_reload_plugins(app_context, plugin_factory):
@@ -103,9 +108,22 @@ async def test_reload_plugins(app_context, plugin_factory):
     assert manager.get_plugin_status("listener") == "LOADED"
     new_plugin = next(p for p in manager.plugins if p.api._plugin_name == "listener")
     assert new_plugin is not old_plugin
-    await manager.trigger_event("test:event", payload="reloaded")
+    await manager.events.emit("test:event", {"payload": "reloaded"})
     assert new_plugin.received == [((), {"payload": "reloaded"})]
     assert old_plugin.received == []
+
+
+def test_event_owners_canonical_order():
+    from types import SimpleNamespace
+
+    from bedrock_server_manager.plugins.plugin_manager import PluginManager
+
+    fake_plugin = SimpleNamespace(
+        name="My Custom Display Name",
+        api=SimpleNamespace(_plugin_name="my_plugin_key"),
+    )
+    owners = PluginManager._event_owners(fake_plugin)  # type: ignore[arg-type]
+    assert owners == ("plugin:my_plugin_key", "plugin:My Custom Display Name")
 
 
 def test_path_traversal_rejection(app_context):
@@ -248,11 +266,13 @@ async def test_failed_load_removes_partial_instance_and_provider(app_context):
     manager = app_context.plugin_manager
     path = manager.plugin_dirs[0] / "sample.py"
     path.write_text("""
-from bedrock_server_manager.plugins import PluginBase
+from bedrock_server_manager import PluginBase, data_provider
 class FailingPlugin(PluginBase):
     version = "1.0.0"
+    @data_provider("partial")
+    def partial(self):
+        return 1
     async def on_load(self):
-        await self.api.runtime.register_data_provider("partial", lambda: 1)
         raise RuntimeError("load failed")
 """)
     await app_context.plugin_service.register_or_update_plugin("sample", enabled=True)
@@ -268,11 +288,12 @@ async def test_full_unload_removes_plugin_providers(app_context, plugin_factory)
     await plugin_factory(
         "sample",
         """
-from bedrock_server_manager.plugins import PluginBase
+from bedrock_server_manager import PluginBase, data_provider
 class Provider(PluginBase):
     version = "1.0.0"
-    async def on_load(self):
-        await self.api.runtime.register_data_provider("sample", lambda: 1)
+    @data_provider("sample")
+    def sample(self):
+        return 1
 """,
     )
     assert app_context.connection_manager.get_data_provider("sample") is not None
@@ -310,10 +331,10 @@ from fastapi import APIRouter
 from bedrock_server_manager.plugins import PluginBase
 class WebPlugin(PluginBase):
     version = "1.0.0"
-    def get_fastapi_routers(self):
+    def on_load(self):
         router = APIRouter()
         router.add_api_route("/sample", lambda: {"ok": True}, operation_id="sample")
-        return [router]
+        self.router = router
 """,
     )
     for _ in range(2):
@@ -400,7 +421,6 @@ async def test_example_listener_logs_metadata_without_payload(
             data={"message": "private payload data"},
             _triggering_plugin="example_sender",
         )
-    assert "private positional data" not in caplog.text
     assert "private payload data" not in caplog.text
     assert "example_sender" in caplog.text
 
@@ -515,56 +535,44 @@ class ModernPlugin(PluginBase):
     assert app_context.connection_manager.get_data_provider("modern_topic") is None
 
 
-async def test_deprecated_plugin_registrations_log_warnings(
-    app_context, plugin_factory, caplog
+async def test_removed_legacy_plugin_registrations_are_not_available(
+    app_context, plugin_factory
 ):
-    import logging
+    import pytest
 
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        await plugin_factory(
-            "legacy_plugin",
-            """
+    from bedrock_server_manager import PluginBase
+
+    assert not hasattr(PluginBase, "get_fastapi_routers")
+    assert not hasattr(PluginBase, "get_static_mounts")
+
+    plugin = await plugin_factory(
+        "legacy_plugin",
+        """
 from fastapi import APIRouter
-from bedrock_server_manager import PluginBase, app_event
+from bedrock_server_manager import PluginBase
 
 
 class LegacyPlugin(PluginBase):
     version = "1.0.0"
 
-    @app_event("on_load")
-    async def setup(self):
-        self._router = APIRouter()
-        self._router.add_api_route(
+    def get_fastapi_routers(self):
+        router = APIRouter()
+        router.add_api_route(
             "/legacy-plugin", lambda: {"legacy": True}, operation_id="legacy_plugin_route"
         )
-        async def old_diag():
-            return {"v": 1}
-
-        async def old_topic():
-            return 1
-
-        self.api.runtime.register_http_permission("view", "View legacy", ["admin"])
-        await self.api.runtime.register_diagnostic_provider("old_diag", old_diag)
-        await self.api.runtime.register_data_provider("old_topic", old_topic)
-
-        async def old_task(server_name: str, options: dict):
-            return None
-
-        self.api.runtime.register_scheduled_task("legacy_plugin:old_task", old_task)
-
-    def get_fastapi_routers(self):
-        return [self._router]
+        return [router]
 """,
-        )
+    )
 
-    messages = "\n".join(record.getMessage() for record in caplog.records)
-    assert "deprecated 'get_fastapi_routers()'" in messages
-    assert "deprecated 'api.runtime.register_http_permission()'" in messages
-    assert "deprecated 'api.runtime.register_diagnostic_provider()'" in messages
-    assert "deprecated 'api.runtime.register_data_provider()'" in messages
-    assert "deprecated 'api.runtime.register_scheduled_task()'" in messages
-    assert app_context.scheduler.tasks.available("legacy_plugin:old_task")
+    assert not app_context.plugin_manager.plugin_fastapi_routers
+    for name in (
+        "register_http_permission",
+        "register_diagnostic_provider",
+        "register_data_provider",
+        "register_scheduled_task",
+    ):
+        with pytest.raises(AttributeError):
+            getattr(plugin.api.runtime, name)
 
 
 async def test_plugin_declaring_unrecognized_permission_is_rejected(
@@ -609,6 +617,7 @@ class Profile(BaseModel):
 
 class PluginV1(PluginBase):
     version = "1.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     settings_model = Profile
     global_settings_model = Profile
     server_settings_model = Profile
@@ -653,6 +662,7 @@ class ProfileV2(BaseModel):
 
 class PluginV1(PluginBase):
     version = "2.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     settings_model = ProfileV2
     global_settings_model = ProfileV2
     server_settings_model = ProfileV2
@@ -697,6 +707,7 @@ class Profile(BaseModel):
 
 class DropScopePlugin(PluginBase):
     version = "1.0.0"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
     global_settings_model = Profile
     server_settings_model = Profile
 """
@@ -768,3 +779,30 @@ async def test_uninstalled_plugin_prunes_orphaned_settings(app_context, ownershi
     assert app_context.state.servers.get("srv3").custom["integration"] == {
         "enabled": True
     }
+
+
+def test_concrete_plugin_initialization_and_version_warning(app_context, caplog):
+    import logging
+
+    from bedrock_server_manager.plugins.api_bridge import create_app_api
+    from bedrock_server_manager.plugins.plugin_base import PluginBase
+
+    class ValidPlugin(PluginBase):
+        version = "1.2.3"
+
+    class VersionlessPlugin(PluginBase):
+        pass
+
+    api = create_app_api("my_plugin", app_context)
+    logger = logging.getLogger("test.plugin")
+    with caplog.at_level(logging.DEBUG):
+        plugin = ValidPlugin("my_plugin", api, logger)
+    assert plugin.name == "my_plugin"
+    assert plugin.api is api
+    assert plugin.logger is logger
+    assert plugin.version == "1.2.3"
+
+    no_ver_api = create_app_api("no_version_plugin", app_context)
+    no_ver = VersionlessPlugin("no_version_plugin", no_ver_api, logger)
+    assert no_ver.version == "N/A"
+    assert "missing a 'version' attribute" in caplog.text

@@ -96,7 +96,7 @@ All contributions should be made via Pull Requests from a feature branch in your
 ### Making Changes
 
 1.  Make your code changes, write tests, and update documentation as needed.
-2.  Commit your changes with clear and concise commit messages. We strongly encourage [Conventional Commits](https://www.conventionalcommits.org/) but it's not enirely enforced.
+2.  Commit your changes with clear and concise commit messages. We strongly encourage [Conventional Commits](https://www.conventionalcommits.org/) but it's not entirely enforced.
     ```bash
     git add .
     git commit -m "feat: add multi user support"

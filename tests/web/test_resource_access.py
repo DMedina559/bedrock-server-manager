@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from bedrock_server_manager.db.models import IntegrationToken, Server, User
 from bedrock_server_manager.state.updates import AccountPatch
 from bedrock_server_manager.web.access_policy import Permission
-from bedrock_server_manager.web.deps.auth import get_admin_user, require_permissions
+from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
 from tests.web.helpers import issue_token
 
@@ -44,7 +44,7 @@ def scoped_test_routes(test_app):
         return {"server": server_name}
 
     @test_app.get("/_legacy")
-    async def legacy(user=Security(get_admin_user)):
+    async def legacy(user=Security(get_current_user)):
         return {"username": user.username}
 
 
@@ -194,6 +194,15 @@ async def test_user_identity_reuse_does_not_transfer_token_or_new_session(
 ):
     issued = await issue(auth_client)
     async with app_context.storage.transaction() as session:
+        from sqlalchemy import update
+
+        from bedrock_server_manager.db.models import AuditLog
+
+        await session.execute(
+            update(AuditLog)
+            .where(AuditLog.user_id == test_user.id)
+            .values(user_id=None)
+        )
         await session.execute(delete(User).where(User.id == test_user.id))
         session.add(
             User(
@@ -258,8 +267,9 @@ async def test_task_reads_do_not_cross_integration_credentials(
     ).status_code == 404
 
 
+@pytest.mark.parametrize("header_auth", [False, True])
 async def test_websocket_token_topics_and_revocation(
-    admin_auth_client, websocket_client, app_context, access_servers
+    admin_auth_client, websocket_client, app_context, access_servers, header_auth
 ):
     import json
 
@@ -270,10 +280,12 @@ async def test_websocket_token_topics_and_revocation(
         permissions=["account:read", "servers:read"],
         server_ids=[access_servers["alpha"]],
     )
-    async with websocket_client() as socket:
-        await socket.send(
-            json.dumps({"action": "authenticate", "token": issued["token"]})
-        )
+    headers = {"Authorization": f"Bearer {issued['token']}"} if header_auth else {}
+    frame = {"action": "authenticate"}
+    if not header_auth:
+        frame["token"] = issued["token"]
+    async with websocket_client(additional_headers=headers) as socket:
+        await socket.send(json.dumps(frame))
         assert json.loads(await socket.recv())["status"] == "success"
         for topic, expected in (
             ("resource-monitor:alpha", "success"),

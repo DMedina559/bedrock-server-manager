@@ -2,6 +2,7 @@
 
 import ast
 import importlib
+import importlib.util
 import inspect
 import sys
 from pathlib import Path
@@ -111,8 +112,7 @@ def check_source(source, package, signatures):
             continue
         names = resolve(node.func)
         if isinstance(parents.get(node), ast.Expr) and (
-            names & async_names
-            or any(name.endswith((".api.send_event", ".run_task")) for name in names)
+            names & async_names or any(name.endswith(".run_task") for name in names)
         ):
             errors.append(
                 f"line {node.lineno}: asynchronous operation must be awaited or scheduled"
@@ -156,7 +156,9 @@ def check_repository():
                 if root.name == "src"
                 else ".".join(path.relative_to(ROOT).parent.parts)
             )
-            count, failures = check_source(path.read_text(), package, signatures)
+            count, failures = check_source(
+                path.read_text(encoding="utf-8"), package, signatures
+            )
             checked += count
             errors.extend(f"{path.relative_to(ROOT)}:{failure}" for failure in failures)
     return checked, errors

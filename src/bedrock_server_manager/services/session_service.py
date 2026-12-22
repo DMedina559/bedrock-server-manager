@@ -193,6 +193,14 @@ class SessionService:
                 except IntegrityError:
                     if retry:
                         raise
+                except Exception as error:
+                    if (
+                        not isinstance(
+                            getattr(error, "__cause__", None), IntegrityError
+                        )
+                        or retry
+                    ):
+                        raise
             if attempts > limit:
                 raise HTTPException(
                     429,
@@ -253,6 +261,8 @@ class SessionService:
             orphan = (
                 ~select(User.access_id).where(User.access_id == model.owner_id).exists()
             )
+            if model is PasskeyChallenge:
+                orphan = model.owner_id.is_not(None) & orphan
             orphan_queries.append((model, columns, key, orphan))
 
         expired_queries = (
@@ -802,6 +812,7 @@ class SessionService:
 
     def _cipher(self, create=False):
         from ..backups import credentials
+        from ..error import ConfigurationError
 
         path = self._mfa_key_path()
         lock_path = path.parent / ".mfa.key.lock"
@@ -817,7 +828,7 @@ class SessionService:
             credentials.protect(path.parent, directory=True)
             credentials.protect(path)
             return Fernet(path.read_bytes().strip())
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, ConfigurationError) as error:
             raise HTTPException(
                 503,
                 "MFA key unavailable; restore the configuration key or use a recovery code",
@@ -1163,10 +1174,18 @@ class SessionService:
         return await self.passkeys.rename_passkey(owner_id, passkey_id, name)
 
     async def revoke_passkey(
-        self, owner_id: str, passkey_id: str, *, is_admin_role: bool = False
+        self,
+        owner_id: str,
+        passkey_id: str,
+        *,
+        is_admin_role: bool = False,
+        keep_session_id: str | None = None,
     ) -> None:
         return await self.passkeys.revoke_passkey(
-            owner_id, passkey_id, is_admin_role=is_admin_role
+            owner_id,
+            passkey_id,
+            is_admin_role=is_admin_role,
+            keep_session_id=keep_session_id,
         )
 
     async def begin_passkey_authentication(
@@ -1209,7 +1228,11 @@ class SessionService:
         )
 
     async def revoke_credentials(self, owner_id):
+        username = None
         async with self.context.storage.transaction() as session:
+            username = await session.scalar(
+                select(User.username).where(User.access_id == owner_id)
+            )
             await session.execute(
                 update(IntegrationToken)
                 .where(
@@ -1220,4 +1243,7 @@ class SessionService:
             )
             self.add_event(session, owner_id, "all_integration_credentials_revoked")
         await self.publish(owner_id, "all_integration_credentials_revoked")
-        await self.context.access_service.notify(kind="credentials_changed")
+        if username:
+            await self.context.access_service.notify(
+                username, kind="credentials_changed"
+            )

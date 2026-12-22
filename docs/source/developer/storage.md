@@ -12,7 +12,9 @@ Runtime process handles and live metrics are not persistent configuration. Avoid
 
 ## Database evolution
 
-Add schema changes under `db/migrations/versions`; preserve an upgrade path for existing installations. Test migration from the preceding schema, reopening the database and retained data. Package migration resources with the application. Database rollback requires a compatible backup, not merely an older Python package.
+Add schema changes under `db/migrations/versions`; preserve an upgrade path for all supported releases within the same major version. The migration baseline represents the oldest version supported for direct upgrades (currently the stable `4.0` schema, revision `e4d63b721a90`) rather than the newest release. Consolidate older migrations only when retiring an older major-version upgrade path.
+
+Avoid modifying released migration files; reconcile schema, index, or dialect discrepancies through forward migrations so existing installations converge cleanly. Test migration from the preceding schema, reopening the database and retained data, and verify zero ORM-vs-migration drift via Alembic metadata comparison. Package migration resources with the application. Database rollback requires a compatible backup, not merely an older Python package.
 
 The tests use isolated file-backed databases and a migrated template for ordinary cases. Migration tests create their own starting schema. Never share sessions, mutable application state or event-loop resources between tests.
 

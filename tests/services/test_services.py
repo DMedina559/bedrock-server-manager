@@ -1,84 +1,63 @@
+import pytest
+
 from bedrock_server_manager.db.storage import Storage
 from bedrock_server_manager.services.plugin_service import PluginService
 from bedrock_server_manager.services.server_service import ServerService
 from bedrock_server_manager.services.settings_service import SettingsService
 from bedrock_server_manager.services.user_service import UserService
 from bedrock_server_manager.state.app_state import AppState
+from bedrock_server_manager.state.updates import AccountPatch
 
 
-async def test_settings_service_get_and_update(app_context):
-    service = app_context.settings_service
-    await service.update_setting("web.port", 9090)
-    assert service.get("web.port") == 9090
-    all_settings = await service.get_all_settings()
-    assert all_settings["web"]["port"] == 9090
+@pytest.mark.parametrize(
+    "explicit_di", [False, True], ids=["app_context", "explicit_di"]
+)
+async def test_core_service_mutations(app_context, db, tmp_path, explicit_di):
+    if explicit_di:
+        state = AppState()
+        storage = Storage(db, data_dir=str(tmp_path))
+        server_svc = ServerService(state=state, storage=storage)
+        plugin_svc = PluginService(state=state, storage=storage)
+        user_svc = UserService(state=state, storage=storage)
+        settings_svc = SettingsService(state=state, storage=storage)
+    else:
+        state = app_context.state
+        server_svc = app_context.server_service
+        plugin_svc = app_context.plugin_service
+        user_svc = app_context.user_service
+        settings_svc = app_context.settings_service
 
+    await settings_svc.update_setting("web.port", 9090)
+    assert settings_svc.get("web.port") == 9090
+    assert (await settings_svc.get_all_settings())["web"]["port"] == 9090
 
-async def test_server_service_mutations(app_context):
-    service = app_context.server_service
-    config = await service.register_or_update_server(
+    config = await server_svc.register_or_update_server(
         "srv1", installed_version="1.20", status="STOPPED", autostart=True
     )
     assert config.server_name == "srv1"
-    assert config.autostart is True
+    assert state.servers.get("srv1").autostart is True
+    await server_svc.set_autostart("srv1", False)
+    assert state.servers.get("srv1").autostart is False
 
-    snapshot = service.get_server_state("srv1")
-    assert snapshot is not None
-    assert snapshot.autostart is True
-
-    await service.set_autostart("srv1", False)
-    assert app_context.state.servers.get("srv1").autostart is False
-
-
-async def test_plugin_service_mutations(app_context):
-    service = app_context.plugin_service
-    plugin = await service.register_or_update_plugin(
+    plugin = await plugin_svc.register_or_update_plugin(
         "test_plugin", enabled=True, version="1.0"
     )
     assert plugin.plugin_name == "test_plugin"
     assert plugin.enabled is True
+    await plugin_svc.register_or_update_plugin("test_plugin", enabled=False)
+    assert state.plugins.get("test_plugin").enabled is False
 
-    await service.set_enabled("test_plugin", False)
-    assert app_context.state.plugins.get("test_plugin").enabled is False
-
-
-async def test_user_service_mutations(app_context):
-    service = app_context.user_service
-    user = await service.register_or_update_user(
-        "john_doe", role="admin", full_name="John Doe"
-    )
+    user = await user_svc.create_account("john_doe", "hashed-pw", first_admin=True)
+    assert user is not None
     assert user.username == "john_doe"
     assert user.role == "admin"
-    assert app_context.state.users.get("john_doe").full_name == "John Doe"
-
-
-async def test_explicit_di_services(db, tmp_path):
-    state = AppState()
-    storage = Storage(db, data_dir=str(tmp_path))
-
-    server_svc = ServerService(state=state, storage=storage)
-    plugin_svc = PluginService(state=state, storage=storage)
-    user_svc = UserService(state=state, storage=storage)
-    settings_svc = SettingsService(state=state, storage=storage)
-
-    # Server mutation
-    srv = await server_svc.register_or_update_server("di_srv", autostart=True)
-    assert srv.server_name == "di_srv"
-    assert state.servers.get("di_srv").autostart is True
-
-    # Plugin mutation
-    p = await plugin_svc.register_or_update_plugin("di_plugin", enabled=True)
-    assert p.plugin_name == "di_plugin"
-    assert state.plugins.get("di_plugin").enabled is True
-
-    # User mutation
-    u = await user_svc.register_or_update_user("di_user", role="admin")
-    assert u.username == "di_user"
-    assert state.users.get("di_user").role == "admin"
-
-    # Setting mutation
-    await settings_svc.update_setting("custom.key", "custom_val")
-    assert state.settings.get("custom.key") == "custom_val"
+    updated = await user_svc.update_account(
+        action="profile",
+        username="john_doe",
+        values=AccountPatch(full_name="John Doe"),
+    )
+    assert updated is not None
+    assert state.users.get("john_doe").full_name == "John Doe"
 
 
 async def test_invalid_plugin_settings_do_not_publish_metadata(app_context):
@@ -88,8 +67,9 @@ async def test_invalid_plugin_settings_do_not_publish_metadata(app_context):
     from bedrock_server_manager.state.models import PluginInfoState
 
     service = app_context.plugin_service
-    app_context.state.plugins.set(PluginInfoState(plugin_name="sample", enabled=False))
-    app_context.state.plugins.clear_dirty()
+    app_context.state.plugins.publish(
+        PluginInfoState(plugin_name="sample", enabled=False)
+    )
     with pytest.raises(ValidationError):
         await service.register_or_update_plugin(
             "sample", enabled=True, settings={"invalid": object()}
@@ -122,10 +102,13 @@ async def test_partial_updates_preserve_existing_fields(state, storage):
     await servers.register_or_update_server("example")
     assert state.servers.get("example").installed_version == "1.2"
     assert state.servers.get("example").status == "RUNNING"
-    await users.register_or_update_user(
-        "owner", role="admin", theme="dark", is_active=False
+    await users.create_account("owner", "hashed-pw", first_admin=True)
+    await users.update_account(
+        action="theme", username="owner", values=AccountPatch(theme="dark")
     )
-    await users.register_or_update_user("owner")
+    await users.update_account(
+        action="profile", username="owner", values=AccountPatch(full_name="Owner")
+    )
     assert state.users.get("owner").role == "admin"
     assert state.users.get("owner").theme == "dark"
-    assert state.users.get("owner").is_active is False
+    assert state.users.get("owner").full_name == "Owner"

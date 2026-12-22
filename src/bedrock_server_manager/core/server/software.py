@@ -38,6 +38,8 @@ async def is_update_needed(
         not current or current.upper() == "UNKNOWN"
     ):
         return True
+    if target == "CUSTOM":
+        return True
     downloader = BedrockDownloader(
         settings_obj=server.settings,
         server_dir=server.paths.server_dir,

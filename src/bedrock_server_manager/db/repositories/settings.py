@@ -4,8 +4,8 @@ Repository for managing Setting database entity persistence.
 
 from typing import Any, Dict
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 from sqlalchemy.orm.attributes import flag_modified
 
 from ...state.models import json_equal
@@ -61,12 +61,23 @@ class SettingsRepository:
         """Persists a dictionary of key-value settings and removes obsolete flat dot-notation records."""
         if "plugin_settings" in settings_dict:
             await self.plugin_settings.save(session, settings_dict["plugin_settings"])
+
+        existing_result = await session.execute(select(Setting))
+        all_records = list(existing_result.scalars().all())
+        by_key: Dict[str, Setting] = {}
+        for record in all_records:
+            if record.key is None:
+                continue
+            if record.key in by_key:
+                await session.delete(record)
+            else:
+                by_key[record.key] = record
+
         for key, value in settings_dict.items():
             if key == "plugin_settings" or key.startswith("plugin_settings."):
                 continue
-            result = await session.execute(select(Setting).filter_by(key=key))
-            setting = result.scalars().first()
-            if setting:
+            setting = by_key.get(key)
+            if setting is not None:
                 if not json_equal(setting.value, value):
                     setting.value = value
                     # JSON's default ORM comparison treats 1 and True as equal.
@@ -74,18 +85,15 @@ class SettingsRepository:
             else:
                 setting = Setting(key=key, value=value)
                 session.add(setting)
+                by_key[key] = setting
 
         # Clean up legacy flat dot-notation keys ONLY if corresponding section is saved as a dictionary
-        result = await session.execute(select(Setting))
-        all_records = result.scalars().all()
-        for record in all_records:
-            if record.key == "plugin_settings" or str(record.key).startswith(
-                "plugin_settings."
-            ):
+        for key, record in list(by_key.items()):
+            if key == "plugin_settings" or key.startswith("plugin_settings."):
                 await session.delete(record)
                 continue
-            if "." in str(record.key):
-                root_key = str(record.key).split(".")[0]
+            if "." in key:
+                root_key = key.split(".")[0]
                 if root_key in settings_dict and isinstance(
                     settings_dict[root_key], dict
                 ):

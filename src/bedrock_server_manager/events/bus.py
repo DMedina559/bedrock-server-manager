@@ -79,7 +79,7 @@ class Subscription:
     listener_id: str | None = None
     before: tuple[str, ...] = ()
     after: tuple[str, ...] = ()
-    kind: str = "legacy"
+    kind: str = "kwargs"
     callback_identity: tuple[int, ...] | None = None
     timeout_seconds: float | None = None
 
@@ -155,7 +155,7 @@ class EventBus:
         listener_id: str | None = None,
         before: tuple[str, ...] = (),
         after: tuple[str, ...] = (),
-        kind: str = "legacy",
+        kind: str = "kwargs",
         callback_identity: tuple[int, ...] | None = None,
         temporary: bool = False,
         timeout_seconds: float | None = None,
@@ -299,18 +299,20 @@ class EventBus:
 
     def track_waiter(self, owner: str, future: asyncio.Future) -> None:
         """Register capability waits for prompt cancellation on owner unload."""
-        self.check_owner(owner, self.owner_generation(owner))
-        owned = self._waiters.setdefault(owner, set())
-        if len(owned) >= 32:
-            raise RuntimeError("Owner waiter capacity exhausted")
-        owned.add(future)
+        with self._lock:
+            self.check_owner(owner, self.owner_generation(owner))
+            owned = self._waiters.setdefault(owner, set())
+            if len(owned) >= 32:
+                raise RuntimeError("Owner waiter capacity exhausted")
+            owned.add(future)
 
         def finished(done: asyncio.Future) -> None:
-            pending = self._waiters.get(owner)
-            if pending is not None:
-                pending.discard(done)
-                if not pending:
-                    self._waiters.pop(owner, None)
+            with self._lock:
+                pending = self._waiters.get(owner)
+                if pending is not None:
+                    pending.discard(done)
+                    if not pending:
+                        self._waiters.pop(owner, None)
 
         future.add_done_callback(finished)
 
@@ -347,20 +349,15 @@ class EventBus:
                 future.set_exception(error)
                 self.unsubscribe(token, owner=owner)
 
+        self.track_waiter(owner, future)
         token = self.subscribe(
             name, receive, owner=owner, generation=generation, active=active
         )
-        self._waiters.setdefault(owner, set()).add(future)
         try:
             async with asyncio.timeout(timeout):
                 return await future
         finally:
             self.unsubscribe(token, owner=owner)
-            owned = self._waiters.get(owner)
-            if owned is not None:
-                owned.discard(future)
-                if not owned:
-                    self._waiters.pop(owner, None)
 
     def unsubscribe(self, token: str, *, owner: str | None = None) -> None:
         with self._lock:
@@ -1040,6 +1037,7 @@ class EventBus:
                 if private and (
                     (observer and not (subscription.kind == "observer" and visible))
                     or (not observer and subscription.kind == "hook" and not visible)
+                    or (not observer and subscription.kind == "kwargs" and not visible)
                 ):
                     continue
                 if subscription.token not in self._subscriptions or (

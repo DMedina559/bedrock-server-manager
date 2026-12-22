@@ -1,13 +1,5 @@
-import logging
-
 from ..context import AppContext
-from ..error import (
-    AppFileNotFoundError,
-    BSMError,
-    UserInputError,
-)
 from ..events import trigger_event
-from ..logging import log_operation_error
 from ..models.properties import (
     GetPropertiesRequest,
     GetPropertiesResponse,
@@ -22,44 +14,23 @@ from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
 from .server import server_lifecycle_manager
 
-logger = logging.getLogger(__name__)
-
 
 @api_method("get_properties", required_scope=PluginScope.PROPERTIES_READ)
 async def get_properties(
     request: GetPropertiesRequest, *, app_context: AppContext
 ) -> GetPropertiesResponse:
     """Return the current server properties for a given server."""
-    server_name = request.server_name
     import aiofiles
 
-    try:
-        server = app_context.get_server(server_name)
-        properties = await server.properties.get_server_properties()
-        raw_content = ""
-        async with aiofiles.open(
-            server.paths.server_properties_path, "r", encoding="utf-8"
-        ) as f:
-            raw_content = await f.read()
-        return GetPropertiesResponse.model_validate(
-            {"status": "success", "properties": properties, "raw_content": raw_content}
-        )
-    except AppFileNotFoundError:
-        raise
-    except BSMError as e:
-        log_operation_error(
-            logger, "Failed to get properties for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error getting properties for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    server = app_context.get_server(request.server_name)
+    properties = await server.properties.get_server_properties()
+    async with aiofiles.open(
+        server.paths.server_properties_path, "r", encoding="utf-8"
+    ) as f:
+        raw_content = await f.read()
+    return GetPropertiesResponse.model_validate(
+        {"status": "success", "properties": properties, "raw_content": raw_content}
+    )
 
 
 @api_method("get_raw_properties", required_scope=PluginScope.PROPERTIES_READ)
@@ -106,33 +77,19 @@ async def set_properties(
     restart_after_modify = request.restart_after_modify
     if not isinstance(properties_to_update, dict):
         raise TypeError("Properties must be a dict.")
-    try:
-        _validate_properties_payload(properties_to_update)
-        async with server_lifecycle_manager(
-            server_name,
-            stop_before=restart_after_modify,
-            restart_on_success_only=True,
-            app_context=app_context,
-        ):
-            server = app_context.get_server(server_name)
+    _validate_properties_payload(properties_to_update)
+    async with server_lifecycle_manager(
+        server_name,
+        stop_before=restart_after_modify,
+        restart_on_success_only=True,
+        app_context=app_context,
+    ):
+        server = app_context.get_server(server_name)
+        async with server.operation_lock:
             for prop_name, prop_value in properties_to_update.items():
                 await server.properties.set_server_property(prop_name, prop_value)
-        return SetPropertiesResponse(
-            server_name=server_name,
-            status="success",
-            message="Server properties updated successfully.",
-        )
-    except (BSMError, FileNotFoundError, UserInputError) as e:
-        log_operation_error(
-            logger, "Failed to modify properties for '%s': %s", server_name, e, error=e
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error modifying properties for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    return SetPropertiesResponse(
+        server_name=server_name,
+        status="success",
+        message="Server properties updated successfully.",
+    )

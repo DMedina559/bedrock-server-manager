@@ -178,13 +178,23 @@ def _interactive_create(config_dir: str, data_dir: str, db_url: str) -> None:
         use_custom_key = questionary.confirm(
             "Provide a custom recovery password instead?", default=False
         ).ask()
+        if use_custom_key is None:
+            return
         if use_custom_key:
             recovery_key = questionary.password("Enter recovery key:").ask()
+            if recovery_key is None:
+                return
 
     click.echo("\nCreating application backup...")
     try:
         out_path = Path(output_dir_str)
-        target_file = None if out_path.is_dir() or not out_path.suffix else out_path
+        if out_path.is_dir() or not out_path.suffix:
+            from datetime import datetime, timezone
+
+            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            target_file: Path | None = out_path / f"bsm_app_backup_{ts}.bsmappbackup"
+        else:
+            target_file = out_path
 
         final_archive, manifest = create_app_backup(
             config_dir=config_dir,
@@ -356,26 +366,30 @@ def _interactive_drill(config_dir: str, data_dir: str, db_url: str) -> None:
     _display_drill_result(drill)
 
 
-def _interactive_list(config_dir: str, data_dir: str) -> None:
-    default_dir = get_default_backups_dir(config_dir, data_dir)
-    backups = list_app_backups([default_dir], config_dir=config_dir)
+def _display_backups_list(
+    search_dir: Path, config_dir: str, *, interactive: bool = False
+) -> None:
+    backups = list_app_backups([search_dir], config_dir=config_dir)
 
     if not backups:
-        click.echo(f"\nNo application backups found in {default_dir}")
+        prefix = "\n" if interactive else ""
+        click.echo(f"{prefix}No application backups found in {search_dir}")
         return
 
-    catalog = AppBackupCatalog(default_dir).load().get("archives", {})
+    catalog = AppBackupCatalog(search_dir).load().get("archives", {})
 
     click.echo()
-    click.secho(
-        f"=== Available Application Backups in {default_dir} ===", fg="cyan", bold=True
+    header = (
+        f"=== Available Application Backups in {search_dir} ==="
+        if interactive
+        else f"Available Application Backups in {search_dir}:"
     )
+    click.secho(header, fg="cyan", bold=True)
     for path, hdr, manifest in backups:
-        rec = None
-        for r in catalog.values():
-            if r.get("filename") == path.name:
-                rec = r
-                break
+        rec = next(
+            (r for r in catalog.values() if r.get("filename") == path.name),
+            None,
+        )
 
         drill_str = "Unverified"
         if rec and rec.get("drill"):
@@ -403,6 +417,11 @@ def _interactive_list(config_dir: str, data_dir: str) -> None:
             f"      Created: {created_str} | Size: {size_str} | {enc_str} | Drill: {drill_str}"
         )
     click.echo()
+
+
+def _interactive_list(config_dir: str, data_dir: str) -> None:
+    default_dir = get_default_backups_dir(config_dir, data_dir)
+    _display_backups_list(default_dir, config_dir, interactive=True)
 
 
 # =========================================================================
@@ -439,7 +458,20 @@ def backup(ctx: click.Context):
 @click.option(
     "--recovery-key",
     type=str,
-    help="Custom encryption password / recovery key.",
+    envvar="BSM_RECOVERY_KEY",
+    help="Custom encryption password / recovery key (prefer BSM_RECOVERY_KEY, --recovery-key-file, or --prompt-recovery-key).",
+)
+@click.option(
+    "--recovery-key-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to a file containing the recovery key.",
+)
+@click.option(
+    "--prompt-recovery-key",
+    is_flag=True,
+    default=False,
+    help="Prompt privately for the recovery key.",
 )
 @click.pass_context
 def create_backup_cmd(
@@ -448,12 +480,15 @@ def create_backup_cmd(
     components: str | None,
     encrypt: bool,
     recovery_key: str | None,
+    recovery_key_file: Path | None,
+    prompt_recovery_key: bool,
 ):
     """Create an application-level backup archive while BSM is offline."""
     config_dir, data_dir, db_url = _resolve_context_paths(ctx)
-    selected_components: set[AppComponent] | None = None
-    if components:
-        selected_components = {c.strip() for c in components.split(",")}  # type: ignore[misc]
+    selected_components = _parse_components(components)
+    resolved_key = _resolve_recovery_key(
+        ctx, recovery_key, recovery_key_file, prompt_recovery_key
+    )
 
     click.echo("Creating application backup...")
     try:
@@ -464,18 +499,81 @@ def create_backup_cmd(
             output_path=output,
             components=selected_components,
             encrypt=encrypt,
-            recovery_key=recovery_key,
+            recovery_key=resolved_key,
         )
         click.secho(
             f"Application backup successful! Saved to: {final_archive}", fg="green"
         )
         hdr, _ = inspect_app_backup(
-            final_archive, config_dir=config_dir, recovery_key=recovery_key
+            final_archive, config_dir=config_dir, recovery_key=resolved_key
         )
         _display_manifest(hdr, manifest, final_archive)
     except ApplicationBackupError as e:
         click.secho(f"Backup failed: {e}", fg="red", err=True)
         raise click.Abort()
+
+
+def _parse_components(components: str | None) -> set[AppComponent] | None:
+    if components is None:
+        return None
+    parsed = {c.strip() for c in components.split(",") if c.strip()}
+    if not parsed:
+        raise click.BadParameter(
+            "At least one component must be selected.",
+            param_hint="'--components'",
+        )
+    invalid = sorted(parsed - set(APP_COMPONENTS))
+    if invalid:
+        valid = ", ".join(APP_COMPONENTS)
+        raise click.BadParameter(
+            f"Unknown component(s): {', '.join(invalid)}. Valid options: {valid}.",
+            param_hint="'--components'",
+        )
+    return parsed  # type: ignore[return-value]
+
+
+def _resolve_recovery_key(
+    ctx: click.Context,
+    recovery_key: str | None,
+    recovery_key_file: Path | None,
+    prompt_recovery_key: bool,
+) -> str | None:
+    explicit_cli = (
+        recovery_key is not None
+        and ctx.get_parameter_source("recovery_key")
+        == click.core.ParameterSource.COMMANDLINE
+    )
+    explicit_file = recovery_key_file is not None
+    explicit_prompt = bool(prompt_recovery_key)
+    if sum((explicit_cli, explicit_file, explicit_prompt)) > 1:
+        raise click.UsageError(
+            "Specify at most one of --recovery-key, --recovery-key-file, or --prompt-recovery-key."
+        )
+    if recovery_key_file is not None:
+        try:
+            key_text = recovery_key_file.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise click.ClickException(
+                f"Could not read recovery key file '{recovery_key_file}': {exc.strerror or exc}"
+            ) from None
+        if not key_text:
+            raise click.ClickException(
+                f"Recovery key file '{recovery_key_file}' is empty."
+            )
+        return key_text
+    if prompt_recovery_key:
+        prompted = str(click.prompt("Recovery key", hide_input=True)).strip()
+        if not prompted:
+            raise click.ClickException("Recovery key cannot be empty.")
+        return prompted
+    if explicit_cli:
+        click.secho(
+            "Warning: passing --recovery-key on the command line exposes it in process listings and shell history. "
+            "Prefer BSM_RECOVERY_KEY, --recovery-key-file, or --prompt-recovery-key.",
+            fg="yellow",
+            err=True,
+        )
+    return recovery_key
 
 
 @backup.command("restore")
@@ -489,7 +587,20 @@ def create_backup_cmd(
 @click.option(
     "--recovery-key",
     type=str,
-    help="Recovery key for decrypting the backup.",
+    envvar="BSM_RECOVERY_KEY",
+    help="Recovery key for decrypting the backup (prefer BSM_RECOVERY_KEY, --recovery-key-file, or --prompt-recovery-key).",
+)
+@click.option(
+    "--recovery-key-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to a file containing the recovery key.",
+)
+@click.option(
+    "--prompt-recovery-key",
+    is_flag=True,
+    default=False,
+    help="Prompt privately for the recovery key.",
 )
 @click.option(
     "--yes",
@@ -503,20 +614,22 @@ def restore_backup_cmd(
     archive: Path,
     components: str | None,
     recovery_key: str | None,
+    recovery_key_file: Path | None,
+    prompt_recovery_key: bool,
     yes: bool,
 ):
     """Restore an application-level backup archive while BSM is offline."""
     config_dir, data_dir, db_url = _resolve_context_paths(ctx)
+    selected_components = _parse_components(components)
+    resolved_key = _resolve_recovery_key(
+        ctx, recovery_key, recovery_key_file, prompt_recovery_key
+    )
     try:
         assert_bsm_offline(config_dir, data_dir, db_url)
         hdr, manifest = inspect_app_backup(
-            archive, config_dir=config_dir, recovery_key=recovery_key
+            archive, config_dir=config_dir, recovery_key=resolved_key
         )
         _display_manifest(hdr, manifest, archive)
-
-        selected_components: set[AppComponent] | None = None
-        if components:
-            selected_components = {c.strip() for c in components.split(",")}  # type: ignore[misc]
 
         if not yes:
             click.secho(
@@ -537,7 +650,7 @@ def restore_backup_cmd(
             data_dir,
             db_url,
             components=selected_components,
-            recovery_key=recovery_key,
+            recovery_key=resolved_key,
         )
         click.secho(
             "Application restore completed successfully!", fg="green", bold=True
@@ -552,15 +665,37 @@ def restore_backup_cmd(
 @click.option(
     "--recovery-key",
     type=str,
-    help="Recovery key for decrypting the backup.",
+    envvar="BSM_RECOVERY_KEY",
+    help="Recovery key for decrypting the backup (prefer BSM_RECOVERY_KEY, --recovery-key-file, or --prompt-recovery-key).",
+)
+@click.option(
+    "--recovery-key-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to a file containing the recovery key.",
+)
+@click.option(
+    "--prompt-recovery-key",
+    is_flag=True,
+    default=False,
+    help="Prompt privately for the recovery key.",
 )
 @click.pass_context
-def inspect_backup_cmd(ctx: click.Context, archive: Path, recovery_key: str | None):
+def inspect_backup_cmd(
+    ctx: click.Context,
+    archive: Path,
+    recovery_key: str | None,
+    recovery_key_file: Path | None,
+    prompt_recovery_key: bool,
+):
     """Inspect and display manifest metadata and encryption headers from a backup archive."""
     config_dir, _, _ = _resolve_context_paths(ctx)
+    resolved_key = _resolve_recovery_key(
+        ctx, recovery_key, recovery_key_file, prompt_recovery_key
+    )
     try:
         hdr, manifest = inspect_app_backup(
-            archive, config_dir=config_dir, recovery_key=recovery_key
+            archive, config_dir=config_dir, recovery_key=resolved_key
         )
         _display_manifest(hdr, manifest, archive)
     except ApplicationBackupError as e:
@@ -573,16 +708,38 @@ def inspect_backup_cmd(ctx: click.Context, archive: Path, recovery_key: str | No
 @click.option(
     "--recovery-key",
     type=str,
-    help="Recovery key for decrypting the backup.",
+    envvar="BSM_RECOVERY_KEY",
+    help="Recovery key for decrypting the backup (prefer BSM_RECOVERY_KEY, --recovery-key-file, or --prompt-recovery-key).",
+)
+@click.option(
+    "--recovery-key-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to a file containing the recovery key.",
+)
+@click.option(
+    "--prompt-recovery-key",
+    is_flag=True,
+    default=False,
+    help="Prompt privately for the recovery key.",
 )
 @click.pass_context
-def drill_backup_cmd(ctx: click.Context, archive: Path, recovery_key: str | None):
+def drill_backup_cmd(
+    ctx: click.Context,
+    archive: Path,
+    recovery_key: str | None,
+    recovery_key_file: Path | None,
+    prompt_recovery_key: bool,
+):
     """Execute an isolated recovery drill testing archive decryption, hash integrity, and syntax."""
     config_dir, data_dir, db_url = _resolve_context_paths(ctx)
+    resolved_key = _resolve_recovery_key(
+        ctx, recovery_key, recovery_key_file, prompt_recovery_key
+    )
     click.echo(f"Executing isolated recovery drill on '{archive.name}'...")
     try:
         drill = drill_app_backup(
-            archive, config_dir, data_dir, db_url, recovery_key=recovery_key
+            archive, config_dir, data_dir, db_url, recovery_key=resolved_key
         )
         _display_drill_result(drill)
         if drill.status != "passed":
@@ -604,49 +761,7 @@ def list_backups_cmd(ctx: click.Context, dir: Path | None):
     """List available application backups in the backup directory with drill and encryption status."""
     config_dir, data_dir, _ = _resolve_context_paths(ctx)
     search_dir = dir or get_default_backups_dir(config_dir, data_dir)
-    backups = list_app_backups([search_dir], config_dir=config_dir)
-
-    if not backups:
-        click.echo(f"No application backups found in {search_dir}")
-        return
-
-    catalog = AppBackupCatalog(search_dir).load().get("archives", {})
-
-    click.echo()
-    click.secho(f"Available Application Backups in {search_dir}:", fg="cyan", bold=True)
-    for path, hdr, manifest in backups:
-        rec = None
-        for r in catalog.values():
-            if r.get("filename") == path.name:
-                rec = r
-                break
-
-        drill_str = "Unverified"
-        if rec and rec.get("drill"):
-            drill_status = rec["drill"].get("status")
-            drill_str = (
-                click.style("Passed", fg="green")
-                if drill_status == "passed"
-                else click.style("Failed", fg="red")
-            )
-
-        enc_str = (
-            click.style(f"Encrypted ({hdr.key_id})", fg="green")
-            if hdr.encrypted
-            else "Plaintext"
-        )
-        size_str = _format_size(path.stat().st_size)
-        created_str = (
-            manifest.created_at.isoformat()[:19].replace("T", " ")
-            if manifest and hasattr(manifest.created_at, "isoformat")
-            else "Unknown"
-        )
-
-        click.echo(f"  - {click.style(path.name, bold=True)}")
-        click.echo(
-            f"      Created: {created_str} | Size: {size_str} | {enc_str} | Drill: {drill_str}"
-        )
-    click.echo()
+    _display_backups_list(search_dir, config_dir, interactive=False)
 
 
 def _recovery_password_prompt(enabled: bool) -> str | None:

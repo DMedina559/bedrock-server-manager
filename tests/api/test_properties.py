@@ -2,17 +2,17 @@ from pathlib import Path
 
 import pytest
 
-from bedrock_server_manager.api.models import (
-    GetPropertiesRequest,
-    SetPropertiesRequest,
-    ValidatePropertyValueRequest,
-)
 from bedrock_server_manager.api.properties import (
     get_properties,
     set_properties,
     validate_property_value,
 )
 from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.models import (
+    GetPropertiesRequest,
+    SetPropertiesRequest,
+    ValidatePropertyValueRequest,
+)
 
 
 async def test_property_api_updates_and_validates_before_writing(
@@ -47,17 +47,21 @@ async def test_property_api_updates_and_validates_before_writing(
     assert "server-name=API Server" in properties.raw_content
 
 
-def test_validate_property_value_and_non_finite_numbers():
-    """Test validate_property_value limits string, integer, and non-finite float validation."""
-    for prop, val in (("server-port", "19132"), ("server-name", "Hello")):
-        assert (
-            validate_property_value(
-                request=ValidatePropertyValueRequest(property_name=prop, value=val)
-            ).status
-            == "success"
-        )
+@pytest.mark.parametrize(
+    ("prop", "val"),
+    [("server-port", "19132"), ("server-name", "Hello")],
+)
+def test_validate_property_value_accepts_valid_inputs(prop, val):
+    result = validate_property_value(
+        request=ValidatePropertyValueRequest(property_name=prop, value=val)
+    )
+    assert result.status == "success"
+    assert result.valid is True
 
-    for prop, val in (
+
+@pytest.mark.parametrize(
+    ("prop", "val"),
+    [
         ("server-name", "Bad;Name"),
         ("level-name", "Bad@Name"),
         ("server-name", "A" * 101),
@@ -70,20 +74,27 @@ def test_validate_property_value_and_non_finite_numbers():
         ("view-distance", "4"),
         ("tick-distance", "15"),
         ("tick-distance", "3"),
-    ):
-        assert (
-            validate_property_value(
-                request=ValidatePropertyValueRequest(property_name=prop, value=val)
-            ).valid
-            is False
-        )
+    ],
+)
+def test_validate_property_value_rejects_invalid_inputs(prop, val):
+    assert (
+        validate_property_value(
+            request=ValidatePropertyValueRequest(property_name=prop, value=val)
+        ).valid
+        is False
+    )
 
-    for name in (
+
+@pytest.mark.parametrize(
+    "name",
+    [
         "player-position-acceptance-threshold",
         "server-authoritative-block-breaking-pick-range-scalar",
         "player-movement-action-direction-threshold",
-    ):
-        for value in ("nan", "inf", "-inf", "NaN"):
-            assert not validate_property_value(
-                ValidatePropertyValueRequest(property_name=name, value=value)
-            ).valid
+    ],
+)
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "NaN"])
+def test_validate_property_value_rejects_non_finite_numbers(name, value):
+    assert not validate_property_value(
+        ValidatePropertyValueRequest(property_name=name, value=value)
+    ).valid

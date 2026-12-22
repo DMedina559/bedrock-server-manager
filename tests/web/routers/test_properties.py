@@ -35,7 +35,7 @@ async def test_invalid_property_update_preserves_disk(
         f"/api/server/{real_bedrock_server.server_name}/properties/set",
         json={"properties": {"server-port": value}},
     )
-    assert response.status_code in {400, 422}
+    assert response.status_code == 400
     assert path.read_bytes() == original
 
 

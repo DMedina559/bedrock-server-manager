@@ -7,10 +7,7 @@ import time
 
 from ..config import get_installed_version
 from ..context import AppContext
-from ..error import (
-    BSMError,
-)
-from ..logging import RepeatedFailureReporter, log_operation_error
+from ..logging import RepeatedFailureReporter
 from ..models.system import (
     GetApplicationHealthRequest,
     GetApplicationHealthResponse,
@@ -37,34 +34,13 @@ async def get_server_running_status(
     """Check if the server process is currently running."""
     server_name = request.server_name
     logger.debug("Checking running status for server '%s'...", server_name)
-    try:
-        server = app_context.get_server(server_name)
-        revision = revision_clock.capture()
-        is_running = await server.is_running()
-        logger.debug(
-            "is_running() check for '%s' returned: %s", server_name, is_running
-        )
-        return GetServerRunningStatusResponse.model_validate(
-            {"status": "success", "is_running": is_running, **revision}
-        )
-    except BSMError as e:
-        log_operation_error(
-            logger,
-            "Error checking running status for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error checking running status for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    server = app_context.get_server(server_name)
+    revision = revision_clock.capture()
+    is_running = await server.is_running()
+    logger.debug("is_running() check for '%s' returned: %s", server_name, is_running)
+    return GetServerRunningStatusResponse.model_validate(
+        {"status": "success", "is_running": is_running, **revision}
+    )
 
 
 @api_method("get_bedrock_process_info", required_scope=PluginScope.SERVERS_READ)
@@ -74,37 +50,21 @@ async def get_bedrock_process_info(
     """Return resource usage for a running Bedrock server process."""
     server_name = request.server_name
     logger.debug("Getting process info for server '%s'...", server_name)
-    try:
-        server = app_context.get_server(server_name)
-        revision = revision_clock.capture()
-        process_info = await server.get_process_info()
-        if process_info is None:
-            return GetBedrockProcessInfoResponse.model_validate(
-                {
-                    "status": "success",
-                    "message": f"Server process '{server_name}' not found or is inaccessible.",
-                    "process_info": None,
-                    **revision,
-                }
-            )
-        else:
-            return GetBedrockProcessInfoResponse.model_validate(
-                {"status": "success", "process_info": process_info, **revision}
-            )
-    except BSMError as e:
-        log_operation_error(
-            logger, "Failed to get process info for '%s': %s", server_name, e, error=e
+    server = app_context.get_server(server_name)
+    revision = revision_clock.capture()
+    process_info = await server.get_process_info()
+    if process_info is None:
+        return GetBedrockProcessInfoResponse.model_validate(
+            {
+                "status": "success",
+                "message": f"Server process '{server_name}' not found or is inaccessible.",
+                "process_info": None,
+                **revision,
+            }
         )
-        raise
-    except Exception as e:
-        log_operation_error(
-            logger,
-            "Unexpected error getting process info for '%s': %s",
-            server_name,
-            e,
-            error=e,
-        )
-        raise
+    return GetBedrockProcessInfoResponse.model_validate(
+        {"status": "success", "process_info": process_info, **revision}
+    )
 
 
 @api_method("get_application_metrics", required_scope=PluginScope.RUNTIME_METRICS)

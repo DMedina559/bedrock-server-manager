@@ -1,14 +1,15 @@
 """Cross-transport session revocation, factor recovery, and cookie boundaries."""
 
 import time
+from types import SimpleNamespace
 
 import pyotp
 import pytest
-from fastapi import Request
 from jose import jwt
 from sqlalchemy import select
 
 from bedrock_server_manager.db.models import AccountSecurity, LoginSession
+from bedrock_server_manager.services import session_service
 from tests.web.helpers import login
 
 
@@ -122,6 +123,17 @@ async def test_recent_verification_cannot_be_renewed_by_token_refresh(
     )
     assert response.status_code == 403
     assert response.headers["X-BSM-Recent-Auth"] == "required"
+
+    # Refreshing the access token must not renew recent verification
+    reauth = await auth_client.post("/auth/reauth")
+    assert reauth.status_code == 200
+    still_blocked = await auth_client.post(
+        "/api/account/tokens",
+        json={"name": "still-blocked", "permissions": ["servers:read"]},
+    )
+    assert still_blocked.status_code == 403
+    assert still_blocked.headers["X-BSM-Recent-Auth"] == "required"
+
     assert (
         await auth_client.post(
             "/api/account/security/verify", json={"password": "testpassword"}
@@ -198,7 +210,7 @@ async def test_server_enforces_idle_and_absolute_expiry(auth_client, app_context
 
 
 async def test_account_scope_and_throttle(
-    auth_client, admin_auth_client, test_admin_user
+    auth_client, admin_auth_client, test_admin_user, app_context, monkeypatch
 ):
     assert (
         await auth_client.get(f"/api/access/users/{test_admin_user.id}/sessions")
@@ -207,11 +219,26 @@ async def test_account_scope_and_throttle(
     assert (
         await admin_auth_client.delete(f"/api/account/sessions/{own}")
     ).status_code == 404
-    for _ in range(10):
+    # Keep the attempts in a single fixed window even on a slow CI runner.
+    now = int(time.time())
+    window_seconds = int(app_context.settings.get("security.auth_window_seconds", 300))
+    monkeypatch.setattr(session_service, "time", SimpleNamespace(time=lambda: now))
+    await app_context.settings.set("security.auth_account_attempts", 3)
+    for _ in range(3):
         assert (await login(auth_client, password="wrongpassword")).status_code == 401
     blocked = await login(auth_client, password="wrongpassword")
     assert blocked.status_code == 429
-    assert int(blocked.headers["Retry-After"]) > 0
+    remaining = window_seconds - now % window_seconds
+    assert int(blocked.headers["Retry-After"]) == remaining
+
+    # The failed-login budget remains exhausted until the window actually rolls over.
+    now += remaining - 1
+    blocked = await login(auth_client, password="wrongpassword")
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) == 1
+
+    now += 1
+    assert (await login(auth_client, password="wrongpassword")).status_code == 401
 
 
 async def test_rotation_replaces_only_the_selected_credential_and_preserves_limits(
@@ -336,8 +363,9 @@ async def test_trusted_proxy_origin_for_cookie_mode_and_untrusted_header_rejecti
             assert response.status_code == status
 
 
-async def test_successful_login_resets_account_failure_budget(auth_client):
-    for _ in range(11):
+async def test_successful_login_resets_account_failure_budget(auth_client, app_context):
+    await app_context.settings.set("security.auth_account_attempts", 3)
+    for _ in range(4):
         assert (await login(auth_client)).status_code == 200
 
 
@@ -361,52 +389,107 @@ async def test_missing_mfa_key_cannot_be_replaced_by_another_enrollment(
     assert response.status_code == 503
 
 
-async def test_invalid_session_cookie_cleanup_selective(auth_client, app_context):
-    auth_client.cookies.clear()
-    login_resp = await auth_client.post(
+async def test_cookie_session_cannot_downgrade_to_bearer_via_reauth(
+    unauth_client, test_user
+):
+    login_resp = await unauth_client.post(
         "/auth/token",
         data={"username": "testuser", "password": "testpassword"},
-        headers={"X-BSM-Auth-Mode": "cookie", "Origin": "http://testserver"},
+        headers={"X-BSM-Auth-Mode": "cookie"},
     )
     assert login_resp.status_code == 200
+    assert login_resp.json()["access_token"] == ""
+    csrf_token = login_resp.headers["X-BSM-CSRF-Token"]
 
-    async with app_context.storage.transaction() as session:
-        sessions = (await session.scalars(select(LoginSession))).all()
-        for s in sessions:
-            s.revoked_at = int(time.time())
-
-    # Cookie request on revoked session receives 401 and Set-Cookie clearing the cookie
-    cookie_resp = await auth_client.get("/api/account")
-    assert cookie_resp.status_code == 401
-    assert cookie_resp.headers.get("X-BSM-Session-Invalid") == "1"
-    set_cookie = cookie_resp.headers.get("set-cookie", "")
-    assert "access_token_cookie=" in set_cookie
-    assert "max-age=0" in set_cookie.lower() or "expires=" in set_cookie.lower()
-
-    # Bearer request with invalid token does NOT emit Set-Cookie
-    auth_client.cookies.clear()
-    bearer_resp = await auth_client.get(
-        "/api/account", headers={"Authorization": "Bearer invalid.jwt.token"}
+    reauth_resp = await unauth_client.post(
+        "/auth/reauth",
+        json={"password": "testpassword"},
+        headers={
+            "X-BSM-Auth-Mode": "bearer",
+            "X-CSRF-Token": csrf_token,
+            "Origin": "http://testserver",
+        },
     )
-    assert bearer_resp.status_code == 401
-    assert "set-cookie" not in bearer_resp.headers
+    assert reauth_resp.status_code == 200
+    assert reauth_resp.json()["access_token"] == ""
+    assert "set-cookie" in reauth_resp.headers
 
 
-async def test_theme_bypass_exact_boundaries(unauth_client, test_app):
-    @test_app.get("/themes/custom.css")
-    async def theme_file(request: Request):
-        return {"current_user": request.state.current_user}
+async def test_revoke_passkey_revokes_other_sessions_and_closes_sockets(
+    app_context, test_user, monkeypatch
+):
+    import time
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
 
-    @test_app.get("/themes_invalid")
-    async def invalid_boundary(request: Request):
-        return {"resolved": getattr(request.state, "authentication_resolved", False)}
+    from sqlalchemy import select
 
-    # /themes/custom.css matches exact directory boundary and bypasses lookup
-    res_valid = await unauth_client.get("/themes/custom.css")
-    assert res_valid.status_code == 200
-    assert res_valid.json()["current_user"] is None
+    from bedrock_server_manager.db.models import LoginSession, PasskeyCredential
+    from bedrock_server_manager.services.passkey_service import PasskeyService
 
-    # /themes_invalid does not match directory boundary and resolves auth
-    res_invalid = await unauth_client.get("/themes_invalid")
-    assert res_invalid.status_code == 200
-    assert res_invalid.json()["resolved"] is True
+    owner_id = test_user.access_id
+    now = int(time.time())
+    s1_id = uuid4().hex
+    s2_id = uuid4().hex
+    passkey_id = uuid4().hex
+
+    async with app_context.db.session_manager() as db:
+        db.add_all(
+            [
+                LoginSession(
+                    id=s1_id,
+                    owner_id=owner_id,
+                    name="Session 1",
+                    user_agent="pytest-1",
+                    ip_address="127.0.0.1",
+                    created_at=now,
+                    last_seen_at=now,
+                    expires_at=now + 3600,
+                    verified_at=now,
+                    authentication_method="password",
+                ),
+                LoginSession(
+                    id=s2_id,
+                    owner_id=owner_id,
+                    name="Session 2",
+                    user_agent="pytest-2",
+                    ip_address="127.0.0.1",
+                    created_at=now,
+                    last_seen_at=now,
+                    expires_at=now + 3600,
+                    verified_at=now,
+                    authentication_method="passkey",
+                ),
+                PasskeyCredential(
+                    id=passkey_id,
+                    owner_id=owner_id,
+                    credential_id="test-cred-id-revoke-1",
+                    public_key="dummy-public-key",
+                    sign_count=0,
+                    name="Test Key",
+                    created_at=now,
+                ),
+            ]
+        )
+        await db.commit()
+
+    close_mock = AsyncMock()
+    monkeypatch.setattr(app_context.session_service, "close_revoked", close_mock)
+
+    passkey_service = PasskeyService(app_context)
+    await passkey_service.revoke_passkey(owner_id, passkey_id, keep_session_id=s1_id)
+
+    async with app_context.db.session_manager() as db:
+        rows = {
+            row.id: row
+            for row in (
+                await db.execute(
+                    select(LoginSession).where(LoginSession.id.in_([s1_id, s2_id]))
+                )
+            )
+            .scalars()
+            .all()
+        }
+    assert rows[s1_id].revoked_at is None
+    assert rows[s2_id].revoked_at is not None
+    close_mock.assert_awaited_once_with(owner_id)

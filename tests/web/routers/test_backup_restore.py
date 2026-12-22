@@ -1,21 +1,21 @@
 from pathlib import Path
 
+from tests.web.helpers import task_result
+
 
 async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     auth_client, admin_auth_client, real_bedrock_server
 ):
     name = real_bedrock_server.server_name
-    for filename in (
-        "../outside.properties",
-        "/outside.properties",
-        "missing.properties",
-    ):
-        response = await admin_auth_client.post(
+    assert (
+        await admin_auth_client.post(
             f"/api/server/{name}/restore/action",
-            json={"restore_type": "properties", "backup_file": filename},
+            json={"restore_type": "properties", "backup_file": "backup.properties"},
         )
-        assert response.status_code in {400, 404, 422}
-
+    ).status_code == 404
+    assert (
+        await admin_auth_client.get(f"/api/server/{name}/backup/list/all")
+    ).status_code == 404
     assert (
         await auth_client.post(
             f"/api/server/{name}/backup/action",
@@ -29,19 +29,6 @@ async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     assert (
         await auth_client.get(f"/api/server/{name}/backups/report")
     ).status_code == 403
-
-
-"""HTTP archive operations execute real background tasks and preserve credentials."""
-
-
-async def task_result(client, context, response, wait_for_task):
-    assert response.status_code == 202, response.text
-    identifier = response.json()["task_id"]
-    await wait_for_task(context, identifier)
-    snapshot = await client.get(f"/api/tasks/status/{identifier}")
-    body = snapshot.json()
-    assert body["status"] == "completed", body
-    return body["result"]
 
 
 async def test_http_create_inspect_plan_restore(

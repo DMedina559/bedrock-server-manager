@@ -9,26 +9,23 @@ from pathlib import Path
 from ..logging import log_operation_error
 
 try:
-    import pywintypes
     import servicemanager
-    import win32file
-    import win32pipe
     import win32service
     import win32serviceutil
 
     PYWIN32_AVAILABLE = True
+    _ServiceBase = win32serviceutil.ServiceFramework
 except ImportError:
     PYWIN32_AVAILABLE = False
-    win32pipe = None
-    win32file = None
+    servicemanager = None
     win32service = None
     win32serviceutil = None
-    pywintypes = None
+    _ServiceBase = object
 
 logger = logging.getLogger(__name__)
 
 
-class WebServerWindowsService(win32serviceutil.ServiceFramework):
+class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
     """Manage the application's Web UI as a self-sufficient Windows Service."""
 
     # These are placeholders; the CLI wrapper will set the real names.

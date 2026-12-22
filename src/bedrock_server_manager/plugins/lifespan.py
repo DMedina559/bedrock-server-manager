@@ -50,7 +50,8 @@ class RouterLifespan:
 
     async def start(self) -> dict[str, Any]:
         try:
-            return await asyncio.shield(self.ready)
+            async with asyncio.timeout(self.timeout):
+                return await asyncio.shield(self.ready)
         except BaseException:
             self.stop.set()
             try:

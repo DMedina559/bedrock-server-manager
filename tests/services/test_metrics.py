@@ -7,8 +7,9 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import psutil
+import pytest
 
-from bedrock_server_manager.api.models.system import GetApplicationMetricsResponse
+from bedrock_server_manager.models.system import GetApplicationMetricsResponse
 from bedrock_server_manager.services.metrics_service import MetricsService
 
 
@@ -34,8 +35,8 @@ async def test_metrics_endpoint_requires_login_and_returns_shared_snapshot(
 async def test_metrics_publish_typed_frames_and_stop_with_context(
     app_context, subscribed_socket
 ):
-    await app_context.settings.set("monitoring.app_metrics_interval_sec", 1)
     service = app_context.metrics_service
+    service.interval_provider = lambda: 0.02
     service.start()
     task = service._task
     service.start()
@@ -188,3 +189,94 @@ async def test_sampling_follows_running_state_without_probing_stopped_servers(
     assert all(
         item.server_name != real_bedrock_server.server_name for item in sample.servers
     )
+
+
+@pytest.fixture
+def fast_resource_monitor(app_context):
+    app_context.resource_monitor.interval_provider = lambda: 0.02
+    return app_context.resource_monitor
+
+
+async def test_resource_monitor_start_stop(fast_resource_monitor):
+    monitor = fast_resource_monitor
+    assert monitor._task is None
+    monitor.start()
+    task = monitor._task
+    monitor.start()
+    assert monitor._task is task
+    await monitor.shutdown()
+    assert task.done()
+    assert monitor._task is None
+
+
+async def test_resource_monitor_broadcasts_actual_server_status(
+    fast_resource_monitor, real_bedrock_server, subscribed_socket
+):
+    topic = f"resource-monitor:{real_bedrock_server.server_name}"
+    async with subscribed_socket(topic) as socket:
+        async with asyncio.timeout(5):
+            message = json.loads(await socket.recv())
+        assert message == {
+            "type": "resource_update",
+            "topic": topic,
+            "data": {
+                "status": "success",
+                "process_info": None,
+                "epoch": message["data"]["epoch"],
+                "revision": message["data"]["revision"],
+            },
+        }
+        assert message["data"]["revision"] > 0
+        assert message["data"]["epoch"]
+        assert not await real_bedrock_server.is_running()
+
+
+async def test_resource_monitor_recovers_after_provider_failure(
+    fast_resource_monitor, real_bedrock_server, subscribed_socket, monkeypatch, caplog
+):
+    topic = f"resource-monitor:{real_bedrock_server.server_name}"
+    monitor = fast_resource_monitor
+
+    def unavailable(name):
+        raise RuntimeError("Injected provider failure")
+
+    async with subscribed_socket(topic) as socket:
+        with monkeypatch.context() as fault:
+            fault.setattr(monitor, "server_provider", unavailable)
+            async with asyncio.timeout(5):
+                while "Injected provider failure" not in caplog.text:
+                    await asyncio.sleep(0.01)
+            assert not monitor._task.done()
+        async with asyncio.timeout(5):
+            message = json.loads(await socket.recv())
+        assert message["topic"] == topic
+        assert message["data"]["status"] == "success"
+        assert message["data"]["process_info"] is None
+        assert message["data"]["revision"] > 0
+        assert message["data"]["epoch"]
+
+
+async def test_resource_monitor_broadcasts_live_process_then_stopped_state(
+    fast_resource_monitor, real_bedrock_server, subscribed_socket
+):
+    server = real_bedrock_server
+    await server.start()
+    child = server.process._process
+    topic = f"resource-monitor:{server.server_name}"
+    async with subscribed_socket(topic) as socket:
+        async with asyncio.timeout(10):
+            message = json.loads(await socket.recv())
+        info = message["data"]["process_info"]
+        assert message["topic"] == topic
+        assert info["pid"] == child.pid
+        assert info["memory_mb"] > 0
+        assert info["cpu_percent"] >= 0
+        assert info["uptime"]
+        await server.stop()
+        async with asyncio.timeout(10):
+            while True:
+                message = json.loads(await socket.recv())
+                if message["data"]["process_info"] is None:
+                    break
+        assert child.returncode is not None
+        assert not await server.is_running()

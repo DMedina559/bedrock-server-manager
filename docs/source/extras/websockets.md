@@ -10,11 +10,12 @@ BSM exposes a single multiplexed WebSocket endpoint at `/ws` for live server tel
      ```json
      {"action": "authenticate", "token": "<jwt_or_bsm_it_token>"}
      ```
+   - **Bearer header:** send `Authorization: Bearer bsm_it_...` (or a session bearer) with the WebSocket upgrade, then send `{"action": "authenticate"}`. Do not also send a frame token. Invalid explicit headers never fall back to cookies.
    - **Same-origin browser session (HttpOnly cookie):**
      ```json
      {"action": "authenticate"}
      ```
-3. Upon successful authentication, the server replies with `{"status": "authenticated"}`.
+3. Upon successful authentication, the server replies with `{"status": "success", "message": "Authenticated successfully"}`.
 4. Subscribe or unsubscribe to topics at any time:
    ```json
    {"action": "subscribe", "topic": "resource-monitor:survival"}
@@ -73,7 +74,7 @@ The server invokes the provider registered for `topic` and replies directly to t
 }
 ```
 
-Plugin authors register custom topic providers with `@data_provider("my_plugin:status")` (or `@websocket_provider`) on `PluginBase` and broadcast messages with `self.api.websocket.websocket_broadcast` or `websocket_send_to_user`. Because `@data_provider` registers the topic string verbatim, prefix plugin topics with `<plugin_name>:`. See [Write a plugin](../developer/plugins/introduction.md#diagnostic-and-websocket-data-providers) and the [WebSocket API reference](../plugins/api/websocket.md).
+Plugin authors register custom topic providers with `@data_provider("my_plugin:status")` on `PluginBase` and broadcast messages with `self.api.websocket.websocket_broadcast` or `websocket_send_to_user`. Because `@data_provider` registers the topic string verbatim, prefix plugin topics with `<plugin_name>:`. See [Write a plugin](../developer/plugins/introduction.md#diagnostic-and-websocket-data-providers) and the [WebSocket API reference](../plugins/api/websocket.md).
 
 ### Task Manager Topics
 

@@ -158,8 +158,8 @@ async def test_user_authentication_still_works_and_bad_local_header_is_rejected(
     assert rejected.status_code == 401
 
 
-def test_openapi_distinguishes_readiness_and_shutdown_credentials(test_app):
-    schema = test_app.openapi()
+def test_openapi_distinguishes_readiness_and_shutdown_credentials(core_openapi_schema):
+    schema = core_openapi_schema
     schemes = schema["components"]["securitySchemes"]
     assert schemes["LocalReadiness"]["name"] == "X-BSM-Readiness-Token"
     assert schemes["APIKeyHeader"]["name"] == "X-BSM-Shutdown-Token"

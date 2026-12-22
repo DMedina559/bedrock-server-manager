@@ -9,12 +9,10 @@ import copy
 import importlib.util
 import inspect
 import logging
-import os
 import sys
 import threading
 import time
 import types
-import warnings
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import (
@@ -36,14 +34,13 @@ from starlette.routing import BaseRoute, Route
 from starlette.types import Lifespan
 
 if TYPE_CHECKING:
-    from .api_bridge import AppAPI
-    from ..services.task_service import TaskManager
-    from ..web.websocket_manager import ConnectionManager
-    from ..state.app_state import AppState
-    from ..db.storage import Storage
     from ..config.settings import Settings
+    from ..db.storage import Storage
+    from ..services.task_service import TaskManager
+    from ..state.app_state import AppState
+    from ..web.websocket_manager import ConnectionManager
+    from .api_bridge import AppAPI
 
-from ..config import GUARD_VARIABLE
 from ..config.const import DEFAULT_ENABLED_PLUGINS
 from ..events import EventBus
 from ..logging import log_operation_error
@@ -146,6 +143,7 @@ class PluginManager:
         self.plugins: List[PluginBase] = []
         self._pending_plugins: dict[str, PluginBase] = {}
         self._draining_plugins: dict[str, set[str]] = {}
+        self._granted_permissions: dict[str, frozenset[str]] = {}
 
         self.events = events if events is not None else EventBus()
         self.api_factory = api_factory or (
@@ -172,7 +170,7 @@ class PluginManager:
         self._web_startup_handlers: list[Callable[..., Any]] = []
         self._web_shutdown_handlers: list[Callable[..., Any]] = []
         self._router_lifespans: dict[str, RouterLifespan] = {}
-        self.ui_render_tags = {"json": "plugin-json-ui", "legacy": "plugin-ui-native"}
+        self.ui_render_tags = {"json": "plugin-json-ui"}
         self.plugin_static_mounts: List[Tuple[str, Path, str]] = []
         self.plugin_tasks: Dict[str, List[asyncio.Task[Any]]] = {}
 
@@ -206,28 +204,34 @@ class PluginManager:
                 "enabled": p.enabled,
                 "version": p.version,
                 "author": p.author,
-                "description": p.description,
+                "description": "",
                 "permissions": list(p.permissions),
             }
             for name, p in self.state.plugins.plugins.items()
         }
 
     async def _save_config(self) -> None:
-        """Save current plugin configuration asynchronously via AppState and Storage."""
+        """Persist plugin configuration DB-first and publish to AppState after commit."""
         from ..state.models import PluginInfoState
 
-        for plugin_name, config in self.plugin_config.items():
-            p_info = PluginInfoState(
+        records = [
+            PluginInfoState(
                 plugin_name=plugin_name,
                 enabled=bool(config.get("enabled", False)),
                 version=str(config.get("version") or ""),
                 author=str(config.get("author") or ""),
-                description=str(config.get("description") or ""),
                 permissions=list(config.get("permissions") or []),
             )
-            self.state.plugins.set(p_info)
-
-        await self.storage.flush(self.state)
+            for plugin_name, config in self.plugin_config.items()
+        ]
+        if not records:
+            return
+        async with self.storage.write_lock:
+            async with self.storage.transaction() as session:
+                for record in records:
+                    await self.storage.plugin_repo.save_plugin(session, record)
+            for record in records:
+                self.state.plugins.publish(record)
 
     def _find_plugin_path(self, plugin_name: str) -> Optional[Path]:
         """Searches for the plugin file or package in the configured plugin directories."""
@@ -375,41 +379,25 @@ class PluginManager:
                 if not tags:
                     continue
 
-                is_legacy = self.ui_render_tags["legacy"] in tags
-                is_json = self.ui_render_tags["json"] in tags
-
-                if is_legacy:
-                    warnings.warn(
-                        f"Route '{route.path}' uses legacy UI tag. Please migrate to JSON UI.",
-                        DeprecationWarning,
-                        stacklevel=2,
-                    )
-
-                if is_json or is_legacy:
+                if self.ui_render_tags["json"] in tags:
                     route_name = route.name or getattr(route, "summary", route.path)
                     ui_routes.append(
                         {"name": route_name, "path": route.path, "type": "json"}
                     )
         return ui_routes
 
-    def register_app_event_listener(
-        self, event_name: str, callback: Callable[..., Any], listening_plugin_name: str
-    ) -> None:
-        """Register a listener owned by the plugin's lifecycle."""
-        self.events.subscribe(
-            event_name, callback, owner=f"plugin:{listening_plugin_name}", active=False
-        )
-
     @staticmethod
-    def _event_owners(plugin: PluginBase) -> set[str]:
-        return {
-            f"plugin:{name}"
-            for name in (
-                getattr(getattr(plugin, "api", None), "_plugin_name", None),
-                getattr(plugin, "name", None),
-            )
-            if name
-        }
+    def _event_owners(plugin: PluginBase) -> tuple[str, ...]:
+        owners: list[str] = []
+        for name in (
+            getattr(getattr(plugin, "api", None), "_plugin_name", None),
+            getattr(plugin, "name", None),
+        ):
+            if name:
+                owner = f"plugin:{name}"
+                if owner not in owners:
+                    owners.append(owner)
+        return tuple(owners)
 
     async def dispatch_event(
         self, target_plugin: PluginBase, event_name: str, *args: Any, **kwargs: Any
@@ -428,35 +416,20 @@ class PluginManager:
             and not getattr(method, "_app_event_names", None)
         ):
             temporary = self.events.subscribe(
-                event_name, method, owner=next(iter(owners)), active=False
+                event_name, method, owner=owners[0], active=False
             )
         try:
             await self.events.emit(
                 event_name,
                 kwargs,
                 *args,
-                target_owners=owners,
+                target_owners=set(owners),
                 strict=lifecycle,
                 public=False,
             )
         finally:
             if temporary is not None:
                 self.events.unsubscribe(temporary)
-
-    async def trigger_event(self, event_name: str, *args: Any, **kwargs: Any) -> None:
-        """Compatibility entry point for local plugin notifications."""
-        owners = set().union(*(self._event_owners(plugin) for plugin in self.plugins))
-        await self.events.emit(
-            event_name, kwargs, *args, target_owners=owners, public=False
-        )
-
-    async def trigger_guarded_event(
-        self, event: str, *args: Any, **kwargs: Any
-    ) -> None:
-        """Triggers an event only if the guard variable is not set in the environment."""
-        if os.environ.get(GUARD_VARIABLE):
-            return
-        await self.trigger_event(event, *args, **kwargs)
 
     def _start_plugin_task_loops(self, plugin_key: str, instance: PluginBase) -> None:
         """Create and register @task_loop tasks for a single plugin instance."""
@@ -578,184 +551,183 @@ class PluginManager:
         2. Pruning settings for scopes dropped by existing plugins (e.g. global_settings_model removed).
         3. Pruning individual dropped/renamed fields from stored settings when a plugin evolves its model.
         """
-        from ..state.changeset import ChangeSet
-
         async with self.storage.write_lock:
-            settings = self.state.settings
-            current_plugin_settings = copy.deepcopy(settings.plugin_settings)
-            current_custom = copy.deepcopy(settings.custom)
-            settings_changed = False
-            updated_servers: Dict[str, Any] = {}
-            changeset = ChangeSet()
+            async with self.state.settings.get_lock("global"):
+                settings = self.state.settings
+                current_plugin_settings = copy.deepcopy(settings.plugin_settings)
+                current_custom = copy.deepcopy(settings.custom)
+                settings_changed = False
+                updated_servers: Dict[str, Any] = {}
 
-            # Custom namespaces can belong to integrations outside the plugin system.
-            # Only remove those with evidence of prior plugin ownership.
-            orphaned_plugins = set(current_plugin_settings) | (
-                removed_plugin_names or set()
-            )
-            if valid_plugin_names is not None:
-                orphaned_plugins -= valid_plugin_names
+                # Custom namespaces can belong to integrations outside the plugin system.
+                # Only remove those with evidence of prior plugin ownership.
+                orphaned_plugins = set(current_plugin_settings) | (
+                    removed_plugin_names or set()
+                )
+                if valid_plugin_names is not None:
+                    orphaned_plugins -= valid_plugin_names
 
-            # 1. Prune uninstalled plugins across settings and servers
-            if valid_plugin_names is not None and target_plugin is None:
-                for p_name in list(current_plugin_settings):
-                    if p_name not in valid_plugin_names:
-                        current_plugin_settings.pop(p_name, None)
-                        settings_changed = True
-                        logger.info(
-                            "Pruned orphaned plugin settings for uninstalled plugin '%s'",
-                            p_name,
-                        )
-                for p_name in list(current_custom):
-                    if p_name in orphaned_plugins:
-                        current_custom.pop(p_name, None)
-                        settings_changed = True
-                        logger.info(
-                            "Pruned orphaned global custom settings for uninstalled plugin '%s'",
-                            p_name,
-                        )
-                for s_name, s_cfg in self.state.servers.servers.items():
-                    if isinstance(s_cfg.custom, dict):
-                        s_custom = dict(s_cfg.custom)
-                        s_changed = False
-                        for p_name in list(s_custom):
-                            if p_name in orphaned_plugins:
-                                s_custom.pop(p_name, None)
-                                s_changed = True
+                # 1. Prune uninstalled plugins across settings and servers
+                if valid_plugin_names is not None and target_plugin is None:
+                    for p_name in list(current_plugin_settings):
+                        if p_name not in valid_plugin_names:
+                            current_plugin_settings.pop(p_name, None)
+                            settings_changed = True
+                            logger.info(
+                                "Pruned orphaned plugin settings for uninstalled plugin '%s'",
+                                p_name,
+                            )
+                    for p_name in list(current_custom):
+                        if p_name in orphaned_plugins:
+                            current_custom.pop(p_name, None)
+                            settings_changed = True
+                            logger.info(
+                                "Pruned orphaned global custom settings for uninstalled plugin '%s'",
+                                p_name,
+                            )
+                    for s_name, s_cfg in self.state.servers.servers.items():
+                        if isinstance(s_cfg.custom, dict):
+                            s_custom = dict(s_cfg.custom)
+                            s_changed = False
+                            for p_name in list(s_custom):
+                                if p_name in orphaned_plugins:
+                                    s_custom.pop(p_name, None)
+                                    s_changed = True
+                                    logger.info(
+                                        "Pruned orphaned server custom settings for uninstalled plugin '%s' on server '%s'",
+                                        p_name,
+                                        s_name,
+                                    )
+                            if s_changed:
+                                updated_servers[s_name] = s_cfg.model_copy(
+                                    update={"custom": s_custom}
+                                )
+
+                # 2. Prune dropped scopes and dropped fields for installed plugins
+                plugins_to_check = (
+                    {target_plugin: self._discovered_classes[target_plugin]}
+                    if target_plugin and target_plugin in self._discovered_classes
+                    else self._discovered_classes
+                )
+
+                for p_name, p_class in plugins_to_check.items():
+                    if (
+                        valid_plugin_names is not None
+                        and p_name not in valid_plugin_names
+                    ):
+                        continue
+
+                    # Scope: plugin
+                    p_model = getattr(p_class, "settings_model", None)
+                    if (
+                        p_model is not None
+                        and isinstance(p_model, type)
+                        and issubclass(p_model, BaseModel)
+                    ):
+                        if p_name in current_plugin_settings and isinstance(
+                            current_plugin_settings[p_name], dict
+                        ):
+                            pruned, dropped = prune_dropped_fields(
+                                p_model, current_plugin_settings[p_name]
+                            )
+                            if dropped:
                                 logger.info(
-                                    "Pruned orphaned server custom settings for uninstalled plugin '%s' on server '%s'",
+                                    "Pruned dropped settings for plugin '%s' (plugin scope): %s",
+                                    p_name,
+                                    sorted(dropped),
+                                )
+                                current_plugin_settings[p_name] = pruned
+                                settings_changed = True
+
+                    # Scope: global
+                    g_model = getattr(p_class, "global_settings_model", None)
+                    if g_model is None:
+                        if p_name in current_custom:
+                            current_custom.pop(p_name, None)
+                            settings_changed = True
+                            logger.info(
+                                "Pruned orphaned global custom settings for plugin '%s' (scope dropped)",
+                                p_name,
+                            )
+                    elif isinstance(g_model, type) and issubclass(g_model, BaseModel):
+                        if p_name in current_custom and isinstance(
+                            current_custom[p_name], dict
+                        ):
+                            pruned, dropped = prune_dropped_fields(
+                                g_model, current_custom[p_name]
+                            )
+                            if dropped:
+                                logger.info(
+                                    "Pruned dropped settings for plugin '%s' (global scope): %s",
+                                    p_name,
+                                    sorted(dropped),
+                                )
+                                current_custom[p_name] = pruned
+                                settings_changed = True
+
+                    # Scope: server
+                    s_model = getattr(p_class, "server_settings_model", None)
+                    for s_name, s_cfg in self.state.servers.servers.items():
+                        s_server_cfg = updated_servers.get(s_name, s_cfg)
+                        if (
+                            isinstance(s_server_cfg.custom, dict)
+                            and p_name in s_server_cfg.custom
+                        ):
+                            if s_model is None:
+                                s_custom = dict(s_server_cfg.custom)
+                                s_custom.pop(p_name, None)
+                                updated_servers[s_name] = s_server_cfg.model_copy(
+                                    update={"custom": s_custom}
+                                )
+                                logger.info(
+                                    "Pruned orphaned server custom settings for plugin '%s' on server '%s' (scope dropped)",
                                     p_name,
                                     s_name,
                                 )
-                        if s_changed:
-                            updated_servers[s_name] = s_cfg.model_copy(
-                                update={"custom": s_custom}
-                            )
-
-            # 2. Prune dropped scopes and dropped fields for installed plugins
-            plugins_to_check = (
-                {target_plugin: self._discovered_classes[target_plugin]}
-                if target_plugin and target_plugin in self._discovered_classes
-                else self._discovered_classes
-            )
-
-            for p_name, p_class in plugins_to_check.items():
-                if valid_plugin_names is not None and p_name not in valid_plugin_names:
-                    continue
-
-                # Scope: plugin
-                p_model = getattr(p_class, "settings_model", None)
-                if (
-                    p_model is not None
-                    and isinstance(p_model, type)
-                    and issubclass(p_model, BaseModel)
-                ):
-                    if p_name in current_plugin_settings and isinstance(
-                        current_plugin_settings[p_name], dict
-                    ):
-                        pruned, dropped = prune_dropped_fields(
-                            p_model, current_plugin_settings[p_name]
-                        )
-                        if dropped:
-                            logger.info(
-                                "Pruned dropped settings for plugin '%s' (plugin scope): %s",
-                                p_name,
-                                sorted(dropped),
-                            )
-                            current_plugin_settings[p_name] = pruned
-                            settings_changed = True
-
-                # Scope: global
-                g_model = getattr(p_class, "global_settings_model", None)
-                if g_model is None:
-                    if p_name in current_custom:
-                        current_custom.pop(p_name, None)
-                        settings_changed = True
-                        logger.info(
-                            "Pruned orphaned global custom settings for plugin '%s' (scope dropped)",
-                            p_name,
-                        )
-                elif isinstance(g_model, type) and issubclass(g_model, BaseModel):
-                    if p_name in current_custom and isinstance(
-                        current_custom[p_name], dict
-                    ):
-                        pruned, dropped = prune_dropped_fields(
-                            g_model, current_custom[p_name]
-                        )
-                        if dropped:
-                            logger.info(
-                                "Pruned dropped settings for plugin '%s' (global scope): %s",
-                                p_name,
-                                sorted(dropped),
-                            )
-                            current_custom[p_name] = pruned
-                            settings_changed = True
-
-                # Scope: server
-                s_model = getattr(p_class, "server_settings_model", None)
-                for s_name, s_cfg in self.state.servers.servers.items():
-                    s_server_cfg = updated_servers.get(s_name, s_cfg)
-                    if (
-                        isinstance(s_server_cfg.custom, dict)
-                        and p_name in s_server_cfg.custom
-                    ):
-                        if s_model is None:
-                            s_custom = dict(s_server_cfg.custom)
-                            s_custom.pop(p_name, None)
-                            updated_servers[s_name] = s_server_cfg.model_copy(
-                                update={"custom": s_custom}
-                            )
-                            logger.info(
-                                "Pruned orphaned server custom settings for plugin '%s' on server '%s' (scope dropped)",
-                                p_name,
-                                s_name,
-                            )
-                        elif isinstance(s_model, type) and issubclass(
-                            s_model, BaseModel
-                        ):
-                            if isinstance(s_server_cfg.custom[p_name], dict):
-                                pruned, dropped = prune_dropped_fields(
-                                    s_model, s_server_cfg.custom[p_name]
-                                )
-                                if dropped:
-                                    logger.info(
-                                        "Pruned dropped settings for plugin '%s' on server '%s' (server scope): %s",
-                                        p_name,
-                                        s_name,
-                                        sorted(dropped),
+                            elif isinstance(s_model, type) and issubclass(
+                                s_model, BaseModel
+                            ):
+                                if isinstance(s_server_cfg.custom[p_name], dict):
+                                    pruned, dropped = prune_dropped_fields(
+                                        s_model, s_server_cfg.custom[p_name]
                                     )
-                                    s_custom = dict(s_server_cfg.custom)
-                                    s_custom[p_name] = pruned
-                                    updated_servers[s_name] = s_server_cfg.model_copy(
-                                        update={"custom": s_custom}
-                                    )
+                                    if dropped:
+                                        logger.info(
+                                            "Pruned dropped settings for plugin '%s' on server '%s' (server scope): %s",
+                                            p_name,
+                                            s_name,
+                                            sorted(dropped),
+                                        )
+                                        s_custom = dict(s_server_cfg.custom)
+                                        s_custom[p_name] = pruned
+                                        updated_servers[s_name] = (
+                                            s_server_cfg.model_copy(
+                                                update={"custom": s_custom}
+                                            )
+                                        )
 
-            # 3. Persist pruned state atomically
-            if settings_changed or updated_servers:
-                candidate = type(settings).model_validate(settings.model_dump())
-                if settings_changed:
-                    candidate.set("plugin_settings", current_plugin_settings)
-                    candidate.set("custom", current_custom)
-                    changeset.add_setting("plugin_settings")
-                    changeset.add_setting("custom")
-
-                async with self.storage.transaction() as session:
+                # 3. Persist pruned state atomically
+                if settings_changed or updated_servers:
+                    candidate = type(settings).model_validate(settings.model_dump())
                     if settings_changed:
-                        await self.storage.settings_repo.save_settings(
-                            session, candidate.to_dict()
-                        )
-                    for s_name, updated_cfg in updated_servers.items():
-                        await self.storage.server_repo.save_server(session, updated_cfg)
-                        changeset.add_server(s_name)
+                        candidate.set("plugin_settings", current_plugin_settings)
+                        candidate.set("custom", current_custom)
 
-                if settings_changed:
-                    candidate.clear_dirty()
-                    self.state.settings = candidate
-                for s_name, updated_cfg in updated_servers.items():
-                    self.state.servers.set(updated_cfg)
-                    self.state.servers.remove_dirty_server(s_name)
+                    async with self.storage.transaction() as session:
+                        if settings_changed:
+                            await self.storage.settings_repo.save_settings(
+                                session, candidate.to_dict()
+                            )
+                        for updated_cfg in updated_servers.values():
+                            await self.storage.server_repo.save_server(
+                                session, updated_cfg
+                            )
 
-                await self.storage._notify_listeners(self.state, changeset)
+                    if settings_changed:
+                        candidate.clear_dirty()
+                        self.state.settings = candidate
+                    for updated_cfg in updated_servers.values():
+                        self.state.servers.publish(updated_cfg)
 
     async def _synchronize_config_with_disk(self) -> None:
         """Synchronizes the in-memory plugin configuration with the actual plugin files on disk."""
@@ -823,6 +795,9 @@ class PluginManager:
                             continue
                         self._discovered_classes[p_name] = p_class
                         if not self._register_settings_models(p_name, p_class):
+                            valid_plugin_names.add(p_name)
+                            self._discovered_classes.pop(p_name, None)
+                            self._set_runtime_status(p_name, "ERROR")
                             continue
                         valid_plugin_names.add(p_name)
                         description = (
@@ -918,9 +893,8 @@ class PluginManager:
                             return False
 
                     for opt_dep in getattr(p_class, "optional_dependencies", []):
-                        if opt_dep in plugin_classes and not visit(opt_dep):
-                            temp_mark.remove(node)
-                            return False
+                        if opt_dep in plugin_classes:
+                            visit(opt_dep)
 
                 temp_mark.remove(node)
                 visited.add(node)
@@ -931,15 +905,20 @@ class PluginManager:
             if p_name not in visited:
                 if not visit(p_name):
                     plugin_classes.pop(p_name, None)
+                    self._set_runtime_status(p_name, "ERROR")
 
         return [p for p in sorted_plugins if p in plugin_classes]
+
+    def get_granted_permissions(self, plugin_name: str) -> frozenset[str] | None:
+        """Return the immutable capability permission set granted to a loaded plugin, or None if unknown."""
+        return self._granted_permissions.get(plugin_name)
 
     def _validate_plugin_permissions(
         self, plugin_name: str, instance: PluginBase, plugin_logger: logging.Logger
     ) -> None:
-        instance._capability_permissions = normalize_permissions(
-            instance.permissions, validate_known=True
-        )
+        granted = normalize_permissions(instance.permissions, validate_known=True)
+        self._granted_permissions[plugin_name] = granted
+        instance._capability_permissions = granted
 
     def _validate_static_mounts(
         self, plugin_name: str, mounts: list[Any], *, warn_invalid: bool = False
@@ -967,10 +946,30 @@ class PluginManager:
                 except Exception:
                     continue
 
+        allowed_prefixes = (f"/plugins/{plugin_name}", f"/{plugin_name}")
         valid_mounts: list[tuple[str, Path, str]] = []
         for m in mounts:
             if isinstance(m, tuple) and len(m) == 3:
                 route_path, static_dir, mount_name = m
+                if (
+                    not isinstance(route_path, str)
+                    or not isinstance(mount_name, str)
+                    or not mount_name.strip()
+                    or not any(
+                        route_path == pfx or route_path.startswith(pfx + "/")
+                        for pfx in allowed_prefixes
+                    )
+                    or any(c in route_path for c in "\\?#")
+                    or any(ord(c) <= 32 or ord(c) == 127 for c in route_path)
+                    or ".." in route_path.split("/")
+                ):
+                    if warn_invalid:
+                        logger.warning(
+                            "Plugin '%s' provided invalid static mount route '%s'",
+                            plugin_name,
+                            route_path,
+                        )
+                    continue
                 candidate = Path(static_dir)
                 if candidate.is_symlink():
                     if warn_invalid:
@@ -1279,7 +1278,7 @@ class PluginManager:
         *,
         warn_invalid_mounts: bool = True,
     ) -> None:
-        """Discover and register standardized declarative attributes, decorators, and legacy hooks."""
+        """Discover and register standardized declarative attributes and decorators."""
         owner = f"plugin:{plugin_name}"
         generation = self.events.owner_generation(owner)
 
@@ -1396,7 +1395,7 @@ class PluginManager:
                         generation=generation,
                     )
 
-        # 4. FastAPI routers (declarative router / routers + deprecated get_fastapi_routers)
+        # 4. FastAPI routers (declarative router / routers)
         collected_routers: list[APIRouter] = []
         seen_router_ids: set[int] = set()
 
@@ -1413,47 +1412,14 @@ class PluginManager:
             for r in multi_routers:
                 _add_router(r)
 
-        has_legacy_routers = (
-            "get_fastapi_routers" in instance.__dict__
-            or getattr(type(instance), "get_fastapi_routers", None)
-            is not PluginBase.get_fastapi_routers
-        )
-        if has_legacy_routers and callable(
-            getattr(instance, "get_fastapi_routers", None)
-        ):
-            logger.warning(
-                "Plugin '%s' uses deprecated 'get_fastapi_routers()'; assign 'router' or 'routers' on the plugin class/instance instead. 'get_fastapi_routers()' will be removed in a future version.",
-                plugin_name,
-            )
-            legacy_routers = instance.get_fastapi_routers()
-            if isinstance(legacy_routers, list):
-                for r in legacy_routers:
-                    _add_router(r)
-
         if collected_routers:
             await self._register_routers(plugin_name, collected_routers)
 
-        # 5. Static mounts (declarative static_mounts + deprecated get_static_mounts)
+        # 5. Static mounts (declarative static_mounts)
         collected_mounts: list[Tuple[str, Path, str]] = []
         decl_mounts = getattr(instance, "static_mounts", None)
         if isinstance(decl_mounts, list) and decl_mounts:
             collected_mounts.extend(decl_mounts)
-
-        has_legacy_mounts = (
-            "get_static_mounts" in instance.__dict__
-            or getattr(type(instance), "get_static_mounts", None)
-            is not PluginBase.get_static_mounts
-        )
-        if has_legacy_mounts and callable(getattr(instance, "get_static_mounts", None)):
-            logger.warning(
-                "Plugin '%s' uses deprecated 'get_static_mounts()'; assign 'static_mounts' on the plugin class/instance instead. 'get_static_mounts()' will be removed in a future version.",
-                plugin_name,
-            )
-            legacy_mounts = instance.get_static_mounts()
-            if isinstance(legacy_mounts, list):
-                for m in legacy_mounts:
-                    if m not in collected_mounts:
-                        collected_mounts.append(m)
 
         if collected_mounts:
             valid_mounts = await run_in_thread(
@@ -1753,20 +1719,25 @@ class PluginManager:
                 cm.unregister_plugin_providers(target_instance.name)
                 cm.unregister_plugin_providers(plugin_name)
 
-            full_module_name = f"bsm_plugins.{plugin_name}"
-            sys.modules.pop(full_module_name, None)
+            self._granted_permissions.pop(plugin_key, None)
+            full_module_name = f"bsm_plugins.{plugin_key}"
+            for mod_name in list(sys.modules):
+                if mod_name == full_module_name or mod_name.startswith(
+                    f"{full_module_name}."
+                ):
+                    sys.modules.pop(mod_name, None)
 
-            if plugin_name in self.plugin_config:
-                self._set_runtime_status(plugin_name, "UNLOADED")
+            if plugin_key in self.plugin_config:
+                self._set_runtime_status(plugin_key, "UNLOADED")
 
             if unload_errors and self._shutdown_started:
                 raise ExceptionGroup(
                     f"Plugin '{plugin_key}' cleanup failed", unload_errors
                 )
             if unload_errors:
-                self._set_runtime_status(plugin_name, "ERROR")
+                self._set_runtime_status(plugin_key, "ERROR")
                 return False
-            logger.info("Plugin '%s' unloaded successfully.", plugin_name)
+            logger.info("Plugin '%s' unloaded successfully.", plugin_key)
             return True
 
     def _can_replace_plugin(self, plugin_name: str) -> bool:
@@ -1939,6 +1910,8 @@ class PluginManager:
             await self._save_config()
 
             if unload_immediately:
-                await self.unload_plugin_by_name(plugin_name)
+                unloaded = await self.unload_plugin_by_name(plugin_name)
+                if not unloaded:
+                    return False
             self._set_runtime_status(plugin_name, "DISABLED")
             return True

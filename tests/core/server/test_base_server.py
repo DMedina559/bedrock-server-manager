@@ -53,7 +53,20 @@ def test_initialization_paths_and_immutability(real_bedrock_server):
         server.paths.server_name = "different"
     with pytest.raises(AttributeError):
         server.server_name = "different"
-    assert server.paths.server_dir == server.paths.server_dir
+    for component in (
+        server.process,
+        server.configuration,
+        server.properties,
+        server.allowlist,
+        server.permissions,
+        server.worlds,
+        server.addons,
+        server.backups,
+        server.player_tracker,
+        server.installation,
+    ):
+        assert component.server is server
+    assert not hasattr(server, "install_or_update")
 
 
 async def test_initialization_validation_errors(app_context):

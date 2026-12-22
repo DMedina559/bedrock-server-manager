@@ -21,7 +21,7 @@ For `user` and `moderator` accounts, administrators can leave server access unre
 ### Role and permission reference
 
 <!-- BEGIN GENERATED PERMISSIONS -->
-BSM defines 58 built-in permissions across 25 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
+BSM defines 59 built-in permissions across 25 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
 
 | Permission | Category | `user` | `moderator` | `admin` | Server-scoped? | Delegatable to integration tokens? |
 |---|---|---|---|---|---|---|
@@ -47,6 +47,7 @@ BSM defines 58 built-in permissions across 25 categories, plus dynamic plugin pe
 | `content:manage` | content | — | — | Yes | Yes | Yes |
 | `content:read` | content | — | Yes | Yes | Yes | Yes |
 | `diagnostics:read` | diagnostics | — | — | Yes | No | Yes |
+| `downloads:manage` | downloads | — | — | Yes | No | Yes |
 | `downloads:prune` | downloads | — | — | Yes | No | Yes |
 | `downloads:read` | downloads | — | Yes | Yes | No | Yes |
 | `health:read` | health | Yes | Yes | Yes | No | Yes |
@@ -114,7 +115,7 @@ Open **Account** to manage your profile, security credentials, and API integrati
 ### Passkeys, TOTP MFA, and trusted devices
 
 - **WebAuthn Passkeys:** Each user can register up to 20 passkeys (`POST /auth/passkeys/register/options` and `/verify`) with user verification required (`uv=required`). Passkeys support direct passwordless sign-in from the login page (`POST /auth/passkeys/login/options` and `/verify`) and satisfy recent-auth step-up prompts (`POST /auth/verify-passkey`). Users who have at least one registered passkey can enable **Require passkey for sign-in** (`passkey_required`) to disable password+TOTP sign-in on their account.
-- **TOTP MFA & recovery codes:** Enrolling an authenticator app (`POST /auth/mfa/setup` and `/enable`) generates a 160-bit Base32 TOTP secret (SHA-1, 6 digits, 30-second period) and **10 single-use recovery codes** (`XXXX-XXXX`). Store recovery codes offline; if you lose your authenticator and have no passkey or recovery code, an administrator can clear MFA from **Users** (`POST /api/users/{id}/reset-mfa`) or locally via `bedrock-server-manager reset-mfa --username <user>`. When `security.require_admin_mfa` is enabled in Global Settings, administrator accounts without TOTP or a passkey are restricted to onboarding and account-security routes until MFA is configured.
+- **TOTP MFA & recovery codes:** Enrolling an authenticator app (`POST /auth/mfa/setup` and `/enable`) generates a 160-bit Base32 TOTP secret (SHA-1, 6 digits, 30-second period) and **10 single-use recovery codes** (`XXXX-XXXX`). Store recovery codes offline; if you lose your authenticator and have no passkey or recovery code, an administrator can clear MFA from **Users** (`POST /api/users/{id}/reset-mfa`) or locally via `bedrock-server-manager reset-mfa <user>`. When `security.require_admin_mfa` is enabled in Global Settings, administrator accounts without TOTP or a passkey are restricted to onboarding and account-security routes until MFA is configured.
 - **Trusted devices:** Checking **Remember this device for 30 days** during MFA verification registers a hardware-independent device cookie (`bsm_td`) valid for `security.trusted_device_days` (default 30 days, up to 20 trusted devices per user). Manage or revoke trusted devices from **Account → Password & MFA** or `bsm-cli auth devices`.
 
 ### Integration tokens (`bsm_it_...`)
