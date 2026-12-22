@@ -21,7 +21,7 @@ For `user` and `moderator` accounts, administrators can leave server access unre
 ### Role and permission reference
 
 <!-- BEGIN GENERATED PERMISSIONS -->
-BSM defines 58 built-in permissions across 25 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
+BSM defines 59 built-in permissions across 25 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
 
 | Permission | Category | `user` | `moderator` | `admin` | Server-scoped? | Delegatable to integration tokens? |
 |---|---|---|---|---|---|---|
@@ -47,6 +47,7 @@ BSM defines 58 built-in permissions across 25 categories, plus dynamic plugin pe
 | `content:manage` | content | — | — | Yes | Yes | Yes |
 | `content:read` | content | — | Yes | Yes | Yes | Yes |
 | `diagnostics:read` | diagnostics | — | — | Yes | No | Yes |
+| `downloads:manage` | downloads | — | — | Yes | No | Yes |
 | `downloads:prune` | downloads | — | — | Yes | No | Yes |
 | `downloads:read` | downloads | — | Yes | Yes | No | Yes |
 | `health:read` | health | Yes | Yes | Yes | No | Yes |

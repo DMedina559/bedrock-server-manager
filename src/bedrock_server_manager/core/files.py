@@ -1,5 +1,6 @@
 """Validated archive extraction and rollback for content replacement."""
 
+import errno
 import logging
 import os
 import shutil
@@ -67,9 +68,15 @@ def atomic_stream_file(
     cancellation_event: threading.Event | None = None,
     validate: Callable[[Path], None] | None = None,
     max_bytes: int | None = None,
-) -> None:
-    """Finish a streamed upload before replacing any existing destination."""
+    *,
+    overwrite: bool = True,
+) -> int:
+    """Finish a streamed upload before publishing it at ``target``."""
     target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise UserInputError(f"Symlink targets are not allowed: {target.name!r}")
+    if not overwrite and target.exists():
+        raise FileExistsError(f"Destination file already exists: {target.name!r}")
     descriptor, name = tempfile.mkstemp(prefix="bsm-upload-", dir=target.parent)
     temporary = Path(name)
     total_written = 0
@@ -90,7 +97,30 @@ def atomic_stream_file(
             raise InterruptedError("Upload was cancelled.")
         if validate is not None:
             validate(temporary)
-        os.replace(temporary, target)
+        if target.is_symlink():
+            raise UserInputError(f"Symlink targets are not allowed: {target.name!r}")
+        if overwrite:
+            os.replace(temporary, target)
+        else:
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                if exc.errno not in {
+                    errno.EXDEV,
+                    errno.EPERM,
+                    errno.ENOTSUP,
+                    getattr(errno, "EOPNOTSUPP", errno.ENOTSUP),
+                    errno.ENOSYS,
+                }:
+                    raise
+                if target.exists() or target.is_symlink():
+                    raise FileExistsError(
+                        f"Destination file already exists: {target.name!r}"
+                    ) from exc
+                os.replace(temporary, target)
+        return total_written
     finally:
         temporary.unlink(missing_ok=True)
 

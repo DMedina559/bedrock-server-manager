@@ -27,7 +27,8 @@ class MultipartUploadLimit:
             "/backups/import"
         )
         is_content_upload = path == "/api/content/upload"
-        if not (is_backup_import or is_content_upload):
+        is_custom_download_upload = path == "/api/downloads/custom/upload"
+        if not (is_backup_import or is_content_upload or is_custom_download_upload):
             return await self.app(scope, receive, send)
 
         context = scope["app"].state.app_context
@@ -46,7 +47,11 @@ class MultipartUploadLimit:
                 )
                 + 65536
             )
-            message = "Uploaded content file exceeds upload limit."
+            message = (
+                "Uploaded custom install ZIP exceeds upload limit."
+                if is_custom_download_upload
+                else "Uploaded content file exceeds upload limit."
+            )
 
         headers = dict(scope.get("headers", []))
         try:

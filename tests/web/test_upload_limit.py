@@ -134,3 +134,63 @@ async def test_content_upload_limit_enforced_behind_proxy_prefix(
             "details": {},
         }
     }
+
+
+async def test_custom_zip_upload_oversized_content_length_returns_413_envelope(
+    admin_auth_client, app_context
+):
+    await app_context.settings.set("web.max_content_upload_bytes", 1)
+    response = await admin_auth_client.post(
+        "/api/downloads/custom/upload",
+        files={"file": ("huge.zip", b"x" * 70000, "application/zip")},
+    )
+    assert response.status_code == 413
+    assert response.json() == {
+        "error": {
+            "code": "http_error",
+            "message": "Uploaded custom install ZIP exceeds upload limit.",
+            "details": {},
+        }
+    }
+
+
+async def test_custom_zip_upload_oversized_streaming_returns_consistent_413_envelope(
+    admin_auth_client, app_context
+):
+    await app_context.settings.set("web.max_content_upload_bytes", 1)
+    boundary = "bsmcustomstreamtest"
+    body = _multipart_payload("huge.zip", b"x" * 70000, boundary=boundary)
+
+    response = await admin_auth_client.post(
+        "/api/downloads/custom/upload",
+        content=_chunk_stream(body),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert response.status_code == 413
+    assert response.json() == {
+        "error": {
+            "code": "http_error",
+            "message": "Uploaded custom install ZIP exceeds upload limit.",
+            "details": {},
+        }
+    }
+
+
+@pytest.mark.parametrize("header_name", ["X-Forwarded-Prefix", "X-Ingress-Path"])
+async def test_custom_zip_upload_limit_enforced_behind_proxy_prefix(
+    admin_auth_client, app_context, header_name
+):
+    await app_context.settings.set("web.max_content_upload_bytes", 1)
+    response = await admin_auth_client.post(
+        "/api/downloads/custom/upload",
+        files={"file": ("huge.zip", b"x" * 70000, "application/zip")},
+        headers={header_name: "/proxy/bsm"},
+    )
+    assert response.status_code == 413
+    assert response.json() == {
+        "error": {
+            "code": "http_error",
+            "message": "Uploaded custom install ZIP exceeds upload limit.",
+            "details": {},
+        }
+    }
