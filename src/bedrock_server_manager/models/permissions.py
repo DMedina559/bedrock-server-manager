@@ -1,16 +1,30 @@
 """Serializable permissions API and HTTP contracts."""
 
-from pydantic import Field
+from typing import Self
+
+from pydantic import Field, model_validator
 
 from .common import (
-    ActionResponse,
     APIRequest,
     APIResponse,
+    BatchOperationResponse,
     NonEmptyStr,
     PermissionLevel,
     ServerName,
     SuccessResponse,
 )
+
+
+def _validate_unique_xuids(xuids: list[str]) -> None:
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for raw_xuid in xuids:
+        key = raw_xuid.strip()
+        if key in seen:
+            duplicates.append(raw_xuid)
+        seen.add(key)
+    if duplicates:
+        raise ValueError(f"Duplicate XUIDs are not allowed: {', '.join(duplicates)}")
 
 
 class PlayerPermission(APIResponse):
@@ -20,30 +34,32 @@ class PlayerPermission(APIResponse):
 
 
 class PlayerPermissionPayload(APIRequest):
-    """Represent a single player's permission data sent from the client."""
+    """Represent a single player's permission entry sent from the client."""
 
-    xuid: str
-    name: str
-    permission_level: PermissionLevel
+    xuid: NonEmptyStr
+    name: NonEmptyStr | None = None
+    permission: PermissionLevel
 
 
 class PermissionsSetPayload(APIRequest):
     """Request model for setting multiple player permissions."""
 
-    permissions: list[PlayerPermissionPayload] = Field(
-        ..., description="List of player permission entries."
+    players: list[PlayerPermissionPayload] = Field(
+        ..., min_length=1, description="List of player permission entries."
     )
 
+    @model_validator(mode="after")
+    def unique_xuids(self) -> Self:
+        _validate_unique_xuids([player.xuid for player in self.players])
+        return self
 
-class SetPermissionsRequest(APIRequest):
+
+class SetPermissionsRequest(PermissionsSetPayload):
     server_name: ServerName
-    xuid: NonEmptyStr
-    player_name: NonEmptyStr | None
-    permission: PermissionLevel
 
 
-class SetPermissionsResponse(ActionResponse):
-    server_name: ServerName
+class SetPermissionsResponse(BatchOperationResponse):
+    pass
 
 
 class GetPermissionsRequest(APIRequest):

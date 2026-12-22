@@ -47,11 +47,10 @@ def test_generated_docs_include_lifecycle_contract_and_usable_example():
 
     allowlist = events["before_allowlist_change"]
     fields = {field["name"]: field for field in allowlist["parameters"]}
-    assert fields["new_players_data"]["optional"]
-    assert fields["player_names"]["optional"]
+    assert "players" in fields
     assert "AddToAllowlistRequest" in fields["request"]["type_obj"]
     assert "RemoveFromAllowlistRequest" in fields["request"]["type_obj"]
-    assert "new_players_data=None" in generator._format_event_markdown([allowlist])
+    assert "players" in generator._format_event_markdown([allowlist])
 
 
 async def test_ping_pong_examples_use_typed_owned_events(plugin_factory, caplog):

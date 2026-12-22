@@ -403,11 +403,13 @@ class UnscopedPlugin(PluginBase):
         (
             "permissions",
             "set_permissions",
-            SetPermissionsRequest(
-                server_name="test",
-                player_name="player",
-                xuid="123",
-                permission="operator",
+            SetPermissionsRequest.model_validate(
+                {
+                    "server_name": "test",
+                    "players": [
+                        {"xuid": "123", "name": "player", "permission": "operator"}
+                    ],
+                }
             ),
             "permissions:manage",
         ),
@@ -420,7 +422,9 @@ class UnscopedPlugin(PluginBase):
         (
             "allowlist",
             "add_to_allowlist",
-            AddToAllowlistRequest(server_name="test", new_players_data=[]),
+            AddToAllowlistRequest.model_validate(
+                {"server_name": "test", "players": [{"name": "Steve"}]}
+            ),
             "allowlist:manage",
         ),
         (
@@ -432,7 +436,9 @@ class UnscopedPlugin(PluginBase):
         (
             "ban",
             "add_server_ban",
-            AddServerBanRequest(server_name="test", player_name="p", xuid="123"),
+            AddServerBanRequest.model_validate(
+                {"server_name": "test", "players": [{"xuid": "123", "name": "p"}]}
+            ),
             "bans:manage",
         ),
         (

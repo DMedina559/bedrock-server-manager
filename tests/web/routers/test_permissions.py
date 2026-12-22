@@ -7,13 +7,16 @@ import pytest
 async def test_permission_update_round_trip(admin_auth_client, real_bedrock_server):
     base = f"/api/server/{real_bedrock_server.server_name}/permissions"
     players = [
-        {"xuid": "123", "name": "Player1", "permission_level": "operator"},
-        {"xuid": "456", "name": "Player2", "permission_level": "visitor"},
+        {"xuid": "123", "name": "Player1", "permission": "operator"},
+        {"xuid": "456", "name": "Player2", "permission": "visitor"},
     ]
-    response = await admin_auth_client.post(
-        base + "/set", json={"permissions": players}
-    )
+    response = await admin_auth_client.post(base + "/set", json={"players": players})
     assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "success"
+    assert body["applied"] == ["123", "456"]
+    assert body["skipped"] == []
+
     entries = (await admin_auth_client.get(base + "/get")).json()["permissions"]
     assert {p["xuid"]: p["permission_level"] for p in entries} == {
         "123": "operator",
@@ -28,19 +31,29 @@ async def test_permission_update_round_trip(admin_auth_client, real_bedrock_serv
     }
 
 
-@pytest.mark.parametrize("permission", ["invalid", 1, None])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"players": [{"xuid": "123", "name": "Player1", "permission": "invalid"}]},
+        {"players": [{"xuid": "123", "name": "Player1", "permission": 1}]},
+        {"players": [{"xuid": "123", "name": "Player1", "permission": None}]},
+        {"players": []},
+        {
+            "players": [
+                {"xuid": "123", "permission": "operator"},
+                {"xuid": "123", "permission": "member"},
+            ]
+        },
+    ],
+)
 async def test_invalid_permission_preserves_disk(
-    admin_auth_client, real_bedrock_server, permission
+    admin_auth_client, real_bedrock_server, payload
 ):
     path = Path(real_bedrock_server.paths.server_dir) / "permissions.json"
     original = path.read_bytes()
     response = await admin_auth_client.post(
         f"/api/server/{real_bedrock_server.server_name}/permissions/set",
-        json={
-            "permissions": [
-                {"xuid": "123", "name": "Player1", "permission_level": permission}
-            ]
-        },
+        json=payload,
     )
     assert response.status_code == 422
     assert path.read_bytes() == original
@@ -54,9 +67,7 @@ async def test_permission_changes_require_moderator(
     response = await client.post(
         f"/api/server/{real_bedrock_server.server_name}/permissions/set",
         json={
-            "permissions": [
-                {"xuid": "123", "name": "Player1", "permission_level": "operator"}
-            ]
+            "players": [{"xuid": "123", "name": "Player1", "permission": "operator"}]
         },
     )
     assert response.status_code == expected

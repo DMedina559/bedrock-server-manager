@@ -20,21 +20,37 @@ async def test_allowlist_api_persists_and_reports_missing_players(
     app_context, real_bedrock_server
 ):
     name = real_bedrock_server.server_name
-    request = AddToAllowlistRequest(
-        server_name=name, new_players_data=[{"name": "p1", "xuid": "123"}]
+    request = AddToAllowlistRequest.model_validate(
+        {
+            "server_name": name,
+            "players": [{"name": "p1", "xuid": "123", "ignoresPlayerLimit": True}],
+        }
     )
-    assert (await add_to_allowlist(request, app_context=app_context)).added_count == 1
-    assert (await add_to_allowlist(request, app_context=app_context)).added_count == 0
+    first = await add_to_allowlist(request, app_context=app_context)
+    assert first.status == "success"
+    assert first.applied == ["p1"]
+    assert first.skipped == []
+
+    second = await add_to_allowlist(request, app_context=app_context)
+    assert second.status == "skipped"
+    assert second.applied == []
+    assert second.skipped == ["p1"]
+
     result = await get_allowlist(
         GetAllowlistRequest(server_name=name), app_context=app_context
     )
-    assert any(p.name == "p1" and p.xuid == "123" for p in result.players)
-    result = await remove_from_allowlist(
-        RemoveFromAllowlistRequest(server_name=name, player_names=["p1", "p2"]),
+    assert any(
+        p.name == "p1" and p.xuid == "123" and p.ignoresPlayerLimit
+        for p in result.players
+    )
+
+    removed = await remove_from_allowlist(
+        RemoveFromAllowlistRequest(server_name=name, players=["p1", "p2"]),
         app_context=app_context,
     )
-    assert result.details.removed == ["p1"]
-    assert result.details.not_found == ["p2"]
+    assert removed.status == "partial"
+    assert removed.applied == ["p1"]
+    assert removed.skipped == ["p2"]
     assert not any(
         p.name == "p1"
         for p in (
@@ -48,31 +64,28 @@ async def test_allowlist_api_persists_and_reports_missing_players(
 @pytest.mark.parametrize(
     "model,payload",
     [
-        (AddToAllowlistRequest, {"server_name": "", "new_players_data": []}),
+        (AddToAllowlistRequest, {"server_name": "", "players": [{"name": "p1"}]}),
+        (AddToAllowlistRequest, {"server_name": "test_server", "players": []}),
+        (AddToAllowlistRequest, {"server_name": "test_server", "players": "invalid"}),
         (
             AddToAllowlistRequest,
-            {"server_name": "test_server", "new_players_data": "invalid"},
+            {
+                "server_name": "test_server",
+                "players": [{"name": "Steve"}, {"name": "steve"}],
+            },
         ),
         (GetAllowlistRequest, {"server_name": ""}),
-        (RemoveFromAllowlistRequest, {"server_name": "", "player_names": ["p1"]}),
+        (RemoveFromAllowlistRequest, {"server_name": "", "players": ["p1"]}),
+        (RemoveFromAllowlistRequest, {"server_name": "test_server", "players": []}),
+        (
+            RemoveFromAllowlistRequest,
+            {"server_name": "test_server", "players": ["Steve", "STEVE"]},
+        ),
     ],
 )
 def test_allowlist_requests_reject_invalid_input(model, payload):
     with pytest.raises(ValidationError):
         model.model_validate(payload)
-
-
-async def test_allowlist_empty_removal_preserves_disk(app_context, real_bedrock_server):
-    path = Path(real_bedrock_server.paths.server_dir) / "allowlist.json"
-    original = path.read_bytes()
-    result = await remove_from_allowlist(
-        RemoveFromAllowlistRequest(
-            server_name=real_bedrock_server.server_name, player_names=[]
-        ),
-        app_context=app_context,
-    )
-    assert not result.details.removed
-    assert path.read_bytes() == original
 
 
 async def test_allowlist_api_reports_corrupt_disk_data(

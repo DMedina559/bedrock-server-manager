@@ -2,41 +2,83 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.permissions import get_permissions, set_permissions
+from bedrock_server_manager.api.player import add_players_manually
 from bedrock_server_manager.models import (
+    AddPlayersManuallyRequest,
     GetPermissionsRequest,
+    PlayerPermissionPayload,
     SetPermissionsRequest,
 )
 
 
-async def test_permission_api_updates_real_file(app_context, real_bedrock_server):
+async def test_permission_api_updates_real_file_and_omits_global_players(
+    app_context, real_bedrock_server
+):
     name = real_bedrock_server.server_name
+    await add_players_manually(
+        AddPlayersManuallyRequest(player_strings=["GlobalOnly:999999"]),
+        app_context=app_context,
+    )
+
     for level in ("operator", "member", "visitor"):
         response = await set_permissions(
             SetPermissionsRequest(
-                server_name=name, xuid="123", player_name="Player", permission=level
+                server_name=name,
+                players=[
+                    PlayerPermissionPayload(xuid="123", name="Player", permission=level)
+                ],
             ),
             app_context=app_context,
         )
         assert response.status == "success"
+        assert response.applied == ["123"]
+        assert response.skipped == []
+
         result = await get_permissions(
             GetPermissionsRequest(server_name=name), app_context=app_context
         )
-        assert (
-            next(p for p in result.permissions if p.xuid == "123").permission_level
-            == level
-        )
+        assert [p.xuid for p in result.permissions] == ["123"]
+        assert result.permissions[0].permission_level == level
+
+    unchanged = await set_permissions(
+        SetPermissionsRequest(
+            server_name=name,
+            players=[
+                PlayerPermissionPayload(xuid="123", name="Player", permission="visitor")
+            ],
+        ),
+        app_context=app_context,
+    )
+    assert unchanged.status == "skipped"
+    assert unchanged.applied == []
+    assert unchanged.skipped == ["123"]
 
 
 @pytest.mark.parametrize(
-    "field,value", [("server_name", ""), ("xuid", ""), ("permission", "invalid")]
+    "payload",
+    [
+        {
+            "server_name": "",
+            "players": [{"xuid": "123", "name": "Player", "permission": "member"}],
+        },
+        {"server_name": "test_server", "players": []},
+        {
+            "server_name": "test_server",
+            "players": [{"xuid": "", "name": "Player", "permission": "member"}],
+        },
+        {
+            "server_name": "test_server",
+            "players": [{"xuid": "123", "name": "Player", "permission": "invalid"}],
+        },
+        {
+            "server_name": "test_server",
+            "players": [
+                {"xuid": "123", "permission": "member"},
+                {"xuid": "123", "permission": "operator"},
+            ],
+        },
+    ],
 )
-def test_permission_request_validation(field, value):
-    payload = {
-        "server_name": "test_server",
-        "xuid": "123",
-        "player_name": "Player",
-        "permission": "member",
-        field: value,
-    }
+def test_permission_request_validation(payload):
     with pytest.raises(ValidationError):
         SetPermissionsRequest.model_validate(payload)

@@ -1,5 +1,6 @@
 """Serializable contracts shared by API and HTTP domains; no runtime dependencies."""
 
+from collections.abc import Mapping
 from enum import StrEnum
 from functools import lru_cache
 from importlib.resources import files
@@ -325,6 +326,61 @@ class PartialResponse(APIResponse):
     message: str | None = None
 
 
+class BatchOperationResponse(APIResponse):
+    """Standardized batch response for multi-player access control mutations."""
+
+    server_name: ServerName
+    status: Literal["success", "partial", "skipped", "failed"] = "success"
+    message: str
+    applied: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+    failed: dict[str, FailureInfo] = Field(default_factory=dict)
+
+    @staticmethod
+    def _expected_status(
+        applied: list[str], skipped: list[str], failed: Mapping[str, object]
+    ) -> Literal["success", "partial", "skipped", "failed"]:
+        if failed:
+            return "partial" if (applied or skipped) else "failed"
+        if applied and skipped:
+            return "partial"
+        if skipped:
+            return "skipped"
+        return "success"
+
+    @model_validator(mode="before")
+    @classmethod
+    def derive_status(cls, data: object) -> object:
+        if isinstance(data, dict) and "status" not in data:
+            data = dict(data)
+            data["status"] = cls._expected_status(
+                data.get("applied", []),
+                data.get("skipped", []),
+                data.get("failed", {}),
+            )
+        return data
+
+    @model_validator(mode="after")
+    def coherent_batch_result(self) -> Self:
+        expected = self._expected_status(self.applied, self.skipped, self.failed)
+        if self.status != expected:
+            raise ValueError(
+                f"Batch status '{self.status}' does not match items (expected '{expected}')."
+            )
+        applied_set = set(self.applied)
+        skipped_set = set(self.skipped)
+        failed_set = set(self.failed.keys())
+        if (
+            (applied_set & skipped_set)
+            or (applied_set & failed_set)
+            or (skipped_set & failed_set)
+        ):
+            raise ValueError(
+                "Batch result keys must be disjoint across applied, skipped, and failed."
+            )
+        return self
+
+
 def action_response_schema(schema: JsonSchemaValue, model: type[BaseModel]) -> None:
     """Describe successful data requirements that do not apply to skipped work."""
     fields = getattr(model, "required_on_success", ())
@@ -393,6 +449,7 @@ __all__ = [
     "CleanupResult",
     "DeliveryResult",
     "BanMutation",
+    "BatchOperationResponse",
     "ResourceFailure",
     "PlayerScanError",
     "PlayerScanDetails",
