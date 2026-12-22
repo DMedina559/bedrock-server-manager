@@ -27,6 +27,7 @@ class BackupScheduleOptions(BaseModel):
     encrypted: bool | None = None
     mode: BackupMode | None = None
     components: BackupComponents | None = None
+    stop_start_server: bool = False
 
 
 class VerifyScheduleOptions(BaseModel):

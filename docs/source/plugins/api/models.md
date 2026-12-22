@@ -1771,6 +1771,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "pattern": "^[a-zA-Z0-9_-]+$",
       "title": "Server Name",
       "type": "string"
+    },
+    "stop_start_server": {
+      "default": false,
+      "title": "Stop Start Server",
+      "type": "boolean"
     }
   },
   "required": [

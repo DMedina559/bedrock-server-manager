@@ -33,6 +33,7 @@ class SnapshotCreatePayload(APIRequest):
     encrypted: bool | None = None
     mode: Literal["world", "selected", "full"] | None = None
     components: BackupComponents | None = None
+    stop_start_server: bool = False
 
     _validate_selection = model_validator(mode="after")(validate_selection_options)
 
@@ -88,6 +89,7 @@ class CreateSnapshotRequest(APIRequest):
         default=None, exclude=True
     )
     components: BackupComponents | None = Field(default=None, exclude=True)
+    stop_start_server: bool = False
     purpose: Literal["manual", "scheduled", "pre_start", "pre_update"] = "manual"
     schedule_slot: str | None = Field(default=None, max_length=128)
 

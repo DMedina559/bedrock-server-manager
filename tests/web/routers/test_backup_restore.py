@@ -244,3 +244,39 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
             await waiting
     result = await client.get(f"/api/tasks/status/{task_id}")
     assert result.json()["status"] == "completed"
+
+
+async def test_http_create_backup_stop_start_server_flag(
+    admin_auth_client, app_context, populated_server, wait_for_task, dummy_server_args
+):
+    from bedrock_server_manager.scheduler.tasks import BackupScheduleOptions
+
+    assert BackupScheduleOptions().stop_start_server is False
+    assert BackupScheduleOptions(stop_start_server=True).stop_start_server is True
+
+    server = populated_server
+    dummy_server_args(server, "--startup-delay-ms=0", "--save-files-from-disk")
+    await server.start()
+    original_process = server.process._process
+    base = f"/api/server/{server.server_name}/backups"
+
+    default_created = await task_result(
+        admin_auth_client,
+        app_context,
+        await admin_auth_client.post(base, json={}),
+        wait_for_task,
+    )
+    assert default_created["status"] == "success"
+    assert original_process.returncode is None
+    assert server.process._process is original_process
+
+    cycled_created = await task_result(
+        admin_auth_client,
+        app_context,
+        await admin_auth_client.post(base, json={"stop_start_server": True}),
+        wait_for_task,
+    )
+    assert cycled_created["status"] == "success"
+    assert original_process.returncode is not None
+    assert await server.is_running()
+    assert server.process._process is not original_process
