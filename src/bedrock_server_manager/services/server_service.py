@@ -150,6 +150,32 @@ class ServerService:
             self._ban_changed(server_name)
         return result
 
+    async def add_server_bans(
+        self,
+        server_name: str,
+        players: list[tuple[str, str, Optional[str]]],
+    ) -> tuple[list[str], list[str]]:
+        """Add or update multiple server ban records in one transaction."""
+        async with self.storage.transaction() as session:
+            applied, skipped = await self.storage.ban_repo.add_or_update_bans_batch(
+                session, server_name, players
+            )
+        if applied and self._ban_changed is not None:
+            self._ban_changed(server_name)
+        return applied, skipped
+
+    async def remove_server_bans(
+        self, server_name: str, xuids: list[str]
+    ) -> tuple[list[str], list[str]]:
+        """Remove multiple server ban records by XUID in one transaction."""
+        async with self.storage.transaction() as session:
+            applied, skipped = await self.storage.ban_repo.remove_bans_batch(
+                session, server_name, xuids
+            )
+        if applied and self._ban_changed is not None:
+            self._ban_changed(server_name)
+        return applied, skipped
+
     async def get_server_bans(self, server_name: str) -> list[BanItem]:
         """Return all bans for a specific server."""
         async with self.storage.transaction() as session:

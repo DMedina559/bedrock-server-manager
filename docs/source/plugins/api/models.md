@@ -143,100 +143,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "player_name": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Player Name",
-      "type": "string"
-    },
-    "reason": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Reason"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "xuid": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Xuid",
-      "type": "string"
-    }
-  },
-  "required": [
-    "player_name",
-    "xuid",
-    "server_name"
-  ],
-  "title": "AddServerBanRequest",
-  "type": "object"
-}
-```
-
-## AddServerBanResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "message": {
-      "title": "Message",
-      "type": "string"
-    },
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "status": {
-      "default": "success",
-      "enum": [
-        "success",
-        "skipped",
-        "partial"
-      ],
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "message",
-    "server_name"
-  ],
-  "title": "AddServerBanResponse",
-  "type": "object"
-}
-```
-
-## AddToAllowlistRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "new_players_data": {
+    "players": {
+      "description": "List of players to ban.",
       "items": {
-        "$ref": "#/$defs/AllowlistPlayer"
+        "$ref": "#/$defs/BanPlayerPayload"
       },
-      "title": "New Players Data",
+      "minItems": 1,
+      "title": "Players",
       "type": "array"
     },
     "server_name": {
@@ -250,8 +163,103 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
+    "players",
+    "server_name"
+  ],
+  "title": "AddServerBanRequest",
+  "type": "object"
+}
+```
+
+## AddServerBanResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
     "server_name",
-    "new_players_data"
+    "message"
+  ],
+  "title": "AddServerBanResponse",
+  "type": "object"
+}
+```
+
+## AddToAllowlistRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "players": {
+      "description": "List of players to add to the allowlist.",
+      "items": {
+        "$ref": "#/$defs/AllowlistPlayerPayload"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "players",
+    "server_name"
   ],
   "title": "AddToAllowlistRequest",
   "type": "object"
@@ -264,32 +272,55 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "added_count": {
-      "minimum": 0,
-      "title": "Added Count",
-      "type": "integer"
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
     },
     "message": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
       ],
-      "default": null,
-      "title": "Message"
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
     },
     "status": {
-      "const": "success",
       "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
       "title": "Status",
       "type": "string"
     }
   },
   "required": [
-    "added_count"
+    "server_name",
+    "message"
   ],
   "title": "AddToAllowlistResponse",
   "type": "object"
@@ -334,32 +365,43 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
-## AllowlistRemovalDetails
+## AllowlistPlayerPayload
 
 ```json
 {
   "additionalProperties": false,
+  "description": "Single player entry for allowlist batch addition.",
   "properties": {
-    "not_found": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Not Found",
-      "type": "array"
+    "ignoresPlayerLimit": {
+      "default": false,
+      "title": "Ignoresplayerlimit",
+      "type": "boolean"
     },
-    "removed": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Removed",
-      "type": "array"
+    "name": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Name",
+      "type": "string"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
     }
   },
   "required": [
-    "removed",
-    "not_found"
+    "name"
   ],
-  "title": "AllowlistRemovalDetails",
+  "title": "AllowlistPlayerPayload",
   "type": "object"
 }
 ```
@@ -1328,6 +1370,47 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "xuid"
   ],
   "title": "BanInfo",
+  "type": "object"
+}
+```
+
+## BanPlayerPayload
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Single player entry for server ban batch addition.",
+  "properties": {
+    "name": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Name",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "xuid": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Xuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "xuid",
+    "name"
+  ],
+  "title": "BanPlayerPayload",
   "type": "object"
 }
 ```
@@ -7925,6 +8008,52 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## PlayerPermissionPayload
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Represent a single player's permission entry sent from the client.",
+  "properties": {
+    "name": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Name"
+    },
+    "permission": {
+      "enum": [
+        "visitor",
+        "member",
+        "operator"
+      ],
+      "title": "Permission",
+      "type": "string"
+    },
+    "xuid": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Xuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "xuid",
+    "permission"
+  ],
+  "title": "PlayerPermissionPayload",
+  "type": "object"
+}
+```
+
 ## PlayerScanDetails
 
 ```json
@@ -9480,13 +9609,15 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "player_names": {
+    "players": {
+      "description": "List of player gamertags to remove.",
       "items": {
         "minLength": 1,
         "pattern": ".*\\S.*",
         "type": "string"
       },
-      "title": "Player Names",
+      "minItems": 1,
+      "title": "Players",
       "type": "array"
     },
     "server_name": {
@@ -9500,8 +9631,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "player_names"
+    "players",
+    "server_name"
   ],
   "title": "RemoveFromAllowlistRequest",
   "type": "object"
@@ -9514,73 +9645,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "details": {
-      "$ref": "#/$defs/AllowlistRemovalDetails"
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
     },
-    "message": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Message"
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
     },
-    "status": {
-      "const": "success",
-      "default": "success",
-      "title": "Status",
-      "type": "string"
-    }
-  },
-  "required": [
-    "details"
-  ],
-  "title": "RemoveFromAllowlistResponse",
-  "type": "object"
-}
-```
-
-## RemoveServerBanRequest
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "server_name": {
-      "examples": [
-        "example"
-      ],
-      "minLength": 1,
-      "pattern": "^[a-zA-Z0-9_-]+$",
-      "title": "Server Name",
-      "type": "string"
-    },
-    "xuid": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Xuid",
-      "type": "string"
-    }
-  },
-  "required": [
-    "xuid",
-    "server_name"
-  ],
-  "title": "RemoveServerBanRequest",
-  "type": "object"
-}
-```
-
-## RemoveServerBanResponse
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
     "message": {
       "title": "Message",
       "type": "string"
@@ -9594,20 +9672,125 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Server Name",
       "type": "string"
     },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
     "status": {
       "default": "success",
       "enum": [
         "success",
+        "partial",
         "skipped",
-        "partial"
+        "failed"
       ],
       "title": "Status",
       "type": "string"
     }
   },
   "required": [
-    "message",
+    "server_name",
+    "message"
+  ],
+  "title": "RemoveFromAllowlistResponse",
+  "type": "object"
+}
+```
+
+## RemoveServerBanRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "players": {
+      "description": "List of player XUIDs to unban.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "players",
     "server_name"
+  ],
+  "title": "RemoveServerBanRequest",
+  "type": "object"
+}
+```
+
+## RemoveServerBanResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name",
+    "message"
   ],
   "title": "RemoveServerBanResponse",
   "type": "object"
@@ -11323,27 +11506,14 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "permission": {
-      "enum": [
-        "visitor",
-        "member",
-        "operator"
-      ],
-      "title": "Permission",
-      "type": "string"
-    },
-    "player_name": {
-      "anyOf": [
-        {
-          "minLength": 1,
-          "pattern": ".*\\S.*",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "title": "Player Name"
+    "players": {
+      "description": "List of player permission entries.",
+      "items": {
+        "$ref": "#/$defs/PlayerPermissionPayload"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
     },
     "server_name": {
       "examples": [
@@ -11353,19 +11523,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "pattern": "^[a-zA-Z0-9_-]+$",
       "title": "Server Name",
       "type": "string"
-    },
-    "xuid": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Xuid",
-      "type": "string"
     }
   },
   "required": [
-    "server_name",
-    "xuid",
-    "player_name",
-    "permission"
+    "players",
+    "server_name"
   ],
   "title": "SetPermissionsRequest",
   "type": "object"
@@ -11378,6 +11540,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
     "message": {
       "title": "Message",
       "type": "string"
@@ -11391,20 +11567,28 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Server Name",
       "type": "string"
     },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
     "status": {
       "default": "success",
       "enum": [
         "success",
+        "partial",
         "skipped",
-        "partial"
+        "failed"
       ],
       "title": "Status",
       "type": "string"
     }
   },
   "required": [
-    "message",
-    "server_name"
+    "server_name",
+    "message"
   ],
   "title": "SetPermissionsResponse",
   "type": "object"

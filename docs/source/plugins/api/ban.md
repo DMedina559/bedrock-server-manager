@@ -12,7 +12,7 @@ await self.api.ban.add_server_ban(request: bedrock_server_manager.models.ban.Add
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Adds a player to the server ban list.
+- **Description:** Adds or updates a batch of players on the server ban list.
 
 - **Required Permission:** `bans:manage`
 
@@ -22,7 +22,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import AddServerBanRequest
-request = AddServerBanRequest(player_name=..., xuid=..., server_name='example')
+request = AddServerBanRequest(players=..., server_name='example')
 result = await self.api.ban.add_server_ban(request)
 ```
 - **Request schema:** [AddServerBanRequest](models.md#addserverbanrequest)
@@ -74,7 +74,7 @@ await self.api.ban.remove_server_ban(request: bedrock_server_manager.models.ban.
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Remove a player from the server ban list.
+- **Description:** Remove a batch of players from the server ban list by XUID.
 
 - **Required Permission:** `bans:manage`
 
@@ -84,7 +84,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import RemoveServerBanRequest
-request = RemoveServerBanRequest(xuid=..., server_name='example')
+request = RemoveServerBanRequest(players=..., server_name='example')
 result = await self.api.ban.remove_server_ban(request)
 ```
 - **Request schema:** [RemoveServerBanRequest](models.md#removeserverbanrequest)

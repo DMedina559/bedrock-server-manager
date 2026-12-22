@@ -85,7 +85,12 @@ async def test_auto_reload_allowlist_and_permissions(monkeypatch):
     # Added players -> reload sent
     await plugin.send_allowlist_reload_command(
         server_name="survival",
-        result=AddToAllowlistResponse(status="success", added_count=2),
+        result=AddToAllowlistResponse(
+            server_name="survival",
+            status="success",
+            message="ok",
+            applied=["Steve", "Alex"],
+        ),
     )
     assert api.server.send_command.await_count == 1
     req = api.server.send_command.await_args.kwargs["request"]
@@ -93,11 +98,16 @@ async def test_auto_reload_allowlist_and_permissions(monkeypatch):
     assert req.server_name == "survival"
     assert req.command == "allowlist reload"
 
-    # Zero added -> skipped
+    # Zero added (all skipped) -> skipped
     api.server.send_command.reset_mock()
     await plugin.send_allowlist_reload_command(
         server_name="survival",
-        result=AddToAllowlistResponse(status="success", added_count=0),
+        result=AddToAllowlistResponse(
+            server_name="survival",
+            status="skipped",
+            message="ok",
+            skipped=["Steve"],
+        ),
     )
     api.server.send_command.assert_not_awaited()
 
@@ -105,7 +115,10 @@ async def test_auto_reload_allowlist_and_permissions(monkeypatch):
     await plugin.send_allowlist_reload_command(
         server_name="survival",
         result=RemoveFromAllowlistResponse(
-            status="success", details={"removed": ["Alex"], "not_found": []}
+            server_name="survival",
+            status="success",
+            message="ok",
+            applied=["Alex"],
         ),
     )
     assert api.server.send_command.await_count == 1
@@ -115,7 +128,10 @@ async def test_auto_reload_allowlist_and_permissions(monkeypatch):
     await plugin.send_permission_reload_command(
         server_name="survival",
         result=SetPermissionsResponse(
-            server_name="survival", status="success", message="ok"
+            server_name="survival",
+            status="success",
+            message="ok",
+            applied=["123"],
         ),
     )
     assert api.server.send_command.await_count == 1
@@ -130,7 +146,10 @@ async def test_auto_reload_allowlist_and_permissions(monkeypatch):
     await plugin.send_permission_reload_command(
         server_name="survival",
         result=SetPermissionsResponse(
-            server_name="survival", status="success", message="ok"
+            server_name="survival",
+            status="success",
+            message="ok",
+            applied=["123"],
         ),
     )
     api.server.send_command.assert_not_awaited()
@@ -145,7 +164,10 @@ async def test_auto_reload_swallows_command_error(monkeypatch):
     await plugin.send_permission_reload_command(
         server_name="survival",
         result=SetPermissionsResponse(
-            server_name="survival", status="success", message="ok"
+            server_name="survival",
+            status="success",
+            message="ok",
+            applied=["123"],
         ),
     )
     assert api.server.send_command.await_count == 1

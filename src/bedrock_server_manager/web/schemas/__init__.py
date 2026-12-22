@@ -21,6 +21,7 @@ from .backup import (
 )
 from .ban import (
     BanAddRequest,
+    BanPlayerPayload,
     BanRemoveRequest,
 )
 from .base import ActionResponse, BaseApiResponse, TaskAcceptedResponse
@@ -36,6 +37,7 @@ from .server import (
 )
 from .server_config import (
     AllowlistAddPayload,
+    AllowlistPlayerPayload,
     AllowlistRemovePayload,
     CustomZipInfo,
     CustomZipsResponse,
@@ -45,7 +47,6 @@ from .server_config import (
     InstallServerPayload,
     InstallServerResponse,
     PermissionsSetPayload,
-    PermissionsUpdateResponse,
     PlayerPermissionPayload,
     PropertiesPayload,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "BaseApiResponse",
     "TaskAcceptedResponse",
     "BanAddRequest",
+    "BanPlayerPayload",
     "BanRemoveRequest",
     "GenerateTokenPayload",
     "TokenResponse",
@@ -90,6 +92,7 @@ __all__ = [
     "InstallationAcceptedResponse",
     "PropertiesPayload",
     "AllowlistAddPayload",
+    "AllowlistPlayerPayload",
     "AllowlistRemovePayload",
     "PlayerPermissionPayload",
     "PermissionsSetPayload",
@@ -115,7 +118,6 @@ __all__ = [
     "CustomZipInfo",
     "CustomZipsResponse",
     "CustomZipUploadResponse",
-    "PermissionsUpdateResponse",
     "SetupStatusResponse",
     "AddonActionPayload",
     "AddonReorderPayload",

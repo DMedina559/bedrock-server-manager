@@ -1,7 +1,7 @@
 import logging
 
 from ..context import AppContext
-from ..error import BSMError, UserInputError
+from ..error import BSMError
 from ..events import trigger_event
 from ..models.ban import (
     AddServerBanRequest,
@@ -21,31 +21,29 @@ logger = logging.getLogger(__name__)
 @trigger_event(
     before="before_add_server_ban",
     after="after_add_server_ban",
-    identity_keys=("server_name", "xuid"),
+    identity_keys=("server_name",),
 )
 async def add_server_ban(
     request: AddServerBanRequest, *, app_context: AppContext
 ) -> AddServerBanResponse:
-    """Adds a player to the server ban list."""
+    """Adds or updates a batch of players on the server ban list."""
     server_name = request.server_name
-    player_name = request.player_name
-    xuid = request.xuid
-    reason = request.reason
-    if not server_name or not player_name or (not xuid):
-        raise UserInputError("server_name, player_name, and xuid are required.")
     if not getattr(app_context, "_storage", None):
         raise BSMError("Database is not initialized.")
     logger.info(
-        "Adding ban for player '%s' (%s) on server '%s'.",
-        player_name,
-        xuid,
+        "Adding/updating %s ban(s) on server '%s'.",
+        len(request.players),
         server_name,
     )
-    ban_res = await app_context.server_service.add_server_ban(
-        server_name=server_name, player_name=player_name, xuid=xuid, reason=reason
+    applied, skipped = await app_context.server_service.add_server_bans(
+        server_name=server_name,
+        players=[(p.xuid, p.name, p.reason) for p in request.players],
     )
     return AddServerBanResponse(
-        server_name=server_name, status="success", message=ban_res.message
+        server_name=server_name,
+        message=f"Applied {len(applied)} ban(s) ({len(skipped)} skipped).",
+        applied=applied,
+        skipped=skipped,
     )
 
 
@@ -53,24 +51,29 @@ async def add_server_ban(
 @trigger_event(
     before="before_remove_server_ban",
     after="after_remove_server_ban",
-    identity_keys=("server_name", "xuid"),
+    identity_keys=("server_name",),
 )
 async def remove_server_ban(
     request: RemoveServerBanRequest, *, app_context: AppContext
 ) -> RemoveServerBanResponse:
-    """Remove a player from the server ban list."""
+    """Remove a batch of players from the server ban list by XUID."""
     server_name = request.server_name
-    xuid = request.xuid
-    if not server_name or not xuid:
-        raise UserInputError("server_name and xuid are required.")
     if not getattr(app_context, "_storage", None):
         raise BSMError("Database is not initialized.")
-    logger.info("Removing ban for XUID '%s' on server '%s'.", xuid, server_name)
-    ban_res = await app_context.server_service.remove_server_ban(
-        server_name=server_name, xuid=xuid
+    logger.info(
+        "Removing %s ban(s) on server '%s'.",
+        len(request.players),
+        server_name,
+    )
+    applied, skipped = await app_context.server_service.remove_server_bans(
+        server_name=server_name,
+        xuids=request.players,
     )
     return RemoveServerBanResponse(
-        server_name=server_name, status="success", message=ban_res.message
+        server_name=server_name,
+        message=f"Removed {len(applied)} ban(s) ({len(skipped)} skipped).",
+        applied=applied,
+        skipped=skipped,
     )
 
 

@@ -12,7 +12,7 @@ await self.api.permissions.get_permissions(request: bedrock_server_manager.model
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Return the permissions configuration for a server, formatted with player names.
+- **Description:** Return the server's permissions configuration, formatted with player names.
 
 - **Required Permission:** `permissions:read`
 
@@ -43,7 +43,7 @@ await self.api.permissions.set_permissions(request: bedrock_server_manager.model
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Set a player's permission level for a given server.
+- **Description:** Set permission levels for a batch of players on a given server.
 
 - **Required Permission:** `permissions:manage`
 
@@ -53,7 +53,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import SetPermissionsRequest
-request = SetPermissionsRequest(server_name='example', xuid=..., player_name=..., permission=...)
+request = SetPermissionsRequest(players=..., server_name='example')
 result = await self.api.permissions.set_permissions(request)
 ```
 - **Request schema:** [SetPermissionsRequest](models.md#setpermissionsrequest)

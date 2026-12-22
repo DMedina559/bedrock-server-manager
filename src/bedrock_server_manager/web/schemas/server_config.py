@@ -1,9 +1,13 @@
-from typing import Dict, List, Literal, Optional
+from typing import List, Literal
 
 from pydantic import Field
 
-from ...models.allowlist import AllowlistAddPayload, AllowlistRemovePayload
-from ...models.common import APIResponse, ItemResult, SuccessResponse
+from ...models.allowlist import (
+    AllowlistAddPayload,
+    AllowlistPlayerPayload,
+    AllowlistRemovePayload,
+)
+from ...models.common import APIResponse, SuccessResponse
 from ...models.install import CustomZipInfo, InstallServerPayload
 from ...models.permissions import PermissionsSetPayload, PlayerPermissionPayload
 from ...models.properties import PropertiesPayload
@@ -25,14 +29,6 @@ class CustomZipUploadResponse(SuccessResponse):
     detected_version: str
 
 
-class PermissionsUpdateResponse(BaseApiResponse):
-    """Response model for permissions update."""
-
-    updated: int = Field(default=0, ge=0)
-    outcomes: dict[str, ItemResult] = Field(default_factory=dict)
-    errors: Optional[Dict[str, str]] = None
-
-
 class InstallConfirmationResponse(APIResponse):
     status: Literal["confirm_needed"] = "confirm_needed"
     message: str
@@ -47,6 +43,7 @@ InstallServerResponse = InstallConfirmationResponse | InstallationAcceptedRespon
 
 __all__ = [
     "AllowlistAddPayload",
+    "AllowlistPlayerPayload",
     "AllowlistRemovePayload",
     "CustomZipInfo",
     "CustomZipUploadResponse",
@@ -56,7 +53,6 @@ __all__ = [
     "InstallServerResponse",
     "InstallationAcceptedResponse",
     "PermissionsSetPayload",
-    "PermissionsUpdateResponse",
     "PlayerPermissionPayload",
     "PropertiesPayload",
 ]

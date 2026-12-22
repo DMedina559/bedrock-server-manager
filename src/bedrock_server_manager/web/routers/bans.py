@@ -33,11 +33,10 @@ async def get_server_bans(
     app_context: AppContext = Depends(get_app_context),
 ) -> GetServerBansResponse:
     """Get all bans for a specific server."""
-    result = await get_server_bans_api(
+    return await get_server_bans_api(
         request=GetServerBansRequest(server_name=server_name),
         app_context=app_context,
     )
-    return result
 
 
 @router.post("/add", operation_id="add_server_ban", response_model=AddServerBanResponse)
@@ -47,17 +46,14 @@ async def post_add_server_ban(
     server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> AddServerBanResponse:
-    """Add a player to the server ban list."""
-    result = await add_server_ban(
+    """Add or update players on the server ban list."""
+    return await add_server_ban(
         request=AddServerBanRequest(
             server_name=server_name,
-            player_name=payload.player_name,
-            xuid=payload.xuid,
-            reason=payload.reason,
+            players=payload.players,
         ),
         app_context=app_context,
     )
-    return result
 
 
 @router.delete(
@@ -69,9 +65,11 @@ async def delete_remove_server_ban(
     server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> RemoveServerBanResponse:
-    """Remove a player from the server ban list."""
-    result = await remove_server_ban(
-        request=RemoveServerBanRequest(server_name=server_name, xuid=payload.xuid),
+    """Remove players from the server ban list."""
+    return await remove_server_ban(
+        request=RemoveServerBanRequest(
+            server_name=server_name,
+            players=payload.players,
+        ),
         app_context=app_context,
     )
-    return result

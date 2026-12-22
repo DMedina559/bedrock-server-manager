@@ -9,33 +9,32 @@ from ..models.permissions import (
     SetPermissionsRequest,
     SetPermissionsResponse,
 )
-from ..models.player import GetAllKnownPlayersRequest
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
-from . import player as player_api
 
 
 @api_method("set_permissions", required_scope=PluginScope.PERMISSIONS_MANAGE)
 @trigger_event(
     before="before_permission_change",
     after="after_permission_change",
-    identity_keys=("server_name", "xuid"),
+    identity_keys=("server_name",),
 )
 async def set_permissions(
     request: SetPermissionsRequest, *, app_context: AppContext
 ) -> SetPermissionsResponse:
-    """Set a player's permission level for a given server."""
+    """Set permission levels for a batch of players on a given server."""
     server_name = request.server_name
-    xuid = request.xuid
-    player_name = request.player_name
-    permission = request.permission
+    players_data = [player.model_dump(mode="python") for player in request.players]
     server = app_context.get_server(server_name)
     async with server.operation_lock:
-        await server.permissions.set_player_permission(xuid, permission, player_name)
+        applied, skipped = await server.permissions.set_player_permissions_batch(
+            players_data
+        )
     return SetPermissionsResponse(
         server_name=server_name,
-        status="success",
-        message=f"Permission for XUID '{xuid}' set to '{permission.lower()}'.",
+        message=f"Updated permissions for {len(applied)} player(s) ({len(skipped)} skipped).",
+        applied=applied,
+        skipped=skipped,
     )
 
 
@@ -43,30 +42,14 @@ async def set_permissions(
 async def get_permissions(
     request: GetPermissionsRequest, *, app_context: AppContext
 ) -> GetPermissionsResponse:
-    """Return the permissions configuration for a server, formatted with player names."""
+    """Return the server's permissions configuration, formatted with player names."""
     server = app_context.get_server(request.server_name)
-    players_response = await player_api.get_all_known_players(
-        request=GetAllKnownPlayersRequest(), app_context=app_context
-    )
-    all_known_players = players_response.players
     permissions: List[Dict[str, Any]] = []
     try:
         storage = app_context.storage
         permissions = await server.permissions.get_formatted_permissions(storage)
     except AppFileNotFoundError:
         permissions = []
-    existing_xuids = {p.get("xuid") for p in permissions if p.get("xuid")}
-    for player in all_known_players:
-        xuid = player.xuid
-        if xuid and xuid not in existing_xuids:
-            permissions.append(
-                {
-                    "xuid": xuid,
-                    "name": player.name,
-                    "permission_level": "member",
-                }
-            )
-            existing_xuids.add(xuid)
     permissions.sort(key=lambda x: str(x.get("name", "")).lower())
     return GetPermissionsResponse.model_validate(
         {"status": "success", "permissions": permissions}

@@ -25,21 +25,23 @@ logger = logging.getLogger(__name__)
 async def add_to_allowlist(
     request: AddToAllowlistRequest, *, app_context: AppContext
 ) -> AddToAllowlistResponse:
-    """Adds a list of players to the server's allowlist."""
+    """Adds a batch of players to the server's allowlist."""
     server_name = request.server_name
-    new_players_data = request.model_dump(mode="python")["new_players_data"]
+    players_data = [
+        player.model_dump(mode="python", exclude_none=True)
+        for player in request.players
+    ]
     logger.info(
-        "Adding %s player(s) to allowlist for '%s'.", len(new_players_data), server_name
+        "Adding %s player(s) to allowlist for '%s'.", len(players_data), server_name
     )
     server = app_context.get_server(server_name)
     async with server.operation_lock:
-        added_count = await server.allowlist.add_to_allowlist(new_players_data)
-    return AddToAllowlistResponse.model_validate(
-        {
-            "status": "success",
-            "message": f"Successfully added {added_count} new players to the allowlist.",
-            "added_count": added_count,
-        }
+        applied, skipped = await server.allowlist.add_to_allowlist_batch(players_data)
+    return AddToAllowlistResponse(
+        server_name=server_name,
+        message=f"Added {len(applied)} player(s) to the allowlist ({len(skipped)} skipped).",
+        applied=applied,
+        skipped=skipped,
     )
 
 
@@ -64,29 +66,17 @@ async def get_allowlist(
 async def remove_from_allowlist(
     request: RemoveFromAllowlistRequest, *, app_context: AppContext
 ) -> RemoveFromAllowlistResponse:
-    """Remove a list of players from the server's allowlist."""
+    """Remove a batch of players from the server's allowlist."""
     server_name = request.server_name
-    player_names = request.player_names
-    if not player_names:
-        return RemoveFromAllowlistResponse.model_validate(
-            {
-                "status": "success",
-                "message": "No players specified for removal.",
-                "details": {"removed": [], "not_found": []},
-            }
-        )
+    player_names = request.players
     server = app_context.get_server(server_name)
-    removed_players, not_found_players = ([], [])
     async with server.operation_lock:
-        for player in player_names:
-            if await server.allowlist.remove_from_allowlist(player):
-                removed_players.append(player)
-            else:
-                not_found_players.append(player)
-    return RemoveFromAllowlistResponse.model_validate(
-        {
-            "status": "success",
-            "message": "Allowlist update process completed.",
-            "details": {"removed": removed_players, "not_found": not_found_players},
-        }
+        applied, skipped = await server.allowlist.remove_from_allowlist_batch(
+            player_names
+        )
+    return RemoveFromAllowlistResponse(
+        server_name=server_name,
+        message=f"Removed {len(applied)} player(s) from the allowlist ({len(skipped)} skipped).",
+        applied=applied,
+        skipped=skipped,
     )

@@ -7,9 +7,19 @@ async def test_ban_round_trip_persists_database(
     base = f"/api/server/{real_bedrock_server.server_name}/bans"
     response = await admin_auth_client.post(
         base + "/add",
-        json={"player_name": "BadPlayer", "xuid": "12345", "reason": "Testing"},
+        json={
+            "players": [
+                {"name": "BadPlayer", "xuid": "12345", "reason": "Testing"},
+                {"name": "OtherPlayer", "xuid": "67890", "reason": "Spam"},
+            ]
+        },
     )
     assert response.status_code == 200
+    add_body = response.json()
+    assert add_body["status"] == "success"
+    assert add_body["applied"] == ["12345", "67890"]
+    assert add_body["skipped"] == []
+
     bans = (await admin_auth_client.get(base + "/get")).json()["bans"]
     assert any(ban["xuid"] == "12345" and ban["reason"] == "Testing" for ban in bans)
     await app_context.reload()
@@ -17,11 +27,18 @@ async def test_ban_round_trip_persists_database(
         ban["xuid"] == "12345"
         for ban in (await admin_auth_client.get(base + "/get")).json()["bans"]
     )
+
     response = await admin_auth_client.request(
-        "DELETE", base + "/remove", json={"xuid": "12345"}
+        "DELETE", base + "/remove", json={"players": ["12345", "missing"]}
     )
     assert response.status_code == 200
-    assert not (await admin_auth_client.get(base + "/get")).json()["bans"]
+    rem_body = response.json()
+    assert rem_body["status"] == "partial"
+    assert rem_body["applied"] == ["12345"]
+    assert rem_body["skipped"] == ["missing"]
+
+    remaining = (await admin_auth_client.get(base + "/get")).json()["bans"]
+    assert [ban["xuid"] for ban in remaining] == ["67890"]
 
 
 @pytest.mark.parametrize("authenticated,expected", [(False, 401), (True, 403)])
@@ -62,7 +79,7 @@ async def test_integration_token_bans_permissions_and_isolation(
     # Adding a ban without bans:manage is forbidden
     add_res = await unauth_client.post(
         base + "/add",
-        json={"player_name": "BadPlayer", "xuid": "99999", "reason": "Testing"},
+        json={"players": [{"name": "BadPlayer", "xuid": "99999", "reason": "Testing"}]},
         headers=headers,
     )
     assert add_res.status_code == 403
@@ -71,7 +88,7 @@ async def test_integration_token_bans_permissions_and_isolation(
     del_res = await unauth_client.request(
         "DELETE",
         base + "/remove",
-        json={"xuid": "99999"},
+        json={"players": ["99999"]},
         headers=headers,
     )
     assert del_res.status_code == 403
@@ -85,12 +102,23 @@ async def test_integration_token_bans_permissions_and_isolation(
         assert cross_res.status_code == 403
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"players": [{"name": "BadPlayer", "xuid": ""}]},
+        {"players": []},
+        {
+            "players": [
+                {"name": "P1", "xuid": "123"},
+                {"name": "P2", "xuid": "123"},
+            ]
+        },
+    ],
+)
 async def test_invalid_ban_does_not_write_database(
-    admin_auth_client, real_bedrock_server
+    admin_auth_client, real_bedrock_server, payload
 ):
     base = f"/api/server/{real_bedrock_server.server_name}/bans"
-    response = await admin_auth_client.post(
-        base + "/add", json={"player_name": "BadPlayer", "xuid": ""}
-    )
+    response = await admin_auth_client.post(base + "/add", json=payload)
     assert response.status_code == 422
     assert not (await admin_auth_client.get(base + "/get")).json()["bans"]
