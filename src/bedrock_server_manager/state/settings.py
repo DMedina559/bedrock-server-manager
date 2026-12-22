@@ -145,7 +145,7 @@ class WebSettings(SettingsRecord):
     max_content_upload_bytes: int = Field(
         default=4 * 1024 * 1024 * 1024,
         ge=1,
-        description="Maximum size in bytes for uploaded content files (.mcworld, .mcpack, .mcaddon).",
+        description="Maximum size in bytes for uploaded content (.mcworld, .mcpack, .mcaddon) and custom server installer (.zip) files.",
     )
 
     @field_validator("frame_ancestors", "csp_report_only")

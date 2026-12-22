@@ -8,6 +8,7 @@ Integration tests for bedrock_server_manager/core/downloader.py
 import os
 import platform
 import zipfile
+from pathlib import Path
 
 import pytest
 from bsm_test_utils import RouteBehavior
@@ -219,3 +220,158 @@ async def test_cancel_install_rolls_back_files_before_returning(
         await task
     assert {p.name: p.read_bytes() for p in target.iterdir()} == original_files
     assert not list(tmp_path.glob("bsm-rollback-*"))
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "bedrock-server-1.26.45.1.zip",
+        "custom_build 2026.ZIP",
+        "my.server-v1.zip",
+    ],
+)
+def test_normalize_custom_zip_filename_accepts_safe_names(filename):
+    from bedrock_server_manager.core.downloader import normalize_custom_zip_filename
+
+    assert normalize_custom_zip_filename(filename) == filename
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        None,
+        "",
+        "../outside.zip",
+        "/outside.zip",
+        "sub/archive.zip",
+        "sub\\archive.zip",
+        "bad..name.zip",
+        ".hidden.zip",
+        ".zip",
+        "archive.tar.gz",
+        "bad$name.zip",
+        "CON.zip",
+        "a" * 252 + ".zip",
+    ],
+)
+def test_normalize_custom_zip_filename_rejects_unsafe_names(filename):
+    from bedrock_server_manager.core.downloader import normalize_custom_zip_filename
+    from bedrock_server_manager.error import UserInputError
+
+    with pytest.raises(UserInputError):
+        normalize_custom_zip_filename(filename)
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("bedrock-server-1.26.45.1.zip", "1.26.45.1"),
+        ("bedrock-server-1.21.0.ZIP", "1.21.0"),
+        ("custom-build-2.3.4.5.zip", "2.3.4.5"),
+        ("nightly-build.zip", "nightly-build"),
+    ],
+)
+def test_parse_custom_zip_version(filename, expected):
+    from bedrock_server_manager.core.downloader import parse_custom_zip_version
+
+    assert parse_custom_zip_version(filename) == expected
+
+
+def test_validate_custom_server_zip_checks_structure_and_integrity(tmp_path: Path):
+    from bedrock_server_manager.core.downloader import validate_custom_server_zip
+    from bedrock_server_manager.error import UserInputError
+
+    def _write_zip(name: str, entries: dict[str, bytes]) -> Path:
+        archive = tmp_path / name
+        with zipfile.ZipFile(archive, "w") as zf:
+            for entry_name, content in entries.items():
+                zf.writestr(entry_name, content)
+        return archive
+
+    linux_zip = _write_zip(
+        "linux.zip", {"bedrock_server": b"elf", "server.properties": b"a=1\n"}
+    )
+    windows_zip = _write_zip(
+        "windows.zip", {"bedrock_server.exe": b"pe", "server.properties": b"a=1\n"}
+    )
+    validate_custom_server_zip(linux_zip, os_name="Linux")
+    validate_custom_server_zip(windows_zip, os_name="Windows")
+
+    with pytest.raises(UserInputError, match="does not match this host OS"):
+        validate_custom_server_zip(windows_zip, os_name="Linux")
+    with pytest.raises(UserInputError, match="does not match this host OS"):
+        validate_custom_server_zip(linux_zip, os_name="Windows")
+
+    nested_zip = _write_zip(
+        "nested.zip",
+        {
+            "bedrock-server-1.26/bedrock_server": b"elf",
+            "bedrock-server-1.26/server.properties": b"a=1\n",
+        },
+    )
+    with pytest.raises(UserInputError, match="inside a subdirectory"):
+        validate_custom_server_zip(nested_zip, os_name="Linux")
+
+    no_props = _write_zip("no_props.zip", {"bedrock_server": b"elf"})
+    with pytest.raises(UserInputError, match="server.properties"):
+        validate_custom_server_zip(no_props, os_name="Linux")
+
+    no_exe = _write_zip("no_exe.zip", {"server.properties": b"a=1\n"})
+    with pytest.raises(UserInputError, match="missing required executable"):
+        validate_custom_server_zip(no_exe, os_name="Linux")
+
+    traversal = _write_zip(
+        "traversal.zip",
+        {"../evil": b"x", "bedrock_server": b"elf", "server.properties": b"a=1\n"},
+    )
+    with pytest.raises(UserInputError):
+        validate_custom_server_zip(traversal, os_name="Linux")
+
+    not_a_zip = tmp_path / "not_a_zip.zip"
+    not_a_zip.write_bytes(b"not a zip archive")
+    with pytest.raises(UserInputError):
+        validate_custom_server_zip(not_a_zip, os_name="Linux")
+
+    corrupt = _write_zip(
+        "corrupt.zip",
+        {
+            "bedrock_server": b"binary-content-here",
+            "server.properties": b"server-name=Test\n",
+        },
+    )
+    raw = bytearray(corrupt.read_bytes())
+    idx = raw.index(b"binary-content-here")
+    raw[idx] ^= 0xFF
+    corrupt.write_bytes(bytes(raw))
+    with pytest.raises(UserInputError, match="Corrupt entry"):
+        validate_custom_server_zip(corrupt, os_name="Linux")
+
+
+def test_atomic_stream_file_overwrite_flag_and_symlinks(tmp_path):
+    import io
+    import os
+
+    from bedrock_server_manager.core.files import atomic_stream_file
+    from bedrock_server_manager.error import UserInputError
+
+    target = tmp_path / "archive.zip"
+    written = atomic_stream_file(io.BytesIO(b"first"), target, overwrite=False)
+    assert written == 5
+    assert target.read_bytes() == b"first"
+
+    with pytest.raises(FileExistsError):
+        atomic_stream_file(io.BytesIO(b"second"), target, overwrite=False)
+    assert target.read_bytes() == b"first"
+
+    written = atomic_stream_file(io.BytesIO(b"replaced"), target, overwrite=True)
+    assert written == 8
+    assert target.read_bytes() == b"replaced"
+
+    if os.name == "posix":
+        outside = tmp_path / "outside.zip"
+        outside.write_bytes(b"secret")
+        link = tmp_path / "linked.zip"
+        link.symlink_to(outside)
+        with pytest.raises(UserInputError):
+            atomic_stream_file(io.BytesIO(b"data"), link, overwrite=True)
+        assert outside.read_bytes() == b"secret"
