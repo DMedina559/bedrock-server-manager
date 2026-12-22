@@ -48,7 +48,12 @@ class AutoupdatePlugin(PluginBase):
 
         sequence = self.api.operations.sequence()
         if sequence and any(
-            item.name in (OperationName.SERVER_UPDATE, OperationName.BACKUP_RESTORE)
+            item.name
+            in (
+                OperationName.SERVER_UPDATE,
+                OperationName.BACKUP_RESTORE,
+                OperationName.BACKUP_REQUEST,
+            )
             and item.server_name == server_name
             for item in sequence.ancestry
         ):

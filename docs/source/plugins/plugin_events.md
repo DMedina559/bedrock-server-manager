@@ -210,7 +210,7 @@ async def some_function(self, *, request, server_name, new_players_data=None, re
 ### Listener Signature:
 ```python
 @app_event("after_backup")
-async def some_function(self, request, server_name, encrypted, purpose, schedule_slot, result, **kwargs):
+async def some_function(self, request, server_name, encrypted, stop_start_server, purpose, schedule_slot, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -219,6 +219,7 @@ async def some_function(self, request, server_name, encrypted, purpose, schedule
 | `request` | `CreateSnapshotRequest` |
 | `server_name` | `str` |
 | `encrypted` | `bool | None` |
+| `stop_start_server` | `bool` |
 | `purpose` | `Literal['manual', 'scheduled', 'pre_start', 'pre_update']` |
 | `schedule_slot` | `str | None` |
 | `result` | `CreateSnapshotResponse` |
@@ -1111,7 +1112,7 @@ async def some_function(self, *, request, server_name, new_players_data=None, pl
 ### Listener Signature:
 ```python
 @app_event("before_backup")
-async def some_function(self, request, server_name, encrypted, purpose, schedule_slot, event, **kwargs):
+async def some_function(self, request, server_name, encrypted, stop_start_server, purpose, schedule_slot, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1120,6 +1121,7 @@ async def some_function(self, request, server_name, encrypted, purpose, schedule
 | `request` | `CreateSnapshotRequest` |
 | `server_name` | `str` |
 | `encrypted` | `bool | None` |
+| `stop_start_server` | `bool` |
 | `purpose` | `Literal['manual', 'scheduled', 'pre_start', 'pre_update']` |
 | `schedule_slot` | `str | None` |
 | `event` | `CancellableEvent` |

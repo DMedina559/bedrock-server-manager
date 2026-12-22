@@ -30,7 +30,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         from ..error import BackupRestoreError, UserInputError
         from ..models.backup_restore import CreateSnapshotRequest
 
-        allowed = {"encrypted", "mode", "components"}
+        allowed = {"encrypted", "mode", "components", "stop_start_server"}
         if set(options) - allowed:
             raise UserInputError("Unknown scheduled task option")
         try:

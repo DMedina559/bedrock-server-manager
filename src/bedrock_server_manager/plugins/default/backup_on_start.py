@@ -86,7 +86,7 @@ class AutoBackupOnStart(PluginBase):
 
         sequence = self.api.operations.sequence()
         if sequence and any(
-            item.name == OperationName.BACKUP_RESTORE
+            item.name in (OperationName.BACKUP_RESTORE, OperationName.BACKUP_REQUEST)
             and item.server_name == kwargs.get("server_name")
             for item in sequence.ancestry
         ):

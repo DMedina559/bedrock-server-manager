@@ -106,6 +106,8 @@ async def create_server_backup(
     request: CreateSnapshotRequest, *, app_context: AppContext
 ) -> CreateSnapshotResponse:
     """Capture one coherent, optionally encrypted server archive."""
+    from .server import server_lifecycle_manager
+
     server = app_context.get_server(request.server_name)
     sequence = app_context.operations.sequence()
     names = {item.name for item in sequence.ancestry} if sequence else set()
@@ -115,14 +117,22 @@ async def create_server_backup(
             purpose = "pre_update"
         elif OperationName.SERVER_START in names:
             purpose = "pre_start"
-    snapshot = await server.backups.create_snapshot(
-        encrypted=request.encrypted,
-        mode=request.mode,
-        components=request.components,
-        purpose=purpose,
-        _schedule_slot=request.schedule_slot,
-        progress=app_context.task_manager.report_stage,
-    )
+    async with server.operation_lock:
+        async with server_lifecycle_manager(
+            request.server_name,
+            stop_before=request.stop_start_server,
+            start_after=request.stop_start_server,
+            restart_on_success_only=False,
+            app_context=app_context,
+        ):
+            snapshot = await server.backups.create_snapshot(
+                encrypted=request.encrypted,
+                mode=request.mode,
+                components=request.components,
+                purpose=purpose,
+                _schedule_slot=request.schedule_slot,
+                progress=app_context.task_manager.report_stage,
+            )
     return CreateSnapshotResponse(
         server_name=request.server_name,
         message="Server backup created.",
