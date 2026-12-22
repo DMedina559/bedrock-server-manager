@@ -1,7 +1,9 @@
 """Centralized serializable contracts for API, Web, Plugins, and Services."""
 
 from .addon import (
-    AddonActionPayload,
+    AddonActionItem,
+    AddonBatchActionPayload,
+    AddonInstallPayload,
     AddonReorderPayload,
     AddonSubpackPayload,
     DisableAddonRequest,
@@ -339,7 +341,9 @@ __all__ = [
     "AddServerBanResponse",
     "AddToAllowlistRequest",
     "AddToAllowlistResponse",
-    "AddonActionPayload",
+    "AddonActionItem",
+    "AddonBatchActionPayload",
+    "AddonInstallPayload",
     "AddonReorderPayload",
     "AddonSubpackPayload",
     "AllowlistAddPayload",

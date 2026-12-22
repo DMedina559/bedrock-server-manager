@@ -487,7 +487,8 @@ class UnscopedPlugin(PluginBase):
             "addon",
             "enable_addon",
             EnableAddonRequest(
-                server_name="test", pack_uuid="uuid", pack_type="behavior"
+                server_name="test",
+                addons=[{"pack_uuid": "uuid", "pack_type": "behavior"}],
             ),
             "addons:manage",
         ),
