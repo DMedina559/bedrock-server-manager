@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from ...models.common import APIRequest, APIResponse, ResourceID
+from ...models.common import APIRequest, APIResponse, ResourceID, UserRole
 
 
 class CreateIntegrationToken(APIRequest):
@@ -59,6 +59,20 @@ class AccessServerInfo(APIResponse):
     id: ResourceID
     name: str
     permissions: list[str]
+
+
+class SetAccountPermissions(APIRequest):
+    mode: Literal["role", "custom"]
+    permissions: list[str] = Field(default_factory=list, max_length=256)
+
+
+class AccountPermissionsInfo(APIResponse):
+    user_id: int
+    role: UserRole
+    mode: Literal["role", "custom"]
+    permissions: list[str]
+    effective_permissions: list[str]
+    policy_revision: str
 
 
 class AccessPolicyInfo(APIResponse):

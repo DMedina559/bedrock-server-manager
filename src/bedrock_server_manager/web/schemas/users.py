@@ -14,6 +14,7 @@ class UserResponse(APIResponse):
     role: UserRole
     is_active: bool
     theme: str = "default"
+    permission_mode: Literal["role", "custom"] = "role"
 
 
 class CurrentAccountResponse(UserResponse):

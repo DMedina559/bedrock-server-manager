@@ -7,6 +7,7 @@ import hmac
 import logging
 import secrets
 import time
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ from sqlalchemy import delete, or_, select, update
 
 from ..db.models import (
     AccessRevision,
+    AccountPermissions,
     AccountServerAccess,
     IntegrationToken,
     LoginSession,
@@ -31,10 +33,12 @@ from ..web.authorization import (
 from ..web.schemas import UserResponse
 from ..web.schemas.access import (
     AccessPreview,
+    AccountPermissionsInfo,
     AccountServerAccessInfo,
     CreatedIntegrationToken,
     IntegrationTokenInfo,
     ServerGrant,
+    SetAccountPermissions,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,6 +85,53 @@ class AccessService:
             raise HTTPException(404, "Account not found")
         return user
 
+    def _resolve_account_permissions(
+        self, record: User, custom_row: AccountPermissions | None
+    ) -> tuple[Literal["role", "custom"], frozenset[str]]:
+        if custom_row is not None and custom_row.mode == "custom":
+            known = frozenset(self.policy.descriptions.keys())
+            effective = (
+                frozenset(custom_row.permissions or ()) & known
+            ) | PERSONAL_PERMISSIONS
+            return "custom", effective
+        return "role", self.policy.resolve(record.role or "")
+
+    async def _has_other_full_admin(self, session, exclude_user_id: int) -> bool:
+        required = frozenset({Permission.USERS_MANAGE, Permission.ACCESS_MANAGE})
+        rows = (
+            await session.execute(
+                select(User, AccountPermissions)
+                .outerjoin(
+                    AccountPermissions,
+                    AccountPermissions.owner_id == User.access_id,
+                )
+                .where(
+                    User.role == "admin",
+                    User.is_active.is_(True),
+                    User.id != exclude_user_id,
+                )
+            )
+        ).all()
+        for other_user, custom_row in rows:
+            _, effective = self._resolve_account_permissions(other_user, custom_row)
+            if required <= effective:
+                return True
+        return False
+
+    async def get_permission_modes(self) -> dict[int, Literal["role", "custom"]]:
+        async with self.context.storage.transaction() as session:
+            user_ids = (
+                await session.scalars(
+                    select(User.id)
+                    .join(
+                        AccountPermissions,
+                        AccountPermissions.owner_id == User.access_id,
+                    )
+                    .where(AccountPermissions.mode == "custom")
+                )
+            ).all()
+            return {int(user_id): "custom" for user_id in user_ids}
+
     async def snapshot(
         self,
         user: UserResponse,
@@ -103,13 +154,20 @@ class AccessService:
             row = (
                 await session.execute(
                     select(
-                        User, AccountServerAccess.assigned_only, AccessRevision.revision
+                        User,
+                        AccountServerAccess.assigned_only,
+                        AccessRevision.revision,
+                        AccountPermissions,
                     )
                     .outerjoin(
                         AccountServerAccess,
                         AccountServerAccess.owner_id == User.access_id,
                     )
                     .outerjoin(AccessRevision, AccessRevision.id == 1)
+                    .outerjoin(
+                        AccountPermissions,
+                        AccountPermissions.owner_id == User.access_id,
+                    )
                     .where(User.id == user.id)
                 )
             ).first()
@@ -155,7 +213,9 @@ class AccessService:
                 ):
                     return None
                 mfa_required = admin_policy and not (has_totp or has_passkey)
-            permission_set = self.policy.resolve(record.role)
+            permission_mode, permission_set = self._resolve_account_permissions(
+                record, row[3] if row else None
+            )
             if mfa_required:
                 permission_set &= frozenset(
                     {Permission.ACCOUNT_READ, Permission.SESSIONS_MANAGE}
@@ -218,6 +278,7 @@ class AccessService:
                 credential_expires_at=token.expires_at if token else None,
                 session_id=session_id,
                 mfa_enrollment_required=mfa_required,
+                permission_mode=permission_mode,
                 token_servers=token_servers,
                 revision=f"{self.policy.revision}:{row[2] or 0}:{record.role}:{int(mfa_required)}",
             )
@@ -370,7 +431,8 @@ class AccessService:
         self._validate_server_grants(payload)
         async with self.context.storage.transaction() as session:
             user = await self._user(session, user_id)
-            role_permissions = self.policy.resolve(user.role)
+            custom_row = await session.get(AccountPermissions, user.access_id)
+            _, account_permissions = self._resolve_account_permissions(user, custom_row)
             known = set((await session.scalars(select(Server.access_id))).all())
             if not {grant.server_id for grant in payload.grants} <= known:
                 raise HTTPException(422, "Unknown server identity")
@@ -383,12 +445,16 @@ class AccessService:
             )
             server_permissions = (
                 {
-                    grant.server_id: sorted(set(grant.permissions) & role_permissions)
+                    grant.server_id: sorted(
+                        set(grant.permissions) & account_permissions
+                    )
                     for grant in payload.grants
                 }
                 if payload.mode == "assigned"
                 else {
-                    identity: sorted(self.policy.server_permissions & role_permissions)
+                    identity: sorted(
+                        self.policy.server_permissions & account_permissions
+                    )
                     for identity in known
                 }
             )
@@ -666,6 +732,118 @@ class AccessService:
             username = user.username
         await self.notify(username)
         return await self.get_server_access(user_id)
+
+    async def get_account_permissions(self, user_id: int) -> AccountPermissionsInfo:
+        async with self.context.storage.transaction() as session:
+            user = await self._user(session, user_id)
+            custom_row = await session.get(AccountPermissions, user.access_id)
+            mode, effective = self._resolve_account_permissions(user, custom_row)
+            stored = (
+                sorted(custom_row.permissions or ())
+                if mode == "custom" and custom_row is not None
+                else sorted(effective)
+            )
+            return AccountPermissionsInfo(
+                user_id=user_id,
+                role=user.role,
+                mode=mode,
+                permissions=stored,
+                effective_permissions=sorted(effective),
+                policy_revision=await self._revision(session),
+            )
+
+    async def preview_account_permissions(
+        self, user_id: int, payload: SetAccountPermissions
+    ) -> AccessPreview:
+        if payload.mode == "custom":
+            self.validate(payload.permissions)
+        async with self.context.storage.transaction() as session:
+            user = await self._user(session, user_id)
+            if payload.mode == "role":
+                requested = set(self.policy.resolve(user.role or ""))
+                effective = set(requested)
+            else:
+                requested = set(payload.permissions) | set(PERSONAL_PERMISSIONS)
+                effective = requested & set(self.policy.descriptions.keys())
+            access = await session.get(AccountServerAccess, user.access_id)
+            known = set((await session.scalars(select(Server.access_id))).all())
+            if access and access.assigned_only:
+                grants = (
+                    await session.scalars(
+                        select(ServerAccessGrant)
+                        .where(ServerAccessGrant.owner_id == user.access_id)
+                        .order_by(ServerAccessGrant.server_id)
+                    )
+                ).all()
+                server_permissions = {
+                    grant.server_id: sorted(set(grant.permissions) & effective)
+                    for grant in grants
+                }
+            else:
+                server_permissions = {
+                    identity: sorted(set(self.policy.server_permissions) & effective)
+                    for identity in sorted(known)
+                }
+            return AccessPreview(
+                requested_permissions=sorted(requested),
+                effective_permissions=sorted(effective),
+                unavailable_permissions=sorted(requested - effective),
+                server_permissions=server_permissions,
+                policy_revision=await self._revision(session),
+            )
+
+    async def set_account_permissions(
+        self, actor, user_id: int, payload: SetAccountPermissions
+    ) -> AccountPermissionsInfo:
+        if payload.mode == "custom":
+            self.validate(payload.permissions)
+        async with self.context.storage.transaction() as session:
+            user = await self._user(session, user_id)
+            if actor.id == user.id:
+                raise HTTPException(
+                    409, "Administrators cannot modify their own permissions"
+                )
+            stored: list[str] = []
+            if payload.mode == "role":
+                await session.execute(
+                    delete(AccountPermissions).where(
+                        AccountPermissions.owner_id == user.access_id
+                    )
+                )
+            else:
+                stored = sorted(set(payload.permissions) | set(PERSONAL_PERMISSIONS))
+                required_admin = {Permission.USERS_MANAGE, Permission.ACCESS_MANAGE}
+                if (
+                    user.role == "admin"
+                    and user.is_active
+                    and not required_admin <= set(stored)
+                ):
+                    if not await self._has_other_full_admin(session, user.id):
+                        raise HTTPException(
+                            409,
+                            "Cannot remove administrative permissions from the last active admin",
+                        )
+                await session.merge(
+                    AccountPermissions(
+                        owner_id=user.access_id,
+                        mode="custom",
+                        permissions=stored,
+                    )
+                )
+            await self._bump(session)
+            await self.context.storage.audit_log_repo.create_audit_log(
+                session,
+                actor.id,
+                "set_account_permissions",
+                {
+                    "user_id": user_id,
+                    "mode": payload.mode,
+                    "permissions": stored,
+                },
+            )
+            username = user.username
+        await self.notify(username)
+        return await self.get_account_permissions(user_id)
 
     async def notify(
         self, username: str | None = None, *, kind: str = "access_changed"
