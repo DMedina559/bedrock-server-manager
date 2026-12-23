@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...state.models import UserInfoState
 from ..models import (
+    AccountPermissions,
     AccountSecurity,
     AccountServerAccess,
     IntegrationToken,
@@ -88,6 +89,7 @@ class UserRepository:
             update(AuditLog).where(AuditLog.user_id == user.id).values(user_id=None)
         )
         for model in (
+            AccountPermissions,
             AccountSecurity,
             AccountServerAccess,
             IntegrationToken,
@@ -133,12 +135,23 @@ class UserRepository:
         return cast(Optional[RegistrationToken], result.scalar_one_or_none())
 
     async def create_registration_token(
-        self, session: AsyncSession, token: str, role: str, expires: int
+        self,
+        session: AsyncSession,
+        token: str,
+        role: str,
+        expires: int,
+        *,
+        permission_mode: str | None = None,
+        permissions: list[str] | None = None,
     ) -> RegistrationToken:
         """Create and add a new RegistrationToken record using its SHA-256 digest."""
         digest = self.digest_token(token)
         token_record = RegistrationToken(
-            token_digest=digest, role=role, expires=expires
+            token_digest=digest,
+            role=role,
+            permission_mode=permission_mode,
+            permissions=permissions,
+            expires=expires,
         )
         session.add(token_record)
         return token_record

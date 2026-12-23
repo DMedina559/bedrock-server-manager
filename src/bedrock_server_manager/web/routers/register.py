@@ -17,6 +17,7 @@ from ...context import AppContext
 from ..access_metadata import describe_access
 from ..access_policy import Permission
 from ..auth import get_password_hash_async
+from ..authorization import PERSONAL_PERMISSIONS, current_authorization
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import BaseApiResponse, GenerateTokenPayload, UserLoginPayload
@@ -47,9 +48,32 @@ async def generate_token(
     """
     Generates a new registration token.
     """
-    token = await app_context.user_service.create_registration_token(role=data.role)
+    permission_mode = data.permission_mode
+    normalized_permissions: list[str] | None = None
+    if permission_mode == "custom":
+        authorization = current_authorization.get()
+        if authorization is not None and not authorization.allows(
+            Permission.ACCESS_MANAGE
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Creating an invitation with custom permissions requires access:manage.",
+            )
+        app_context.access_service.validate(data.permissions)
+        normalized_permissions = sorted(
+            set(data.permissions) | set(PERSONAL_PERMISSIONS)
+        )
+
+    token = await app_context.user_service.create_registration_token(
+        role=data.role,
+        permission_mode=permission_mode,
+        permissions=normalized_permissions,
+    )
     await app_context.session_service.event(
-        current_user.id, "registration_token_created", role=data.role
+        current_user.id,
+        "registration_token_created",
+        role=data.role,
+        permission_mode=permission_mode,
     )
 
     base_url = str(request.base_url)

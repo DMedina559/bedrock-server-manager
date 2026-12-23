@@ -27,10 +27,12 @@ from ..schemas.access import (
     AccessPolicyInfo,
     AccessPreview,
     AccessServerInfo,
+    AccountPermissionsInfo,
     AccountServerAccessInfo,
     CreatedIntegrationToken,
     CreateIntegrationToken,
     IntegrationTokenInfo,
+    SetAccountPermissions,
     SetServerAccess,
 )
 
@@ -306,5 +308,57 @@ async def preview_server_access(
     ),
     context: AppContext = Depends(get_app_context),
 ):
-    """Explain proposed grants against the target account's current role ceiling."""
+    """Explain proposed grants against the target account's effective permissions."""
     return await context.access_service.preview_server_access(user_id, payload)
+
+
+@router.get(
+    "/api/access/users/{user_id}/permissions",
+    operation_id="get_account_permissions",
+    response_model=AccountPermissionsInfo,
+)
+async def get_account_permissions(
+    user_id: int,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.ACCESS_MANAGE]
+    ),
+    context: AppContext = Depends(get_app_context),
+):
+    """Return an account's permission mode and effective capabilities."""
+    return await context.access_service.get_account_permissions(user_id)
+
+
+@router.put(
+    "/api/access/users/{user_id}/permissions",
+    operation_id="set_account_permissions",
+    response_model=AccountPermissionsInfo,
+)
+async def set_account_permissions(
+    user_id: int,
+    payload: SetAccountPermissions,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.ACCESS_MANAGE]
+    ),
+    context: AppContext = Depends(get_app_context),
+):
+    """Set an account to inherit role grants or use explicit selectable permissions."""
+    return await context.access_service.set_account_permissions(user, user_id, payload)
+
+
+@router.post(
+    "/api/access/users/{user_id}/permissions/preview",
+    operation_id="preview_account_permissions",
+    response_model=AccessPreview,
+)
+@describe_access("permission", additional_checks=["read-only-preview"])
+@read_only_preview
+async def preview_account_permissions(
+    user_id: int,
+    payload: SetAccountPermissions,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.ACCESS_MANAGE]
+    ),
+    context: AppContext = Depends(get_app_context),
+):
+    """Preview effective account and server capabilities for a proposed permission policy."""
+    return await context.access_service.preview_account_permissions(user_id, payload)

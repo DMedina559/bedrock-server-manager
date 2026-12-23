@@ -54,7 +54,8 @@ async def get_account_api(
         )
     server_permissions = policy.server_permissions
     return CurrentAccountResponse(
-        **user.model_dump(),
+        **user.model_dump(exclude={"permission_mode"}),
+        permission_mode=authorization.permission_mode,
         permissions=sorted(authorization.permissions),
         policy_revision=authorization.revision,
         server_access="assigned" if authorization.resource_restricted else "all",

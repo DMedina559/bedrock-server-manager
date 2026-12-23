@@ -194,6 +194,8 @@ class RegistrationToken(Base):
         String(64), nullable=False, unique=True, index=True
     )
     role: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    permission_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    permissions: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     expires: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
@@ -314,6 +316,15 @@ class AccountServerAccess(Base):
     __tablename__ = "account_server_access"
     owner_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     assigned_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class AccountPermissions(Base):
+    """Optional explicit permission policy per account; absent row inherits role."""
+
+    __tablename__ = "account_permissions"
+    owner_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="role")
+    permissions: Mapped[list[str]] = mapped_column(JSON, nullable=False)
 
 
 class ServerAccessGrant(Base):
