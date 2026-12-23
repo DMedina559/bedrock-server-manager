@@ -41,9 +41,14 @@ def validate_upload(path: Path) -> None:
         with ZipFile(path) as archive:
             validate_archive(archive)
     except BadZipFile as error:
-        raise UserInputError(
-            "Upload must contain a valid Minecraft archive."
-        ) from error
+        reason = str(error).strip()
+        logger.warning("Content archive validation failed: %s", reason or type(error).__name__)
+        detail = (
+            f"Upload must contain a valid Minecraft archive ({reason})."
+            if reason and reason != "File is not a zip file"
+            else "Upload must contain a valid Minecraft archive."
+        )
+        raise UserInputError(detail) from error
 
 
 async def resolve_content_file(
@@ -165,6 +170,15 @@ async def upload_content_file(
             destination=f"{category}/{safe_filename}",
             message=f"Uploaded '{safe_filename}' to {category}.",
         )
+    except UserInputError as error:
+        logger.warning(
+            "Rejected content upload '%s' from user '%s': %s",
+            filename,
+            current_user.username,
+            error,
+        )
+        primary = error
+        raise
     except BaseException as error:
         primary = error
         raise
