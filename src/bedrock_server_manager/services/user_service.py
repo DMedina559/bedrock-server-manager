@@ -271,35 +271,10 @@ class UserService:
                         action == "role" and patch.get("role") != "admin"
                     )
                     if user.role == "admin" and user.is_active and removes_admin:
-                        from sqlalchemy import select as sql_select
+                        from .access_service import has_other_full_admin
 
-                        from ..db.models import AccountPermissions
-                        from ..db.models import User as DbUser
-                        from ..permissions import Permission
-
-                        other_admins = (
-                            await session.execute(
-                                sql_select(DbUser, AccountPermissions)
-                                .outerjoin(
-                                    AccountPermissions,
-                                    AccountPermissions.owner_id == DbUser.access_id,
-                                )
-                                .where(
-                                    DbUser.role == "admin",
-                                    DbUser.is_active.is_(True),
-                                    DbUser.id != user.id,
-                                )
-                            )
-                        ).all()
-                        required_admin = {
-                            Permission.USERS_MANAGE,
-                            Permission.ACCESS_MANAGE,
-                        }
-                        has_remaining_full_admin = any(
-                            custom_row is None
-                            or custom_row.mode != "custom"
-                            or required_admin <= set(custom_row.permissions or ())
-                            for _, custom_row in other_admins
+                        has_remaining_full_admin = await has_other_full_admin(
+                            session, user.id
                         )
                         if not has_remaining_full_admin:
                             verb = {

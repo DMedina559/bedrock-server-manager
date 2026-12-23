@@ -235,3 +235,173 @@ async def test_invitation_with_custom_permissions_applied_on_register(
     assert Permission.SERVERS_COMMAND in data["permissions"]
     assert Permission.ACCOUNT_READ in data["permissions"]
     assert Permission.SERVERS_LIFECYCLE not in data["permissions"]
+
+
+@pytest.mark.asyncio
+async def test_delegation_ceiling_prevents_granting_unheld_permissions(
+    admin_auth_client, unauth_client, test_user, app_context
+):
+    # Give test_user access:manage + users:manage + servers:read, but NOT settings:write
+    grant = await admin_auth_client.put(
+        f"/api/access/users/{test_user.id}/permissions",
+        json={
+            "mode": "custom",
+            "permissions": [
+                Permission.ACCESS_MANAGE,
+                Permission.USERS_MANAGE,
+                Permission.SERVERS_READ,
+            ],
+        },
+    )
+    assert grant.status_code == 200, grant.text
+
+    # Create a target user
+    target_reg = await admin_auth_client.post(
+        "/api/register/generate-token", json={"role": "user"}
+    )
+    token = target_reg.json()["registration_url"].rstrip("/").split("/")[-1]
+    await unauth_client.post(
+        f"/api/register/{token}",
+        json={"username": "target_user", "password": "TargetUser123!@#"},
+    )
+    users = await app_context.user_service.list_users()
+    target = next(u for u in users if u.username == "target_user")
+
+    headers = await _login(unauth_client, test_user.username, "testpassword")
+
+    # Trying to grant settings:manage (which test_user does not hold) must fail with 403
+    escalate = await unauth_client.put(
+        f"/api/access/users/{target.id}/permissions",
+        headers=headers,
+        json={
+            "mode": "custom",
+            "permissions": [Permission.SERVERS_READ, Permission.SETTINGS_MANAGE],
+        },
+    )
+    assert escalate.status_code == 403
+
+    # Same ceiling applies to custom invitation tokens
+    escalate_invite = await unauth_client.post(
+        "/api/register/generate-token",
+        headers=headers,
+        json={
+            "role": "user",
+            "permission_mode": "custom",
+            "permissions": [Permission.SERVERS_READ, Permission.SETTINGS_MANAGE],
+        },
+    )
+    assert escalate_invite.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_custom_privileged_permissions_require_mfa_when_enforced(
+    admin_auth_client, unauth_client, test_user, app_context
+):
+    grant = await admin_auth_client.put(
+        f"/api/access/users/{test_user.id}/permissions",
+        json={
+            "mode": "custom",
+            "permissions": [Permission.USERS_MANAGE, Permission.SERVERS_READ],
+        },
+    )
+    assert grant.status_code == 200, grant.text
+
+    await app_context.settings.set("security.require_admin_mfa", True)
+    try:
+        headers = await _login(unauth_client, test_user.username, "testpassword")
+        acct = await unauth_client.get("/api/account", headers=headers)
+        assert acct.status_code == 200
+        data = acct.json()
+        assert Permission.USERS_MANAGE not in data["permissions"]
+        assert Permission.SERVERS_READ not in data["permissions"]
+        assert Permission.ACCOUNT_READ in data["permissions"]
+        assert Permission.SESSIONS_MANAGE in data["permissions"]
+    finally:
+        await app_context.settings.set("security.require_admin_mfa", False)
+
+
+@pytest.mark.asyncio
+async def test_role_mode_delegation_ceiling_and_credential_cap(
+    admin_auth_client, unauth_client, test_user, app_context
+):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from bedrock_server_manager.web.authorization import (
+        PERSONAL_PERMISSIONS,
+        Authorization,
+        current_authorization,
+    )
+    from bedrock_server_manager.web.schemas.access import SetAccountPermissions
+
+    # Give test_user access:manage + servers:read (NOT full admin)
+    grant = await admin_auth_client.put(
+        f"/api/access/users/{test_user.id}/permissions",
+        json={
+            "mode": "custom",
+            "permissions": [Permission.ACCESS_MANAGE, Permission.SERVERS_READ],
+        },
+    )
+    assert grant.status_code == 200, grant.text
+
+    # Create a second admin and restrict it to custom mode
+    reg = await admin_auth_client.post(
+        "/api/register/generate-token", json={"role": "admin"}
+    )
+    token = reg.json()["registration_url"].rstrip("/").split("/")[-1]
+    await unauth_client.post(
+        f"/api/register/{token}",
+        json={"username": "restricted_admin", "password": "RestrictedAdmin123!@#"},
+    )
+    users = await app_context.user_service.list_users()
+    target_admin = next(u for u in users if u.username == "restricted_admin")
+    restrict = await admin_auth_client.put(
+        f"/api/access/users/{target_admin.id}/permissions",
+        json={"mode": "custom", "permissions": [Permission.SERVERS_READ]},
+    )
+    assert restrict.status_code == 200, restrict.text
+
+    # PR01: Restricted manager cannot restore target_admin to full admin role mode
+    headers = await _login(unauth_client, test_user.username, "testpassword")
+    restore = await unauth_client.put(
+        f"/api/access/users/{target_admin.id}/permissions",
+        headers=headers,
+        json={"mode": "role"},
+    )
+    assert restore.status_code == 403
+
+    # PR02: Missing actor fails closed with 403
+    with pytest.raises(HTTPException) as exc_info:
+        await app_context.access_service.set_account_permissions(
+            SimpleNamespace(id=999999),
+            target_admin.id,
+            SetAccountPermissions(mode="custom", permissions=[Permission.SERVERS_READ]),
+        )
+    assert exc_info.value.status_code == 403
+
+    # PR03: Constrained Authorization snapshot caps delegation even for a full admin
+    full_admin = next(u for u in users if u.role == "admin" and u.id != target_admin.id)
+    constrained = Authorization(
+        user_id=full_admin.id,
+        username=full_admin.username,
+        owner_id="constrained-owner",
+        permissions=frozenset({Permission.ACCESS_MANAGE, Permission.SERVERS_READ})
+        | PERSONAL_PERMISSIONS,
+        servers={},
+        grants=None,
+    )
+    ctx_token = current_authorization.set(constrained)
+    try:
+        with pytest.raises(HTTPException) as cap_exc:
+            await app_context.access_service.set_account_permissions(
+                SimpleNamespace(id=full_admin.id),
+                target_admin.id,
+                SetAccountPermissions(
+                    mode="custom",
+                    permissions=[Permission.SERVERS_READ, Permission.SETTINGS_MANAGE],
+                ),
+            )
+        assert cap_exc.value.status_code == 403
+    finally:
+        current_authorization.reset(ctx_token)

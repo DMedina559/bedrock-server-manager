@@ -551,6 +551,18 @@ async def get_valid_server_names(
     )
 
 
+class _LifecycleOutcome:
+    """Mutable outcome handle yielded by ``server_lifecycle_manager``."""
+
+    __slots__ = ("succeeded",)
+
+    def __init__(self) -> None:
+        self.succeeded = True
+
+    def mark_failed(self) -> None:
+        self.succeeded = False
+
+
 @asynccontextmanager
 async def server_lifecycle_manager(
     server_name: str,
@@ -566,10 +578,11 @@ async def server_lifecycle_manager(
     operation_succeeded = True
     operation_cancelled = False
     original_error: BaseException | None = None
+    outcome = _LifecycleOutcome()
 
     if not stop_before:
         logger.debug("Stop/Start not flagged for '%s'. Skipping.", server_name)
-        yield
+        yield outcome
         return
 
     try:
@@ -583,7 +596,7 @@ async def server_lifecycle_manager(
         else:
             logger.debug("Server '%s' is not running. No stop needed.", server_name)
 
-        yield
+        yield outcome
 
     except asyncio.CancelledError:
         original_error = asyncio.CancelledError()
@@ -603,7 +616,9 @@ async def server_lifecycle_manager(
     finally:
         if was_running and start_after and not operation_cancelled:
             should_restart = True
-            if restart_on_success_only and not operation_succeeded:
+            if restart_on_success_only and (
+                not operation_succeeded or not outcome.succeeded
+            ):
                 should_restart = False
                 logger.warning(
                     "Operation for '%s' failed. Skipping restart as requested.",

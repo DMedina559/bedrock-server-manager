@@ -52,9 +52,7 @@ async def generate_token(
     normalized_permissions: list[str] | None = None
     if permission_mode == "custom":
         authorization = current_authorization.get()
-        if authorization is not None and not authorization.allows(
-            Permission.ACCESS_MANAGE
-        ):
+        if authorization is None or not authorization.allows(Permission.ACCESS_MANAGE):
             raise HTTPException(
                 status_code=403,
                 detail="Creating an invitation with custom permissions requires access:manage.",
@@ -63,6 +61,11 @@ async def generate_token(
         normalized_permissions = sorted(
             set(data.permissions) | set(PERSONAL_PERMISSIONS)
         )
+        if not set(normalized_permissions) <= authorization.permissions:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot create an invitation with permissions you do not possess.",
+            )
 
     token = await app_context.user_service.create_registration_token(
         role=data.role,

@@ -106,7 +106,7 @@ class ServerAddons:
                 )
             )
             grouped: Dict[str, List[str]] = {}
-            for pack_uuid, pack_type in addons:
+            for pack_uuid, pack_type in dict.fromkeys(addons):
                 if not pack_uuid or not pack_type:
                     raise MissingArgumentError("Pack UUID and pack type are required.")
                 if pack_type not in ("behavior", "resource"):
@@ -130,7 +130,7 @@ class ServerAddons:
                 lock = self.server.get_file_lock(world_json_path)
                 async with lock:
                     packs_list = await self._read_world_activation_json(world_json_path)
-                    modified = False
+                    staged_applied: List[str] = []
                     for pack_uuid in uuids:
                         target_pack = physical_by_uuid.get(pack_uuid)
                         if not target_pack:
@@ -166,15 +166,13 @@ class ServerAddons:
                                 "pack_id": pack_uuid,
                                 "version": pack_version,
                             }
-                            applied.append(pack_uuid)
-                            modified = True
+                            staged_applied.append(pack_uuid)
                         else:
                             packs_list.append(
                                 {"pack_id": pack_uuid, "version": pack_version}
                             )
-                            applied.append(pack_uuid)
-                            modified = True
-                    if modified:
+                            staged_applied.append(pack_uuid)
+                    if staged_applied:
                         try:
                             await run_in_thread(
                                 os.makedirs,
@@ -183,9 +181,16 @@ class ServerAddons:
                             )
                             await save_json(packs_list, world_json_path, indent=2)
                         except OSError as exc:
-                            raise FileOperationError(
-                                f"Failed to write world pack JSON '{json_basename}': {exc}"
-                            ) from exc
+                            err_info = FailureInfo(
+                                code="file_error",
+                                message=(
+                                    f"Failed to write world pack JSON '{json_basename}': {exc}"
+                                ),
+                            )
+                            for pack_uuid in staged_applied:
+                                failed[pack_uuid] = err_info
+                        else:
+                            applied.extend(staged_applied)
             return applied, skipped, failed
 
     async def disable_addons_batch(
@@ -205,7 +210,7 @@ class ServerAddons:
                 )
             )
             grouped: Dict[str, List[str]] = {}
-            for pack_uuid, pack_type in addons:
+            for pack_uuid, pack_type in dict.fromkeys(addons):
                 if not pack_uuid or not pack_type:
                     raise MissingArgumentError("Pack UUID and pack type are required.")
                 if pack_type not in ("behavior", "resource"):
@@ -236,10 +241,11 @@ class ServerAddons:
                         if isinstance(p, dict) and p.get("pack_id")
                     }
                     to_remove: set[str] = set()
+                    staged_applied: List[str] = []
                     for pack_uuid in uuids:
                         if pack_uuid in active_ids and pack_uuid not in to_remove:
                             to_remove.add(pack_uuid)
-                            applied.append(pack_uuid)
+                            staged_applied.append(pack_uuid)
                         else:
                             skipped.append(pack_uuid)
                     if to_remove:
@@ -255,9 +261,16 @@ class ServerAddons:
                                 updated_packs_list, world_json_path, indent=2
                             )
                         except OSError as exc:
-                            raise FileOperationError(
-                                f"Failed to write updated activation file '{json_basename}': {exc}"
-                            ) from exc
+                            err_info = FailureInfo(
+                                code="file_error",
+                                message=(
+                                    f"Failed to write updated activation file '{json_basename}': {exc}"
+                                ),
+                            )
+                            for pack_uuid in staged_applied:
+                                failed[pack_uuid] = err_info
+                        else:
+                            applied.extend(staged_applied)
             return applied, skipped, failed
 
     async def remove_addons_batch(
@@ -277,7 +290,7 @@ class ServerAddons:
                 )
             )
             grouped: Dict[str, List[str]] = {}
-            for pack_uuid, pack_type in addons:
+            for pack_uuid, pack_type in dict.fromkeys(addons):
                 if not pack_uuid or not pack_type:
                     raise MissingArgumentError("Pack UUID and pack type are required.")
                 if pack_type not in ("behavior", "resource"):
@@ -312,11 +325,43 @@ class ServerAddons:
                         if isinstance(p, dict) and p.get("pack_id")
                     }
                     to_remove_from_json: set[str] = set()
+                    candidates: List[tuple[str, Optional[Dict[str, Any]], bool]] = []
                     for pack_uuid in uuids:
                         target_pack = physical_by_uuid.get(pack_uuid)
                         in_json = pack_uuid in active_ids
                         if target_pack is None and not in_json:
                             skipped.append(pack_uuid)
+                            continue
+                        if in_json:
+                            to_remove_from_json.add(pack_uuid)
+                        candidates.append((pack_uuid, target_pack, in_json))
+                    json_write_failed = False
+                    if to_remove_from_json:
+                        updated_packs_list = [
+                            p
+                            for p in original_packs_list
+                            if not (
+                                isinstance(p, dict)
+                                and p.get("pack_id") in to_remove_from_json
+                            )
+                        ]
+                        try:
+                            await save_json(
+                                updated_packs_list, world_json_path, indent=2
+                            )
+                        except OSError as exc:
+                            json_write_failed = True
+                            err_info = FailureInfo(
+                                code="file_error",
+                                message=(
+                                    f"Failed to write updated activation file '{json_basename}': {exc}"
+                                ),
+                            )
+                            for pack_uuid, _target_pack, in_json in candidates:
+                                if in_json:
+                                    failed[pack_uuid] = err_info
+                    for pack_uuid, target_pack, in_json in candidates:
+                        if in_json and json_write_failed:
                             continue
                         if target_pack is not None:
                             pack_name = target_pack["name"]
@@ -334,26 +379,7 @@ class ServerAddons:
                                     ),
                                 )
                                 continue
-                        if in_json:
-                            to_remove_from_json.add(pack_uuid)
                         applied.append(pack_uuid)
-                    if to_remove_from_json:
-                        updated_packs_list = [
-                            p
-                            for p in original_packs_list
-                            if not (
-                                isinstance(p, dict)
-                                and p.get("pack_id") in to_remove_from_json
-                            )
-                        ]
-                        try:
-                            await save_json(
-                                updated_packs_list, world_json_path, indent=2
-                            )
-                        except OSError as exc:
-                            raise FileOperationError(
-                                f"Failed to write updated activation file '{json_basename}': {exc}"
-                            ) from exc
             return applied, skipped, failed
 
     async def process_addon_file(self, addon_file_path: str) -> None:
