@@ -42,7 +42,9 @@ def validate_upload(path: Path) -> None:
             validate_archive(archive)
     except BadZipFile as error:
         reason = str(error).strip()
-        logger.warning("Content archive validation failed: %s", reason or type(error).__name__)
+        logger.warning(
+            "Content archive validation failed: %s", reason or type(error).__name__
+        )
         detail = (
             f"Upload must contain a valid Minecraft archive ({reason})."
             if reason and reason != "File is not a zip file"
