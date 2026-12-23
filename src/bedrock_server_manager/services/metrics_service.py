@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -27,6 +28,19 @@ if TYPE_CHECKING:
     from ..web.websocket_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
+_UNSET = object()
+
+
+def _normalize_process_info(info: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Round noisy process telemetry floats to avoid sub-decimal churn."""
+    if not isinstance(info, dict):
+        return info
+    normalized = dict(info)
+    for key in ("cpu_percent", "memory_mb"):
+        value = normalized.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            normalized[key] = round(float(value), 1)
+    return normalized
 
 
 class MetricsService:
@@ -47,6 +61,8 @@ class MetricsService:
         self.telemetry = MetricsDiagnostics()
         self._lag_observations: deque[tuple[float, float]] = deque(maxlen=180)
         self._last_success_monotonic: float | None = None
+        self._last_broadcast_signature: str | None = None
+        self._delivered_metric_clients: set[str] = set()
 
     @property
     def interval_seconds(self) -> float:
@@ -64,21 +80,25 @@ class MetricsService:
                 self._process = psutil.Process(os.getpid())
                 self._process.cpu_percent(None)
             else:
-                values["app_cpu_percent"] = max(0.0, self._process.cpu_percent(None))
+                values["app_cpu_percent"] = round(
+                    max(0.0, self._process.cpu_percent(None)), 1
+                )
             with self._process.oneshot():
                 values.update(
-                    app_ram_mb=self._process.memory_info().rss / 1024**2,
+                    app_ram_mb=round(self._process.memory_info().rss / 1024**2, 1),
                     thread_count=self._process.num_threads(),
-                    uptime_seconds=max(0.0, time.time() - self._process.create_time()),
+                    uptime_seconds=round(
+                        max(0.0, time.time() - self._process.create_time()), 1
+                    ),
                 )
         except (psutil.Error, OSError):
             self._process = None
         try:
             memory = psutil.virtual_memory()
             values.update(
-                sys_ram_mb=memory.used / 1024**2,
-                sys_ram_total_mb=memory.total / 1024**2,
-                sys_ram_percent=memory.percent,
+                sys_ram_mb=round(memory.used / 1024**2, 1),
+                sys_ram_total_mb=round(memory.total / 1024**2, 1),
+                sys_ram_percent=round(memory.percent, 1),
             )
             cpu = psutil.cpu_times()
             if self._cpu is not None:
@@ -93,8 +113,8 @@ class MetricsService:
                     self._cpu.idle + getattr(self._cpu, "iowait", 0)
                 )
                 if total > 0:
-                    values["sys_cpu_percent"] = max(
-                        0.0, min(100.0, 100 * (total - idle) / total)
+                    values["sys_cpu_percent"] = round(
+                        max(0.0, min(100.0, 100 * (total - idle) / total)), 1
                     )
             self._cpu = cpu
         except (psutil.Error, OSError):
@@ -126,7 +146,7 @@ class MetricsService:
                     for field, counter in fields:
                         delta = getattr(counters, counter) - getattr(previous, counter)
                         if delta >= 0:
-                            values[field] = delta / 1024 / elapsed
+                            values[field] = round(delta / 1024 / elapsed, 1)
                 setattr(self, attribute, counters)
             except (psutil.Error, OSError):
                 setattr(self, attribute, None)
@@ -215,7 +235,9 @@ class MetricsService:
         async def _sample_server(name: str) -> ServerMetrics:
             async with semaphore:
                 try:
-                    info = await self.context.get_server(name).get_process_info()
+                    info = _normalize_process_info(
+                        await self.context.get_server(name).get_process_info()
+                    )
                     return ServerMetrics.model_validate(
                         {
                             "server_name": name,
@@ -248,7 +270,7 @@ class MetricsService:
             timestamp=time.time(),
             asyncio_task_count=task_count,
             background_task_count=self.context.task_manager.active_task_count,
-            loop_lag_ms=max(0.0, lag_ms),
+            loop_lag_ms=round(max(0.0, lag_ms), 1),
             servers=servers,
             **values,
             **stamp,
@@ -273,6 +295,15 @@ class MetricsService:
             revision=latest.revision,
         )
 
+    @staticmethod
+    def _broadcast_signature(sample: MetricsSample) -> str:
+        """Build a stable signature ignoring per-tick timestamps and uptime drift."""
+        payload = sample.model_dump(
+            mode="json",
+            exclude={"timestamp", "epoch", "revision", "uptime_seconds", "loop_lag_ms"},
+        )
+        return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
     async def _run(self) -> None:
         deadline = asyncio.get_running_loop().time()
         while True:
@@ -280,14 +311,34 @@ class MetricsService:
                 sample = await self.sample(
                     (asyncio.get_running_loop().time() - deadline) * 1000
                 )
-                await self.context.connection_manager.broadcast_to_topic(
-                    "application-metrics",
-                    {
+                manager = self.context.connection_manager
+                direct_clients = set(
+                    manager.subscriptions.get("application-metrics", ())
+                )
+                if direct_clients:
+                    signature = self._broadcast_signature(sample)
+                    message = {
                         "type": "resource_update",
                         "topic": "application-metrics",
                         "data": sample.model_dump(mode="json"),
-                    },
-                )
+                    }
+                    if signature != self._last_broadcast_signature:
+                        await manager.broadcast_to_topic("application-metrics", message)
+                        self._last_broadcast_signature = signature
+                        self._delivered_metric_clients = set(direct_clients)
+                    else:
+                        new_clients = direct_clients - self._delivered_metric_clients
+                        if new_clients:
+                            await asyncio.gather(
+                                *(
+                                    manager.send_to_client(message, client_id)
+                                    for client_id in new_clients
+                                )
+                            )
+                        self._delivered_metric_clients = set(direct_clients)
+                else:
+                    self._last_broadcast_signature = None
+                    self._delivered_metric_clients.clear()
                 self._failures.recover("application metrics")
             except Exception as error:
                 self._failures.report(
@@ -340,6 +391,8 @@ class ResourceMonitor:
         self.interval_provider = interval_provider or (lambda: 3.0)
         self._task: asyncio.Task | None = None
         self._failures = RepeatedFailureReporter(logger)
+        self._last_process_info: dict[str, Any] = {}
+        self._delivered_clients: dict[str, set[str]] = {}
 
     async def _monitor_loop(self):
         """
@@ -350,6 +403,17 @@ class ResourceMonitor:
                 connection_manager = self.connection_manager
                 # Get a copy of topics to avoid issues with concurrent modifications
                 topics = list(connection_manager.subscriptions.keys())
+                active_resource_topics = {
+                    topic
+                    for topic in topics
+                    if topic.startswith("resource-monitor:")
+                    and connection_manager.subscriptions.get(topic)
+                }
+                for stale_topic in (
+                    set(self._last_process_info) - active_resource_topics
+                ):
+                    self._last_process_info.pop(stale_topic, None)
+                    self._delivered_clients.pop(stale_topic, None)
 
                 semaphore = asyncio.Semaphore(16)
 
@@ -357,7 +421,10 @@ class ResourceMonitor:
                     if not topic.startswith("resource-monitor:"):
                         return
                     # Check if anyone is actually subscribed to this topic
-                    if not connection_manager.subscriptions.get(topic):
+                    direct_clients = set(
+                        connection_manager.subscriptions.get(topic, ())
+                    )
+                    if not direct_clients:
                         return
 
                     server_name = topic.split(":", 1)[1]
@@ -366,20 +433,60 @@ class ResourceMonitor:
                             async with semaphore:
                                 server = self.server_provider(server_name)
                                 if server:
-                                    revision = revision_clock.capture()
-                                    process_info = await server.get_process_info()
-                                    message = {
-                                        "type": "resource_update",
-                                        "topic": topic,
-                                        "data": {
-                                            "status": "success",
-                                            "process_info": process_info,
-                                            **revision,
-                                        },
-                                    }
-                                    await connection_manager.broadcast_to_topic(
-                                        topic, message
+                                    process_info = _normalize_process_info(
+                                        await server.get_process_info()
                                     )
+                                    previous = self._last_process_info.get(
+                                        topic, _UNSET
+                                    )
+                                    delivered = self._delivered_clients.get(
+                                        topic, set()
+                                    )
+                                    new_clients = direct_clients - delivered
+                                    if process_info != previous:
+                                        revision = revision_clock.capture()
+                                        message = {
+                                            "type": "resource_update",
+                                            "topic": topic,
+                                            "data": {
+                                                "status": "success",
+                                                "process_info": process_info,
+                                                **revision,
+                                            },
+                                        }
+                                        await connection_manager.broadcast_to_topic(
+                                            topic, message
+                                        )
+                                        self._last_process_info[topic] = process_info
+                                        self._delivered_clients[topic] = set(
+                                            direct_clients
+                                        )
+                                    elif new_clients:
+                                        revision = revision_clock.capture()
+                                        message = {
+                                            "type": "resource_update",
+                                            "topic": topic,
+                                            "data": {
+                                                "status": "success",
+                                                "process_info": process_info,
+                                                **revision,
+                                            },
+                                        }
+                                        await asyncio.gather(
+                                            *(
+                                                connection_manager.send_to_client(
+                                                    message, client_id
+                                                )
+                                                for client_id in new_clients
+                                            )
+                                        )
+                                        self._delivered_clients[topic] = set(
+                                            direct_clients
+                                        )
+                                    else:
+                                        self._delivered_clients[topic] = (
+                                            delivered & direct_clients
+                                        )
                         except Exception as topic_error:
                             self._failures.report(
                                 f"resource-monitor:{server_name}",
