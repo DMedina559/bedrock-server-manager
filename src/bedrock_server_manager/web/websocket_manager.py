@@ -423,14 +423,16 @@ class ConnectionManager:
             self.pending_sends -= 1
             self.last_send_duration_ms = max(0, (time.monotonic() - started) * 1000)
 
-    async def broadcast_to_topic(self, topic: str, data: Any) -> DeliveryResult:
+    async def broadcast_to_topic(
+        self, topic: str, data: Any, *, include_wildcard: bool = True
+    ) -> DeliveryResult:
         """Broadcasts a JSON message to all clients subscribed to a topic."""
         clients_to_notify = set()
 
         if topic in self.subscriptions:
             clients_to_notify.update(self.subscriptions[topic])
 
-        if "*" in self.subscriptions:
+        if include_wildcard and "*" in self.subscriptions:
             clients_to_notify.update(self.subscriptions["*"])
 
         # Create a copy of the list to avoid issues if a client disconnects mid-broadcast

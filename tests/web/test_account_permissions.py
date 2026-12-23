@@ -235,3 +235,86 @@ async def test_invitation_with_custom_permissions_applied_on_register(
     assert Permission.SERVERS_COMMAND in data["permissions"]
     assert Permission.ACCOUNT_READ in data["permissions"]
     assert Permission.SERVERS_LIFECYCLE not in data["permissions"]
+
+
+@pytest.mark.asyncio
+async def test_delegation_ceiling_prevents_granting_unheld_permissions(
+    admin_auth_client, unauth_client, test_user, app_context
+):
+    # Give test_user access:manage + users:manage + servers:read, but NOT settings:write
+    grant = await admin_auth_client.put(
+        f"/api/access/users/{test_user.id}/permissions",
+        json={
+            "mode": "custom",
+            "permissions": [
+                Permission.ACCESS_MANAGE,
+                Permission.USERS_MANAGE,
+                Permission.SERVERS_READ,
+            ],
+        },
+    )
+    assert grant.status_code == 200, grant.text
+
+    # Create a target user
+    target_reg = await admin_auth_client.post(
+        "/api/register/generate-token", json={"role": "user"}
+    )
+    token = target_reg.json()["registration_url"].rstrip("/").split("/")[-1]
+    await unauth_client.post(
+        f"/api/register/{token}",
+        json={"username": "target_user", "password": "TargetUser123!@#"},
+    )
+    users = await app_context.user_service.list_users()
+    target = next(u for u in users if u.username == "target_user")
+
+    headers = await _login(unauth_client, test_user.username, "testpassword")
+
+    # Trying to grant settings:manage (which test_user does not hold) must fail with 403
+    escalate = await unauth_client.put(
+        f"/api/access/users/{target.id}/permissions",
+        headers=headers,
+        json={
+            "mode": "custom",
+            "permissions": [Permission.SERVERS_READ, Permission.SETTINGS_MANAGE],
+        },
+    )
+    assert escalate.status_code == 403
+
+    # Same ceiling applies to custom invitation tokens
+    escalate_invite = await unauth_client.post(
+        "/api/register/generate-token",
+        headers=headers,
+        json={
+            "role": "user",
+            "permission_mode": "custom",
+            "permissions": [Permission.SERVERS_READ, Permission.SETTINGS_MANAGE],
+        },
+    )
+    assert escalate_invite.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_custom_privileged_permissions_require_mfa_when_enforced(
+    admin_auth_client, unauth_client, test_user, app_context
+):
+    grant = await admin_auth_client.put(
+        f"/api/access/users/{test_user.id}/permissions",
+        json={
+            "mode": "custom",
+            "permissions": [Permission.USERS_MANAGE, Permission.SERVERS_READ],
+        },
+    )
+    assert grant.status_code == 200, grant.text
+
+    await app_context.settings.set("security.require_admin_mfa", True)
+    try:
+        headers = await _login(unauth_client, test_user.username, "testpassword")
+        acct = await unauth_client.get("/api/account", headers=headers)
+        assert acct.status_code == 200
+        data = acct.json()
+        assert Permission.USERS_MANAGE not in data["permissions"]
+        assert Permission.SERVERS_READ not in data["permissions"]
+        assert Permission.ACCOUNT_READ in data["permissions"]
+        assert Permission.SESSIONS_MANAGE in data["permissions"]
+    finally:
+        await app_context.settings.set("security.require_admin_mfa", False)

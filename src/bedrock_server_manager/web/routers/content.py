@@ -25,18 +25,14 @@ from ...utils.threads import run_in_thread
 from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
-from ..schemas import (
-    BaseApiResponse,
-    ContentUploadResponse,
-    UserResponse,
-)
+from ..schemas import BaseApiResponse, ContentUploadResponse, UserResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Content Management"])
 
 ALLOWED_EXTENSIONS = {".mcworld", ".mcpack", ".mcaddon"}
-SAFE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9._\- ]+$")
+SAFE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9._\- ()\[\]+',&~]+$")
 
 
 def validate_upload(path: Path) -> None:
@@ -55,7 +51,13 @@ async def resolve_content_file(
     category: ContentCategory,
     filename: str,
 ) -> Path:
-    if not filename or len(filename) > 255 or not SAFE_FILENAME_PATTERN.match(filename):
+    if (
+        not filename
+        or len(filename) > 255
+        or ".." in filename
+        or filename.startswith(".")
+        or not SAFE_FILENAME_PATTERN.match(filename)
+    ):
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
     if category == "worlds":
@@ -122,7 +124,12 @@ async def upload_content_file(
         if not filename:
             raise UserInputError("Upload filename is required.")
         safe_filename = Path(filename.replace("\\", "/")).name
-        if len(safe_filename) > 255 or not SAFE_FILENAME_PATTERN.match(safe_filename):
+        if (
+            len(safe_filename) > 255
+            or ".." in safe_filename
+            or safe_filename.startswith(".")
+            or not SAFE_FILENAME_PATTERN.match(safe_filename)
+        ):
             raise UserInputError("Upload filename is invalid or too long.")
         extension = Path(safe_filename).suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:

@@ -449,7 +449,7 @@ async def test_diagnostic_notifier_broadcasts_only_when_subscribed(app_context):
 
     broadcasts = []
 
-    async def mock_broadcast(topic, message):
+    async def mock_broadcast(topic, message, **kwargs):
         broadcasts.append((topic, message))
         return None
 

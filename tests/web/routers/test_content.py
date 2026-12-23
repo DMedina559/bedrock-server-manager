@@ -57,9 +57,11 @@ async def test_content_upload_download_delete_lifecycle(admin_auth_client, app_c
     [
         ("evil.exe", b"not-allowed"),
         ("bad$name.mcworld", _zip_bytes({"a": b"1"})),
+        (".hidden.mcpack", _zip_bytes({"manifest.json": b"{}"})),
+        ("foo..bar.mcpack", _zip_bytes({"manifest.json": b"{}"})),
         ("corrupt.mcpack", b"not-a-zip-file"),
     ],
-    ids=["bad_ext", "bad_chars", "corrupt_zip"],
+    ids=["bad_ext", "bad_chars", "leading_dot", "double_dot", "corrupt_zip"],
 )
 async def test_content_upload_rejects_invalid_inputs(
     admin_auth_client, filename, payload
@@ -69,6 +71,25 @@ async def test_content_upload_rejects_invalid_inputs(
         files={"file": (filename, payload, "application/octet-stream")},
     )
     assert resp.status_code == 400
+
+
+async def test_content_upload_accepts_common_mcpack_punctuation(admin_auth_client):
+    addon_zip = _zip_bytes({"manifest.json": b"{}"})
+    filename = "Actions & Stuff (1.4) [Beta]+1.mcpack"
+    up = await admin_auth_client.post(
+        "/api/content/upload",
+        files={"file": (filename, addon_zip, "application/octet-stream")},
+    )
+    assert up.status_code == 200, up.text
+    assert up.json()["filename"] == filename
+    assert up.json()["category"] == "addons"
+
+    dl = await admin_auth_client.get(f"/api/content/addons/{filename}/download")
+    assert dl.status_code == 200
+    assert dl.content == addon_zip
+
+    deleted = await admin_auth_client.delete(f"/api/content/addons/{filename}")
+    assert deleted.status_code == 200
 
 
 async def test_content_download_and_delete_reject_invalid_and_missing(

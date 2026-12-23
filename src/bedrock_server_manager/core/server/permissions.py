@@ -39,7 +39,7 @@ class ServerPermissions:
                     self.server.paths.server_dir, "Server directory"
                 )
             valid_perms = ("operator", "member", "visitor")
-            normalized: List[Tuple[str, str, Optional[str]]] = []
+            deduped: Dict[str, Tuple[str, Optional[str]]] = {}
             for item in players:
                 xuid = item.get("xuid")
                 permission_level = item.get("permission")
@@ -53,7 +53,12 @@ class ServerPermissions:
                     raise UserInputError(
                         f"Invalid permission '{perm_level_lower}'. Must be one of: {valid_perms}"
                     )
-                normalized.append((str(xuid), perm_level_lower, player_name))
+                xuid_str = str(xuid)
+                prev_name = deduped[xuid_str][1] if xuid_str in deduped else None
+                deduped[xuid_str] = (
+                    perm_level_lower,
+                    player_name if player_name is not None else prev_name,
+                )
 
             permissions_list: List[Dict[str, Any]] = []
             if await aiofiles.ospath.isfile(self.server.paths.permissions_json_path):
@@ -74,31 +79,33 @@ class ServerPermissions:
                         f"Failed to read permissions '{self.server.paths.permissions_json_path}': {e}"
                     ) from e
 
+            entries_by_xuid: Dict[str, Dict[str, Any]] = {
+                str(entry["xuid"]): entry
+                for entry in permissions_list
+                if isinstance(entry, dict) and entry.get("xuid") is not None
+            }
             applied: List[str] = []
             skipped: List[str] = []
             any_modified = False
-            for xuid, perm_level_lower, player_name in normalized:
-                entry_found = False
+            for xuid, (perm_level_lower, player_name) in deduped.items():
                 modified = False
-                for entry in permissions_list:
-                    if isinstance(entry, dict) and entry.get("xuid") == xuid:
-                        entry_found = True
-                        if entry.get("permission") != perm_level_lower:
-                            entry["permission"] = perm_level_lower
-                            modified = True
-                        if player_name and entry.get("name") != player_name:
-                            entry["name"] = player_name
-                            modified = True
-                        break
-                if not entry_found:
+                entry = entries_by_xuid.get(xuid)
+                if entry is not None:
+                    if entry.get("permission") != perm_level_lower:
+                        entry["permission"] = perm_level_lower
+                        modified = True
+                    if player_name and entry.get("name") != player_name:
+                        entry["name"] = player_name
+                        modified = True
+                else:
                     effective_name = player_name if player_name else xuid
-                    permissions_list.append(
-                        {
-                            "permission": perm_level_lower,
-                            "xuid": xuid,
-                            "name": effective_name,
-                        }
-                    )
+                    new_entry = {
+                        "permission": perm_level_lower,
+                        "xuid": xuid,
+                        "name": effective_name,
+                    }
+                    permissions_list.append(new_entry)
+                    entries_by_xuid[xuid] = new_entry
                     modified = True
                 if modified:
                     applied.append(xuid)

@@ -70,3 +70,19 @@ async def test_permissions_unwritable_and_malformed_preservation(real_bedrock_se
         finally:
             os.chmod(os.path.dirname(permissions_path), 0o755)
             os.chmod(permissions_path, 0o644)
+
+
+async def test_permissions_batch_deduplicates_xuids_last_write_wins(
+    real_bedrock_server,
+):
+    server = real_bedrock_server
+    applied, skipped = await server.permissions.set_player_permissions_batch(
+        [
+            {"xuid": "12345", "permission": "visitor", "name": "Steve"},
+            {"xuid": "12345", "permission": "operator"},
+        ]
+    )
+    assert applied == ["12345"]
+    assert skipped == []
+    data = json.loads(Path(server.paths.permissions_json_path).read_text("utf-8"))
+    assert data == [{"permission": "operator", "xuid": "12345", "name": "Steve"}]
