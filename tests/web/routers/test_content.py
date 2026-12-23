@@ -102,6 +102,30 @@ async def test_content_download_and_delete_reject_invalid_and_missing(
         await admin_auth_client.get("/api/content/worlds/bad$name.mcworld/download")
     ).status_code == 400
     assert (
+        await admin_auth_client.post(
+            "/api/content/upload",
+            files={
+                "file": (
+                    "evil.mcpack\n",
+                    _zip_bytes({"manifest.json": b"{}"}),
+                    "application/octet-stream",
+                )
+            },
+        )
+    ).status_code == 400
+    assert (
+        await admin_auth_client.post(
+            "/api/content/upload",
+            files={
+                "file": (
+                    "CON.mcpack",
+                    _zip_bytes({"manifest.json": b"{}"}),
+                    "application/octet-stream",
+                )
+            },
+        )
+    ).status_code == 400
+    assert (
         await admin_auth_client.delete("/api/content/addons/missing.mcpack")
     ).status_code == 404
 

@@ -13,7 +13,12 @@ from fastapi.responses import FileResponse
 from ...api import addon as addon_api
 from ...api import application as app_api
 from ...context import AppContext
-from ...core.files import FileSizeLimitError, atomic_stream_file, validate_archive
+from ...core.files import (
+    _WINDOWS_RESERVED_NAMES,
+    FileSizeLimitError,
+    atomic_stream_file,
+    validate_archive,
+)
 from ...error import DependencyUnavailableError, UserInputError
 from ...logging import log_operation_error
 from ...models import (
@@ -33,6 +38,21 @@ router = APIRouter(tags=["Content Management"])
 
 ALLOWED_EXTENSIONS = {".mcworld", ".mcpack", ".mcaddon"}
 SAFE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9._\- ()\[\]+',&~]+$")
+
+
+def _is_safe_content_filename(filename: str) -> bool:
+    """Return True if ``filename`` is safe for cross-platform content storage."""
+    if (
+        not filename
+        or len(filename) > 255
+        or ".." in filename
+        or filename.startswith(".")
+        or filename.endswith((" ", "."))
+        or SAFE_FILENAME_PATTERN.fullmatch(filename) is None
+    ):
+        return False
+    stem = filename.split(".", 1)[0].rstrip(" ").lower()
+    return stem not in _WINDOWS_RESERVED_NAMES
 
 
 def validate_upload(path: Path) -> None:
@@ -58,13 +78,7 @@ async def resolve_content_file(
     category: ContentCategory,
     filename: str,
 ) -> Path:
-    if (
-        not filename
-        or len(filename) > 255
-        or ".." in filename
-        or filename.startswith(".")
-        or not SAFE_FILENAME_PATTERN.match(filename)
-    ):
+    if not _is_safe_content_filename(filename):
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
     if category == "worlds":
@@ -131,12 +145,7 @@ async def upload_content_file(
         if not filename:
             raise UserInputError("Upload filename is required.")
         safe_filename = Path(filename.replace("\\", "/")).name
-        if (
-            len(safe_filename) > 255
-            or ".." in safe_filename
-            or safe_filename.startswith(".")
-            or not SAFE_FILENAME_PATTERN.match(safe_filename)
-        ):
+        if not _is_safe_content_filename(safe_filename):
             raise UserInputError("Upload filename is invalid or too long.")
         extension = Path(safe_filename).suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:

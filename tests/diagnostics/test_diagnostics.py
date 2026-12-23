@@ -488,3 +488,46 @@ async def test_diagnostic_notifier_broadcasts_only_when_subscribed(app_context):
     manager.subscriptions["*"] = ["wildcard_client"]
     await service.notifier(snapshot, "health_transition")
     assert broadcasts == []
+
+
+async def test_diagnostic_notifier_ignores_volatile_fields_and_detects_detail_changes(
+    app_context,
+):
+    manager = app_context.connection_manager
+    service = app_context.diagnostics
+    broadcasts = []
+
+    async def mock_broadcast(topic, message, **kwargs):
+        broadcasts.append((topic, message))
+        return None
+
+    manager.broadcast_to_topic = mock_broadcast
+    manager.subscriptions["diagnostics"] = ["diag_client"]
+
+    base = await service.snapshot()
+    await service.notifier(base, "health_sample")
+    assert len(broadcasts) == 1
+
+    # Timestamp/snapshot_id-only change should not re-broadcast on tick
+    broadcasts.clear()
+    same_content = base.model_copy(
+        update={
+            "collected_at": base.collected_at + 60.0,
+            "snapshot_id": "different-snapshot-id",
+        }
+    )
+    await service.notifier(same_content, "tick")
+    assert broadcasts == []
+
+    # Detail change with identical status must re-broadcast on tick
+    updated_counts = {
+        **base.summary.counts_by_status,
+        "ok": base.summary.counts_by_status.get("ok", 0) + 1,
+    }
+    updated_summary = base.summary.model_copy(
+        update={"counts_by_status": updated_counts}
+    )
+    changed_detail = base.model_copy(update={"summary": updated_summary})
+    await service.notifier(changed_detail, "tick")
+    assert len(broadcasts) == 1
+    assert broadcasts[0][0] == "diagnostics"

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 _VOLATILE_SIGNATURE_KEYS = frozenset(
     {
         "checked_at",
+        "collected_at",
         "epoch",
         "generated_at",
         "last_monitor_at",
@@ -37,6 +38,7 @@ _VOLATILE_SIGNATURE_KEYS = frozenset(
         "observed_at",
         "revision",
         "sample_age_seconds",
+        "snapshot_id",
         "stage_elapsed_seconds",
         "timestamp",
         "uptime_seconds",

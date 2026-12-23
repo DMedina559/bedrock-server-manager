@@ -325,12 +325,43 @@ class ServerAddons:
                         if isinstance(p, dict) and p.get("pack_id")
                     }
                     to_remove_from_json: set[str] = set()
-                    staged_json_applied: List[str] = []
+                    candidates: List[tuple[str, Optional[Dict[str, Any]], bool]] = []
                     for pack_uuid in uuids:
                         target_pack = physical_by_uuid.get(pack_uuid)
                         in_json = pack_uuid in active_ids
                         if target_pack is None and not in_json:
                             skipped.append(pack_uuid)
+                            continue
+                        if in_json:
+                            to_remove_from_json.add(pack_uuid)
+                        candidates.append((pack_uuid, target_pack, in_json))
+                    json_write_failed = False
+                    if to_remove_from_json:
+                        updated_packs_list = [
+                            p
+                            for p in original_packs_list
+                            if not (
+                                isinstance(p, dict)
+                                and p.get("pack_id") in to_remove_from_json
+                            )
+                        ]
+                        try:
+                            await save_json(
+                                updated_packs_list, world_json_path, indent=2
+                            )
+                        except OSError as exc:
+                            json_write_failed = True
+                            err_info = FailureInfo(
+                                code="file_error",
+                                message=(
+                                    f"Failed to write updated activation file '{json_basename}': {exc}"
+                                ),
+                            )
+                            for pack_uuid, _target_pack, in_json in candidates:
+                                if in_json:
+                                    failed[pack_uuid] = err_info
+                    for pack_uuid, target_pack, in_json in candidates:
+                        if in_json and json_write_failed:
                             continue
                         if target_pack is not None:
                             pack_name = target_pack["name"]
@@ -348,35 +379,7 @@ class ServerAddons:
                                     ),
                                 )
                                 continue
-                        if in_json:
-                            to_remove_from_json.add(pack_uuid)
-                            staged_json_applied.append(pack_uuid)
-                        else:
-                            applied.append(pack_uuid)
-                    if to_remove_from_json:
-                        updated_packs_list = [
-                            p
-                            for p in original_packs_list
-                            if not (
-                                isinstance(p, dict)
-                                and p.get("pack_id") in to_remove_from_json
-                            )
-                        ]
-                        try:
-                            await save_json(
-                                updated_packs_list, world_json_path, indent=2
-                            )
-                        except OSError as exc:
-                            err_info = FailureInfo(
-                                code="file_error",
-                                message=(
-                                    f"Failed to write updated activation file '{json_basename}': {exc}"
-                                ),
-                            )
-                            for pack_uuid in staged_json_applied:
-                                failed[pack_uuid] = err_info
-                        else:
-                            applied.extend(staged_json_applied)
+                        applied.append(pack_uuid)
             return applied, skipped, failed
 
     async def process_addon_file(self, addon_file_path: str) -> None:
