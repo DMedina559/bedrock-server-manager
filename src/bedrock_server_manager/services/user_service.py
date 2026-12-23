@@ -273,7 +273,8 @@ class UserService:
                     if user.role == "admin" and user.is_active and removes_admin:
                         from sqlalchemy import select as sql_select
 
-                        from ..db.models import AccountPermissions, User as DbUser
+                        from ..db.models import AccountPermissions
+                        from ..db.models import User as DbUser
                         from ..permissions import Permission
 
                         other_admins = (
