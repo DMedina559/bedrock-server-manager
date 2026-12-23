@@ -339,23 +339,19 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
         context._events.diagnostic_recorder = service.record_event
 
     last_health_signature: list[str | None] = [None]
-    last_health_broadcast: list[float] = [0.0]
     last_diag_signature: list[str | None] = [None]
-    last_diag_broadcast: list[float] = [0.0]
 
     async def notify_subscribers(snapshot=None, code: str = "tick") -> None:
         manager = getattr(context, "_connection_manager", None)
         if manager is None:
             return
-        has_health = manager.has_subscribers("health") or manager.has_subscribers(
-            "application-health"
-        )
-        has_diagnostics = manager.has_subscribers("diagnostics")
-        has_summary = manager.has_subscribers("diagnostics:summary")
+        has_health = manager.has_direct_subscribers(
+            "health"
+        ) or manager.has_direct_subscribers("application-health")
+        has_diagnostics = manager.has_direct_subscribers("diagnostics")
+        has_summary = manager.has_direct_subscribers("diagnostics:summary")
         if not (has_health or has_diagnostics or has_summary):
             return
-
-        now = time.monotonic()
 
         if has_diagnostics or has_summary:
             try:
@@ -363,10 +359,8 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
                     snapshot = await service.snapshot()
                 diag_sig = f"{snapshot.summary.status}:{snapshot.summary.ready}:{','.join(f'{s.name}:{s.status}' for s in snapshot.sections)}"
                 changed = last_diag_signature[0] != diag_sig
-                heartbeat = (now - last_diag_broadcast[0]) >= 30.0
-                if changed or heartbeat or code == "health_transition":
+                if changed or code == "health_transition":
                     last_diag_signature[0] = diag_sig
-                    last_diag_broadcast[0] = now
                     if has_diagnostics:
                         await manager.broadcast_to_topic(
                             "diagnostics",
@@ -405,16 +399,14 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
                 )
                 health_sig = f"{health_data.health}:{health_data.ready}:{health_data.lifecycle}:{checks_sig}"
                 changed = last_health_signature[0] != health_sig
-                heartbeat = (now - last_health_broadcast[0]) >= 30.0
-                if changed or heartbeat or code == "health_transition":
+                if changed or code == "health_transition":
                     last_health_signature[0] = health_sig
-                    last_health_broadcast[0] = now
                     payload = {
                         "type": "health_update",
                         "data": health_data.model_dump(mode="json"),
                     }
                     for topic in ("health", "application-health"):
-                        if manager.has_subscribers(topic):
+                        if manager.has_direct_subscribers(topic):
                             await manager.broadcast_to_topic(
                                 topic,
                                 {"topic": topic, **payload},
