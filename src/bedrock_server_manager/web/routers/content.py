@@ -13,7 +13,12 @@ from fastapi.responses import FileResponse
 from ...api import addon as addon_api
 from ...api import application as app_api
 from ...context import AppContext
-from ...core.files import FileSizeLimitError, atomic_stream_file, validate_archive
+from ...core.files import (
+    _WINDOWS_RESERVED_NAMES,
+    FileSizeLimitError,
+    atomic_stream_file,
+    validate_archive,
+)
 from ...error import DependencyUnavailableError, UserInputError
 from ...logging import log_operation_error
 from ...models import (
@@ -25,18 +30,29 @@ from ...utils.threads import run_in_thread
 from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
-from ..schemas import (
-    BaseApiResponse,
-    ContentUploadResponse,
-    UserResponse,
-)
+from ..schemas import BaseApiResponse, ContentUploadResponse, UserResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Content Management"])
 
 ALLOWED_EXTENSIONS = {".mcworld", ".mcpack", ".mcaddon"}
-SAFE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9._\- ]+$")
+SAFE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9._\- ()\[\]+',&~]+$")
+
+
+def _is_safe_content_filename(filename: str) -> bool:
+    """Return True if ``filename`` is safe for cross-platform content storage."""
+    if (
+        not filename
+        or len(filename) > 255
+        or ".." in filename
+        or filename.startswith(".")
+        or filename.endswith((" ", "."))
+        or SAFE_FILENAME_PATTERN.fullmatch(filename) is None
+    ):
+        return False
+    stem = filename.split(".", 1)[0].rstrip(" ").lower()
+    return stem not in _WINDOWS_RESERVED_NAMES
 
 
 def validate_upload(path: Path) -> None:
@@ -45,9 +61,16 @@ def validate_upload(path: Path) -> None:
         with ZipFile(path) as archive:
             validate_archive(archive)
     except BadZipFile as error:
-        raise UserInputError(
-            "Upload must contain a valid Minecraft archive."
-        ) from error
+        reason = str(error).strip()
+        logger.warning(
+            "Content archive validation failed: %s", reason or type(error).__name__
+        )
+        detail = (
+            f"Upload must contain a valid Minecraft archive ({reason})."
+            if reason and reason != "File is not a zip file"
+            else "Upload must contain a valid Minecraft archive."
+        )
+        raise UserInputError(detail) from error
 
 
 async def resolve_content_file(
@@ -55,7 +78,7 @@ async def resolve_content_file(
     category: ContentCategory,
     filename: str,
 ) -> Path:
-    if not filename or len(filename) > 255 or not SAFE_FILENAME_PATTERN.match(filename):
+    if not _is_safe_content_filename(filename):
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
     if category == "worlds":
@@ -122,7 +145,7 @@ async def upload_content_file(
         if not filename:
             raise UserInputError("Upload filename is required.")
         safe_filename = Path(filename.replace("\\", "/")).name
-        if len(safe_filename) > 255 or not SAFE_FILENAME_PATTERN.match(safe_filename):
+        if not _is_safe_content_filename(safe_filename):
             raise UserInputError("Upload filename is invalid or too long.")
         extension = Path(safe_filename).suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:
@@ -158,6 +181,15 @@ async def upload_content_file(
             destination=f"{category}/{safe_filename}",
             message=f"Uploaded '{safe_filename}' to {category}.",
         )
+    except UserInputError as error:
+        logger.warning(
+            "Rejected content upload '%s' from user '%s': %s",
+            filename,
+            current_user.username,
+            error,
+        )
+        primary = error
+        raise
     except BaseException as error:
         primary = error
         raise

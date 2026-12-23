@@ -154,3 +154,144 @@ def test_addon_requests_reject_invalid_pack_type():
                 server_name="test_server",
                 addons=[{"pack_uuid": "uuid", "pack_type": pack_type}],
             )
+
+
+async def test_batch_addon_preflight_dedupe_and_restart_only_on_success(
+    app_context, populated_server, monkeypatch
+):
+    name = populated_server.server_name
+    stopped = []
+    started = []
+
+    async def fake_is_running(*args, **kwargs):
+        return True
+
+    async def fake_stop(*args, **kwargs):
+        stopped.append(True)
+
+    async def fake_start(*args, **kwargs):
+        started.append(True)
+
+    monkeypatch.setattr(populated_server, "is_running", fake_is_running)
+    monkeypatch.setattr(populated_server, "stop", fake_stop)
+    monkeypatch.setattr(populated_server, "start", fake_start)
+
+    # All-missing import preflights before stopping the server
+    missing_res = await import_addon(
+        ImportAddonRequest(
+            server_name=name,
+            addon_file_paths=["/nonexistent/missing.mcpack"],
+            stop_start_server=True,
+            restart_only_on_success=True,
+        ),
+        app_context=app_context,
+    )
+    assert missing_res.status == "failed"
+    assert "missing.mcpack" in missing_res.failed
+    assert stopped == []
+    assert started == []
+
+    # Direct batch dedupe preserves one outcome per unique (uuid, pack_type)
+    applied, skipped, failed = await populated_server.addons.enable_addons_batch(
+        [("missing-uuid", "behavior"), ("missing-uuid", "behavior")]
+    )
+    assert applied == []
+    assert skipped == []
+    assert list(failed.keys()) == ["missing-uuid"]
+
+    # All-failed enable skips restart when restart_only_on_success=True
+    enable_res = await enable_addon(
+        EnableAddonRequest(
+            server_name=name,
+            addons=[
+                AddonActionItem(pack_uuid="missing-uuid", pack_type="behavior"),
+            ],
+            stop_start_server=True,
+            restart_only_on_success=True,
+        ),
+        app_context=app_context,
+    )
+    assert enable_res.status == "failed"
+    assert list(enable_res.failed.keys()) == ["missing-uuid"]
+    assert stopped == [True]
+    assert started == []
+
+    # Multiple invalid import paths with duplicate basenames still preflight cleanly
+    stopped.clear()
+    dup_missing = await import_addon(
+        ImportAddonRequest(
+            server_name=name,
+            addon_file_paths=[
+                "/nonexistent/a/missing.mcpack",
+                "/nonexistent/b/missing.mcpack",
+            ],
+            stop_start_server=True,
+            restart_only_on_success=True,
+        ),
+        app_context=app_context,
+    )
+    assert dup_missing.status == "failed"
+    assert set(dup_missing.failed.keys()) == {
+        "/nonexistent/a/missing.mcpack",
+        "/nonexistent/b/missing.mcpack",
+    }
+    assert stopped == []
+
+
+@pytest.mark.asyncio
+async def test_import_addon_mixed_preflight_and_uninstall_write_failure(
+    app_context, populated_server, tmp_path, monkeypatch
+):
+    import os
+
+    from bedrock_server_manager.core.server import addon as addon_core
+
+    name = populated_server.server_name
+    valid_file = tmp_path / "good.mcpack"
+    valid_file.write_bytes(b"placeholder")
+    seen_paths = []
+
+    async def fake_batch(paths):
+        seen_paths.extend(paths)
+        return ([os.path.basename(p) for p in paths], [], {})
+
+    monkeypatch.setattr(
+        populated_server.addons, "process_addon_files_batch", fake_batch
+    )
+
+    res = await import_addon(
+        ImportAddonRequest(
+            server_name=name,
+            addon_file_paths=[str(valid_file), "/nonexistent/bad.mcpack"],
+            stop_start_server=False,
+        ),
+        app_context=app_context,
+    )
+    assert seen_paths == [str(valid_file)]
+    assert res.applied == ["good.mcpack"]
+    assert "bad.mcpack" in res.failed
+
+    # Uninstall activation JSON write failure preserves physical pack folder
+    world_name = await populated_server.get_world_name()
+    world_dir = os.path.join(populated_server.paths.server_dir, "worlds", world_name)
+    bp_dir = os.path.join(world_dir, "behavior_packs", "pack_one")
+    os.makedirs(bp_dir, exist_ok=True)
+    with open(os.path.join(bp_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+        fh.write(
+            '{"format_version": 2, "header": {"name": "Pack One", "uuid": "uuid-1", "version": [1, 0, 0]}}'
+        )
+    json_path = os.path.join(world_dir, "world_behavior_packs.json")
+    with open(json_path, "w", encoding="utf-8") as fh:
+        fh.write('[{"pack_id": "uuid-1", "version": [1, 0, 0]}]')
+
+    async def fail_save(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(addon_core, "save_json", fail_save)
+    applied, skipped, failed = await populated_server.addons.remove_addons_batch(
+        [("uuid-1", "behavior")]
+    )
+    assert applied == []
+    assert skipped == []
+    assert "uuid-1" in failed
+    assert os.path.isdir(bp_dir)

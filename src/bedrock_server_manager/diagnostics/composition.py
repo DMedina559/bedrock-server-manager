@@ -1,9 +1,10 @@
 """Wire application-owned providers at the composition boundary."""
 
+import json
 import os
 import platform
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .. import __version__
 from ..events.operations import OperationActivityQuery
@@ -23,6 +24,44 @@ from .service import Diagnostics
 
 if TYPE_CHECKING:
     from ..context import AppContext
+
+
+_VOLATILE_SIGNATURE_KEYS = frozenset(
+    {
+        "checked_at",
+        "collected_at",
+        "epoch",
+        "generated_at",
+        "last_monitor_at",
+        "last_sample_at",
+        "observation_revision",
+        "observed_at",
+        "revision",
+        "sample_age_seconds",
+        "snapshot_id",
+        "stage_elapsed_seconds",
+        "timestamp",
+        "uptime_seconds",
+    }
+)
+
+
+def _strip_volatile_fields(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _strip_volatile_fields(item)
+            for key, item in value.items()
+            if key not in _VOLATILE_SIGNATURE_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_volatile_fields(item) for item in value]
+    return value
+
+
+def _normalized_signature(payload: Any) -> str:
+    return json.dumps(
+        _strip_volatile_fields(payload), sort_keys=True, separators=(",", ":")
+    )
 
 
 def configure_diagnostics(context: "AppContext") -> Diagnostics:
@@ -357,7 +396,8 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
             try:
                 if snapshot is None:
                     snapshot = await service.snapshot()
-                diag_sig = f"{snapshot.summary.status}:{snapshot.summary.ready}:{','.join(f'{s.name}:{s.status}' for s in snapshot.sections)}"
+                snapshot_payload = snapshot.model_dump(mode="json")
+                diag_sig = _normalized_signature(snapshot_payload)
                 changed = last_diag_signature[0] != diag_sig
                 if changed or code == "health_transition":
                     last_diag_signature[0] = diag_sig
@@ -367,8 +407,9 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
                             {
                                 "type": "diagnostic_update",
                                 "topic": "diagnostics",
-                                "data": snapshot.model_dump(mode="json"),
+                                "data": snapshot_payload,
                             },
+                            include_wildcard=False,
                         )
                     if has_summary:
                         await manager.broadcast_to_topic(
@@ -378,6 +419,7 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
                                 "topic": "diagnostics:summary",
                                 "data": snapshot.summary.model_dump(mode="json"),
                             },
+                            include_wildcard=False,
                         )
             except Exception as error:
                 service._log_failures.report(
@@ -394,22 +436,21 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
                 health_data = await system_api.get_application_health(
                     GetApplicationHealthRequest(), app_context=context
                 )
-                checks_sig = ",".join(
-                    f"{k}:{v.healthy}" for k, v in sorted(health_data.checks.items())
-                )
-                health_sig = f"{health_data.health}:{health_data.ready}:{health_data.lifecycle}:{checks_sig}"
+                health_payload = health_data.model_dump(mode="json")
+                health_sig = _normalized_signature(health_payload)
                 changed = last_health_signature[0] != health_sig
                 if changed or code == "health_transition":
                     last_health_signature[0] = health_sig
                     payload = {
                         "type": "health_update",
-                        "data": health_data.model_dump(mode="json"),
+                        "data": health_payload,
                     }
                     for topic in ("health", "application-health"):
                         if manager.has_direct_subscribers(topic):
                             await manager.broadcast_to_topic(
                                 topic,
                                 {"topic": topic, **payload},
+                                include_wildcard=False,
                             )
             except Exception as error:
                 service._log_failures.report(

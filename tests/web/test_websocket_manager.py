@@ -241,3 +241,21 @@ async def test_each_received_frame_refreshes_once_and_never_reuses_another_frame
     assert not await manager.authorize_frame(client_id, "access-policy")
     assert resolver.await_count == 3
     assert client_id not in manager.active_connections
+
+
+async def test_broadcast_to_topic_can_exclude_wildcard_subscribers(socket_user):
+    manager = ConnectionManager()
+    direct_ws = AsyncMock()
+    wildcard_ws = AsyncMock()
+    direct_id = await manager.connect(direct_ws, socket_user)
+    wildcard_id = await manager.connect(wildcard_ws, socket_user)
+    await manager.subscribe(direct_id, "application-metrics")
+    await manager.subscribe(wildcard_id, "*")
+
+    await manager.broadcast_to_topic(
+        "application-metrics",
+        {"type": "resource_update"},
+        include_wildcard=False,
+    )
+    direct_ws.send_text.assert_awaited_once()
+    wildcard_ws.send_text.assert_not_awaited()

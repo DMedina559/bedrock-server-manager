@@ -14,11 +14,7 @@ import psutil
 
 from ..diagnostics.models import MetricsDiagnostics
 from ..logging import RepeatedFailureReporter
-from ..models.system import (
-    MetricsSample,
-    MetricsSnapshot,
-    ServerMetrics,
-)
+from ..models.system import MetricsSample, MetricsSnapshot, ServerMetrics
 from ..state.revision import revision_clock
 from ..utils.threads import run_in_thread
 
@@ -323,7 +319,9 @@ class MetricsService:
                         "data": sample.model_dump(mode="json"),
                     }
                     if signature != self._last_broadcast_signature:
-                        await manager.broadcast_to_topic("application-metrics", message)
+                        await manager.broadcast_to_topic(
+                            "application-metrics", message, include_wildcard=False
+                        )
                         self._last_broadcast_signature = signature
                         self._delivered_metric_clients = set(direct_clients)
                     else:
@@ -455,7 +453,7 @@ class ResourceMonitor:
                                             },
                                         }
                                         await connection_manager.broadcast_to_topic(
-                                            topic, message
+                                            topic, message, include_wildcard=False
                                         )
                                         self._last_process_info[topic] = process_info
                                         self._delivered_clients[topic] = set(

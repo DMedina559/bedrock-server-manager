@@ -23,12 +23,13 @@ from ..db.models import (
     ServerAccessGrant,
     User,
 )
-from ..web.access_policy import Permission
+from ..web.access_policy import ROLE_GRANTS, Permission
 from ..web.authorization import (
     NON_DELEGATABLE,
     PERSONAL_PERMISSIONS,
     SERVER_EVENTS,
     Authorization,
+    current_authorization,
 )
 from ..web.schemas import UserResponse
 from ..web.schemas.access import (
@@ -42,6 +43,39 @@ from ..web.schemas.access import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+async def has_other_full_admin(session, exclude_user_id: int, *, policy=None) -> bool:
+    """Return True if another active admin retains both user and access management."""
+    required = frozenset({Permission.USERS_MANAGE, Permission.ACCESS_MANAGE})
+    rows = (
+        await session.execute(
+            select(User, AccountPermissions)
+            .outerjoin(
+                AccountPermissions,
+                AccountPermissions.owner_id == User.access_id,
+            )
+            .where(
+                User.role == "admin",
+                User.is_active.is_(True),
+                User.id != exclude_user_id,
+            )
+        )
+    ).all()
+    known = frozenset(policy.descriptions.keys()) if policy is not None else None
+    for other_user, custom_row in rows:
+        if custom_row is not None and custom_row.mode == "custom":
+            perms = frozenset(custom_row.permissions or ())
+            if known is not None:
+                perms = perms & known
+            effective = perms | PERSONAL_PERMISSIONS
+        elif policy is not None:
+            effective = policy.resolve(other_user.role or "")
+        else:
+            effective = ROLE_GRANTS.get(other_user.role or "", frozenset())
+        if required <= effective:
+            return True
+    return False
 
 
 class AccessService:
@@ -96,27 +130,8 @@ class AccessService:
             return "custom", effective
         return "role", self.policy.resolve(record.role or "")
 
-    async def _has_other_full_admin(self, session, exclude_user_id: int) -> bool:
-        required = frozenset({Permission.USERS_MANAGE, Permission.ACCESS_MANAGE})
-        rows = (
-            await session.execute(
-                select(User, AccountPermissions)
-                .outerjoin(
-                    AccountPermissions,
-                    AccountPermissions.owner_id == User.access_id,
-                )
-                .where(
-                    User.role == "admin",
-                    User.is_active.is_(True),
-                    User.id != exclude_user_id,
-                )
-            )
-        ).all()
-        for other_user, custom_row in rows:
-            _, effective = self._resolve_account_permissions(other_user, custom_row)
-            if required <= effective:
-                return True
-        return False
+    async def has_other_full_admin(self, session, exclude_user_id: int) -> bool:
+        return await has_other_full_admin(session, exclude_user_id, policy=self.policy)
 
     async def get_permission_modes(self) -> dict[int, Literal["role", "custom"]]:
         async with self.context.storage.transaction() as session:
@@ -194,10 +209,24 @@ class AccessService:
                     <= int(time.time())
                 ):
                     return None
+            permission_mode, permission_set = self._resolve_account_permissions(
+                record, row[3] if row else None
+            )
+            privileged_mfa_permissions = frozenset(
+                {
+                    Permission.USERS_MANAGE,
+                    Permission.ACCESS_MANAGE,
+                    Permission.SETTINGS_MANAGE,
+                    Permission.PLUGINS_MANAGE,
+                }
+            )
             mfa_required = False
             admin_policy = (
                 token_id is None
-                and record.role == "admin"
+                and (
+                    record.role == "admin"
+                    or bool(permission_set & privileged_mfa_permissions)
+                )
                 and self.context.settings.get("security.require_admin_mfa", False)
             )
             if admin_policy or (login is not None and not login.factor_verified):
@@ -213,9 +242,6 @@ class AccessService:
                 ):
                     return None
                 mfa_required = admin_policy and not (has_totp or has_passkey)
-            permission_mode, permission_set = self._resolve_account_permissions(
-                record, row[3] if row else None
-            )
             if mfa_required:
                 permission_set &= frozenset(
                     {Permission.ACCOUNT_READ, Permission.SESSIONS_MANAGE}
@@ -803,8 +829,36 @@ class AccessService:
                 raise HTTPException(
                     409, "Administrators cannot modify their own permissions"
                 )
+            actor_row = (
+                await session.execute(
+                    select(User, AccountPermissions)
+                    .outerjoin(
+                        AccountPermissions,
+                        AccountPermissions.owner_id == User.access_id,
+                    )
+                    .where(User.id == actor.id)
+                )
+            ).first()
+            if actor_row is None or not actor_row[0].is_active:
+                raise HTTPException(
+                    403,
+                    "Actor account is unavailable or inactive",
+                )
+            _, actor_effective = self._resolve_account_permissions(
+                actor_row[0], actor_row[1]
+            )
+            auth = current_authorization.get()
+            if auth is not None and auth.user_id == actor.id:
+                actor_effective = actor_effective & auth.permissions
+
             stored: list[str] = []
             if payload.mode == "role":
+                proposed_effective = self.policy.resolve(user.role or "")
+                if not proposed_effective <= actor_effective:
+                    raise HTTPException(
+                        403,
+                        "Cannot grant permissions you do not possess",
+                    )
                 await session.execute(
                     delete(AccountPermissions).where(
                         AccountPermissions.owner_id == user.access_id
@@ -812,13 +866,20 @@ class AccessService:
                 )
             else:
                 stored = sorted(set(payload.permissions) | set(PERSONAL_PERMISSIONS))
+                known = frozenset(self.policy.descriptions.keys())
+                proposed_effective = (frozenset(stored) & known) | PERSONAL_PERMISSIONS
+                if not proposed_effective <= actor_effective:
+                    raise HTTPException(
+                        403,
+                        "Cannot grant permissions you do not possess",
+                    )
                 required_admin = {Permission.USERS_MANAGE, Permission.ACCESS_MANAGE}
                 if (
                     user.role == "admin"
                     and user.is_active
                     and not required_admin <= set(stored)
                 ):
-                    if not await self._has_other_full_admin(session, user.id):
+                    if not await self.has_other_full_admin(session, user.id):
                         raise HTTPException(
                             409,
                             "Cannot remove administrative permissions from the last active admin",

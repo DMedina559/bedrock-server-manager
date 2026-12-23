@@ -6,12 +6,17 @@ import logging
 import os
 from typing import Awaitable, Callable, TypeVar
 
+import aiofiles.ospath
+
 from ..context import AppContext
 from ..error import (
+    AppFileNotFoundError,
     SendCommandError,
     ServerNotRunningError,
+    UserInputError,
 )
 from ..events import trigger_event
+from ..failures import classify_failure
 from ..models.addon import (
     DisableAddonRequest,
     DisableAddonResponse,
@@ -133,8 +138,10 @@ async def _run_locked_batch_addon_op(
             start_after=stop_start_server,
             restart_on_success_only=restart_only_on_success,
             app_context=app_context,
-        ):
+        ) as lifecycle:
             applied, skipped, failed = await action(server.addons)
+            if failed and not applied:
+                lifecycle.mark_failed()
         message = (
             f"{verb_past} {len(applied)} addon(s) for server '{server_name}' "
             f"({len(skipped)} skipped, {len(failed)} failed)."
@@ -199,16 +206,56 @@ async def import_addon(
             validated_paths.append(str(requested))
         addon_file_paths = validated_paths
 
+    addon_file_paths = list(dict.fromkeys(addon_file_paths))
     basenames = [os.path.basename(p) for p in addon_file_paths]
     item_keys = addon_file_paths if len(set(basenames)) != len(basenames) else basenames
+    valid_paths: list[str] = []
+    valid_keys: list[str] = []
+    preflight_failed: dict[str, FailureInfo] = {}
+    for path, key in zip(addon_file_paths, item_keys):
+        if not await aiofiles.ospath.isfile(path):
+            preflight_failed[key] = classify_failure(
+                AppFileNotFoundError(path, "Addon file")
+            ).error
+        elif not path.lower().endswith((".mcaddon", ".mcpack")):
+            preflight_failed[key] = classify_failure(
+                UserInputError(
+                    f"Unsupported addon file type: '{os.path.basename(path)}'. Only .mcaddon and .mcpack are supported."
+                )
+            ).error
+        else:
+            valid_paths.append(path)
+            valid_keys.append(key)
+    if addon_file_paths and not valid_paths:
+        return ImportAddonResponse(
+            server_name=server_name,
+            message=(
+                f"Installed 0 addon(s) for server '{server_name}' "
+                f"(0 skipped, {len(preflight_failed)} failed)."
+            ),
+            applied=[],
+            skipped=[],
+            failed=preflight_failed,
+        )
+
+    async def _import_action(
+        addons: object,
+    ) -> tuple[list[str], list[str], dict[str, FailureInfo]]:
+        applied, skipped, failed = await addons.process_addon_files_batch(  # type: ignore[attr-defined]
+            valid_paths
+        )
+        if preflight_failed:
+            merged_failed = dict(preflight_failed)
+            merged_failed.update(failed)
+            failed = merged_failed
+        return applied, skipped, failed
+
     return await _run_locked_batch_addon_op(
         server_name=server_name,
         app_context=app_context,
         response_cls=ImportAddonResponse,
-        item_keys=item_keys,
-        action=lambda addons: addons.process_addon_files_batch(  # type: ignore[attr-defined]
-            addon_file_paths
-        ),
+        item_keys=valid_keys,
+        action=_import_action,
         verb_past="Installed",
         stop_start_server=request.stop_start_server,
         restart_only_on_success=request.restart_only_on_success,
