@@ -2,6 +2,7 @@
 
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Literal
 
 from ..permissions import NON_DELEGATABLE as NON_DELEGATABLE
 from ..permissions import PERSONAL_PERMISSIONS as PERSONAL_PERMISSIONS
@@ -40,6 +41,7 @@ class Authorization:
     revision: str = ""
     session_id: str | None = None
     mfa_enrollment_required: bool = False
+    permission_mode: Literal["role", "custom"] = "role"
 
     @property
     def resource_restricted(self) -> bool:

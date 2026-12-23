@@ -37,7 +37,13 @@ async def list_users_api(
 ) -> List[UserSchema]:
     """Return the list of users as JSON."""
     users = await app_context.user_service.list_users()
-    return [UserSchema.model_validate(user, from_attributes=True) for user in users]
+    permission_modes = await app_context.access_service.get_permission_modes()
+    return [
+        UserSchema.model_validate(user, from_attributes=True).model_copy(
+            update={"permission_mode": permission_modes.get(user.id, "role")}
+        )
+        for user in users
+    ]
 
 
 @router.post(

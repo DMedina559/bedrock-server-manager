@@ -167,7 +167,12 @@ class UserService:
         return True
 
     async def create_registration_token(
-        self, role: str, ttl_seconds: int = 86400
+        self,
+        role: str,
+        ttl_seconds: int = 86400,
+        *,
+        permission_mode: Literal["role", "custom"] | None = None,
+        permissions: list[str] | None = None,
     ) -> str:
         """Generate and persist a new registration token."""
         import secrets
@@ -180,7 +185,12 @@ class UserService:
         expires = int(time.time()) + ttl_seconds
         async with self.storage.transaction() as session:
             await self.storage.user_repo.create_registration_token(
-                session, token=token, role=role, expires=expires
+                session,
+                token=token,
+                role=role,
+                expires=expires,
+                permission_mode=permission_mode,
+                permissions=permissions,
             )
         return token
 
@@ -261,10 +271,37 @@ class UserService:
                         action == "role" and patch.get("role") != "admin"
                     )
                     if user.role == "admin" and user.is_active and removes_admin:
-                        if (
-                            await self.storage.user_repo.count_active_admins(session)
-                            <= 1
-                        ):
+                        from sqlalchemy import select as sql_select
+
+                        from ..db.models import AccountPermissions
+                        from ..db.models import User as DbUser
+                        from ..permissions import Permission
+
+                        other_admins = (
+                            await session.execute(
+                                sql_select(DbUser, AccountPermissions)
+                                .outerjoin(
+                                    AccountPermissions,
+                                    AccountPermissions.owner_id == DbUser.access_id,
+                                )
+                                .where(
+                                    DbUser.role == "admin",
+                                    DbUser.is_active.is_(True),
+                                    DbUser.id != user.id,
+                                )
+                            )
+                        ).all()
+                        required_admin = {
+                            Permission.USERS_MANAGE,
+                            Permission.ACCESS_MANAGE,
+                        }
+                        has_remaining_full_admin = any(
+                            custom_row is None
+                            or custom_row.mode != "custom"
+                            or required_admin <= set(custom_row.permissions or ())
+                            for _, custom_row in other_admins
+                        )
+                        if not has_remaining_full_admin:
                             verb = {
                                 "delete": "delete",
                                 "disable": "disable",
@@ -282,12 +319,31 @@ class UserService:
                     for field, value in patch.items():
                         setattr(user, field, value)
                     if action in {"disable", "enable", "role"}:
+                        from sqlalchemy import delete as sql_delete
                         from sqlalchemy import update as sql_update
 
-                        from ..db.models import IntegrationToken, LoginSession
+                        from ..db.models import (
+                            AccessRevision,
+                            AccountPermissions,
+                            IntegrationToken,
+                            LoginSession,
+                        )
 
                         now = int(time.time())
                         user.auth_revision += 1
+                        if action == "role":
+                            await session.execute(
+                                sql_delete(AccountPermissions).where(
+                                    AccountPermissions.owner_id == user.access_id
+                                )
+                            )
+                            rev_res = await session.execute(
+                                sql_update(AccessRevision)
+                                .where(AccessRevision.id == 1)
+                                .values(revision=AccessRevision.revision + 1)
+                            )
+                            if getattr(rev_res, "rowcount", 0) == 0:
+                                session.add(AccessRevision(id=1, revision=1))
                         await session.execute(
                             sql_update(LoginSession)
                             .where(
@@ -410,6 +466,28 @@ class UserService:
                             session, username, hashed_password, candidate.role
                         )
                         await session.flush()
+                        if (
+                            registration is not None
+                            and registration.permission_mode == "custom"
+                        ):
+                            from sqlalchemy import update as sql_update
+
+                            from ..db.models import AccessRevision, AccountPermissions
+
+                            session.add(
+                                AccountPermissions(
+                                    owner_id=user.access_id,
+                                    mode="custom",
+                                    permissions=list(registration.permissions or []),
+                                )
+                            )
+                            rev_res = await session.execute(
+                                sql_update(AccessRevision)
+                                .where(AccessRevision.id == 1)
+                                .values(revision=AccessRevision.revision + 1)
+                            )
+                            if getattr(rev_res, "rowcount", 0) == 0:
+                                session.add(AccessRevision(id=1, revision=1))
                         record = UserInfoState.model_validate(
                             user, from_attributes=True
                         )

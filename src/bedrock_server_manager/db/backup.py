@@ -27,6 +27,7 @@ MODELS_TO_MANAGE = [
     models.Schedule,
     models.ScheduleRun,
     models.AccessRevision,
+    models.AccountPermissions,
     models.AccountServerAccess,
     models.ServerAccessGrant,
     models.IntegrationToken,

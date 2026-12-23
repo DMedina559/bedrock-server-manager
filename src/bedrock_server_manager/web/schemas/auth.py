@@ -9,9 +9,13 @@ class GenerateTokenPayload(APIRequest):
     """Request payload for generating a registration token.
 
     :ivar role: The role to assign to the user registering with this token.
+    :ivar permission_mode: Whether the invited account inherits role grants or uses custom permissions.
+    :ivar permissions: Explicit permissions granted when ``permission_mode`` is ``"custom"``.
     """
 
     role: UserRole
+    permission_mode: Literal["role", "custom"] = "role"
+    permissions: list[str] = Field(default_factory=list, max_length=256)
 
 
 class TokenResponse(APIResponse):
