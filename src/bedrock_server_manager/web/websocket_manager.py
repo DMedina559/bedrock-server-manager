@@ -232,6 +232,10 @@ class ConnectionManager:
         """Return whether any connected client is subscribed to topic or wildcard."""
         return bool(self.subscriptions.get(topic) or self.subscriptions.get("*"))
 
+    def has_direct_subscribers(self, topic: str) -> bool:
+        """Return whether any connected client is explicitly subscribed to topic."""
+        return bool(self.subscriptions.get(topic))
+
     async def shutdown(self):
         """Gracefully disconnects all active WebSocket connections."""
         self._accepting = False

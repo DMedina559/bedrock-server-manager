@@ -280,3 +280,64 @@ async def test_resource_monitor_broadcasts_live_process_then_stopped_state(
                     break
         assert child.returncode is not None
         assert not await server.is_running()
+
+
+async def test_resource_monitor_suppresses_unchanged_broadcasts(
+    fast_resource_monitor, real_bedrock_server, subscribed_socket
+):
+    topic = f"resource-monitor:{real_bedrock_server.server_name}"
+    async with subscribed_socket(topic) as socket:
+        async with asyncio.timeout(5):
+            first = json.loads(await socket.recv())
+        assert first["data"]["process_info"] is None
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.2):
+                await socket.recv()
+
+
+async def test_metrics_service_suppresses_unchanged_and_wildcard_only_broadcasts(
+    app_context, subscribed_socket, monkeypatch
+):
+    service = app_context.metrics_service
+    service.interval_provider = lambda: 0.02
+    uptime = 10.0
+
+    def steady_collect():
+        nonlocal uptime
+        uptime += 1.0
+        return {
+            "app_cpu_percent": 1.2,
+            "app_ram_mb": 64.0,
+            "thread_count": 4,
+            "uptime_seconds": uptime,
+            "sys_cpu_percent": 5.0,
+            "sys_ram_mb": 512.0,
+            "sys_ram_total_mb": 1024.0,
+            "sys_ram_percent": 50.0,
+        }
+
+    monkeypatch.setattr(service, "_collect", steady_collect)
+    service.start()
+    try:
+        # Wildcard-only subscribers should not receive application-metrics spam.
+        async with subscribed_socket("*") as wildcard_socket:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.15):
+                    while True:
+                        msg = json.loads(await wildcard_socket.recv())
+                        if msg.get("topic") == "application-metrics":
+                            break
+
+        # Direct subscriber receives initial sample once, then silence while unchanged.
+        async with subscribed_socket("application-metrics") as socket:
+            async with asyncio.timeout(5):
+                while True:
+                    first = json.loads(await socket.recv())
+                    if first.get("type") == "resource_update":
+                        break
+            assert first["topic"] == "application-metrics"
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.2):
+                    await socket.recv()
+    finally:
+        await service.shutdown()

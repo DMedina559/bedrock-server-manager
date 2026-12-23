@@ -477,3 +477,14 @@ async def test_diagnostic_notifier_broadcasts_only_when_subscribed(app_context):
     assert "health" in topics
     health_msg = next(m for t, m in broadcasts if t == "health")
     assert health_msg["type"] == "health_update"
+
+    # 4. Unchanged snapshot on regular tick does not re-broadcast
+    broadcasts.clear()
+    await service.notifier(snapshot, "tick")
+    assert broadcasts == []
+
+    # 5. Wildcard-only subscriber does not trigger diagnostics or health broadcasts
+    manager.subscriptions.clear()
+    manager.subscriptions["*"] = ["wildcard_client"]
+    await service.notifier(snapshot, "health_transition")
+    assert broadcasts == []
