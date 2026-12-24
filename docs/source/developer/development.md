@@ -24,7 +24,15 @@ pytest tests/events tests/diagnostics tests/web/test_runtime.py
 python -m sphinx -W --keep-going -b html docs/source docs/_build/html
 ```
 
-Run focused tests during development and the appropriate full checks before submitting. Use `pytest --durations=25` to identify setup costs. CI covers supported minimum and maximum Python versions on Linux and Windows.
+Run focused tests during development and the appropriate full checks before submitting. **Prefer integration tests where possible** (exercising real storage, processes, and transports), supplemented by focused unit tests for pure logic and edge cases, and reuse `bsm-test-utils` helpers (shared `pytest` fixtures, dummy Bedrock server, mock HTTP/Bedrock API routes, and world/addon archive builders) rather than duplicating ad-hoc mocks or test archives. Use `pytest --durations=25` to identify setup costs. CI covers supported minimum and maximum Python versions on Linux and Windows.
+
+## Pull Requests & Contribution Policy
+
+- Branch from `dev` and target `dev`.
+- Format commit messages and PR titles using Conventional Commits (`<type>(<optional-scope>)<!>: <lowercase concise summary>`, with `!` for breaking changes), and structure PR descriptions with `## Summary`, `## Breaking Changes` (when applicable), and `## Verification`.
+- See the repository's `CONTRIBUTING.md` for full `UI > API > Core` layering, CLI/Web parity, test isolation, and AI-assisted contribution boundaries (AI tools are allowed, provided you read and understand all code, verify it locally yourself, and keep commits and docs strictly about what changed and why).
+
+## Documentation Builds
 
 The Sphinx build retains `sphinx_github_changelog`; its release lookup uses `SPHINX_GITHUB_CHANGELOG_TOKEN` or `GITHUB_TOKEN` when available. Keep credentials in environment configuration, never in documentation or generated output.
 
