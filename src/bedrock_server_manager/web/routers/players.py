@@ -12,8 +12,14 @@ from ...models import (
     AddPlayersPayload,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    RemovePlayersPayload,
+    RemovePlayersRequest,
+    RemovePlayersResponse,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
+    UpdatePlayerPayload,
+    UpdatePlayerRequest,
+    UpdatePlayerResponse,
 )
 from ..access_policy import Permission
 from ..deps import get_app_context
@@ -97,6 +103,61 @@ async def post_add_players(
         len(payload.players),
     )
     return await player_api.add_players_manually(
-        request=AddPlayersManuallyRequest(player_strings=payload.players),
+        request=AddPlayersManuallyRequest(players=payload.players),
+        app_context=app_context,
+    )
+
+
+@router.put(
+    "/api/players/{xuid}",
+    operation_id="update_player",
+    tags=["Player Management"],
+    response_model=UpdatePlayerResponse,
+)
+async def put_update_player(
+    xuid: str,
+    payload: UpdatePlayerPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> UpdatePlayerResponse:
+    """Update an existing player's gamertag and/or XUID in the central player database."""
+    identity = current_user.username
+    logger.info(
+        "Player update requested by user '%s' for XUID '%s'.",
+        identity,
+        xuid,
+    )
+    return await player_api.update_player(
+        request=UpdatePlayerRequest(
+            current_xuid=xuid, name=payload.name, xuid=payload.xuid
+        ),
+        app_context=app_context,
+    )
+
+
+@router.delete(
+    "/api/players/remove",
+    operation_id="remove_players",
+    tags=["Player Management"],
+    response_model=RemovePlayersResponse,
+)
+async def delete_remove_players(
+    payload: RemovePlayersPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> RemovePlayersResponse:
+    """Remove one or more players from the central player database by XUID."""
+    identity = current_user.username
+    logger.info(
+        "Player removal requested by user '%s' (%s entries).",
+        identity,
+        len(payload.players),
+    )
+    return await player_api.remove_players(
+        request=RemovePlayersRequest(players=payload.players),
         app_context=app_context,
     )

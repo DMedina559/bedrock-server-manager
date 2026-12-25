@@ -11,6 +11,7 @@ from .common import (
     NonEmptyStr,
     ServerName,
     SuccessResponse,
+    Xuid,
 )
 
 
@@ -39,7 +40,7 @@ class AllowlistPlayerPayload(APIRequest):
 
     name: NonEmptyStr
     ignoresPlayerLimit: bool = False
-    xuid: NonEmptyStr | None = None
+    xuid: Xuid | None = None
 
 
 class AllowlistAddPayload(APIRequest):

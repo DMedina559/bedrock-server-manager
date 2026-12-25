@@ -450,7 +450,9 @@ class UnscopedPlugin(PluginBase):
         (
             "player",
             "add_players_manually",
-            AddPlayersManuallyRequest(player_strings=["player:123"]),
+            AddPlayersManuallyRequest.model_validate(
+                {"players": [{"name": "player", "xuid": "123"}]}
+            ),
             "players:manage",
         ),
         (

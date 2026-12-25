@@ -183,6 +183,8 @@ ROLE_BASELINE = {
     "scan_players": ["moderator", "admin"],
     "list_players": ["moderator", "admin"],
     "add_players": ["moderator", "admin"],
+    "update_player": ["moderator", "admin"],
+    "remove_players": ["moderator", "admin"],
     "add_allowlist_players": ["moderator", "admin"],
     "get_allowlist": ["moderator", "admin"],
     "remove_allowlist_players": ["moderator", "admin"],

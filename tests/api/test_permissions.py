@@ -6,6 +6,7 @@ from bedrock_server_manager.api.player import add_players_manually
 from bedrock_server_manager.models import (
     AddPlayersManuallyRequest,
     GetPermissionsRequest,
+    PlayerPayload,
     PlayerPermissionPayload,
     SetPermissionsRequest,
 )
@@ -16,7 +17,9 @@ async def test_permission_api_updates_real_file_and_omits_global_players(
 ):
     name = real_bedrock_server.server_name
     await add_players_manually(
-        AddPlayersManuallyRequest(player_strings=["GlobalOnly:999999"]),
+        AddPlayersManuallyRequest(
+            players=[PlayerPayload(name="GlobalOnly", xuid="999999")]
+        ),
         app_context=app_context,
     )
 

@@ -35,7 +35,10 @@ from .plugin import (
 from .server import (
     AddPlayersPayload,
     CommandPayload,
+    PlayerPayload,
+    RemovePlayersPayload,
     ServerSettingItemPayload,
+    UpdatePlayerPayload,
 )
 from .server_config import (
     AllowlistAddPayload,
@@ -87,6 +90,9 @@ __all__ = [
     "CommandPayload",
     "ServerSettingItemPayload",
     "AddPlayersPayload",
+    "PlayerPayload",
+    "RemovePlayersPayload",
+    "UpdatePlayerPayload",
     "ThemeListResponse",
     "InstallServerPayload",
     "InstallServerResponse",

@@ -127,6 +127,8 @@ from bedrock_server_manager.models import (
     ReloadSinglePluginResponse,
     RemoveFromAllowlistRequest,
     RemoveFromAllowlistResponse,
+    RemovePlayersRequest,
+    RemovePlayersResponse,
     RemoveServerBanRequest,
     RemoveServerBanResponse,
     ReorderAddonsRequest,
@@ -176,6 +178,8 @@ from bedrock_server_manager.models import (
     TriggerExternalAppEventResponse,
     UninstallAddonRequest,
     UninstallAddonResponse,
+    UpdatePlayerRequest,
+    UpdatePlayerResponse,
     UpdatePluginSettingsRequest,
     UpdateServerPlayerStatsRequest,
     UpdateServerPlayerStatsResponse,
@@ -406,9 +410,17 @@ class PlayerAPI(Protocol):
         self, request: GetAllKnownPlayersRequest | Mapping[str, object]
     ) -> GetAllKnownPlayersResponse: ...
 
+    async def remove_players(
+        self, request: RemovePlayersRequest | Mapping[str, object]
+    ) -> RemovePlayersResponse: ...
+
     async def scan_and_update_player_db(
         self, request: ScanAndUpdatePlayerDbRequest | Mapping[str, object]
     ) -> ScanAndUpdatePlayerDbResponse: ...
+
+    async def update_player(
+        self, request: UpdatePlayerRequest | Mapping[str, object]
+    ) -> UpdatePlayerResponse: ...
 
 
 class PluginsAPI(Protocol):
@@ -748,7 +760,9 @@ API_METHODS: dict[str, dict[str, str]] = {
     "player": {
         "add_players_manually": "add_players_manually",
         "get_all_known_players": "get_all_known_players",
+        "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",
+        "update_player": "update_player",
     },
     "plugins": {
         "get_plugin_setting": "get_plugin_setting",

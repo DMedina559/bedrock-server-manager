@@ -27,18 +27,18 @@ async def test_add_server_ban_success(app_context, db_session):
         request=AddServerBanRequest(
             server_name="test_server",
             players=[
-                BanPlayerPayload(xuid="xuid123", name="bad_player", reason="griefing")
+                BanPlayerPayload(xuid="100123", name="bad_player", reason="griefing")
             ],
         ),
         app_context=app_context,
     )
 
     assert result.status == "success"
-    assert result.applied == ["xuid123"]
+    assert result.applied == ["100123"]
     assert result.skipped == []
 
     db_session.expire_all()
-    res = await db_session.execute(select(ServerBan).filter_by(xuid="xuid123"))
+    res = await db_session.execute(select(ServerBan).filter_by(xuid="100123"))
     ban = res.scalars().first()
     assert ban is not None
     assert ban.player_name == "bad_player"
@@ -55,7 +55,7 @@ async def test_add_server_ban_update_and_skip_unchanged(app_context, db_session)
         request=AddServerBanRequest(
             server_name="test_server",
             players=[
-                BanPlayerPayload(xuid="xuid123", name="bad_player", reason="old reason")
+                BanPlayerPayload(xuid="100123", name="bad_player", reason="old reason")
             ],
         ),
         app_context=app_context,
@@ -65,29 +65,29 @@ async def test_add_server_ban_update_and_skip_unchanged(app_context, db_session)
         request=AddServerBanRequest(
             server_name="test_server",
             players=[
-                BanPlayerPayload(xuid="xuid123", name="bad_player", reason="new reason")
+                BanPlayerPayload(xuid="100123", name="bad_player", reason="new reason")
             ],
         ),
         app_context=app_context,
     )
     assert updated.status == "success"
-    assert updated.applied == ["xuid123"]
+    assert updated.applied == ["100123"]
 
     unchanged = await add_server_ban(
         request=AddServerBanRequest(
             server_name="test_server",
             players=[
-                BanPlayerPayload(xuid="xuid123", name="bad_player", reason="new reason")
+                BanPlayerPayload(xuid="100123", name="bad_player", reason="new reason")
             ],
         ),
         app_context=app_context,
     )
     assert unchanged.status == "skipped"
     assert unchanged.applied == []
-    assert unchanged.skipped == ["xuid123"]
+    assert unchanged.skipped == ["100123"]
 
     db_session.expire_all()
-    res = await db_session.execute(select(ServerBan).filter_by(xuid="xuid123"))
+    res = await db_session.execute(select(ServerBan).filter_by(xuid="100123"))
     ban = res.scalars().first()
     assert ban is not None
     assert ban.reason == "new reason"
@@ -129,7 +129,7 @@ async def test_add_server_ban_server_missing(app_context):
         await add_server_ban(
             request=AddServerBanRequest(
                 server_name="ghost_server",
-                players=[BanPlayerPayload(xuid="xuid", name="banned")],
+                players=[BanPlayerPayload(xuid="100123", name="banned")],
             ),
             app_context=app_context,
         )
@@ -143,7 +143,7 @@ async def test_add_server_ban_no_db(app_context):
         await add_server_ban(
             request=AddServerBanRequest(
                 server_name="test_server",
-                players=[BanPlayerPayload(xuid="xuid", name="banned")],
+                players=[BanPlayerPayload(xuid="100123", name="banned")],
             ),
             app_context=app_context,
         )
@@ -158,23 +158,23 @@ async def test_remove_server_ban_batch_and_skipped(app_context, db_session):
     await add_server_ban(
         request=AddServerBanRequest(
             server_name="test_server",
-            players=[BanPlayerPayload(xuid="xuid123", name="bad_player")],
+            players=[BanPlayerPayload(xuid="100123", name="bad_player")],
         ),
         app_context=app_context,
     )
 
     result = await remove_server_ban(
         request=RemoveServerBanRequest(
-            server_name="test_server", players=["xuid123", "xuid_missing"]
+            server_name="test_server", players=["100123", "xuid_missing"]
         ),
         app_context=app_context,
     )
     assert result.status == "partial"
-    assert result.applied == ["xuid123"]
+    assert result.applied == ["100123"]
     assert result.skipped == ["xuid_missing"]
 
     db_session.expire_all()
-    res = await db_session.execute(select(ServerBan).filter_by(xuid="xuid123"))
+    res = await db_session.execute(select(ServerBan).filter_by(xuid="100123"))
     assert res.scalars().first() is None
 
 
@@ -188,8 +188,8 @@ async def test_get_server_bans_success(app_context, db_session):
         request=AddServerBanRequest(
             server_name="test_server",
             players=[
-                BanPlayerPayload(xuid="x1", name="p1"),
-                BanPlayerPayload(xuid="x2", name="p2"),
+                BanPlayerPayload(xuid="100001", name="p1"),
+                BanPlayerPayload(xuid="100002", name="p2"),
             ],
         ),
         app_context=app_context,
@@ -201,6 +201,6 @@ async def test_get_server_bans_success(app_context, db_session):
     )
     assert result.status == "success"
     assert {(ban.xuid, ban.player_name) for ban in result.bans} == {
-        ("x1", "p1"),
-        ("x2", "p2"),
+        ("100001", "p1"),
+        ("100002", "p2"),
     }
