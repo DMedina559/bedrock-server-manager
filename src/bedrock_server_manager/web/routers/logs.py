@@ -17,7 +17,7 @@ from ...logs.inventory import (
     list_server_log_files,
     resolve_log_file,
 )
-from ...logs.parser import query_application_log
+from ...logs.parser import query_application_log, query_server_log
 from ...logs.reader import read_byte_page, search_raw_log_lines
 from ...models.logs import (
     ListLogFilesResponse,
@@ -284,19 +284,34 @@ async def get_log_file_entries(
             )
 
     try:
-        result = await asyncio.to_thread(
-            query_application_log,
-            path,
-            levels=expanded_levels,
-            logger_filter=logger,
-            entry_server=entry_server,
-            search=search,
-            since=since,
-            until=until,
-            order=order,
-            offset=offset,
-            limit=limit,
-        )
+        if scope == "server":
+            result = await asyncio.to_thread(
+                query_server_log,
+                path,
+                server_name=server_name,
+                levels=expanded_levels,
+                logger_filter=logger,
+                search=search,
+                since=since,
+                until=until,
+                order=order,
+                offset=offset,
+                limit=limit,
+            )
+        else:
+            result = await asyncio.to_thread(
+                query_application_log,
+                path,
+                levels=expanded_levels,
+                logger_filter=logger,
+                entry_server=entry_server,
+                search=search,
+                since=since,
+                until=until,
+                order=order,
+                offset=offset,
+                limit=limit,
+            )
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Log file not found.") from None
 

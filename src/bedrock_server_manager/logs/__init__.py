@@ -12,7 +12,9 @@ from .parser import (
     ParsedLogEntry,
     StructuredLogResult,
     parse_application_log_text,
+    parse_server_log_text,
     query_application_log,
+    query_server_log,
 )
 from .reader import (
     BytePage,
@@ -36,7 +38,9 @@ __all__ = [
     "list_app_log_files",
     "list_server_log_files",
     "parse_application_log_text",
+    "parse_server_log_text",
     "query_application_log",
+    "query_server_log",
     "read_byte_page",
     "resolve_log_file",
     "search_raw_log_lines",

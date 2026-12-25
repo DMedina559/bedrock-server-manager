@@ -10,7 +10,9 @@ from bedrock_server_manager.logs import (
     list_app_log_files,
     list_server_log_files,
     parse_application_log_text,
+    parse_server_log_text,
     query_application_log,
+    query_server_log,
     read_byte_page,
     resolve_log_file,
     search_raw_log_lines,
@@ -170,3 +172,57 @@ async def test_read_byte_page_and_raw_search(tmp_path):
     # Matches Player_1 and Player_10..Player_19 (11 lines)
     assert search_res.total_matched == 11
     assert search_res.matches[0].line_number == 2
+
+
+def test_parse_and_query_server_log(tmp_path):
+    log_path = tmp_path / "test_20261224.log"
+    log_path.write_text(
+        "\n".join(
+            [
+                "NO LOG FILE! - setting up server logging...",
+                "[2026-12-24 18:44:20:289 INFO] Starting Server",
+                "[2026-12-24 18:44:20:297 WARN] Content logging to console is disabled.",
+                "[2026-12-24 18:44:20:316 INFO] ",
+                "#####################################################",
+                "#               LOADING VANILLA WORLD               #",
+                "#####################################################",
+                "[2026-12-24 18:44:21:162 INFO] Pack Stack - [00] Hub v4.0.0",
+                "[2026-12-24 18:44:21:500 ERROR] [Scripting] ReferenceError: x is not defined",
+                "    at main.js:12:4",
+                "[2026-12-24 18:44:22:010 INFO] Player connected: Steve, xuid: 123456",
+                "Quit correctly",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    entries = parse_server_log_text(
+        log_path.read_text(encoding="utf-8"), server_name="test"
+    )
+    assert len(entries) == 8
+    assert entries[0].message == "NO LOG FILE! - setting up server logging..."
+    assert entries[1].timestamp == "2026-12-24T18:44:20.289"
+    assert entries[1].level == "INFO"
+    assert entries[2].level == "WARNING"
+    assert entries[3].message.startswith("###")
+    assert entries[3].traceback is not None
+    assert "LOADING VANILLA WORLD" in entries[3].traceback
+    assert entries[4].logger == "packs"
+    assert entries[5].level == "ERROR"
+    assert entries[5].logger == "Scripting"
+    assert entries[5].traceback == "    at main.js:12:4"
+    assert entries[6].logger == "players"
+    assert entries[7].message == "Quit correctly"
+
+    warn_err = query_server_log(
+        log_path, server_name="test", levels=["WARN", "ERROR"], order="desc"
+    )
+    assert warn_err.total_matched == 2
+    assert warn_err.entries[0].logger == "Scripting"
+    assert warn_err.entries[1].level == "WARNING"
+    assert warn_err.level_counts["WARNING"] == 1
+    assert warn_err.level_counts["ERROR"] == 1
+    assert "packs" in warn_err.loggers
+    assert "players" in warn_err.loggers
+    assert "Scripting" in warn_err.loggers

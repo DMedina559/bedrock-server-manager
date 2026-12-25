@@ -16,7 +16,7 @@ from ..context import AppContext
 from ..core.system import process as system_process
 from ..logging import get_application_log_path
 from ..logs.inventory import list_app_log_files, list_server_log_files
-from ..logs.parser import query_application_log
+from ..logs.parser import query_application_log, query_server_log
 from ..web.process import WebProcessPaths, read_control, verify_web_owner
 
 if TYPE_CHECKING:
@@ -449,8 +449,12 @@ def logs(
     assert target_path is not None
     click.secho(f"=== {target_path} ===", fg="green", bold=True)
     if levels:
+        is_server_log = bool(server_name) or (
+            (log_dir / "servers") in target_path.parents
+        )
         try:
-            result = query_application_log(
+            query_fn = query_server_log if is_server_log else query_application_log
+            result = query_fn(
                 target_path,
                 levels=levels,
                 search=search_text,
@@ -459,7 +463,7 @@ def logs(
                 limit=lines if lines > 0 else 10_000,
             )
             if lines > 0 and result.total_matched > lines:
-                result = query_application_log(
+                result = query_fn(
                     target_path,
                     levels=levels,
                     search=search_text,

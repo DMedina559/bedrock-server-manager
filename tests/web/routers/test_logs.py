@@ -139,6 +139,18 @@ async def test_server_log_files_search_download_and_permissions(
         assert mod_dl.status_code == 200
         assert "Player Steve connected" in mod_dl.text
 
+        mod_entries = await moderator_auth_client.get(
+            f"/api/logs/files/{s_log.name}/entries",
+            params={"scope": "server", "server_name": server_name},
+        )
+        assert mod_entries.status_code == 200
+        entries_payload = mod_entries.json()
+        assert entries_payload["total_entries"] >= 1
+        assert any(
+            "Player Steve connected" in item["message"]
+            for item in entries_payload["entries"]
+        )
+
         # Moderator cannot access app logs or logging config
         assert (
             await moderator_auth_client.get("/api/logs/files", params={"scope": "app"})
