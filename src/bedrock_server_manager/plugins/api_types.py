@@ -20,6 +20,8 @@ from bedrock_server_manager.models import (
     ControlScheduleRequest,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
+    DeletePluginCredentialsRequest,
+    DeletePluginCredentialsResponse,
     DeleteScheduleRequest,
     DeleteServerDataRequest,
     DeleteServerDataResponse,
@@ -62,6 +64,8 @@ from bedrock_server_manager.models import (
     GetGlobalSettingResponse,
     GetPermissionsRequest,
     GetPermissionsResponse,
+    GetPluginCredentialsRequest,
+    GetPluginCredentialsResponse,
     GetPluginSettingRequest,
     GetPluginSettingResponse,
     GetPluginSettingsRequest,
@@ -182,6 +186,8 @@ from bedrock_server_manager.models import (
     UninstallAddonResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
+    UpdatePluginCredentialsRequest,
+    UpdatePluginCredentialsResponse,
     UpdatePluginSettingsRequest,
     UpdateServerPlayerStatsRequest,
     UpdateServerPlayerStatsResponse,
@@ -433,6 +439,14 @@ class PlayerAPI(Protocol):
 
 
 class PluginsAPI(Protocol):
+    async def delete_plugin_credentials(
+        self, request: DeletePluginCredentialsRequest | Mapping[str, object]
+    ) -> DeletePluginCredentialsResponse: ...
+
+    async def get_plugin_credentials(
+        self, request: GetPluginCredentialsRequest | Mapping[str, object]
+    ) -> GetPluginCredentialsResponse: ...
+
     async def get_plugin_setting(
         self, request: GetPluginSettingRequest | Mapping[str, object]
     ) -> GetPluginSettingResponse: ...
@@ -464,6 +478,10 @@ class PluginsAPI(Protocol):
     async def trigger_external_app_event(
         self, request: TriggerExternalAppEventRequest | Mapping[str, object]
     ) -> TriggerExternalAppEventResponse: ...
+
+    async def update_plugin_credentials(
+        self, request: UpdatePluginCredentialsRequest | Mapping[str, object]
+    ) -> UpdatePluginCredentialsResponse: ...
 
     async def update_plugin_settings(
         self, request: UpdatePluginSettingsRequest | Mapping[str, object]
@@ -805,6 +823,8 @@ API_METHODS: dict[str, dict[str, str]] = {
         "update_player": "update_player",
     },
     "plugins": {
+        "delete_plugin_credentials": "delete_plugin_credentials",
+        "get_plugin_credentials": "get_plugin_credentials",
         "get_plugin_setting": "get_plugin_setting",
         "get_plugin_settings": "get_plugin_settings",
         "get_plugin_statuses": "get_plugin_statuses",
@@ -813,6 +833,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "set_plugin_setting": "set_plugin_setting",
         "set_plugin_status": "set_plugin_status",
         "trigger_external_app_event": "trigger_external_app_event",
+        "update_plugin_credentials": "update_plugin_credentials",
         "update_plugin_settings": "update_plugin_settings",
     },
     "properties": {
