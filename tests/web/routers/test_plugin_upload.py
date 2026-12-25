@@ -254,6 +254,7 @@ async def test_plugin_upload_validation_errors_and_permissions(
         ("123invalid.py", VALID_STANDALONE_PLUGIN.encode("utf-8")),
         ("_private.py", VALID_STANDALONE_PLUGIN.encode("utf-8")),
         ("public.py", VALID_STANDALONE_PLUGIN.encode("utf-8")),
+        ("credentials.py", VALID_STANDALONE_PLUGIN.encode("utf-8")),
         ("syntax_err.py", b"def broken(:\n    pass\n"),
         ("no_subclass.py", b"x = 42\n"),
         (
@@ -298,3 +299,135 @@ async def test_plugin_upload_validation_errors_and_permissions(
         },
     )
     assert too_big.status_code == 413
+
+
+async def test_delete_plugin_retains_credentials_unless_purged(
+    admin_auth_client, app_context, tmp_path
+):
+    from bedrock_server_manager.plugins.files import (
+        plugin_file_exists,
+        write_plugin_content,
+    )
+
+    cfg = app_context.config_dir
+    core_jwt = Path(cfg) / "credentials" / "jwt.key"
+    core_jwt.parent.mkdir(parents=True, exist_ok=True)
+    core_jwt.write_text("host-jwt-key\n", encoding="utf-8")
+
+    # 1. Upload plugin and store credentials; default delete retains credentials
+    resp = await admin_auth_client.post(
+        "/api/plugins/upload",
+        files={
+            "file": (
+                "retain_cred_plugin.py",
+                VALID_STANDALONE_PLUGIN.encode("utf-8"),
+                "text/x-python",
+            )
+        },
+    )
+    assert resp.status_code == 200
+    write_plugin_content(
+        cfg,
+        "retain_cred_plugin",
+        "token.key",
+        "keep-me",
+        scope="credentials",
+        format="key",
+    )
+    write_plugin_content(
+        cfg,
+        "other_plugin",
+        "token.key",
+        "untouched",
+        scope="credentials",
+        format="key",
+    )
+
+    deleted = await admin_auth_client.delete("/api/plugins/retain_cred_plugin")
+    assert deleted.status_code == 200
+    assert deleted.json()["credentials_purged"] is False
+    assert (
+        plugin_file_exists(cfg, "retain_cred_plugin", "token.key", scope="credentials")
+        is True
+    )
+
+    # 2. Re-upload and delete with ?purge_credentials=true removes only this plugin's credentials
+    reup = await admin_auth_client.post(
+        "/api/plugins/upload",
+        files={
+            "file": (
+                "retain_cred_plugin.py",
+                VALID_STANDALONE_PLUGIN.encode("utf-8"),
+                "text/x-python",
+            )
+        },
+    )
+    assert reup.status_code == 200
+
+    purged = await admin_auth_client.delete(
+        "/api/plugins/retain_cred_plugin", params={"purge_credentials": "true"}
+    )
+    assert purged.status_code == 200
+    assert purged.json()["credentials_purged"] is True
+    assert (
+        plugin_file_exists(cfg, "retain_cred_plugin", "token.key", scope="credentials")
+        is False
+    )
+    assert (
+        plugin_file_exists(cfg, "other_plugin", "token.key", scope="credentials")
+        is True
+    )
+    assert core_jwt.read_text(encoding="utf-8") == "host-jwt-key\n"
+
+    # 3. Reverting a built-in override rejects purge_credentials=true
+    user_plugins_dir = Path(app_context.settings.get("paths.plugins"))
+    builtin_dir = tmp_path / "builtin_purge_guard"
+    builtin_dir.mkdir()
+    (builtin_dir / "autostart_plugin.py").write_text(
+        VALID_STANDALONE_PLUGIN.replace("1.2.3", "1.0.0"), encoding="utf-8"
+    )
+    app_context.plugin_manager.plugin_dirs = [user_plugins_dir, builtin_dir]
+
+    override_code = (
+        "from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
+        "class OverrideAuto(PluginBase):\n"
+        "    version = '9.9.9'\n"
+    )
+    up_override = await admin_auth_client.post(
+        "/api/plugins/upload",
+        files={
+            "file": (
+                "autostart_plugin.py",
+                override_code.encode("utf-8"),
+                "text/x-python",
+            )
+        },
+    )
+    assert up_override.status_code == 200
+    assert up_override.json()["overrides_builtin"] is True
+    write_plugin_content(
+        cfg,
+        "autostart_plugin",
+        "api.key",
+        "builtin-secret",
+        scope="credentials",
+        format="key",
+    )
+
+    reject_purge = await admin_auth_client.delete(
+        "/api/plugins/autostart_plugin", params={"purge_credentials": "true"}
+    )
+    assert reject_purge.status_code == 400
+    assert (
+        plugin_file_exists(cfg, "autostart_plugin", "api.key", scope="credentials")
+        is True
+    )
+
+    reverted = await admin_auth_client.delete("/api/plugins/autostart_plugin")
+    assert reverted.status_code == 200
+    assert reverted.json()["reverted_to_builtin"] is True
+    assert reverted.json()["credentials_purged"] is False
+    assert (
+        plugin_file_exists(cfg, "autostart_plugin", "api.key", scope="credentials")
+        is True
+    )

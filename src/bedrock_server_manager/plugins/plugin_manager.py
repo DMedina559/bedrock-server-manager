@@ -67,6 +67,7 @@ class PluginManager:
             (self.settings_models, "settings_model"),
             (self.global_settings_models, "global_settings_model"),
             (self.server_settings_models, "server_settings_model"),
+            (self.credentials_models, "credentials_model"),
         ]
         try:
             if (
@@ -106,6 +107,7 @@ class PluginManager:
         settings_models: dict[str, type[BaseModel]] | None = None,
         global_settings_models: dict[str, type[BaseModel]] | None = None,
         server_settings_models: dict[str, type[BaseModel]] | None = None,
+        credentials_models: dict[str, type[BaseModel]] | None = None,
         diagnostic_cleanup: Callable[[str], None] | None = None,
         diagnostic_pending: Callable[[str], bool] | None = None,
         diagnostic_failure: (
@@ -155,6 +157,9 @@ class PluginManager:
         )
         self.server_settings_models = (
             server_settings_models if server_settings_models is not None else {}
+        )
+        self.credentials_models = (
+            credentials_models if credentials_models is not None else {}
         )
         self.task_manager_provider = task_manager_provider or (lambda: None)
         self.connection_manager_provider = connection_manager_provider or (lambda: None)
@@ -941,6 +946,7 @@ class PluginManager:
                     self.settings_models.pop(plugin_name, None)
                     self.global_settings_models.pop(plugin_name, None)
                     self.server_settings_models.pop(plugin_name, None)
+                    self.credentials_models.pop(plugin_name, None)
 
             await self._save_config()
             await self._reconcile_plugin_settings(
@@ -1019,6 +1025,7 @@ class PluginManager:
     def _validate_static_mounts(
         self, plugin_name: str, mounts: list[Any], *, warn_invalid: bool = False
     ) -> list[tuple[str, Path, str]]:
+        from ..backups.credentials import CREDENTIALS_DIR_NAME
         from .files import plugin_path
 
         allowed_roots: list[Path] = []
@@ -1032,7 +1039,9 @@ class PluginManager:
                 continue
 
         config_dir = getattr(self.settings, "config_dir", None)
+        credentials_root: Path | None = None
         if config_dir:
+            credentials_root = (Path(config_dir) / CREDENTIALS_DIR_NAME).resolve()
             for scope in ("private", "public"):
                 try:
                     data_root = plugin_path(
@@ -1076,6 +1085,18 @@ class PluginManager:
                         )
                     continue
                 resolved_dir = candidate.resolve()
+                if credentials_root is not None:
+                    try:
+                        if resolved_dir.is_relative_to(credentials_root):
+                            if warn_invalid:
+                                logger.warning(
+                                    "Plugin '%s' attempted to mount restricted credentials directory: '%s'",
+                                    plugin_name,
+                                    static_dir,
+                                )
+                            continue
+                    except ValueError:
+                        pass
                 is_safe = False
                 for allowed_root in allowed_roots:
                     try:

@@ -429,6 +429,14 @@ def create_app_backup(
                     )
                 )
 
+        manifest_warnings: list[str] = []
+        if password is None and any(
+            entry.component == "credentials" for entry in file_list
+        ):
+            warning_msg = "Application backup is unencrypted and contains host or plugin credentials."
+            manifest_warnings.append(warning_msg)
+            logger.warning("%s Archive: %s", warning_msg, output_path)
+
         manifest = AppBackupManifest(
             backup_id=uuid4(),
             created_at=now,
@@ -443,7 +451,7 @@ def create_app_backup(
             },
             files=file_list,
             directories=sorted(directories),
-            warnings=[],
+            warnings=manifest_warnings,
         )
 
         # Package payload.tar.gz
@@ -947,9 +955,17 @@ def restore_app_backup(
                     raise ApplicationBackupError(
                         f"Refusing to restore through symbolic link: {dst_creds}"
                     )
-                for item in src_creds.iterdir():
-                    if item.is_file():
-                        _reject_symlinks(dst_creds / item.name)
+                for root, dirs, files in os.walk(src_creds, followlinks=False):
+                    rel_root = Path(root).relative_to(src_creds)
+                    target_dir = (
+                        dst_creds if rel_root == Path(".") else dst_creds / rel_root
+                    )
+                    if target_dir.is_symlink():
+                        raise ApplicationBackupError(
+                            f"Refusing to restore through symbolic link: {target_dir}"
+                        )
+                    for name in dirs + files:
+                        _reject_symlinks(target_dir / name)
 
         if "plugins" in restore_components:
             src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
@@ -1009,10 +1025,19 @@ def restore_app_backup(
             if src_creds.is_dir():
                 dst_creds = Path(config_dir) / "credentials"
                 private_directory(dst_creds)
-                for item in src_creds.iterdir():
-                    dst_item = dst_creds / item.name
-                    if item.is_file():
-                        atomic_bytes(dst_item, item.read_bytes())
+                for root, dirs, files in os.walk(src_creds, followlinks=False):
+                    root_path = Path(root)
+                    rel_root = root_path.relative_to(src_creds)
+                    target_dir = (
+                        dst_creds if rel_root == Path(".") else dst_creds / rel_root
+                    )
+                    private_directory(target_dir)
+                    for dirname in dirs:
+                        private_directory(target_dir / dirname)
+                    for filename in files:
+                        src_file = root_path / filename
+                        if src_file.is_file():
+                            atomic_bytes(target_dir / filename, src_file.read_bytes())
 
         # 3. Restore Plugins (user-installed plugin modules -> data_dir/plugins)
         if "plugins" in restore_components:

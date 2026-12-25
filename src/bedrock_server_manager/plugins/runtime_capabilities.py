@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
     from ..context import AppContext
-    from .files import PluginFileFormat, PluginFileScope
+    from .files import (
+        PluginDataPathScope,
+        PluginFileFormat,
+        PluginFileScope,
+        PluginFileStat,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +67,7 @@ async def read_plugin_file(
     app_context: AppContext,
     plugin_name: str,
 ):
-    """Read a file from this plugin's private directory or the shared public plugin directory."""
+    """Read a file from this plugin's private, shared public, or credentials directory."""
     from ..utils.threads import run_in_thread
     from .files import read_plugin_content
 
@@ -85,7 +90,7 @@ async def write_plugin_file(
     app_context: AppContext,
     plugin_name: str,
 ) -> None:
-    """Atomically write a file inside this plugin's private directory or the shared public plugin directory."""
+    """Atomically write a file inside this plugin's private, shared public, or credentials directory."""
     from ..utils.threads import run_in_thread
     from .files import write_plugin_content
 
@@ -100,16 +105,106 @@ async def write_plugin_file(
     )
 
 
-async def get_plugin_data_path(
-    filename: str = "",
+async def delete_plugin_file(
+    filename: str,
+    *,
+    scope: PluginFileScope = "private",
+    missing_ok: bool = False,
+    app_context: AppContext,
+    plugin_name: str,
+) -> bool:
+    """Delete a regular file from this plugin's private, shared public, or credentials directory."""
+    from ..utils.threads import run_in_thread
+    from .files import delete_plugin_file as _delete_plugin_file
+
+    return await run_in_thread(
+        _delete_plugin_file,
+        app_context.config_dir,
+        plugin_name,
+        filename,
+        scope=scope,
+        missing_ok=missing_ok,
+    )
+
+
+async def list_plugin_files(
+    prefix: str = "",
+    *,
+    scope: PluginFileScope = "private",
+    recursive: bool = True,
+    app_context: AppContext,
+    plugin_name: str,
+) -> list[str]:
+    """List regular files in this plugin's private, shared public, or credentials directory."""
+    from ..utils.threads import run_in_thread
+    from .files import list_plugin_files as _list_plugin_files
+
+    return await run_in_thread(
+        _list_plugin_files,
+        app_context.config_dir,
+        plugin_name,
+        prefix,
+        scope=scope,
+        recursive=recursive,
+    )
+
+
+async def plugin_file_exists(
+    filename: str,
     *,
     scope: PluginFileScope = "private",
     app_context: AppContext,
     plugin_name: str,
+) -> bool:
+    """Return whether a regular file exists in this plugin's private, shared public, or credentials directory."""
+    from ..utils.threads import run_in_thread
+    from .files import plugin_file_exists as _plugin_file_exists
+
+    return await run_in_thread(
+        _plugin_file_exists,
+        app_context.config_dir,
+        plugin_name,
+        filename,
+        scope=scope,
+    )
+
+
+async def stat_plugin_file(
+    filename: str,
+    *,
+    scope: PluginFileScope = "private",
+    app_context: AppContext,
+    plugin_name: str,
+) -> PluginFileStat:
+    """Return metadata for a regular file in this plugin's private, shared public, or credentials directory."""
+    from ..utils.threads import run_in_thread
+    from .files import stat_plugin_file as _stat_plugin_file
+
+    return await run_in_thread(
+        _stat_plugin_file,
+        app_context.config_dir,
+        plugin_name,
+        filename,
+        scope=scope,
+    )
+
+
+async def get_plugin_data_path(
+    filename: str = "",
+    *,
+    scope: PluginDataPathScope = "private",
+    app_context: AppContext,
+    plugin_name: str,
 ):
     """Return a validated path inside this plugin's private directory or the shared public plugin directory."""
+    from ..error import UserInputError
     from ..utils.threads import run_in_thread
     from .files import plugin_path
+
+    if scope == "credentials":
+        raise UserInputError(
+            "Credentials scope is not accessible via get_plugin_data_path; use scoped runtime file helpers instead."
+        )
 
     def _resolve():
         target = plugin_path(

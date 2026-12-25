@@ -550,3 +550,103 @@ class UnscopedPlugin(PluginBase):
         method = getattr(getattr(unscoped_plugin.api, namespace), method_name)
         with pytest.raises(PermissionError, match=expected_scope):
             await method(request)
+
+
+async def test_plugin_credentials_scope_isolation_and_lifecycle(
+    app_context, plugin_factory
+):
+    from bedrock_server_manager import PluginFileStat
+    from bedrock_server_manager.error import UserInputError
+
+    plugin_a = await plugin_factory(
+        "cred_alpha",
+        "from bedrock_server_manager import PluginBase\nclass Alpha(PluginBase):\n    version = '1.0'\n",
+    )
+    plugin_b = await plugin_factory(
+        "cred_beta",
+        "from bedrock_server_manager import PluginBase\nclass Beta(PluginBase):\n    version = '1.0'\n",
+    )
+
+    # Write, read, list, exists, stat, and delete via bound runtime helpers
+    await plugin_a.api.runtime.write_plugin_file(
+        "webhook.key", "alpha-secret-token", scope="credentials", format="key"
+    )
+    await plugin_a.api.runtime.write_plugin_file(
+        "oauth/tokens.json", {"token": "xyz"}, scope="credentials", format="json"
+    )
+
+    assert (
+        await plugin_a.api.runtime.read_plugin_file(
+            "webhook.key", scope="credentials", format="key"
+        )
+        == "alpha-secret-token"
+    )
+    assert await plugin_a.api.runtime.list_plugin_files(scope="credentials") == [
+        "oauth/tokens.json",
+        "webhook.key",
+    ]
+    assert (
+        await plugin_a.api.runtime.plugin_file_exists(
+            "webhook.key", scope="credentials"
+        )
+        is True
+    )
+    meta = await plugin_a.api.runtime.stat_plugin_file(
+        "webhook.key", scope="credentials"
+    )
+    assert isinstance(meta, PluginFileStat)
+    assert meta.path == "webhook.key"
+    assert meta.scope == "credentials"
+    assert meta.size == len(b"alpha-secret-token\n")
+
+    # Plugin B cannot see or touch Plugin A's credentials
+    assert await plugin_b.api.runtime.list_plugin_files(scope="credentials") == []
+    assert (
+        await plugin_b.api.runtime.plugin_file_exists(
+            "webhook.key", scope="credentials"
+        )
+        is False
+    )
+    with pytest.raises(FileNotFoundError):
+        await plugin_b.api.runtime.read_plugin_file(
+            "webhook.key", scope="credentials", format="key"
+        )
+
+    # Caller cannot spoof plugin_name or app_context
+    with pytest.raises(TypeError, match="injected"):
+        await plugin_b.api.runtime.read_plugin_file(
+            "webhook.key", scope="credentials", plugin_name="cred_alpha"
+        )
+    with pytest.raises(TypeError, match="injected"):
+        await plugin_b.api.runtime.list_plugin_files(
+            scope="credentials", plugin_name="cred_alpha"
+        )
+
+    # Raw credentials path is intentionally disallowed via get_plugin_data_path
+    with pytest.raises(UserInputError, match="get_plugin_data_path"):
+        await plugin_a.api.runtime.get_plugin_data_path(scope="credentials")
+
+    # Diagnostics and settings never include credential secrets
+    diag_report = await app_context.diagnostics.report()
+    assert "alpha-secret-token" not in diag_report.model_dump_json()
+    assert "alpha-secret-token" not in str(app_context.state.settings.to_dict())
+
+    # Delete file works and removes only own file
+    assert (
+        await plugin_a.api.runtime.delete_plugin_file(
+            "webhook.key", scope="credentials"
+        )
+        is True
+    )
+    assert (
+        await plugin_a.api.runtime.plugin_file_exists(
+            "webhook.key", scope="credentials"
+        )
+        is False
+    )
+
+    # Unloaded plugin generation cannot invoke credential runtime helpers
+    stale_api = plugin_a.api
+    await app_context.plugin_manager.unload_plugin_by_name("cred_alpha")
+    with pytest.raises(RuntimeError):
+        await stale_api.runtime.list_plugin_files(scope="credentials")

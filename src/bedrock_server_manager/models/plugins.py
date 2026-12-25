@@ -1,5 +1,6 @@
 """Serializable plugins API and HTTP contracts."""
 
+from datetime import datetime
 from typing import Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
@@ -19,6 +20,7 @@ class PluginInfo(APIResponse):
     has_settings: bool = False
     has_global_settings: bool = False
     has_server_settings: bool = False
+    has_credentials: bool = False
     enabled: bool
     description: str = ""
     version: str = "N/A"
@@ -49,6 +51,7 @@ class DeletePluginResponse(ActionResponse):
 
     plugin_name: str
     reverted_to_builtin: bool = False
+    credentials_purged: bool = False
 
 
 class PluginStatusSetPayload(APIRequest):
@@ -163,3 +166,62 @@ class UpdatePluginSettingsRequest(PluginSettingsScope):
 
 class PluginSettingsPayload(PluginSettingsScope):
     settings: dict[str, JsonValue]
+
+
+class PluginCredentialFieldStatus(APIResponse):
+    """Configured-vs-unset status metadata for one declared plugin credential field."""
+
+    configured: bool
+    required: bool
+
+
+class GetPluginCredentialsRequest(APIRequest):
+    target_plugin_name: NonEmptyStr
+
+
+class GetPluginCredentialsResponse(SuccessResponse):
+    """Write-only metadata and sanitized schema for a plugin's managed credentials."""
+
+    configured: bool
+    fields: dict[str, PluginCredentialFieldStatus]
+    credentials_schema: dict[str, JsonValue]
+    updated_at: datetime | None = None
+
+
+class PluginCredentialsUpdatePayload(APIRequest):
+    """Write-only payload to set or replace a plugin's managed credentials."""
+
+    credentials: dict[str, JsonValue] = Field(
+        ...,
+        description="Credential field values to write; secret values are never returned.",
+    )
+    replace: bool = Field(
+        default=False,
+        description="When true, replace all stored credentials instead of merging with existing fields.",
+    )
+
+
+class UpdatePluginCredentialsRequest(PluginCredentialsUpdatePayload):
+    target_plugin_name: NonEmptyStr
+
+
+class UpdatePluginCredentialsResponse(ActionResponse):
+    """Status metadata returned after writing plugin credentials (never contains secrets)."""
+
+    configured: bool
+    fields: dict[str, PluginCredentialFieldStatus]
+    updated_at: datetime | None = None
+
+
+class DeletePluginCredentialsRequest(APIRequest):
+    target_plugin_name: NonEmptyStr
+    field: NonEmptyStr | None = None
+
+
+class DeletePluginCredentialsResponse(ActionResponse):
+    """Status metadata returned after deleting all or one plugin credential field."""
+
+    configured: bool
+    fields: dict[str, PluginCredentialFieldStatus]
+    deleted: bool = False
+    updated_at: datetime | None = None

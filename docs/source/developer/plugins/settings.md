@@ -128,21 +128,27 @@ When your plugin needs to store larger JSON documents, plain-text templates, bin
 
 | Method | Signature | Description |
 |---|---|---|
-| `write_plugin_file` | `await self.api.runtime.write_plugin_file(filename, value, *, scope="private", format="json") -> None` | Atomically write a file inside the selected plugin data root (creating nested parent directories automatically). |
-| `read_plugin_file` | `await self.api.runtime.read_plugin_file(filename, *, scope="private", format="json")` | Read and decode a file from the selected plugin data root. |
-| `get_plugin_data_path` | `await self.api.runtime.get_plugin_data_path(filename="", *, scope="private") -> Path` | Resolve a validated directory (`filename=""`) or file path inside the selected plugin data root (ensures the scope root directory exists). |
+| `write_plugin_file` | `await self.api.runtime.write_plugin_file(filename, value, *, scope="private", format="json") -> None` | Atomically write a file inside the selected plugin storage root (creating nested parent directories automatically with OS-restricted permissions for `scope="credentials"`). |
+| `read_plugin_file` | `await self.api.runtime.read_plugin_file(filename, *, scope="private", format="json")` | Read and decode a file from the selected plugin storage root without following symbolic links. |
+| `delete_plugin_file` | `await self.api.runtime.delete_plugin_file(filename, *, scope="private", missing_ok=False) -> bool` | Delete a regular file from the selected plugin storage root and fsync its parent directory. |
+| `list_plugin_files` | `await self.api.runtime.list_plugin_files(prefix="", *, scope="private", recursive=True) -> list[str]` | List regular files as sorted relative POSIX paths without creating missing directories. |
+| `plugin_file_exists` | `await self.api.runtime.plugin_file_exists(filename, *, scope="private") -> bool` | Return whether a regular non-symlink file exists in the selected plugin storage root. |
+| `stat_plugin_file` | `await self.api.runtime.stat_plugin_file(filename, *, scope="private") -> PluginFileStat` | Return metadata (`path`, `scope`, `size`, `modified_at`) for a regular file without exposing host paths or file contents. |
+| `get_plugin_data_path` | `await self.api.runtime.get_plugin_data_path(filename="", *, scope="private") -> Path` | Resolve a validated directory (`filename=""`) or file path inside `private` or `public` plugin storage (`scope="credentials"` is intentionally disallowed). |
 
 ### Storage scopes and directory roots
 
 - **`scope="private"` (default):** Resolves under `<config_dir>/plugins/<plugin_name>/`. Each plugin gets its own isolated directory. On first access, if a legacy directory exists at `<config_dir>/config/plugins/<plugin_name>` and the new directory does not yet exist, BSM automatically migrates the legacy directory.
 - **`scope="public"`:** Resolves under `<config_dir>/plugins/public/`. Any plugin can read and write files here to share artifacts, exports, or cross-plugin data, and directories inside `<config_dir>/plugins/public/` can also be mounted as static web assets via `static_mounts`.
-- **Reserved directory names (`public`, `shared`, `private`):** Because `<config_dir>/plugins/public/` is reserved for shared storage, BSM reserves the names `public`, `shared`, and `private`. A plugin file or package using any of those names cannot be loaded or access private storage.
+- **`scope="credentials"`:** Resolves under `<config_dir>/credentials/plugins/<plugin_name>/`. Dedicated owner-scoped storage for secrets, API tokens, webhook keys, and TLS/signing keys. Every directory in the chain is protected with `0700` on POSIX (and owner/admin-only DACLs on Windows), every file is written atomically with `0600` / restricted DACLs, static mounts are blocked, and `get_plugin_data_path(scope="credentials")` is disallowed so plugins remain on the protected runtime file helpers. Core host credentials (`backup.key`, `jwt.key`, `mfa.key`) in `<config_dir>/credentials/` remain structurally unreachable.
+- **Reserved directory names (`public`, `shared`, `private`, `credentials`):** Because these directory names are reserved by the plugin file and credential storage systems, a plugin file or package using any of them cannot be loaded or access plugin storage.
 
 ### Supported file formats (`format`)
 
 - **`format="json"` (default):** `write_plugin_file` serializes JSON-compatible values (`dict`, `list`, `str`, `int`, `float`, `bool`, `None`) and rejects `NaN`/`Infinity`. `read_plugin_file` parses and returns the decoded Python value.
 - **`format="text"`:** `write_plugin_file` requires a `str` and writes UTF-8 text; `read_plugin_file` decodes and returns a UTF-8 `str`.
 - **`format="bytes"`:** `write_plugin_file` requires `bytes` or `bytearray`; `read_plugin_file` returns raw `bytes`.
+- **`format="key"`:** Single-line printable UTF-8 secret convention matching BSM's core `.key` files (writes `<secret>\n`, strips trailing `\r\n` on read, and rejects empty strings, embedded newlines, or ASCII control characters). Plugins that store multi-line PEM keys or raw binary keys under `.key` filenames can freely use `format="text"` or `format="bytes"`.
 
 ```python
 # 1. Write and read private JSON data
@@ -160,19 +166,63 @@ await self.api.runtime.write_plugin_file(
     format="text",
 )
 
-# 3. Resolve the plugin's private root directory to list or delete files
-private_dir = await self.api.runtime.get_plugin_data_path(scope="private")
-for path in private_dir.glob("cache/*.json"):
-    path.unlink(missing_ok=True)
+# 3. Store, inspect, and delete plugin-owned secrets under <config_dir>/credentials/plugins/<plugin_name>/
+await self.api.runtime.write_plugin_file(
+    "webhook.key",
+    "super-secret-signing-token",
+    scope="credentials",
+    format="key",
+)
+if await self.api.runtime.plugin_file_exists("webhook.key", scope="credentials"):
+    meta = await self.api.runtime.stat_plugin_file("webhook.key", scope="credentials")
+    token = await self.api.runtime.read_plugin_file(
+        "webhook.key", scope="credentials", format="key"
+    )
+    files = await self.api.runtime.list_plugin_files(scope="credentials")
+    await self.api.runtime.delete_plugin_file("webhook.key", scope="credentials")
 ```
 
 ### Path validation, atomic writes, and restricted directories
 
 - **Relative path validation (`safe_name`):** `filename` must be a relative POSIX path (1–1024 characters) using forward slashes (`/`). Absolute paths, backslashes (`\`), drive letters (`C:`), control characters, `.` or `..` traversal segments, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) raise `BackupRestoreError` (`BSMError`).
-- **Symlink rejection:** Every path component from `<config_dir>/plugins` down to the target file is checked for symbolic links; symlinks anywhere in the chain are rejected (`UserInputError: Plugin paths must not follow symbolic links.`).
-- **Atomic writes & permissions:** Writes use temporary sibling files and atomic replacement, applying `0o600` to written files on POSIX (and restricted owner DACLs on Windows).
-- **Restricted `<config_dir>/credentials/` directory:** Application secrets (`backup.key`, `jwt.key`, `mfa.key`) live in `<config_dir>/credentials/` and are never accessible through `read_plugin_file`, `write_plugin_file`, or `get_plugin_data_path`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs prevent accidental path bugs and traversal, not hostile OS-level access.
+- **Symlink rejection:** Every path component from `<config_dir>` down to the target file is checked for symbolic links (including intermediate directories and dangling links), and reads use `O_NOFOLLOW` on POSIX; symlinks anywhere in the chain are rejected (`UserInputError: Plugin paths must not follow symbolic links.`).
+- **Atomic writes & permissions:** Writes use temporary sibling files and atomic replacement, applying `0o600` to written files on POSIX (and restricted owner/admin DACLs on Windows). Under `scope="credentials"`, every ancestor directory created beneath `<config_dir>/credentials/` is also hardened (`0o700` on POSIX / restricted DACLs on Windows).
+- **Core credential isolation and backup/retention policy:** Core host secrets (`backup.key`, `jwt.key`, `mfa.key`) live directly in `<config_dir>/credentials/` and are never reachable from plugin file APIs, whereas plugin credentials live under `<config_dir>/credentials/plugins/<plugin_name>/`. Both are excluded from server backups (`.bsmbackup`), diagnostics reports, settings APIs, and `static_mounts`. Offline application backups (`.bsmappbackup`) include `credentials` (encrypted by default, or with an explicit warning if `--no-encrypt` is chosen) and restore `credentials/plugins/` recursively with hardened permissions. Deleting a plugin retains its credentials by default unless explicitly purged via `DELETE /api/plugins/{plugin_name}?purge_credentials=true` or `bsm cleanup --purge-plugin-credentials`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs provide API-level isolation and OS file hardening, not in-process Python sandboxing.
 - **Generation binding:** Capabilities from an unloaded or reloaded plugin generation are revoked and raise `RuntimeError`.
+
+### Declarative `credentials_model` and write-only management API
+
+Plugins that want BSM to validate and manage secrets natively (similar to `settings_model`) can declare an optional Pydantic `credentials_model` on `PluginBase`:
+
+```python
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from bedrock_server_manager import PluginBase, app_event
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_token: SecretStr = Field(min_length=1, description="Bearer token for the remote API.")
+    webhook_secret: SecretStr | None = Field(default=None, description="Optional HMAC signing key.")
+
+class MyPlugin(PluginBase):
+    version = "1.0.0"
+    credentials_model = Credentials
+
+    @app_event("on_load")
+    async def on_load(self, **kwargs):
+        creds = await self.get_plugin_credentials()
+        if creds is None:
+            self.logger.warning("Configure credentials before using this plugin.")
+            return
+        token = creds.api_token.get_secret_value()
+```
+
+- **Backed by secured storage:** Managed credentials are stored in `<config_dir>/credentials/plugins/<plugin_name>/credentials.json` via the `scope="credentials"` file helpers (`0700` directories / `0600` files on POSIX, restricted DACLs on Windows), never in SQLite settings tables.
+- **Write-only HTTP API:**
+  - `GET /api/plugins/{plugin_name}/credentials` (`plugins:read`): returns configured-vs-unset status metadata (`configured`, per-field `fields.<name>.configured` and `required`, `updated_at`) and a sanitized write-only JSON Schema (`writeOnly: true`, `format: "password"`, non-null defaults stripped). Secret values are **never** returned.
+  - `PUT /api/plugins/{plugin_name}/credentials` (`plugins:manage`): validates and atomically writes credentials (`replace=false` merges updated fields with existing stored fields; `replace=true` replaces the entire credential set). Validation errors report field paths without echoing submitted values.
+  - `DELETE /api/plugins/{plugin_name}/credentials` (`plugins:manage`): deletes all stored managed credentials, or removes a single field when `?field=<name>` is passed.
+- **Plugin helpers:** Call `await self.get_plugin_credentials()` to load a validated `credentials_model` instance (preserving `SecretStr` fields, or returning `None` if unconfigured/incomplete) and `await self.has_plugin_credentials()` to check readiness.
+- **Discovery & isolation:** `GET /api/plugins` reports `has_credentials: true` for plugins declaring a non-empty `credentials_model`. The internal management APIs are never exposed to plugins, so plugins cannot inspect or modify another plugin's credentials.
 
 ### Host filesystem permissions and system paths (`permissions`)
 

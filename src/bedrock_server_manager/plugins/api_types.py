@@ -20,6 +20,8 @@ from bedrock_server_manager.models import (
     ControlScheduleRequest,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
+    DeletePluginCredentialsRequest,
+    DeletePluginCredentialsResponse,
     DeleteScheduleRequest,
     DeleteServerDataRequest,
     DeleteServerDataResponse,
@@ -62,6 +64,8 @@ from bedrock_server_manager.models import (
     GetGlobalSettingResponse,
     GetPermissionsRequest,
     GetPermissionsResponse,
+    GetPluginCredentialsRequest,
+    GetPluginCredentialsResponse,
     GetPluginSettingRequest,
     GetPluginSettingResponse,
     GetPluginSettingsRequest,
@@ -182,6 +186,8 @@ from bedrock_server_manager.models import (
     UninstallAddonResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
+    UpdatePluginCredentialsRequest,
+    UpdatePluginCredentialsResponse,
     UpdatePluginSettingsRequest,
     UpdateServerPlayerStatsRequest,
     UpdateServerPlayerStatsResponse,
@@ -196,6 +202,7 @@ from bedrock_server_manager.models import (
     WaitForServerLogRequest,
     WaitForServerLogResponse,
 )
+from bedrock_server_manager.plugins.files import PluginFileStat
 from bedrock_server_manager.plugins.operation_api import (  # noqa: F401
     PluginOperationAPI as PluginOperationAPI,
 )
@@ -430,6 +437,14 @@ class PlayerAPI(Protocol):
 
 
 class PluginsAPI(Protocol):
+    async def delete_plugin_credentials(
+        self, request: DeletePluginCredentialsRequest | Mapping[str, object]
+    ) -> DeletePluginCredentialsResponse: ...
+
+    async def get_plugin_credentials(
+        self, request: GetPluginCredentialsRequest | Mapping[str, object]
+    ) -> GetPluginCredentialsResponse: ...
+
     async def get_plugin_setting(
         self, request: GetPluginSettingRequest | Mapping[str, object]
     ) -> GetPluginSettingResponse: ...
@@ -461,6 +476,10 @@ class PluginsAPI(Protocol):
     async def trigger_external_app_event(
         self, request: TriggerExternalAppEventRequest | Mapping[str, object]
     ) -> TriggerExternalAppEventResponse: ...
+
+    async def update_plugin_credentials(
+        self, request: UpdatePluginCredentialsRequest | Mapping[str, object]
+    ) -> UpdatePluginCredentialsResponse: ...
 
     async def update_plugin_settings(
         self, request: UpdatePluginSettingsRequest | Mapping[str, object]
@@ -678,8 +697,8 @@ class RuntimeAPI(Protocol):
         self,
         filename: str,
         *,
-        scope: Literal["private", "public"] = "private",
-        format: Literal["json", "text", "bytes"] = "json",
+        scope: Literal["private", "public", "credentials"] = "private",
+        format: Literal["json", "text", "bytes", "key"] = "json",
     ) -> Any: ...
 
     async def write_plugin_file(
@@ -687,9 +706,39 @@ class RuntimeAPI(Protocol):
         filename: str,
         value: Any,
         *,
-        scope: Literal["private", "public"] = "private",
-        format: Literal["json", "text", "bytes"] = "json",
+        scope: Literal["private", "public", "credentials"] = "private",
+        format: Literal["json", "text", "bytes", "key"] = "json",
     ) -> None: ...
+
+    async def delete_plugin_file(
+        self,
+        filename: str,
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+        missing_ok: bool = False,
+    ) -> bool: ...
+
+    async def list_plugin_files(
+        self,
+        prefix: str = "",
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+        recursive: bool = True,
+    ) -> list[str]: ...
+
+    async def plugin_file_exists(
+        self,
+        filename: str,
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+    ) -> bool: ...
+
+    async def stat_plugin_file(
+        self,
+        filename: str,
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+    ) -> PluginFileStat: ...
 
     async def get_plugin_data_path(
         self, filename: str = "", *, scope: Literal["private", "public"] = "private"
@@ -772,6 +821,8 @@ API_METHODS: dict[str, dict[str, str]] = {
         "update_player": "update_player",
     },
     "plugins": {
+        "delete_plugin_credentials": "delete_plugin_credentials",
+        "get_plugin_credentials": "get_plugin_credentials",
         "get_plugin_setting": "get_plugin_setting",
         "get_plugin_settings": "get_plugin_settings",
         "get_plugin_statuses": "get_plugin_statuses",
@@ -780,6 +831,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "set_plugin_setting": "set_plugin_setting",
         "set_plugin_status": "set_plugin_status",
         "trigger_external_app_event": "trigger_external_app_event",
+        "update_plugin_credentials": "update_plugin_credentials",
         "update_plugin_settings": "update_plugin_settings",
     },
     "properties": {

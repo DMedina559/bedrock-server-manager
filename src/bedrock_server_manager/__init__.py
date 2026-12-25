@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from .plugins.decorators import data_provider as data_provider
     from .plugins.decorators import diagnostic_provider as diagnostic_provider
     from .plugins.decorators import scheduled_task as scheduled_task
+    from .plugins.files import PluginFileStat as PluginFileStat
     from .plugins.scopes import PluginScope as PluginScope
     from .plugins.settings import ExistingServerName as ExistingServerName
     from .plugins.task_loop import task_loop as task_loop
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 __version__ = get_installed_version()
 _EXPORTS = {
     "PluginBase": ("plugins", "PluginBase"),
+    "PluginFileStat": ("plugins.files", "PluginFileStat"),
     "PluginScope": ("plugins.scopes", "PluginScope"),
     "Permission": ("web.access_policy", "Permission"),
     "app_event": ("plugins", "app_event"),
@@ -98,6 +100,7 @@ __all__ = [
     "errors",
     "__version__",
     "PluginBase",
+    "PluginFileStat",
     "PluginScope",
     "Permission",
     "app_event",

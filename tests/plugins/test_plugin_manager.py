@@ -139,6 +139,7 @@ def test_path_traversal_rejection(app_context):
     assert pm._find_plugin_path("public") is None
     assert pm._find_plugin_path("shared") is None
     assert pm._find_plugin_path("private") is None
+    assert pm._find_plugin_path("credentials") is None
 
     plugin_root = pm.plugin_dirs[0]
     own_pkg = plugin_root / "alpha" / "static"
@@ -146,7 +147,17 @@ def test_path_traversal_rejection(app_context):
     own_data = Path(app_context.config_dir) / "plugins" / "alpha" / "static"
     other_data = Path(app_context.config_dir) / "plugins" / "beta" / "static"
     public_data = Path(app_context.config_dir) / "plugins" / "public" / "static"
-    for d in (own_pkg, other_pkg, own_data, other_data, public_data):
+    creds_root = Path(app_context.config_dir) / "credentials"
+    own_creds = creds_root / "plugins" / "alpha"
+    for d in (
+        own_pkg,
+        other_pkg,
+        own_data,
+        other_data,
+        public_data,
+        creds_root,
+        own_creds,
+    ):
         d.mkdir(parents=True, exist_ok=True)
 
     mounts = pm._validate_static_mounts(
@@ -158,6 +169,8 @@ def test_path_traversal_rejection(app_context):
             ("/alpha/other_pkg", other_pkg, "alpha_other_pkg"),
             ("/alpha/other_data", other_data, "alpha_other_data"),
             ("/alpha/root", plugin_root, "alpha_root"),
+            ("/alpha/creds_root", creds_root, "alpha_creds_root"),
+            ("/alpha/creds", own_creds, "alpha_creds"),
         ],
     )
     assert [m[0] for m in mounts] == [

@@ -7,6 +7,7 @@ from .decorators import (
     diagnostic_provider,
     scheduled_task,
 )
+from .files import PluginFileStat
 from .plugin_base import PluginBase
 from .plugin_manager import PluginManager
 from .scopes import PluginScope
@@ -14,6 +15,7 @@ from .task_loop import task_loop
 
 __all__ = [
     "PluginBase",
+    "PluginFileStat",
     "PluginManager",
     "PluginScope",
     "AppAPI",

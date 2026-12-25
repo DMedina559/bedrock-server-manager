@@ -19,11 +19,16 @@ from ...api import plugins as plugins_api
 from ...context import AppContext
 from ...core.files import FileSizeLimitError
 from ...models import (
+    DeletePluginCredentialsRequest,
+    DeletePluginCredentialsResponse,
     DeletePluginResponse,
+    GetPluginCredentialsRequest,
+    GetPluginCredentialsResponse,
     GetPluginSettingsRequest,
     GetPluginSettingsResponse,
     GetPluginStatusesRequest,
     GetPluginStatusesResponse,
+    PluginCredentialsUpdatePayload,
     PluginSettingsPayload,
     PluginStatusSetPayload,
     PluginUploadResponse,
@@ -37,6 +42,8 @@ from ...models import (
     TriggerEventPayload,
     TriggerExternalAppEventRequest,
     TriggerExternalAppEventResponse,
+    UpdatePluginCredentialsRequest,
+    UpdatePluginCredentialsResponse,
     UpdatePluginSettingsRequest,
 )
 from ...plugins.installer import delete_user_plugin, install_uploaded_plugin
@@ -215,6 +222,10 @@ async def post_upload_plugin(
 )
 async def delete_plugin(
     plugin_name: str,
+    purge_credentials: bool = Query(
+        default=False,
+        description="Also permanently delete stored credentials for this plugin.",
+    ),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PLUGINS_MANAGE]
     ),
@@ -222,17 +233,22 @@ async def delete_plugin(
 ) -> DeletePluginResponse:
     """Delete a user-installed plugin or revert a built-in plugin override."""
     try:
-        result = await delete_user_plugin(app_context.plugin_manager, plugin_name)
+        result = await delete_user_plugin(
+            app_context.plugin_manager,
+            plugin_name,
+            purge_credentials=purge_credentials,
+        )
     except FileNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
     logger.info(
-        "User '%s' deleted user plugin '%s' (reverted_to_builtin=%s).",
+        "User '%s' deleted user plugin '%s' (reverted_to_builtin=%s, credentials_purged=%s).",
         current_user.username,
         result.plugin_name,
         result.reverted_to_builtin,
+        result.credentials_purged,
     )
     return result
 
@@ -374,5 +390,89 @@ async def update_plugin_settings(
             scope=payload.scope,
             server_name=payload.server_name,
         ),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/api/plugins/{plugin_name}/credentials",
+    operation_id="get_plugin_credentials",
+    response_model=GetPluginCredentialsResponse,
+)
+async def get_plugin_credentials(
+    plugin_name: str,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLUGINS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetPluginCredentialsResponse:
+    """Return configured-vs-unset status metadata and write-only schema for a plugin's credentials."""
+    logger.debug(
+        "Get plugin credentials status request for '%s' by '%s'.",
+        plugin_name,
+        current_user.username,
+    )
+    return await plugins_api.get_plugin_credentials(
+        GetPluginCredentialsRequest(target_plugin_name=plugin_name),
+        app_context=app_context,
+    )
+
+
+@router.put(
+    "/api/plugins/{plugin_name}/credentials",
+    operation_id="update_plugin_credentials",
+    response_model=UpdatePluginCredentialsResponse,
+)
+async def update_plugin_credentials(
+    plugin_name: str,
+    payload: PluginCredentialsUpdatePayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> UpdatePluginCredentialsResponse:
+    """Write or replace a plugin's managed credentials without returning stored secret values."""
+    logger.info(
+        "User '%s' updated credentials for plugin '%s' (replace=%s, fields=%d).",
+        current_user.username,
+        plugin_name,
+        payload.replace,
+        len(payload.credentials),
+    )
+    return await plugins_api.update_plugin_credentials(
+        UpdatePluginCredentialsRequest(
+            target_plugin_name=plugin_name,
+            credentials=payload.credentials,
+            replace=payload.replace,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.delete(
+    "/api/plugins/{plugin_name}/credentials",
+    operation_id="delete_plugin_credentials",
+    response_model=DeletePluginCredentialsResponse,
+)
+async def delete_plugin_credentials(
+    plugin_name: str,
+    field: str | None = Query(
+        default=None,
+        description="Optional single credential field to remove; omit to delete all managed credentials.",
+    ),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> DeletePluginCredentialsResponse:
+    """Delete all managed credentials or a single credential field for a plugin."""
+    logger.info(
+        "User '%s' deleted credentials for plugin '%s' (field=%s).",
+        current_user.username,
+        plugin_name,
+        field or "*",
+    )
+    return await plugins_api.delete_plugin_credentials(
+        DeletePluginCredentialsRequest(target_plugin_name=plugin_name, field=field),
         app_context=app_context,
     )
