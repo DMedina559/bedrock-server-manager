@@ -36,15 +36,15 @@ class MyConfigurablePlugin(PluginBase):
 
 If you need to store global settings outside of your plugin's isolated namespace, you can use the custom global setting API. These are stored in the database under the `custom.` namespace.
 
-*   **Saving Data:** `await self.api.settings.set_custom_global_setting({"key": "my_global_key", "value": "my_value"})`
-*   **Loading Data:** `await self.api.settings.get_global_setting({"key": "custom.my_global_key"})`
+*   **Saving Data** (requires `settings:manage`): `await self.api.settings.set_custom_global_setting({"key": "my_global_key", "value": "my_value"})`
+*   **Loading Data** (requires `settings:read`): `await self.api.settings.get_global_setting({"key": "custom.my_global_key"})`
 
 ### 3. Server-Specific Custom Settings
 
 You can also store custom settings that apply only to a specific Minecraft server.
 
-*   **Saving Server Data:** `await self.api.server.set_custom_value({"server_name": "survival_world", "key": "some_key", "value": "some_value"})`
-*   **Loading Server Data:** `await self.api.server.get_setting({"server_name": "survival_world", "key": "custom.some_key"})`
+*   **Saving Server Data** (requires `servers:configure`): `await self.api.server.set_custom_value({"server_name": "survival_world", "key": "some_key", "value": "some_value"})`
+*   **Loading Server Data** (requires `servers:read`): `await self.api.server.get_setting({"server_name": "survival_world", "key": "custom.some_key"})`
 
 API reads return a response model; read its `.value` attribute. Settings contain
 JSON values. Changing a returned dictionary does not save it; call the setter
@@ -75,8 +75,10 @@ labels, help text, booleans, choices, numbers, and nested objects. Complex value
 and plugins without a model use a JSON editor. The backend validates complete
 settings objects before writing to the dedicated `plugin_settings` table.
 Existing `get_plugin_setting` and `set_plugin_setting` methods remain supported;
-reads include declared defaults, and writes also enforce the model. Validation
-applies to administrative edits through global settings as well.
+reads include declared defaults, and writes also enforce the model. Plugin-local
+settings are edited through `/api/plugins/{plugin_name}/settings`, while
+`global_settings_model` namespaces are validated through both global settings and
+scoped plugin settings endpoints.
 
 Schema changes take effect after plugin discovery/reload. Invalid existing values
 must be corrected before the next write. Plugins decide when to reread settings;
@@ -97,6 +99,7 @@ class Settings(BaseModel):
     servers: list[ExistingServerName] = Field(default_factory=list)
 
 class MyPlugin(PluginBase):
+    version = "1.0.0"
     settings_model = Settings
 ```
 
@@ -107,7 +110,7 @@ References must name a registered server with an executable and
 checks the name format; pass `context={"server_names": names}` to validate
 existence outside the settings service.
 
-Plugins can request current valid names without sampling server processes:
+Plugins declaring `permissions = ["servers:read"]` can request current valid names without sampling server processes:
 
 ```python
 result = await self.api.server.get_valid_names(request={})
@@ -125,9 +128,9 @@ When your plugin needs to store larger JSON documents, plain-text templates, bin
 
 | Method | Signature | Description |
 |---|---|---|
-| `write_plugin_file` | `await self.api.runtime.write_plugin_file(filename, value, *, scope="private", format="json") -> Path` | Atomically write a file inside the selected plugin data root and return its resolved `Path`. |
+| `write_plugin_file` | `await self.api.runtime.write_plugin_file(filename, value, *, scope="private", format="json") -> None` | Atomically write a file inside the selected plugin data root (creating nested parent directories automatically). |
 | `read_plugin_file` | `await self.api.runtime.read_plugin_file(filename, *, scope="private", format="json")` | Read and decode a file from the selected plugin data root. |
-| `get_plugin_data_path` | `await self.api.runtime.get_plugin_data_path(filename="", *, scope="private") -> Path` | Resolve a validated directory (`filename=""`) or file path inside the selected plugin data root, creating parent directories as needed. |
+| `get_plugin_data_path` | `await self.api.runtime.get_plugin_data_path(filename="", *, scope="private") -> Path` | Resolve a validated directory (`filename=""`) or file path inside the selected plugin data root (ensures the scope root directory exists). |
 
 ### Storage scopes and directory roots
 
@@ -137,7 +140,7 @@ When your plugin needs to store larger JSON documents, plain-text templates, bin
 
 ### Supported file formats (`format`)
 
-- **`format="json"` (default):** `write_plugin_file` serializes JSON-compatible values (`dict`, `list`, `str`, `int`, `float`, `bool`, `None`) with 2-space indentation and rejects `NaN`/`Infinity`. `read_plugin_file` parses and returns the decoded Python value.
+- **`format="json"` (default):** `write_plugin_file` serializes JSON-compatible values (`dict`, `list`, `str`, `int`, `float`, `bool`, `None`) and rejects `NaN`/`Infinity`. `read_plugin_file` parses and returns the decoded Python value.
 - **`format="text"`:** `write_plugin_file` requires a `str` and writes UTF-8 text; `read_plugin_file` decodes and returns a UTF-8 `str`.
 - **`format="bytes"`:** `write_plugin_file` requires `bytes` or `bytearray`; `read_plugin_file` returns raw `bytes`.
 
@@ -165,11 +168,11 @@ for path in private_dir.glob("cache/*.json"):
 
 ### Path validation, atomic writes, and restricted directories
 
-- **Relative path validation (`safe_name`):** `filename` must be a relative POSIX path (1–1024 characters) using forward slashes (`/`). Absolute paths, backslashes (`\`), drive letters (`C:`), control characters, `.` or `..` traversal segments, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) raise `ValueError`.
-- **Symlink rejection:** Every path component from `<config_dir>/plugins` down to the target file is checked for symbolic links; symlinks anywhere in the chain are rejected (`ValueError: Plugin file path may not traverse symlinks`).
-- **Atomic writes & permissions:** Writes use temporary sibling files and atomic replacement, applying `0o700` to directories and `0o600` to files on POSIX (and restricted owner DACLs on Windows).
-- **Restricted `<config_dir>/credentials/` directory:** Application secrets (`jwt_secret.key`, `encryption_key.key`, `internal_service_token.key`) live in `<config_dir>/credentials/` and are never accessible through `read_plugin_file`, `write_plugin_file`, or `get_plugin_data_path`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs prevent accidental path bugs and traversal, not hostile OS-level access.
-- **Generation binding:** Capabilities from an unloaded or reloaded plugin generation are revoked and raise `PluginCapabilityError`.
+- **Relative path validation (`safe_name`):** `filename` must be a relative POSIX path (1–1024 characters) using forward slashes (`/`). Absolute paths, backslashes (`\`), drive letters (`C:`), control characters, `.` or `..` traversal segments, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) raise `BackupRestoreError` (`BSMError`).
+- **Symlink rejection:** Every path component from `<config_dir>/plugins` down to the target file is checked for symbolic links; symlinks anywhere in the chain are rejected (`UserInputError: Plugin paths must not follow symbolic links.`).
+- **Atomic writes & permissions:** Writes use temporary sibling files and atomic replacement, applying `0o600` to written files on POSIX (and restricted owner DACLs on Windows).
+- **Restricted `<config_dir>/credentials/` directory:** Application secrets (`backup.key`, `jwt.key`, `mfa.key`) live in `<config_dir>/credentials/` and are never accessible through `read_plugin_file`, `write_plugin_file`, or `get_plugin_data_path`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs prevent accidental path bugs and traversal, not hostile OS-level access.
+- **Generation binding:** Capabilities from an unloaded or reloaded plugin generation are revoked and raise `RuntimeError`.
 
 ### Host filesystem permissions and system paths (`permissions`)
 
@@ -247,7 +250,7 @@ let a plugin choose another plugin's identity. Bulk global settings reads requir
 setting requires its specific `path:<name>` grant instead of general settings access;
 restricted bootstrap, credentials and plugin roots remain inaccessible.
 
-Ordinary global/server setting writes and server-settings restores validate changed registered namespaces at the storage transaction boundary, before database commit and state publication. Stored values remain when a plugin is disabled or removed; discovery retains models for installed disabled plugins, and refreshes registrations when plugins reload.
+Ordinary global/server setting writes and server-settings restores validate changed registered namespaces at the storage transaction boundary, before database commit and state publication. Stored values and models remain while an installed plugin is disabled; removing (uninstalling) a plugin from disk or dropping a declared scope/field prunes orphaned settings during plugin reconciliation.
 
 `GET /api/plugins/{plugin_name}/settings` and `PUT /api/plugins/{plugin_name}/settings` accept `scope` and optional `server_name` parameters and return the scope's model schema for the frontend editor.
 

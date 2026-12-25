@@ -2,14 +2,14 @@
 
 BSM ships built-in plugins for common server lifecycle and maintenance automation. Check the plugin management view for enabled state and settings; optional policies should match your installation's needs.
 
-| Plugin | Behavior |
-|---|---|
-| Autostart (`autostart_plugin`) | Starts servers configured for autostart during application startup |
-| Backup on start (`backup_on_start`) | Defaults to world-only protection before starting; contents and encryption are configurable, and its failure policy can cancel startup |
-| Update before start (`update_before_start`) | Checks updates for servers configured for autoupdate |
-| Server lifecycle notifications (`server_lifecycle_notifications`) | Warns connected players before server maintenance; configured delays affect operation duration |
-| World operation notifications (`world_operation_notifications`) | Announces supported world operations |
-| Auto reload configuration (`auto_reload_config`) | Sends supported Bedrock reload commands after access-file changes |
+| Plugin | Default | Behavior |
+|---|---|---|
+| Autostart (`autostart_plugin`) | Enabled | Starts servers configured for autostart during application startup |
+| Backup on start (`backup_on_start`) | Disabled | Defaults to world-only protection before starting; contents and encryption are configurable, and its failure policy can cancel startup |
+| Update before start (`update_before_start`) | Enabled | Checks updates for servers configured for autoupdate |
+| Server lifecycle notifications (`server_lifecycle_notifications`) | Enabled | Warns connected players before stop, update, or delete operations and waits configured settle delays |
+| World operation notifications (`world_operation_notifications`) | Enabled | Warns connected players before world export, import, or reset operations |
+| Auto reload configuration (`auto_reload_config`) | Enabled | Sends supported Bedrock reload commands after access-file changes |
 
 Content upload and download are built-in core endpoints (`/api/content/...`), not plugins.
 
@@ -37,9 +37,7 @@ if you also want a separate snapshot after updating and before launch. Independe
 later starts require their own backup. `require_complete_backup` continues to
 control cancellation when a required pre-start backup cannot complete.
 
-Starting an already-running server skips pre-start automation. An update's own
-restart does not trigger another automatic update check. Logs explain when a
-qualifying backup is reused.
+Starting an already-running server skips pre-start automation. Restarts triggered inside an update, a backup with `stop_start_server: true`, or a backup restore skip redundant automatic update checks and pre-start backups. Logs explain when a qualifying backup is reused.
 
 See [the backup and restore guide](backups.md#back-up-before-starting-minecraft)
 for content modes, encryption overrides and pre-start timing.
@@ -50,32 +48,24 @@ Configure these plugins under **Plugins → Plugin Settings** in the Web UI.
 
 ### `server_lifecycle_notifications`
 
-Broadcasts in-game `say` warnings before stopping, restarting, updating, or deleting a running server, and announces when a server starts or finishes updating.
+Broadcasts in-game `say` warnings when players are connected before stopping (`before_server_stop`), updating (`before_server_update`), or deleting (`before_delete_server_data`) a running server, and applies configurable settle delays around stops and starts:
 
 | Setting | Default | Range | Description |
 |---|---|---|---|
-| `notify_on_start` | `true` | `bool` | Send an in-game message after a server starts |
-| `notify_before_stop` | `true` | `bool` | Warn players and wait `stop_countdown_seconds` before stopping |
-| `stop_countdown_seconds` | `10` | `0`–`300` | Delay in seconds after the stop warning before stopping |
-| `notify_before_restart` | `true` | `bool` | Warn players and wait `restart_countdown_seconds` before restarting |
-| `restart_countdown_seconds` | `10` | `0`–`300` | Delay in seconds after the restart warning before restarting |
-| `notify_on_update` | `true` | `bool` | Announce before and after server updates |
-| `update_countdown_seconds` | `10` | `0`–`300` | Delay in seconds before stopping a running server for an update |
-| `notify_before_delete` | `true` | `bool` | Warn players before a running server is stopped for deletion |
-| `delete_countdown_seconds` | `10` | `0`–`300` | Delay in seconds before stopping a server for deletion |
+| `stop_warning_delay` | `3` | `0`–`300` | Seconds to warn connected players before stopping a server (skipped when no players are online) |
+| `post_stop_settle_delay` | `1` | `0`–`60` | Seconds to wait after a server stops (`after_server_stop`) for resources to settle |
+| `post_start_settle_delay` | `1` | `0`–`60` | Seconds to wait after a server starts (`after_server_start`) for initialization |
 
 ### `world_operation_notifications`
 
-Broadcasts in-game announcements and countdowns around world exports, imports, and resets.
+Broadcasts in-game `say` warnings to connected players before world export, import, or reset operations (skipped when no players are online):
 
 | Setting | Default | Range | Description |
 |---|---|---|---|
-| `notify_on_export` | `true` | `bool` | Announce when a world export starts and finishes |
-| `notify_on_import` | `true` | `bool` | Warn players before importing a world and announce completion |
-| `import_countdown_seconds` | `10` | `0`–`300` | Countdown in seconds before stopping the server for a world import |
-| `notify_on_reset` | `true` | `bool` | Warn players before resetting a world and announce completion |
-| `reset_countdown_seconds` | `15` | `0`–`300` | Countdown in seconds before stopping the server for a world reset |
+| `notify_export` | `true` | `bool` | Warn connected players before exporting a world (`before_world_export`) |
+| `notify_import` | `true` | `bool` | Warn connected players before importing a world (`before_world_import`) |
+| `notify_reset` | `true` | `bool` | Warn connected players before resetting a world (`before_world_reset`) |
 
 ### `autostart_plugin`, `update_before_start`, and `auto_reload_config`
 
-`autostart_plugin` and `update_before_start` do not use plugin-wide settings tables; instead, they read each server's per-server **Autostart** (`server_info.autostart`) and **Autoupdate** (`server_info.autoupdate`) toggles configured on the server's settings page. Similarly, `auto_reload_config` automatically triggers console reloads on allowlist and permission updates whenever the plugin is enabled and requires no plugin settings.
+`autostart_plugin` and `update_before_start` do not use plugin-wide settings tables; instead, they read each server's per-server **Autostart** (`settings.autostart`) and **Autoupdate** (`settings.autoupdate`) toggles configured on the server's settings page. Similarly, `auto_reload_config` automatically triggers console reloads on allowlist and permission updates whenever the plugin is enabled and requires no plugin settings.

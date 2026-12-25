@@ -24,20 +24,27 @@ Subsystem cards expose health and observations for individual parts of the appli
 
 ## Read the diagnostic API
 
-Use your normal administrator authentication:
+All routes below require `diagnostics:read` (granted to `admin` by default, or via selectable account permissions / unrestricted integration tokens):
 
 | Route | Operation ID | Purpose |
 |---|---|---|
-| `GET /api/diagnostics` | `get_application_diagnostics` | Current subsystem observations |
-| `GET /api/diagnostics/{subsystem}` | `get_subsystem_diagnostics` | One subsystem, such as `events` or `storage` |
+| `GET /api/diagnostics` | `get_application_diagnostics` | Current observations across all 11 built-in subsystems (`runtime`, `state`, `storage`, `events`, `transport`, `plugins`, `tasks`, `processes`, `metrics`, `backups`, `scheduler`) plus enabled plugin providers |
+| `GET /api/diagnostics/{subsystem}` | `get_subsystem_diagnostics` | One subsystem (e.g., `events`, `storage`, or `plugin:<plugin_name>:<name>`) |
 | `GET /api/diagnostics/activity` | `get_diagnostic_activity` | Global active/recent events and operations, plus listener configuration |
 | `GET /api/diagnostics/history` | `get_diagnostic_history` | Retained sanitized failure and lifecycle records |
 | `GET /api/diagnostics/runs` | `get_diagnostic_runs` | Retained records grouped by application instance |
 | `GET /api/diagnostics/trace/{correlation_id}` | `get_diagnostic_trace` | Correlated live events, tasks, and retained records |
 | `GET /api/diagnostics/report` | `get_diagnostic_report` | Current observations and bounded history for a support report |
 | `POST /api/diagnostics/compare` | `compare_diagnostic_snapshots` | Compare two diagnostic snapshots and return up to 200 metadata deltas |
-| `GET /api/events` | `get_event_catalog` | Public event contract catalog, schemas, and registered listener counts |
+| `GET /api/events` | `list_application_events` | Public event contract catalog and payload schemas |
 | `GET /api/events/activity` | `get_event_activity` | Active and recent event emissions and listener delivery stats (`EventActivityQuery`) |
+
+```sh
+# Fetch current diagnostics snapshot or download a support report
+curl -H "Authorization: Bearer bsm_it_your_token" http://127.0.0.1:11325/api/diagnostics
+curl -H "Authorization: Bearer bsm_it_your_token" -o bsm-report.json \
+  http://127.0.0.1:11325/api/diagnostics/report
+```
 
 History accepts `limit` (1–200), `subsystem`, `instance_id`, `correlation_id`, `owner`, `code`, `outcome`, and `operation_id`. Results are newest first. Pass `next_cursor` as `cursor` to continue without duplicating records with equal timestamps; `truncated` indicates more matching records. Runs summarize retained records, not complete process lifetimes. A missing closing record does not prove that an instance crashed. The event catalog and filtered event details remain available through `/api/events` and `/api/events/activity`.
 
@@ -47,7 +54,7 @@ Every section identifies its owner, collection time, source observation time, la
 
 Runtime observations include lifecycle phase and stage. Event observations include capacity, pending workers/waits, owner timeout counts, and recent listener outcomes. Storage observations summarize domain transactions, including the last observed success or failure. Task observations omit arguments, result payloads, usernames, and exception text. WebSocket sends are serialized per client with a bounded waiting queue. `web.outbound_queue_limit` defaults to 64 outstanding sends per client; overflow rejects the newest send. Delivery receipts still report actual sends. Diagnostics expose pending/active sends, high-water marks, drops, timeouts, and fixed disconnect reasons without client identities.
 
-Metrics include collection timing, failures, missed intervals, warm-up, and unavailable measurements. Storage includes lock contention and reload outcomes. Plugins include versions, owned listeners/workers/providers/tasks, transitions, and drain failures. Tasks include safe operation names, cancellation state, and correlation IDs. Progress remains unavailable until the running task calls `self.api.runtime.report_task_progress(percent)`. Traces connect these observations without exposing task arguments or event payloads.
+Metrics include collection timing, failures, missed intervals, warm-up, and unavailable measurements. Storage includes lock contention and reload outcomes. Plugins include versions, owned listeners/workers/providers/tasks, transitions, and drain failures. Tasks include safe operation names, cancellation state, and correlation IDs. Progress remains unavailable until the running task calls `await self.api.runtime.report_task_progress(percent)`. Traces connect these observations without exposing task arguments or event payloads.
 
 ## What survives restarts
 
@@ -63,7 +70,7 @@ The report contains metadata only, but plugin names and event names can still id
 
 Enabled plugins can contribute bounded numeric and boolean telemetry under `plugin:<plugin_name>:<name>`.
 
-- Each section identifies its owning plugin, health (`ok`, `degraded`, `unknown`, or `unavailable`), units, and freshness. Arbitrary state dumps and string values are excluded so plugin telemetry cannot leak secrets or large payloads into support reports.
+- Each provider returns `PluginValues` with `health` (`ok`, `degraded`, or `unknown`), numeric/boolean/`None` values, and optional units; the enclosing `DiagnosticSection.status` reports `unavailable` if the provider fails or times out. Arbitrary state dumps and string values are excluded so plugin telemetry cannot leak secrets or large payloads into support reports.
 - Providers are automatically removed when a plugin is unloaded, and registration limits (`diagnostics.max_providers` and `diagnostics.max_providers_per_owner`) bound provider counts globally and per plugin. Registry diagnostics show configured limits, ownership, pending providers, failures, timeouts, and rejected registrations.
 
 For declaring `@diagnostic_provider` methods and `PluginValues` in your own plugin, see [Write a plugin](../developer/plugins/introduction.md#diagnostic-and-websocket-data-providers).
@@ -80,7 +87,7 @@ Event observations limit both record counts and nested listener/failure/delivery
 
 ## Compare snapshots
 
-`POST /api/diagnostics/compare` (`compare_diagnostic_snapshots`) accepts `before` and `after` snapshots and returns up to 200 metadata changes. Administrator authentication is required. Save the original JSON snapshots to compare observations later.
+`POST /api/diagnostics/compare` (`compare_diagnostic_snapshots`) accepts `{"before": <snapshot>, "after": <snapshot>}` and returns up to 200 metadata changes (`diagnostics:read` required). Save the original JSON snapshots to compare observations later.
 
 Comparisons include subsystem health, numeric observations, and plugin status/generation changes. Numeric deltas require snapshots from the same instance in chronological order. Counter decreases and instance changes are marked as resets instead of negative activity. Gauge decreases can still have valid negative deltas. Comparisons are observations, not an atomic transaction history.
 

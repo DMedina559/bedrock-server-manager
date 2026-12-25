@@ -98,7 +98,7 @@ For transport-only topic data and live dashboards, use
 
 ## Diagnostics and limits
 
-`events.diagnostics()` requires `diagnostics:read` for explicitly scoped plugins and
+`events.diagnostics()` requires `diagnostics:read` and
 returns copied metadata for current and recent dispatches,
 including pending worker and wait counts, workers and timeouts by owner,
 rejections by reason, per-listener subscription IDs, callback names, durations, outcomes,
@@ -106,9 +106,8 @@ listener failures, delivery counts, and correlation IDs.
 Payloads and exception messages are not retained. History is bounded and held in
 memory; it is not a replay log and does not survive a restart.
 
-Administrators can read `GET /api/events` for the event catalog and JSON payload
-schemas, and `GET /api/events/activity` for diagnostics. These routes require
-administrator authentication. The external trigger endpoint accepts only custom
+Clients with `diagnostics:read` (`admin` by default) can read `GET /api/events` for the event catalog and JSON payload
+schemas, and `GET /api/events/activity` for diagnostics. The external trigger endpoint accepts only custom
 events and returns a typed dispatch summary.
 
 The `events` settings section controls `history_limit` (200), `max_active` (256),
@@ -370,6 +369,8 @@ events or expose another plugin's private payloads.
 ```python
 from bedrock_server_manager import EventActivityQuery, OperationActivityQuery
 
+# events.activity(), operations.activity(), and diagnostics.get_diagnostic_activity()
+# all require declaring permissions = ["diagnostics:read"].
 self.api.events.observe_all(self.on_any_event)
 activity = self.api.events.activity(EventActivityQuery(server_name="example"))
 operations = self.api.operations.activity(OperationActivityQuery(server_name="example"))

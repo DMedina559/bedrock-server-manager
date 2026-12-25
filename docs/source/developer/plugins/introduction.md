@@ -58,11 +58,11 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 
 ### Diagnostic providers (`@diagnostic_provider`)
 
-Decorate an `async def` method with `@diagnostic_provider("name")` (or `@diagnostic_provider` to use the method name) to expose live plugin telemetry in `/api/diagnostics/plugins` (`plugin:<plugin_name>:<name>`).
+Decorate an `async def` method with `@diagnostic_provider("name")` (or `@diagnostic_provider()` with parentheses to use the method name) to expose live plugin telemetry in `GET /api/diagnostics` and `GET /api/diagnostics/plugin:<plugin_name>:<name>`.
 
 - Providers **must be asynchronous** (`async def`). Synchronous functions raise a `ValueError` during registration.
-- Return a flat mapping (`dict[str, int | float | bool]`) or `PluginValues(health=..., values={...}, units={...}, labels={...})` with at most 32 keys. Only booleans and finite numbers (`int`, `float`) are accepted; strings, nested objects, `None`, `NaN`, and `Infinity` are rejected so diagnostic snapshots cannot leak secrets or unbounded payloads.
-- Provider `health` defaults to `"unknown"`; pass `health="ok"` or `health="degraded"` on `PluginValues` when the provider has health evidence. Optional `units` may use `"count"`, `"seconds"`, `"milliseconds"`, `"bytes"`, or `"percent"`, and optional `labels` are bounded to 80 characters.
+- Providers **must return** a `PluginValues(health=..., values={...}, units={...})` instance (plain `dict` returns are rejected) with at most **50 keys**, each key 1–80 characters long. Only booleans, finite numbers (`int`, `float`), and `None` (to represent an unknown/unavailable reading) are accepted in `values`; strings, nested objects, `NaN`, and `Infinity` are rejected so diagnostic snapshots cannot leak secrets or unbounded payloads.
+- Provider `health` defaults to `"unknown"`; pass `health="ok"` or `health="degraded"` on `PluginValues` when the provider has health evidence. Optional `units` may use `"count"`, `"seconds"`, `"milliseconds"`, `"bytes"`, or `"percent"`.
 - Plugins can also read typed diagnostics through `self.api.diagnostics.get_application_diagnostics({})`, `get_diagnostic_history({})`, and `get_diagnostic_report({})` (requires `diagnostics:read`).
 
 ```python
@@ -93,10 +93,23 @@ class MyTelemetryPlugin(PluginBase):
 
 ### WebSocket data providers (`@data_provider`)
 
-Decorate an `async def` or synchronous method with `@data_provider("my_plugin:stats")` to answer client `{"action": "request", "topic": "my_plugin:stats", "params": {...}}` frames over `/ws`.
+Decorate an `async def` or synchronous method with `@data_provider("my_plugin:stats")` to answer client `{"action": "request", "topic": "my_plugin:stats", "data": {...}, "request_id": "req-1"}` frames over `/ws`.
 
 - The `topic` string is registered verbatim in the WebSocket connection manager. Prefix custom topics with `<plugin_name>:` (for example, `"my_plugin:stats"`) so they do not collide with core topics or other plugins.
-- The method receives keyword arguments matching the client's `params` dictionary and returns JSON-serializable data, which BSM sends back to the requesting client in a `{"type": "response", "topic": ..., "data": ...}` frame.
+- BSM inspects the handler signature and supplies matching parameters from `topic`, `data` (or `payload`), `client_id`, and `user` (or passes them positionally if none of those names are present). The JSON-serializable return value is sent back to the requesting client as `{"status": "success", "type": "response", "topic": ..., "data": ..., "request_id": ...}` (or `status: "error"` on failure).
+
+```python
+from bedrock_server_manager import PluginBase, data_provider
+
+
+class MyStatsPlugin(PluginBase):
+    version = "1.0.0"
+
+    @data_provider("my_stats_plugin:status")
+    async def get_status(self, data: dict | None = None, user=None):
+        server = (data or {}).get("server_name", "unknown")
+        return {"server": server, "healthy": True}
+```
 
 ### Capability permissions (`permissions = [...]`)
 
@@ -133,7 +146,7 @@ permission, and account permissions do not grant plugin capabilities.
 | `runtime:metrics` | Read application and host performance metrics |
 | `servers:read` | List servers and read their status, settings, and resource usage |
 | `servers:inspect` | Inspect server process ownership, readiness, and runtime capabilities |
-| `servers:logs` | Read server console log history, live log streams, and wait for matching live output |
+| `servers:logs` | Wait for matching live Bedrock server output (`server.wait_for_log`) |
 | `servers:command` | Send interactive console commands to running servers |
 | `servers:lifecycle` | Start, stop, and restart game servers |
 | `servers:configure` | Update per-server settings, autostart, and custom server values |

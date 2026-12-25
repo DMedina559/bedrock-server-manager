@@ -1,22 +1,91 @@
 # HTTP API and clients
 
-BSM exposes a typed HTTP API for integrations and the frontend. While the host is running, `/docs` provides interactive documentation and `/api/openapi.json` provides FastAPI's schema. Inspect the running installation's schema before constructing requests; model fields and routes can change between releases.
+BSM exposes a typed HTTP API for integrations and the frontend. While the host is running, `/docs` provides interactive Swagger UI and `/api/openapi.json` provides FastAPI's OpenAPI schema. Inspect the running installation's schema before constructing requests; model fields and routes can change between releases.
 
 ## Authenticate
 
-- **Named integration tokens (recommended for scripts and automation):** Create a scoped integration token (`bsm_it_...`) under **Account → Integrations** (`POST /api/account/tokens`) with only the permissions and servers the integration requires, and pass `Authorization: Bearer bsm_it_...`. Integration tokens survive interactive session logouts and can be rotated or revoked independently.
-- **Interactive login sessions:** Submit form-encoded `username` and `password` (plus `otp` when MFA is enabled, or complete WebAuthn passkey authentication via `/auth/passkey/options` and `/auth/passkey/verify`) to `POST /auth/token`. By default, `POST /auth/token` returns a bearer JWT (`Authorization: Bearer TOKEN`). Browser sessions send `X-BSM-Auth-Mode: cookie` to use an `HttpOnly` session cookie and supply `X-CSRF-Token` (from `X-BSM-CSRF-Token`) on state-changing requests.
+- **Named integration tokens (recommended for scripts and automation):** Create a scoped integration token (`bsm_it_...`) under **Account → Integrations** (`POST /api/account/tokens`, requires recent interactive verification) with only the permissions and servers the integration requires, and pass `Authorization: Bearer bsm_it_...`. Integration tokens survive interactive session logouts and can be rotated or revoked independently.
+- **Interactive login sessions:** Submit form-encoded `username` and `password` (plus optional `otp`, `remember_me`, `remember_device`, or `trusted_device_token`; or complete WebAuthn passkey authentication via `POST /auth/passkey/options` and `/auth/passkey/verify`) to `POST /auth/token`. If MFA is required, BSM returns `401` with `X-BSM-MFA: required` (or `X-BSM-MFA: passkey` for passkey-only accounts). Browser clients send `X-BSM-Auth-Mode: cookie` for `HttpOnly` session cookies and pass `X-CSRF-Token` (from `X-BSM-CSRF-Token`) on state-changing requests.
+- **Recent authentication step-up:** Sensitive account and security routes return `403` with `X-BSM-Recent-Auth: required` until the interactive session verifies within the last 5 minutes via `POST /api/account/security/verify` (or passkey step-up).
+
+```sh
+# 1. Obtain a session bearer token (add -d "otp=123456" if TOTP MFA is enabled)
+curl -X POST http://127.0.0.1:11325/auth/token \
+  -d "username=admin&password=your-password"
+
+# 2. Step-up verify, then mint a scoped integration token (201 Created)
+curl -X POST http://127.0.0.1:11325/api/account/security/verify \
+  -H "Authorization: Bearer <session_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "your-password"}'
+
+curl -X POST http://127.0.0.1:11325/api/account/tokens \
+  -H "Authorization: Bearer <session_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "ci-bot", "permissions": ["servers:read", "backups:create"], "expires_in_days": 30}'
+```
 
 Do not put tokens in URLs or commit them to scripts. Permissions are enforced by route dependencies (`x-bsm-access` in OpenAPI); see [HTTP permissions and browser authentication](../developer/http_access.md) and the [shutdown guide](web_runtime.md).
 
-## Handle responses
+## Handle responses, errors, and background tasks
 
-Validate successful response bodies against the endpoint's schema. For asynchronous operations, follow the returned task information through completion instead of treating acceptance as success. Distinguish validation errors, authentication/authorization failures, unavailable runtime state and domain-operation failures.
+- **Errors:** Failed requests return a structured error envelope (`{"error": {"code": "...", "message": "..."}}`). Session invalidation sets `X-BSM-Session-Invalid: 1`; enforced admin MFA onboarding sets `X-BSM-MFA-Enrollment: required`.
+- **Asynchronous tasks (`202 Accepted`):** Long-running operations (installs, backups, restores, batch addon changes) return a `task_id`. Poll `GET /api/tasks/status/{task_id}` (or listen to `task:<task_id>` over `/ws`) through terminal completion instead of treating acceptance as success.
+- **Shutdown:** During shutdown, new `/api/*` mutations receive HTTP `503`. A shutdown response with HTTP `202` confirms acceptance, not completed cleanup. Avoid blindly retrying destructive operations after a lost connection; inspect current server/task state first.
 
-During shutdown, new mutations receive HTTP 503. A shutdown response with HTTP 202 confirms acceptance, not completed cleanup. Avoid blindly retrying destructive operations after a lost connection; inspect current server/task state first.
+```sh
+curl -H "Authorization: Bearer bsm_it_your_token" \
+  http://127.0.0.1:11325/api/tasks/status/<task_id>
+```
+
+## Key API patterns
+
+### Batch addon mutations and optional restart
+
+All addon mutation endpoints (`addons:manage`) accept batch arrays, optional `stop_start_server` (default `false`) and `restart_only_on_success` (default `true`), and return `202 Accepted`:
+
+```sh
+# Install one or more staged addons with optional stop/restart
+curl -X POST http://127.0.0.1:11325/api/server/survival/addon/install \
+  -H "Authorization: Bearer bsm_it_your_token" \
+  -H "Content-Type: application/json" \
+  -d '{"files": ["pack1.mcaddon"], "stop_start_server": true, "restart_only_on_success": true}'
+
+# Enable / disable / uninstall (POST .../addon/enable, POST .../addon/disable, DELETE .../addon/uninstall)
+curl -X POST http://127.0.0.1:11325/api/server/survival/addon/enable \
+  -H "Authorization: Bearer bsm_it_your_token" \
+  -H "Content-Type: application/json" \
+  -d '{"addons": [{"pack_uuid": "00000000-0000-0000-0000-000000000001", "pack_type": "behavior"}]}'
+```
+
+`POST .../addon/reorder` (`{"pack_type", "uuids", ...}`) and `POST .../addon/subpack` (`{"pack_uuid", "pack_type", "subpack_name", ...}`) accept the same lifecycle flags.
+
+### Standardized batch server access-control endpoints
+
+Allowlist, permission, and ban endpoints accept typed `players` arrays and return `BatchOperationResponse` (`applied`, `skipped`, `failed`):
+
+- **Permissions (`permissions:read` / `permissions:manage`):** `GET /api/server/{server_name}/permissions/get` returns only entries configured in that server's `permissions.json` (use `GET /api/players/get` for the global player directory). `POST .../permissions/set` takes `{"players": [{"xuid": "...", "name": "...", "permission": "operator"}]}`.
+- **Allowlist (`allowlist:read` / `allowlist:manage`):** `POST .../allowlist/add` takes `{"players": [{"name": "Steve", "ignoresPlayerLimit": false}]}`; `DELETE .../allowlist/remove` takes `{"players": ["Steve"]}`.
+- **Bans (`bans:read` / `bans:manage`):** `POST .../bans/add` takes `{"players": [{"xuid": "...", "name": "...", "reason": "..."}]}`; `DELETE .../bans/remove` takes `{"players": ["<xuid>"]}`.
+
+### Selectable account permissions, invitations, and previews
+
+- `GET /api/access/policy` (`account:read`): Catalog of built-in and plugin permissions.
+- `GET/PUT /api/access/users/{user_id}/permissions` & `POST .../permissions/preview` (`access:manage`): Switch an account between `"role"` and `"custom"` permissions (`{"mode": "custom", "permissions": [...]}`).
+- `GET/PUT /api/access/users/{user_id}/servers` & `POST .../servers/preview` (`access:manage`): Restrict an account to `"assigned"` servers (`{"mode": "assigned", "grants": [{"server_id": "<32-hex>", "permissions": [...]}]}`).
+- `POST /api/account/tokens/preview` (`tokens:manage`): Preview effective scopes before creating a token.
+- `POST /api/register/generate-token` (`users:manage`, plus `access:manage` for `"custom"`): Create a 24-hour invitation with `{"role", "permission_mode", "permissions"}`.
+- Callers cannot grant permissions they do not hold (`403`), cannot modify their own permissions (`409`), and cannot remove `users:manage`/`access:manage` from the last active admin (`409`).
+
+### Custom Bedrock server ZIP uploads
+
+- `GET /api/downloads/list` (`downloads:read`): List uploaded custom ZIPs and metadata.
+- `POST /api/downloads/custom/upload?overwrite=false` (`downloads:manage`, multipart `file`): Upload and validate a custom server `.zip` (`409` on conflict unless `overwrite=true`, `413` above `web.max_content_upload_bytes`).
+- `DELETE /api/downloads/custom/{filename}` (`downloads:manage`): Delete a custom ZIP.
+- Pass `"server_version": "CUSTOM"` and `"server_zip_path": "<filename>.zip"` to `POST /api/server/install`.
 
 ## Upgrade integrations
 
-Regenerate generated clients from the backend schema after contract changes. Verify request names, nullable fields, response models and error handling against the installed backend. Plugin-defined routes have their own contracts and authentication requirements.
+Regenerate generated clients from `/api/openapi.json` after contract changes. Verify request names, nullable fields, response models, and error handling against the installed backend. Plugin-defined routes have their own contracts and authentication requirements.
 
 Use [WebSockets](websockets.md) for live notifications; use HTTP state reads to reconcile after reconnecting.

@@ -17,7 +17,7 @@ Server-restricted principals cannot manage this installation-wide scheduler.
 3. Select the target **Server** and choose a **Task** from the unified task registry.
 4. Configure any task-specific options (rendered automatically from the task's schema).
 5. Choose the daily **Time** (`HH:MM` in 24-hour format), **Timezone** (IANA region), active **Weekdays**, **Catch up missed run**, and **Stagger window (minutes)**.
-6. Save the schedule. Newly created schedules start **paused** (`enabled: false`) unless explicitly enabled so you can review settings or test with **Run now** before activating recurring runs.
+6. Save the schedule. In the Web UI, newly created schedules start **paused** (`enabled: false`) unless explicitly enabled so you can review settings or test with **Run now** before activating recurring runs. When calling the HTTP API or `bsm-cli scheduler save` directly, `enabled` defaults to `true` unless set to `false` (or `--disabled`).
 
 Schedules and bounded run history persist in the database across BSM restarts. The **Scheduler** page shows each job's target server, task type, next scheduled occurrence, active retry/deferral time, recent outcomes, and whether its task handler is currently available. A running job must finish before its schedule can be deleted.
 
@@ -27,12 +27,12 @@ You can inspect and manage schedules from the command line with `bsm-cli`:
 
 ```console
 bsm-cli scheduler list
-bsm-cli scheduler list --server survival
-bsm-cli scheduler save daily-backup -s survival --task backup:create --time 03:00 --timezone America/Los_Angeles --weekdays 0,1,2,3,4,5,6 --enabled
-bsm-cli scheduler control daily-backup --action run_now
-bsm-cli scheduler control daily-backup --action pause
-bsm-cli scheduler control daily-backup --action resume
-bsm-cli scheduler delete daily-backup --yes
+bsm-cli scheduler list --server-name survival
+bsm-cli scheduler save daily-backup --server-name survival --task backup:create --time 03:00 --timezone America/Los_Angeles --enabled
+bsm-cli scheduler control daily-backup run-now --yes
+bsm-cli scheduler control daily-backup pause
+bsm-cli scheduler control daily-backup resume
+bsm-cli scheduler remove daily-backup
 ```
 
 ## Built-in scheduled tasks
@@ -41,7 +41,7 @@ All built-in tasks use a `<domain>:<action>` identifier.
 
 | Task | Options | Server Lock | Behavior |
 |---|---|---|---|
-| `backup:create` | `encrypted` (`bool \| null`), `mode` (`"world" \| "selected" \| "full" \| null`), `components` (`list[str] \| null`) | Yes | Create a `.bsmbackup` snapshot archive. Inherits global encryption and content settings when options are omitted. Full-directory mode (`mode="full"`) requires Minecraft to be stopped when the job runs. |
+| `backup:create` | `encrypted` (`bool \| null`), `mode` (`"world" \| "selected" \| "full" \| null`), `components` (`list[str] \| null`), `stop_start_server` (`bool`, default `false`) | Yes | Create a `.bsmbackup` snapshot archive. Inherits global encryption and content settings when options are omitted. Full-directory mode (`mode="full"`) requires Minecraft to be stopped unless `stop_start_server` is `true` (which stops a running server before capture and restarts it afterward). |
 | `backup:verify` | `minimum_age_hours` (`int`, `0–8760`, default `168`) | Yes | Verify unverified snapshot archives and archives whose last verification is older than `minimum_age_hours`. Does not create backups or stop Minecraft. |
 | `backup:prune` | None | Yes | Prune old backups for the selected server according to configured retention policies (`retention.backups`, daily/weekly/monthly buckets, and storage budget). |
 | `server:start` | None | Yes | Start the Bedrock server if it is not already running. |
@@ -82,9 +82,9 @@ Each schedule includes a `stagger_minutes` window (`0–120` minutes, default `1
 
 The **Scheduler** page and `bsm-cli scheduler control` provide three operational controls for each schedule:
 
-- **Run now (`run_now`):** Queues an immediate manual execution using a distinct manual slot identity. Manual runs do not consume or shift the next calendar occurrence.
+- **Run now (`run_now` in API / `run-now` in CLI):** Queues an immediate manual execution using a distinct manual slot identity. Manual runs do not consume or shift the next calendar occurrence.
 - **Pause / Resume (`pause` / `resume`):** Disables or enables future calendar claims. Pausing a schedule prevents new occurrences from starting; an execution that is already running continues to completion.
-- **Retry now (`retry_now`):** Immediately schedules a fresh attempt for a failed or exhausted slot without waiting for the next calendar day.
+- **Retry now (`retry`):** Immediately schedules a fresh attempt for a failed or exhausted slot without waiting for the next calendar day.
 
 Control requests can include the schedule's current `revision` so stale browser tabs reject conflicting edits. Accepting a control wakes the scheduler loop immediately; inspect the schedule's status and run history to confirm when the background execution finishes.
 
@@ -98,7 +98,7 @@ Schedule listings distinguish two timestamps:
 A newly created, edited, or re-enabled schedule begins with its next future occurrence. For existing enabled schedules:
 
 - **Catch-up enabled (`catch_up: true`, default):** If BSM was stopped when a scheduled time passed, startup runs only the single most recent missed occurrence (within the lookback window) rather than replaying every missed day.
-- **Catch-up disabled (`catch_up: false`):** Occurrences more than two minutes past their scheduled time are marked `skipped` (`Missed scheduled window`) rather than executed late.
+- **Catch-up disabled (`catch_up: false`):** Occurrences more than two minutes past their scheduled time are marked `skipped` (`missed_occurrence`) rather than executed late.
 
 `catch_up` only governs whether the first attempt of a missed occurrence starts late; once an occurrence has started, normal retry rules apply.
 
@@ -106,8 +106,8 @@ A newly created, edited, or re-enabled schedule begins with its next future occu
 
 Persisted database claims and completed-run reconciliation prevent duplicate executions for the same calendar occurrence across restarts:
 
-- **Automatic retries:** If a task fails, BSM retries up to **3 attempts** for that occurrence using exponential backoff (5 minutes, then 15 minutes) within a 24-hour retry window. After 3 failed attempts, the slot is marked exhausted until the next occurrence or an explicit **Retry now**.
-- **Interactive lock deferral:** Tasks that require exclusive server access (`requires_server_lock=True`) yield if an interactive operation (such as a manual backup, restore, or update) is already holding the server's operation lock. Similarly, `backup:verify` yields between archives if interactive work begins waiting on the lock. Deferred runs reschedule after 1 minute **without consuming one of the 3 failure attempts**.
+- **Automatic retries:** If a task fails, BSM retries up to **3 attempts** for that occurrence using exponential backoff (2 minutes after attempt 1, then 4 minutes after attempt 2) within a 24-hour retry window. After 3 failed attempts, the slot is marked exhausted until the next occurrence or an explicit **Retry now**.
+- **Interactive lock deferral:** Tasks that require exclusive server access (`requires_server_lock=True`) yield if an interactive operation (such as a manual backup, restore, or update) is already holding the server's operation lock. Similarly, `backup:verify` yields between archives if interactive work begins waiting on the lock. Deferred runs are re-evaluated on subsequent scheduler polls (`scheduler.poll_interval_seconds`, default 60s) **without consuming one of the 3 failure attempts**.
 - **Startup recovery:** If BSM crashes or is terminated while a scheduled run is in progress, startup reconciles completed artifacts (such as a finished snapshot archive for that slot) and otherwise records the interrupted attempt before scheduling any eligible retry.
 
 ### Concurrency and polling settings
