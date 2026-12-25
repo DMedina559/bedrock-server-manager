@@ -267,7 +267,7 @@ class BedrockProcessManager:
                 )
                 raise FileOperationError(
                     f"Failed to write status for server '{server_name}'."
-                )
+                ) from e
 
     async def _monitor_servers(self):  # noqa: C901
         """Monitors server processes and restarts them if they crash asynchronously.

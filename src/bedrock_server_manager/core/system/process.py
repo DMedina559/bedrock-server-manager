@@ -179,7 +179,6 @@ async def read_pid_from_file(pid_file_path: str) -> Optional[int]:
         raise MissingArgumentError("PID file path cannot be empty.")
 
     if not await aiofiles.ospath.exists(pid_file_path):
-        logger.debug("PID file not found: %s", pid_file_path)
         return None
 
     try:
@@ -362,7 +361,7 @@ async def verify_process_identity(  # noqa: C901
 
             return proc_name
 
-        proc_name = await run_in_thread(_verify)
+        await run_in_thread(_verify)
     except psutil.NoSuchProcess:
         raise ServerProcessError(
             f"Process with PID {pid} does not exist for verification."
@@ -373,10 +372,6 @@ async def verify_process_identity(  # noqa: C901
         raise SystemError(f"Error getting process info for PID {pid}: {e_psutil}.")
     except ServerProcessError:
         raise
-
-    logger.debug(
-        "Process %s (Name: %s) verified successfully against signature.", pid, proc_name
-    )
 
 
 def find_untracked_server_process(server_dir: str) -> Optional[int]:

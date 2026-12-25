@@ -26,6 +26,7 @@ _config_write_lock = threading.RLock()
 _custom_config_dir: str | None = None
 _custom_data_dir: str | None = None
 _custom_log_level: str | None = None
+_custom_console_log_level: str | None = None
 _custom_db_url: str | None = None
 
 
@@ -52,6 +53,16 @@ def set_custom_log_level(level: str | int | None) -> None:
         _custom_log_level = level.upper()
     else:
         _custom_log_level = None
+
+
+def set_custom_console_log_level(level: str | int | None) -> None:
+    global _custom_console_log_level
+    if isinstance(level, int):
+        level = logging.getLevelName(level)
+    if level:
+        _custom_console_log_level = level.upper()
+    else:
+        _custom_console_log_level = None
 
 
 def get_config_dir() -> str:
@@ -132,30 +143,46 @@ def _resolve_setting(
     config_key: str,
     default_val: Any,
 ) -> Any:
-    """
-    Resolves a setting in the order of precedence:
-    1. CLI Argument
-    2. Environment Variable
-    3. Configuration File
-    4. Default Value
-    """
-    if cli_val:
-        logger.debug("Configuration '%s' supplied by command line.", name)
+    """Resolve a setting: CLI arg > env var > config file > default."""
+    if cli_val is not None and cli_val != "":
         return cli_val
 
     env_val = os.getenv(env_var_name)
-    if env_val:
-        logger.debug(
-            "Configuration '%s' supplied by environment variable '%s'.",
-            name,
-            env_var_name,
-        )
+    if env_val is not None and env_val != "":
         return env_val
 
-    if config_key in config and config[config_key]:
+    if (
+        config_key in config
+        and config[config_key] is not None
+        and config[config_key] != ""
+    ):
         return config[config_key]
 
-    logger.debug("Configuration '%s' using its default.", name)
+    return default_val
+
+
+def _resolve_int_setting(
+    env_var_name: str,
+    config: Dict[str, Any],
+    config_key: str,
+    default_val: int,
+) -> int:
+    """Resolve an integer bootstrap setting: env var > config file > default."""
+    env_val = os.getenv(env_var_name)
+    if env_val is not None and env_val != "":
+        try:
+            return int(env_val)
+        except ValueError as error:
+            raise ConfigurationError(
+                f"Invalid integer value for {env_var_name}."
+            ) from error
+
+    if config_key in config and config[config_key] is not None:
+        val = config[config_key]
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ConfigurationError(f"Invalid integer value for '{config_key}'.")
+        return val
+
     return default_val
 
 
@@ -213,11 +240,42 @@ def load_config() -> Dict[str, Any]:
         env_var_name=f"{env_name}_LOG_LEVEL",
         config=config,
         config_key="logging_level",
-        default_val="INFO",
+        default_val="DEBUG",
     )
     if isinstance(final_log_level, str):
         final_log_level = final_log_level.upper()
     final_config["logging_level"] = final_log_level
+
+    final_console_log_level = _resolve_setting(
+        name="console_log_level",
+        cli_val=_custom_console_log_level or _custom_log_level,
+        env_var_name=f"{env_name}_CONSOLE_LOG_LEVEL",
+        config=config,
+        config_key="console_logging_level",
+        default_val="INFO",
+    )
+    if isinstance(final_console_log_level, str):
+        final_console_log_level = final_console_log_level.upper()
+    final_config["console_logging_level"] = final_console_log_level
+
+    final_config["log_keep"] = _resolve_int_setting(
+        env_var_name=f"{env_name}_LOG_KEEP",
+        config=config,
+        config_key="log_keep",
+        default_val=5,
+    )
+    final_config["log_max_bytes"] = _resolve_int_setting(
+        env_var_name=f"{env_name}_LOG_MAX_BYTES",
+        config=config,
+        config_key="log_max_bytes",
+        default_val=10 * 1024 * 1024,
+    )
+    final_config["log_backup_count"] = _resolve_int_setting(
+        env_var_name=f"{env_name}_LOG_BACKUP_COUNT",
+        config=config,
+        config_key="log_backup_count",
+        default_val=4,
+    )
 
     try:
         return BootstrapConfig.model_validate(final_config).model_dump(mode="json")
@@ -302,3 +360,78 @@ def set_config_value(key: str, value: Any):
             current = child
         current[parts[-1]] = value
         save_config(config)
+
+
+def get_explicit_logging_overrides() -> Dict[str, Any]:
+    """Return logging settings explicitly configured via CLI, env vars, or JSON."""
+    raw = _read_raw_config()
+    overrides: Dict[str, Any] = {}
+    if _custom_log_level:
+        overrides["logging_level"] = _custom_log_level
+    elif os.getenv(f"{env_name}_LOG_LEVEL"):
+        overrides["logging_level"] = str(os.getenv(f"{env_name}_LOG_LEVEL")).upper()
+    elif "logging_level" in raw and raw["logging_level"]:
+        overrides["logging_level"] = str(raw["logging_level"]).upper()
+
+    if _custom_console_log_level:
+        overrides["console_logging_level"] = _custom_console_log_level
+    elif _custom_log_level:
+        overrides["console_logging_level"] = _custom_log_level
+    elif os.getenv(f"{env_name}_CONSOLE_LOG_LEVEL"):
+        overrides["console_logging_level"] = str(
+            os.getenv(f"{env_name}_CONSOLE_LOG_LEVEL")
+        ).upper()
+    elif "console_logging_level" in raw and raw["console_logging_level"]:
+        overrides["console_logging_level"] = str(raw["console_logging_level"]).upper()
+
+    for key, env_key in (
+        ("log_keep", f"{env_name}_LOG_KEEP"),
+        ("log_max_bytes", f"{env_name}_LOG_MAX_BYTES"),
+        ("log_backup_count", f"{env_name}_LOG_BACKUP_COUNT"),
+    ):
+        env_val = os.getenv(env_key)
+        if env_val is not None and env_val != "":
+            try:
+                overrides[key] = int(env_val)
+            except ValueError as error:
+                raise ConfigurationError(
+                    f"Invalid integer value for {env_key}."
+                ) from error
+        elif key in raw and raw[key] is not None:
+            overrides[key] = raw[key]
+    return overrides
+
+
+def get_logging_config() -> Dict[str, Any]:
+    """Return effective DB-free logging configuration from bootstrap config."""
+    config = load_config()
+    return {
+        "logging_level": config["logging_level"],
+        "console_logging_level": config["console_logging_level"],
+        "log_keep": config["log_keep"],
+        "log_max_bytes": config["log_max_bytes"],
+        "log_backup_count": config["log_backup_count"],
+    }
+
+
+def update_logging_config(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Persist logging settings to the DB-free bootstrap JSON and return effective values."""
+    allowed = {
+        "logging_level",
+        "console_logging_level",
+        "log_keep",
+        "log_max_bytes",
+        "log_backup_count",
+    }
+    unknown = set(updates) - allowed
+    if unknown:
+        raise ConfigurationError(
+            f"Unsupported logging configuration keys: {', '.join(sorted(unknown))}"
+        )
+    with _config_write_lock:
+        raw = _read_raw_config()
+        for key, value in updates.items():
+            if value is not None:
+                raw[key] = value
+        save_config(raw)
+    return get_logging_config()

@@ -23,11 +23,6 @@ class ServerInstallation:
 
     async def validate_installation(self) -> bool:
         """Validates the installation directory, executable, and server.properties."""
-        self.logger.debug(
-            "Validating installation for server '%s' in directory: %s",
-            self.server.server_name,
-            self.server.paths.server_dir,
-        )
         if not await aiofiles.ospath.isdir(self.server.paths.server_dir):
             raise AppFileNotFoundError(self.server.paths.server_dir, "Server directory")
         if not await aiofiles.ospath.isfile(self.server.paths.bedrock_executable_path):
@@ -38,9 +33,6 @@ class ServerInstallation:
             raise AppFileNotFoundError(
                 self.server.paths.server_properties_path, "Server properties file"
             )
-        self.logger.debug(
-            "Server '%s' installation validation successful.", self.server.server_name
-        )
         return True
 
     async def is_installed(self) -> bool:

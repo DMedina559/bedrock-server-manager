@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from ...error import BackupRestoreError, SendCommandError, ServerProcessError
 from ...events.player import PlayerSnapshot, publish_player_snapshot
+from ...logging import RepeatedFailureReporter
 from ...utils.threads import run_in_thread
 
 if TYPE_CHECKING:
@@ -65,6 +66,7 @@ class PlayerIdentityWriter:
         self._task: asyncio.Task | None = None
         self._closing = False
         self.last_error: str | None = None
+        self._failures = RepeatedFailureReporter(logger)
 
     def submit(self, name: str, xuid: str) -> None:
         if self._closing:
@@ -97,11 +99,13 @@ class PlayerIdentityWriter:
             while self.pending and not self._closing:
                 try:
                     await self.flush()
+                    self._failures.recover("player identity persistence")
                 except Exception as error:
                     self.last_error = type(error).__name__
-                    logger.warning(
-                        "Player identity persistence unavailable; retaining pending records",
-                        exc_info=True,
+                    self._failures.report(
+                        "player identity persistence",
+                        "Player identity persistence unavailable (%s): %s; retaining pending records.",
+                        error,
                     )
                     await asyncio.sleep(1)
                 else:
@@ -135,6 +139,8 @@ class OwnedBDSRun:
         on_exit: Callable[["OwnedBDSRun"], None],
     ) -> None:
         self.server = server
+        self.logger = logging.LoggerAdapter(logger, {"server_name": server.server_name})
+        self._failures = RepeatedFailureReporter(self.logger)
         sequence = server.operations.sequence()
         self.start_operation_ids = (
             tuple(
@@ -559,9 +565,12 @@ class OwnedBDSRun:
                     phase = self.phase
                     try:
                         await self.server.set_status_in_config(phase)
-                    except Exception:
-                        logger.warning(
-                            "Legacy status projection failed; retrying", exc_info=True
+                        self._failures.recover("legacy status projection")
+                    except Exception as error:
+                        self._failures.report(
+                            "legacy status projection",
+                            "Legacy status projection failed (%s): %s; retrying.",
+                            error,
                         )
                         self._effects.set()
                     else:
@@ -612,8 +621,12 @@ class OwnedBDSRun:
                     await asyncio.sleep(0.1)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                logger.warning("Process notifications failed; retrying", exc_info=True)
+            except Exception as error:
+                self._failures.report(
+                    "process notifications",
+                    "Process notifications failed (%s): %s; retrying.",
+                    error,
+                )
                 await asyncio.sleep(0.5)
                 self._effects.set()
 
@@ -695,6 +708,7 @@ class OwnedBDSRun:
                 }
                 self.ban_error = next(iter(delivery_errors.values()), None)
                 self.publish()
+                self._failures.recover("ban enforcement")
                 if self._bans_changed.is_set():
                     await asyncio.sleep(1)
             except asyncio.CancelledError:
@@ -703,8 +717,10 @@ class OwnedBDSRun:
                 self.ban_available = False
                 self.ban_error = f"Ban refresh failed: {type(error).__name__}"
                 self.publish()
-                logger.warning(
-                    "Ban enforcement failed; retaining retry state", exc_info=True
+                self._failures.report(
+                    "ban enforcement",
+                    "Ban enforcement failed (%s): %s; retaining retry state.",
+                    error,
                 )
                 await asyncio.sleep(1)
                 self._bans_changed.set()

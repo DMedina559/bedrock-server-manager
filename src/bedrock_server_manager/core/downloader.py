@@ -599,8 +599,8 @@ class BedrockDownloader:
             keep_setting = self.settings.get("retention.downloads", 3)
             effective_keep = int(keep_setting)
             if effective_keep < 0:
-                self.logger.error(
-                    "Invalid DOWNLOAD_KEEP setting ('%s'). Must be >= 0. Skipping.",
+                self.logger.warning(
+                    "Invalid retention.downloads setting ('%s'). Must be >= 0. Skipping.",
                     keep_setting,
                 )
                 return

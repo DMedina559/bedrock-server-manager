@@ -1098,7 +1098,7 @@ class PluginManager:
         """Unloads all currently loaded plugins, cleans up background tasks, and purges imported modules."""
         self._check_lifecycle_task()
         async with self._lifecycle_lock:
-            logger.debug("--- Unloading all plugins ---")
+            logger.debug("Unloading all plugins.")
             tasks_to_await: List[asyncio.Task[Any]] = []
             errors: list[Exception] = []
             for plugin_instance in reversed(list(self.plugins)):
@@ -1737,7 +1737,7 @@ class PluginManager:
             if unload_errors:
                 self._set_runtime_status(plugin_key, "ERROR")
                 return False
-            logger.info("Plugin '%s' unloaded successfully.", plugin_key)
+            logger.debug("Plugin '%s' unloaded successfully.", plugin_key)
             return True
 
     def _can_replace_plugin(self, plugin_name: str) -> bool:

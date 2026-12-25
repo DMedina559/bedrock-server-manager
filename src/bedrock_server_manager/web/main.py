@@ -36,7 +36,7 @@ def create_server(
         ),
         lifespan="on",
     )
-    configure_web_logging()
+    configure_web_logging(debug=options.debug)
     server = uvicorn.Server(config)
     runtime.attach(lambda: setattr(server, "should_exit", True))
     return server

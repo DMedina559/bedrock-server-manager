@@ -56,7 +56,6 @@ def core_validate_server_name_format(server_name: str) -> None:
             "Invalid server name format. Only use letters (a-z, A-Z), "
             "numbers (0-9), hyphens (-), and underscores (_)."
         )
-    logger.debug("Server name '%s' format is valid.", server_name)
 
 
 # --- Server Discovery and Validation ---
@@ -67,18 +66,9 @@ async def validate_server(server_name: str, app_context: AppContext) -> bool:
     if not server_name:
         raise MissingArgumentError("Server name cannot be empty for validation.")
 
-    logger.debug("Validating server '%s' using BedrockServer class.", server_name)
     try:
         server_instance = app_context.get_server(server_name)
-        is_valid = await server_instance.is_installed()
-        if is_valid:
-            logger.debug("Server '%s' validation successful.", server_name)
-        else:
-            logger.debug(
-                "Server '%s' validation failed (directory or executable missing).",
-                server_name,
-            )
-        return is_valid
+        return await server_instance.is_installed()
     except (InvalidServerNameError, ResourceNotFoundError, AppFileNotFoundError):
         return False
 
@@ -123,16 +113,24 @@ async def get_servers_data(
                 ConfigurationError,
                 InvalidServerNameError,
             ) as e:
-                msg = f"Could not get info for server '{server_name_candidate}': {e}"
-                logger.warning(msg)
+                logger.warning(
+                    "Could not get info for server '%s': %s",
+                    server_name_candidate,
+                    e,
+                )
                 error_messages.append(
                     ResourceFailure(
                         resource=server_name_candidate, error=classify_failure(e).error
                     )
                 )
             except Exception as e:
-                msg = f"An unexpected error occurred while processing server '{server_name_candidate}': {e}"
-                log_operation_error(logger, msg, error=e)
+                log_operation_error(
+                    logger,
+                    "Unexpected error while processing server '%s': %s",
+                    server_name_candidate,
+                    e,
+                    error=e,
+                )
                 error_messages.append(
                     ResourceFailure(
                         resource=server_name_candidate, error=classify_failure(e).error

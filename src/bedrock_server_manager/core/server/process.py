@@ -70,9 +70,6 @@ class ServerProcess:
         asynchronously. Set reconcile=False for status reads that must not
         persist configuration or emit status-change hooks.
         """
-        self.logger.debug(
-            "Checking if server '%s' is running.", self.server.server_name
-        )
         process = self._process
         if isinstance(process, asyncio.subprocess.Process):
             if process.returncode is None:
@@ -381,7 +378,7 @@ class ServerProcess:
                 )
                 raise ServerStartError(
                     f"Failed to start server '{self.server.server_name}': {e}"
-                )
+                ) from e
 
     async def _stop_owned_run(self, run: OwnedBDSRun) -> None:
         """Stop and join generation cleanup before allowing identity reuse."""

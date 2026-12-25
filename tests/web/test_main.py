@@ -95,6 +95,14 @@ def test_web_logging_respects_verbosity_and_preserves_host_handlers(
         with caplog.at_level(logging.DEBUG):
             create_server(app_context, WebRunOptions(), WebRuntime())
             logger.info("GET /health 200")
+            logging.getLogger("uvicorn.error").info("connection open")
+        assert not any(
+            "GET /health" in record.message or record.message == "connection open"
+            for record in caplog.records
+        )
+        with caplog.at_level(logging.DEBUG):
+            create_server(app_context, WebRunOptions(debug=True), WebRuntime())
+            logger.info("GET /health 200")
         assert handler in logger.handlers
         assert logger.propagate
         assert any(

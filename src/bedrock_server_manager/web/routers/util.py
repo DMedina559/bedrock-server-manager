@@ -57,7 +57,6 @@ async def serve_custom_panorama_api(
     config directory isn't set, it falls back to serving a default panorama image from
     the static assets.
     """
-    logger.debug("Request received to serve custom panorama background.")
     config_dir = app_context.settings.config_dir
     if config_dir:
         # Check supported file types in order of preference
@@ -70,7 +69,6 @@ async def serve_custom_panorama_api(
         for filename, media_type in candidate_files:
             candidate_path = os.path.join(config_dir, filename)
             if await aiofiles.ospath.isfile(candidate_path):
-                logger.debug("Serving custom panorama from: %s", candidate_path)
                 return FileResponse(candidate_path, media_type=media_type)
     else:
         logger.warning("Config directory not set in settings.")
@@ -78,7 +76,6 @@ async def serve_custom_panorama_api(
     # Fallback to default asset if no custom panorama was found or config_dir is missing
     default_panorama_path = os.path.join(STATIC_DIR, "image", "panorama.png")
     if await aiofiles.ospath.isfile(default_panorama_path):
-        logger.debug("Serving default panorama from: %s", default_panorama_path)
         return FileResponse(default_panorama_path, media_type="image/png")
 
     logger.error("Default panorama not found at %s", default_panorama_path)

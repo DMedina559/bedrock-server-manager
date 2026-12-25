@@ -39,7 +39,11 @@ Start with `docker compose up -d` and inspect `docker compose logs bsm`. Open th
 | `BSM_CONFIG_DIR` | `/config` (recommended) | Configuration, database, logs, runtime, and credentials root |
 | `BSM_DATA_DIR` | `<config_dir>/data` | Server installations, backups, content, downloads, plugins, and themes |
 | `BSM_DB_URL` | SQLite under `<config_dir>/db/` | Optional external PostgreSQL, MySQL, or MariaDB connection URL |
-| `BSM_LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `BSM_LOG_LEVEL` | `DEBUG` | File logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) |
+| `BSM_CONSOLE_LOG_LEVEL` | `INFO` | Console/stdout logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) |
+| `BSM_LOG_KEEP` | `5` | Retained session log files per source (app and each server) |
+| `BSM_LOG_MAX_BYTES` | `10485760` | Maximum bytes per application log file before rotation |
+| `BSM_LOG_BACKUP_COUNT` | `4` | Rotated `.log.N` backup files retained per application log session |
 
 The image starts the web host using `HOST` and `PORT`, drops privileges to `PUID:PGID` (defaulting to `1000:1000`, the `bsm` account) after updating non-symlink ownership mismatches on `/config` and `/data` (and configured `BSM_CONFIG_DIR`/`BSM_DATA_DIR`), and includes a built-in `HEALTHCHECK` (`bedrock-server-manager web health --quiet`) that probes `/api/health` over loopback using the local runtime readiness token. Set `PUID` and `PGID` to match your host user when using bind mounts, or run the container directly with `--user <uid>:<gid>` (such as Kubernetes `runAsNonRoot: true`) once volume ownership matches. If an older container stored data under `/root/.config/bedrock-server-manager` without setting `BSM_CONFIG_DIR`, startup refuses to initialize a fresh config in `/home/bsm`—migrate that directory to `/config` with `BSM_CONFIG_DIR=/config` (or explicitly set `PUID=0` until migrated). Its backend installation includes external-database extras; `BSM_DB_URL` selects another database. Database storage outside these volumes needs its own backup policy.
 

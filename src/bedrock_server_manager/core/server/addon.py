@@ -402,9 +402,9 @@ class ServerAddons:
                 self.logger.debug("Detected .mcpack file type. Delegating.")
                 await self._process_mcpack_archive(addon_file_path)
             else:
-                err_msg = f"Unsupported addon file type: '{os.path.basename(addon_file_path)}'. Only .mcaddon and .mcpack are supported."
-                self.logger.error(err_msg)
-                raise UserInputError(err_msg)
+                raise UserInputError(
+                    f"Unsupported addon file type: '{os.path.basename(addon_file_path)}'. Only .mcaddon and .mcpack are supported."
+                )
 
     async def list_installed_addons(
         self, world_name: Optional[str] = None

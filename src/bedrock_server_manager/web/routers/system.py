@@ -42,7 +42,6 @@ async def get_system_info(
     app_context: AppContext = Depends(get_app_context),
 ) -> GetSystemAndAppInfoResponse:
     """Return general system and application information."""
-    logger.debug("Request for system and app info.")
     from ...api.application import get_system_and_app_info
 
     return get_system_and_app_info(
@@ -61,7 +60,6 @@ async def get_themes(
     app_context: AppContext = Depends(get_app_context),
 ) -> ThemeListResponse:
     """Return a list of available themes (standard and custom)."""
-    logger.debug("Request for available themes.")
     STANDARD_THEMES = [
         "default",
         "light",
