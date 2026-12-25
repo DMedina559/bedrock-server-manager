@@ -22,6 +22,16 @@ from uuid import uuid4
 from securetar import SecureTarArchive, SecureTarHeader
 
 from ..config.const import get_installed_version
+from ..credentials import (
+    BackupCredentials,
+    atomic_bytes,
+    atomic_json,
+    copy_credentials_tree,
+    fsync_directory,
+    key_id,
+    private_directory,
+    protect,
+)
 from ..db.backup import (
     backup_database,
     get_current_db_revision,
@@ -44,15 +54,6 @@ from .archive import (
     header,
     publish_archive,
     safe_name,
-)
-from .credentials import (
-    BackupCredentials,
-    atomic_bytes,
-    atomic_json,
-    fsync_directory,
-    key_id,
-    private_directory,
-    protect,
 )
 from .models import (
     APP_COMPONENTS,
@@ -360,7 +361,7 @@ def create_app_backup(
             creds_path = Path(config_dir) / "credentials"
             if creds_path.is_dir():
                 creds_dst = content_dir / APP_PREFIXES["credentials"]
-                _copy_tree_filtered(creds_path, creds_dst)
+                copy_credentials_tree(creds_path, creds_dst)
 
         # 4. Plugins (user-installed plugin modules in data_dir/plugins -> data/plugins in archive)
         data_plugins_dir = Path(data_dir) / "plugins"

@@ -17,7 +17,7 @@ from uuid import uuid4
 import pyotp
 import qrcode
 import qrcode.image.svg
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
@@ -808,26 +808,13 @@ class SessionService:
             ]
 
     def _mfa_key_path(self) -> Path:
-        return Path(self.context.config_dir) / "credentials" / "mfa.key"
+        return Path(self.context.credentials.mfa.path)
 
     def _cipher(self, create=False):
-        from ..backups import credentials
         from ..error import ConfigurationError
 
-        path = self._mfa_key_path()
-        lock_path = path.parent / ".mfa.key.lock"
         try:
-            if create:
-                credentials.private_directory(path.parent)
-                with credentials.locked_credential_file(
-                    lock_path,
-                    busy_message="MFA key is busy; retry shortly.",
-                ):
-                    if not path.exists():
-                        credentials.atomic_bytes(path, Fernet.generate_key() + b"\n")
-            credentials.protect(path.parent, directory=True)
-            credentials.protect(path)
-            return Fernet(path.read_bytes().strip())
+            return self.context.credentials.mfa.cipher(create=create)
         except (OSError, ValueError, ConfigurationError) as error:
             raise HTTPException(
                 503,
@@ -885,9 +872,6 @@ class SessionService:
                     503, "Restore the existing MFA configuration key before enrollment"
                 )
         secret = pyotp.random_base32()
-        encrypted = await run_in_thread(
-            lambda: self._cipher(create=True).encrypt(secret.encode()).decode()
-        )
         uri = pyotp.TOTP(secret).provisioning_uri(
             name=username, issuer_name="Bedrock Server Manager"
         )
@@ -898,18 +882,25 @@ class SessionService:
             return base64.b64encode(stream.getvalue()).decode()
 
         svg = await run_in_thread(image)
-        async with self.context.storage.transaction() as session:
-            row = await session.get(AccountSecurity, owner_id)
-            if row and row.totp_secret:
-                raise HTTPException(409, "MFA is already enabled")
-            if row is None:
-                row = AccountSecurity(
-                    owner_id=owner_id, recovery_hashes=[], last_counter=-1, version=0
-                )
-                session.add(row)
-            row.version += 1
-            row.pending_secret = encrypted
-            row.pending_until = int(time.time()) + 600
+        async with self.context.credentials.mfa.async_lock():
+            encrypted = await run_in_thread(
+                lambda: self._cipher(create=True).encrypt(secret.encode()).decode()
+            )
+            async with self.context.storage.transaction() as session:
+                row = await session.get(AccountSecurity, owner_id)
+                if row and row.totp_secret:
+                    raise HTTPException(409, "MFA is already enabled")
+                if row is None:
+                    row = AccountSecurity(
+                        owner_id=owner_id,
+                        recovery_hashes=[],
+                        last_counter=-1,
+                        version=0,
+                    )
+                    session.add(row)
+                row.version += 1
+                row.pending_secret = encrypted
+                row.pending_until = int(time.time()) + 600
         return {
             "secret": secret,
             "provisioning_uri": uri,

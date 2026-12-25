@@ -272,6 +272,14 @@ def _inspect_staged_plugin(
                     raise UserInputError(
                         f"Plugin '{plugin_name}' attribute '{attr}' must be a Pydantic BaseModel subclass."
                     )
+                if attr == "credentials_model":
+                    from ..credentials.plugins import validate_credentials_model
+                    from ..error import ConfigurationError
+
+                    try:
+                        validate_credentials_model(model)
+                    except ConfigurationError as error:
+                        raise UserInputError(str(error)) from error
                 try:
                     model.model_json_schema()
                 except Exception as error:
@@ -372,6 +380,15 @@ async def install_uploaded_plugin(
         is_package = metadata.plugin_type == "package"
 
         async with plugin_manager._lifecycle_lock:
+            folded_name = plugin_name.casefold()
+            for existing_name in plugin_manager.plugin_config:
+                if (
+                    existing_name != plugin_name
+                    and existing_name.casefold() == folded_name
+                ):
+                    raise UserInputError(
+                        f"Plugin '{plugin_name}' collides case-insensitively with existing plugin '{existing_name}'."
+                    )
             existing_entries = plugin_manager.find_user_plugin_entries(plugin_name)
             if existing_entries and not overwrite:
                 raise FileExistsError(
@@ -488,6 +505,31 @@ async def delete_user_plugin(
                 f"Cannot purge credentials while reverting custom override for built-in plugin '{validated_name}'."
             )
 
+        if purge_credentials:
+            from .files import plugin_path
+
+            def _preflight_credential_purge() -> None:
+                creds_dir = plugin_path(
+                    plugin_manager.settings.config_dir,
+                    validated_name,
+                    scope="credentials",
+                )
+                if not creds_dir.exists() and not creds_dir.is_symlink():
+                    return
+                if creds_dir.is_symlink():
+                    raise UserInputError(
+                        f"Refusing to purge symlinked credentials directory for plugin '{validated_name}'."
+                    )
+                for root, dirs, files in os.walk(creds_dir, followlinks=False):
+                    root_path = Path(root)
+                    for entry in (*dirs, *files):
+                        if (root_path / entry).is_symlink():
+                            raise UserInputError(
+                                f"Refusing to purge credentials containing symlink '{entry}' for plugin '{validated_name}'."
+                            )
+
+            await run_in_thread(_preflight_credential_purge)
+
         existing_cfg = plugin_manager.plugin_config.get(validated_name)
         was_enabled = bool(
             existing_cfg.get("enabled", False)
@@ -505,14 +547,16 @@ async def delete_user_plugin(
                 else:
                     entry.unlink(missing_ok=True)
 
-        await run_in_thread(_remove_entries)
-        if purge_credentials:
-            credentials_purged = await run_in_thread(
-                purge_plugin_credentials,
-                plugin_manager.settings.config_dir,
-                validated_name,
-            )
-        await plugin_manager._synchronize_config_with_disk()
+        try:
+            await run_in_thread(_remove_entries)
+            if purge_credentials:
+                credentials_purged = await run_in_thread(
+                    purge_plugin_credentials,
+                    plugin_manager.settings.config_dir,
+                    validated_name,
+                )
+        finally:
+            await plugin_manager._synchronize_config_with_disk()
 
         if has_builtin and was_enabled:
             await plugin_manager.load_plugin_by_name(validated_name)

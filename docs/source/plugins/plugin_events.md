@@ -410,6 +410,30 @@ async def some_function(self, request, players, result, **kwargs):
 ---
 
 
+## `after_plugin_credentials_update`
+**Description:** Managed plugin credentials were updated, generated, or deleted; contains metadata only, never secret values.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `plugin_name, action`
+
+### Listener Signature:
+```python
+@app_event("after_plugin_credentials_update")
+async def some_function(self, plugin_name, action, fields, status, configured, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `plugin_name` | `str` |
+| `action` | `Literal['updated', 'generated', 'deleted']` |
+| `fields` | `list[str]` |
+| `status` | `Literal['unconfigured', 'incomplete', 'invalid', 'configured', 'corrupt']` |
+| `configured` | `bool` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_plugin_settings_update`
 **Description:** Triggered after 'update_plugin_settings'. No description.
 - **Cancellable:** No

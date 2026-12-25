@@ -397,14 +397,14 @@ async def test_scheduled_capture_uses_backup_hooks(
 def test_credentials_rotate_incompatible_keyring_and_stat_cache(tmp_path, monkeypatch):
     from pydantic import SecretStr
 
-    from bedrock_server_manager.backups import credentials as creds_module
-    from bedrock_server_manager.backups.credentials import (
+    from bedrock_server_manager.credentials import backup as creds_module
+    from bedrock_server_manager.credentials.backup import (
         BackupCredentials,
         KeyRecord,
         KeyStore,
         _serialize_keyring,
-        atomic_bytes,
     )
+    from bedrock_server_manager.credentials.storage import atomic_bytes
 
     creds = BackupCredentials(tmp_path)
     creds.directory.mkdir(parents=True, exist_ok=True)

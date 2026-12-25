@@ -21,6 +21,13 @@ from uuid import uuid4
 from pydantic import SecretStr
 
 from ..config.const import get_installed_version
+from ..credentials import (
+    BackupCredentials,
+    KeyRecord,
+    key_id,
+    private_directory,
+    protect,
+)
 from ..error import BackupRestoreError, ConfigurationError
 from ..events.operations import OperationName, report_operation_stage
 from ..logging import log_operation_error
@@ -47,13 +54,6 @@ from .archive import (
 )
 from .catalog import ManagedBackups, now
 from .contents import SelectableComponent
-from .credentials import (
-    BackupCredentials,
-    KeyRecord,
-    key_id,
-    private_directory,
-    protect,
-)
 from .models import (
     COMPONENTS,
     PACK_COMPONENTS,

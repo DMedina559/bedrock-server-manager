@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bedrock_server_manager.backups.credentials import (
+from bedrock_server_manager.credentials import (
     BACKUP_KEYRING_HEADER,
     BackupCredentials,
 )
@@ -406,7 +406,12 @@ async def test_sensitive_mutations_require_recent_verification_and_disable_revok
         )
 
     for method, path, body in [
-        ("POST", "/api/backups/keys", None),
+        ("POST", "/api/credentials/host/backup/rotate", None),
+        ("POST", "/api/credentials/host/jwt/rotate", None),
+        ("POST", "/api/credentials/host/mfa/rotate", None),
+        ("PUT", "/api/credentials/plugins/any", {"credentials": {}}),
+        ("POST", "/api/credentials/plugins/any/generate", {"force": False}),
+        ("DELETE", "/api/credentials/plugins/any", None),
         (
             "POST",
             f"/api/server/{real_bedrock_server.server_name}/backups/example.bsmbackup/export",

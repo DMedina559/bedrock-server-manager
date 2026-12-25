@@ -32,6 +32,8 @@ from bedrock_server_manager.models import (
     EnableAddonResponse,
     ExportWorldRequest,
     ExportWorldResponse,
+    GeneratePluginCredentialsRequest,
+    GeneratePluginCredentialsResponse,
     GetAllGlobalSettingsRequest,
     GetAllGlobalSettingsResponse,
     GetAllKnownPlayersRequest,
@@ -104,8 +106,12 @@ from bedrock_server_manager.models import (
     ListAvailableAddonsResponse,
     ListAvailableWorldsRequest,
     ListAvailableWorldsResponse,
+    ListHostCredentialsRequest,
+    ListHostCredentialsResponse,
     ListInstalledAddonsRequest,
     ListInstalledAddonsResponse,
+    ListPluginCredentialsRequest,
+    ListPluginCredentialsResponse,
     ListSchedulesRequest,
     ListSchedulesResponse,
     ListSnapshotsRequest,
@@ -146,6 +152,8 @@ from bedrock_server_manager.models import (
     RestoreRecoveryResponse,
     RestoreSnapshotRequest,
     RestoreSnapshotResponse,
+    RotateHostCredentialRequest,
+    RotateHostCredentialResponse,
     SaveScheduleRequest,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
@@ -354,6 +362,36 @@ class BanAPI(Protocol):
     ) -> RemoveServerBanResponse: ...
 
 
+class CredentialsAPI(Protocol):
+    async def delete_plugin_credentials(
+        self, request: DeletePluginCredentialsRequest | Mapping[str, object]
+    ) -> DeletePluginCredentialsResponse: ...
+
+    async def generate_plugin_credentials(
+        self, request: GeneratePluginCredentialsRequest | Mapping[str, object]
+    ) -> GeneratePluginCredentialsResponse: ...
+
+    async def get_plugin_credentials(
+        self, request: GetPluginCredentialsRequest | Mapping[str, object]
+    ) -> GetPluginCredentialsResponse: ...
+
+    async def list_host_credentials(
+        self, request: ListHostCredentialsRequest | Mapping[str, object]
+    ) -> ListHostCredentialsResponse: ...
+
+    async def list_plugin_credentials(
+        self, request: ListPluginCredentialsRequest | Mapping[str, object]
+    ) -> ListPluginCredentialsResponse: ...
+
+    async def rotate_host_credential(
+        self, request: RotateHostCredentialRequest | Mapping[str, object]
+    ) -> RotateHostCredentialResponse: ...
+
+    async def update_plugin_credentials(
+        self, request: UpdatePluginCredentialsRequest | Mapping[str, object]
+    ) -> UpdatePluginCredentialsResponse: ...
+
+
 class DiagnosticsAPI(Protocol):
     async def compare_diagnostic_snapshots(
         self, request: CompareDiagnosticSnapshotsRequest | Mapping[str, object]
@@ -437,14 +475,6 @@ class PlayerAPI(Protocol):
 
 
 class PluginsAPI(Protocol):
-    async def delete_plugin_credentials(
-        self, request: DeletePluginCredentialsRequest | Mapping[str, object]
-    ) -> DeletePluginCredentialsResponse: ...
-
-    async def get_plugin_credentials(
-        self, request: GetPluginCredentialsRequest | Mapping[str, object]
-    ) -> GetPluginCredentialsResponse: ...
-
     async def get_plugin_setting(
         self, request: GetPluginSettingRequest | Mapping[str, object]
     ) -> GetPluginSettingResponse: ...
@@ -476,10 +506,6 @@ class PluginsAPI(Protocol):
     async def trigger_external_app_event(
         self, request: TriggerExternalAppEventRequest | Mapping[str, object]
     ) -> TriggerExternalAppEventResponse: ...
-
-    async def update_plugin_credentials(
-        self, request: UpdatePluginCredentialsRequest | Mapping[str, object]
-    ) -> UpdatePluginCredentialsResponse: ...
 
     async def update_plugin_settings(
         self, request: UpdatePluginSettingsRequest | Mapping[str, object]
@@ -740,6 +766,10 @@ class RuntimeAPI(Protocol):
         scope: Literal["private", "public", "credentials"] = "private",
     ) -> PluginFileStat: ...
 
+    async def ensure_plugin_credentials(self) -> Any: ...
+
+    async def regenerate_plugin_credential(self, field_name: str) -> Any: ...
+
     async def get_plugin_data_path(
         self, filename: str = "", *, scope: Literal["private", "public"] = "private"
     ) -> Path: ...
@@ -794,6 +824,15 @@ API_METHODS: dict[str, dict[str, str]] = {
         "get_server_bans": "get_server_bans",
         "remove_server_ban": "remove_server_ban",
     },
+    "credentials": {
+        "delete_plugin_credentials": "delete_plugin_credentials",
+        "generate_plugin_credentials": "generate_plugin_credentials",
+        "get_plugin_credentials": "get_plugin_credentials",
+        "list_host_credentials": "list_host_credentials",
+        "list_plugin_credentials": "list_plugin_credentials",
+        "rotate_host_credential": "rotate_host_credential",
+        "update_plugin_credentials": "update_plugin_credentials",
+    },
     "diagnostics": {
         "compare_diagnostic_snapshots": "compare_diagnostic_snapshots",
         "get_application_diagnostics": "get_application_diagnostics",
@@ -821,8 +860,6 @@ API_METHODS: dict[str, dict[str, str]] = {
         "update_player": "update_player",
     },
     "plugins": {
-        "delete_plugin_credentials": "delete_plugin_credentials",
-        "get_plugin_credentials": "get_plugin_credentials",
         "get_plugin_setting": "get_plugin_setting",
         "get_plugin_settings": "get_plugin_settings",
         "get_plugin_statuses": "get_plugin_statuses",
@@ -831,7 +868,6 @@ API_METHODS: dict[str, dict[str, str]] = {
         "set_plugin_setting": "set_plugin_setting",
         "set_plugin_status": "set_plugin_status",
         "trigger_external_app_event": "trigger_external_app_event",
-        "update_plugin_credentials": "update_plugin_credentials",
         "update_plugin_settings": "update_plugin_settings",
     },
     "properties": {

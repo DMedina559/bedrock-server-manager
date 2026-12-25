@@ -40,6 +40,10 @@ OPENAPI_TAGS = [
             "Upload, download, and manage world and addon content archives.",
         ),
         ("Backup & Restore", "Create, list, prune, and restore server backups."),
+        (
+            "Credentials",
+            "Host encryption and signing keys and declarative plugin credentials.",
+        ),
         ("Downloads", "Downloaded Bedrock versions and cleanup."),
         ("Plugin Management", "Plugin discovery, configuration, events, and reloads."),
         ("Runtime", "Hosting runtime status and graceful shutdown."),

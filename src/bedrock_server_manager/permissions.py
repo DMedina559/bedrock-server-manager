@@ -53,7 +53,6 @@ class Permission(StrEnum):
     PLUGINS_MANAGE = "plugins:manage"
     SCHEDULER_READ = "scheduler:read"
     SCHEDULER_MANAGE = "scheduler:manage"
-    BACKUPS_KEYS = "backups:keys"
     BACKUPS_EXPORT = "backups:export"
     BACKUPS_DESTINATIONS = "backups:destinations"
     CONTENT_MANAGE = "content:manage"
@@ -66,6 +65,8 @@ class Permission(StrEnum):
     RUNTIME_SHUTDOWN = "runtime:shutdown"
     BANS_READ = "bans:read"
     BANS_MANAGE = "bans:manage"
+    CREDENTIALS_READ = "credentials:read"
+    CREDENTIALS_MANAGE = "credentials:manage"
 
 
 @dataclass(frozen=True)
@@ -273,9 +274,6 @@ PERMISSION_SPECS = MappingProxyType(
         Permission.SCHEDULER_MANAGE: PermissionSpec(
             "Configure and run installation-wide automation, including commands, updates, world resets and maintenance; jobs run as the application"
         ),
-        Permission.BACKUPS_KEYS: PermissionSpec(
-            "Manage backup encryption keys and export secret recovery credentials"
-        ),
         Permission.BACKUPS_EXPORT: PermissionSpec(
             "Export decrypted backup contents", resource="server"
         ),
@@ -313,6 +311,15 @@ PERMISSION_SPECS = MappingProxyType(
         ),
         Permission.BANS_MANAGE: PermissionSpec(
             "Ban or unban players on a server", resource="server"
+        ),
+        Permission.CREDENTIALS_READ: PermissionSpec(
+            "Inspect host and plugin credential status metadata without reading secret values",
+            delegatable=False,
+        ),
+        Permission.CREDENTIALS_MANAGE: PermissionSpec(
+            "Rotate host encryption and signing keys and manage plugin credentials",
+            delegatable=False,
+            step_up=True,
         ),
     }
 )

@@ -9,11 +9,7 @@ from ..context import AppContext
 from ..error import BSMError, UserInputError
 from ..events import trigger_event
 from ..models.plugins import (
-    DeletePluginCredentialsRequest,
-    DeletePluginCredentialsResponse,
     EventDispatchSummary,
-    GetPluginCredentialsRequest,
-    GetPluginCredentialsResponse,
     GetPluginSettingRequest,
     GetPluginSettingResponse,
     GetPluginSettingsRequest,
@@ -30,8 +26,6 @@ from ..models.plugins import (
     SetPluginStatusResponse,
     TriggerExternalAppEventRequest,
     TriggerExternalAppEventResponse,
-    UpdatePluginCredentialsRequest,
-    UpdatePluginCredentialsResponse,
     UpdatePluginSettingsRequest,
 )
 from ..plugins.api_bridge import api_method
@@ -264,73 +258,3 @@ async def update_plugin_settings(
         request.target_plugin_name, request.settings, request.scope, request.server_name
     )
     return SetPluginSettingResponse(message="Plugin settings saved.")
-
-
-@api_method("get_plugin_credentials", expose_to_plugins=False)
-async def get_plugin_credentials(
-    request: GetPluginCredentialsRequest, *, app_context: AppContext
-) -> GetPluginCredentialsResponse:
-    """Return configured/unset metadata and sanitized schema for a plugin's credentials."""
-    name = request.target_plugin_name
-    if app_context.plugin_service.get_plugin_state(name) is None:
-        raise UserInputError("Unknown plugin.")
-    status_data = await app_context.plugin_service.get_credentials_status(
-        name, config_dir=app_context.config_dir
-    )
-    return GetPluginCredentialsResponse.model_validate(status_data)
-
-
-@api_method("update_plugin_credentials", expose_to_plugins=False)
-async def update_plugin_credentials(
-    request: UpdatePluginCredentialsRequest, *, app_context: AppContext
-) -> UpdatePluginCredentialsResponse:
-    """Write or replace managed credentials for a plugin without returning secret values."""
-    name = request.target_plugin_name
-    if app_context.plugin_service.get_plugin_state(name) is None:
-        raise UserInputError("Unknown plugin.")
-    status_data = await app_context.plugin_service.update_credentials(
-        name,
-        request.credentials,
-        replace=request.replace,
-        config_dir=app_context.config_dir,
-    )
-    return UpdatePluginCredentialsResponse.model_validate(
-        {
-            **status_data,
-            "message": "Plugin credentials saved.",
-        }
-    )
-
-
-@api_method("delete_plugin_credentials", expose_to_plugins=False)
-async def delete_plugin_credentials(
-    request: DeletePluginCredentialsRequest, *, app_context: AppContext
-) -> DeletePluginCredentialsResponse:
-    """Delete all managed credentials or a single credential field for a plugin."""
-    name = request.target_plugin_name
-    if app_context.plugin_service.get_plugin_state(name) is None:
-        raise UserInputError("Unknown plugin.")
-    deleted, status_data = await app_context.plugin_service.delete_credentials(
-        name,
-        field=request.field,
-        config_dir=app_context.config_dir,
-    )
-    if request.field:
-        message = (
-            f"Credential field '{request.field}' deleted."
-            if deleted
-            else f"Credential field '{request.field}' was not set."
-        )
-    else:
-        message = (
-            "Plugin credentials deleted."
-            if deleted
-            else "No stored credentials to delete."
-        )
-    return DeletePluginCredentialsResponse.model_validate(
-        {
-            **status_data,
-            "deleted": deleted,
-            "message": message,
-        }
-    )

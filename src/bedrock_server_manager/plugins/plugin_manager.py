@@ -84,6 +84,10 @@ class PluginManager:
                         raise TypeError(
                             "Settings models must be Pydantic model classes"
                         )
+                    if attribute == "credentials_model":
+                        from ..credentials.plugins import validate_credentials_model
+
+                        validate_credentials_model(model)
                     model.model_json_schema()
             for registry, attribute in entries:
                 model = getattr(plugin_class, attribute, None)
@@ -830,26 +834,54 @@ class PluginManager:
                 for path, override in builtin_entries
             }
             seen: Set[str] = set()
+            seen_fold: dict[str, str] = {}
             merged: List[Tuple[Path, Optional[str], str, bool]] = []
             for path, override in user_entries:
                 name = override if override else path.stem
+                folded = name.casefold()
                 if name in seen:
                     continue
+                if folded in seen_fold:
+                    logger.warning(
+                        "Skipping plugin '%s' because its identifier collides case-insensitively with '%s'.",
+                        name,
+                        seen_fold[folded],
+                    )
+                    continue
                 seen.add(name)
+                seen_fold[folded] = name
                 merged.append((path, override, "user", name in builtin_names))
             for path, override in builtin_entries:
                 name = override if override else path.stem
+                folded = name.casefold()
                 if name in seen:
                     continue
+                if folded in seen_fold:
+                    logger.warning(
+                        "Skipping built-in plugin '%s' because its identifier collides case-insensitively with '%s'.",
+                        name,
+                        seen_fold[folded],
+                    )
+                    continue
                 seen.add(name)
+                seen_fold[folded] = name
                 merged.append((path, override, "builtin", False))
             # Support any extra custom plugin directories beyond index 1.
             for extra_dir in self.plugin_dirs[2:]:
                 for path, override in _scan_dir(extra_dir):
                     name = override if override else path.stem
+                    folded = name.casefold()
                     if name in seen:
                         continue
+                    if folded in seen_fold:
+                        logger.warning(
+                            "Skipping plugin '%s' because its identifier collides case-insensitively with '%s'.",
+                            name,
+                            seen_fold[folded],
+                        )
+                        continue
                     seen.add(name)
+                    seen_fold[folded] = name
                     merged.append((path, override, "user", name in builtin_names))
             return merged
 
@@ -1025,7 +1057,7 @@ class PluginManager:
     def _validate_static_mounts(
         self, plugin_name: str, mounts: list[Any], *, warn_invalid: bool = False
     ) -> list[tuple[str, Path, str]]:
-        from ..backups.credentials import CREDENTIALS_DIR_NAME
+        from ..credentials.storage import CREDENTIALS_DIR_NAME
         from .files import plugin_path
 
         allowed_roots: list[Path] = []
@@ -1175,6 +1207,10 @@ class PluginManager:
                                 priority=getattr(method, "_app_event_priority", 0),
                                 **getattr(method, "_app_event_options", {}),
                             )
+
+                    # Auto-initialize declarative auto_init=True credentials before on_load
+                    if plugin_name in self.credentials_models:
+                        await instance.ensure_plugin_credentials()
 
                     # Dispatch on_load so plugins initialize internal state (e.g. self.router)
                     await self.dispatch_event(instance, "on_load")
@@ -1938,6 +1974,9 @@ class PluginManager:
                             priority=getattr(method, "_app_event_priority", 0),
                             **getattr(method, "_app_event_options", {}),
                         )
+
+                if plugin_name in self.credentials_models:
+                    await instance.ensure_plugin_credentials()
 
                 await self.dispatch_event(instance, "on_load")
                 await self._register_plugin_extensions(

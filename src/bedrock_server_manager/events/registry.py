@@ -3,11 +3,11 @@
 from functools import reduce
 from operator import or_
 from threading import RLock
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, TypeAdapter
 
-from .models import EventCatalog, EventDefinition
+from .models import EventCatalog, EventDefinition, EventModel
 from .serialization import PRIVATE_FIELDS
 
 
@@ -133,4 +133,25 @@ builtin_events.register(
         public=False,
         description="Committed account security changes without credentials or factor secrets.",
     )
+)
+
+
+class PluginCredentialsUpdated(EventModel):
+    """Metadata-only payload emitted after managed plugin credentials change."""
+
+    plugin_name: str
+    action: Literal["updated", "generated", "deleted"]
+    fields: list[str]
+    status: Literal["unconfigured", "incomplete", "invalid", "configured", "corrupt"]
+    configured: bool
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_plugin_credentials_update",
+        phase="after",
+        identity_keys=("plugin_name", "action"),
+        description="Managed plugin credentials were updated, generated, or deleted; contains metadata only, never secret values.",
+    ),
+    PluginCredentialsUpdated,
 )

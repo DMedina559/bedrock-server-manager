@@ -20,8 +20,6 @@ from ...backups import transfer as backup_transfer
 from ...context import AppContext
 from ...models import (
     BackupHealthResponse,
-    BackupKeyInfo,
-    BackupKeysInfo,
     CleanupBackupDestinationRequest,
     CreateSnapshotRequest,
     DeleteSnapshotRequest,
@@ -357,71 +355,6 @@ async def export_snapshot(
         headers={
             "Content-Disposition": 'attachment; filename="decrypted.bsmbackup"',
             "Cache-Control": "no-store",
-        },
-    )
-
-
-@router.get(
-    "/api/backups/keys", operation_id="list_backup_keys", response_model=BackupKeysInfo
-)
-async def list_keys(
-    current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.BACKUPS_KEYS]
-    ),
-    app_context: AppContext = Depends(get_app_context),
-) -> BackupKeysInfo:
-    """List key identifiers without exposing recovery credentials."""
-    return await backup_transfer.list_backup_keys(app_context)
-
-
-@router.post(
-    "/api/backups/keys", operation_id="rotate_backup_key", response_model=BackupKeyInfo
-)
-@describe_access(
-    "permission",
-    additional_checks=["recent-interactive-verification"],
-)
-async def rotate_key(
-    request: Request,
-    current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.BACKUPS_KEYS]
-    ),
-    app_context: AppContext = Depends(get_app_context),
-) -> BackupKeyInfo:
-    """Generate a new active key and retain all previous keys."""
-    await require_recent_interactive(request, current_user, app_context)
-    return await backup_transfer.rotate_backup_key(app_context)
-
-
-@router.get(
-    "/api/backups/keys/{key_id}/emergency-kit",
-    operation_id="download_backup_emergency_kit",
-    response_class=Response,
-    responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}},
-)
-@describe_access(
-    "permission",
-    additional_checks=[
-        "interactive-recent-verification-or-explicit-integration-key-grant"
-    ],
-)
-async def emergency_kit(
-    key_id: str,
-    request: Request,
-    current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.BACKUPS_KEYS]
-    ),
-    app_context: AppContext = Depends(get_app_context),
-) -> Response:
-    """Export one recovery credential through a dedicated administrative route."""
-    await require_recent_interactive(request, current_user, app_context)
-    kit = await backup_transfer.get_backup_emergency_kit(app_context, key_id)
-    return Response(
-        kit,
-        media_type="text/plain",
-        headers={
-            "Cache-Control": "no-store",
-            "Content-Disposition": 'attachment; filename="bsm-backup-emergency-kit.txt"',
         },
     )
 
