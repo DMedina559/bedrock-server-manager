@@ -127,6 +127,8 @@ from bedrock_server_manager.models import (
     ReloadSinglePluginResponse,
     RemoveFromAllowlistRequest,
     RemoveFromAllowlistResponse,
+    RemovePermissionsRequest,
+    RemovePermissionsResponse,
     RemovePlayersRequest,
     RemovePlayersResponse,
     RemoveServerBanRequest,
@@ -395,6 +397,10 @@ class PermissionsAPI(Protocol):
     async def get_permissions(
         self, request: GetPermissionsRequest | Mapping[str, object]
     ) -> GetPermissionsResponse: ...
+
+    async def remove_permissions(
+        self, request: RemovePermissionsRequest | Mapping[str, object]
+    ) -> RemovePermissionsResponse: ...
 
     async def set_permissions(
         self, request: SetPermissionsRequest | Mapping[str, object]
@@ -755,6 +761,7 @@ API_METHODS: dict[str, dict[str, str]] = {
     "misc": {"prune_download_cache": "prune_download_cache"},
     "permissions": {
         "get_permissions": "get_permissions",
+        "remove_permissions": "remove_permissions",
         "set_permissions": "set_permissions",
     },
     "player": {

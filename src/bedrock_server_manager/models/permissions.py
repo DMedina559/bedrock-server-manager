@@ -63,6 +63,29 @@ class SetPermissionsResponse(BatchOperationResponse):
     pass
 
 
+class PermissionsRemovePayload(APIRequest):
+    """Request model for removing multiple player permissions by XUID."""
+
+    players: list[NonEmptyStr] = Field(
+        ...,
+        min_length=1,
+        description="List of player XUIDs to remove from permissions.",
+    )
+
+    @model_validator(mode="after")
+    def unique_xuids(self) -> Self:
+        _validate_unique_xuids(self.players)
+        return self
+
+
+class RemovePermissionsRequest(PermissionsRemovePayload):
+    server_name: ServerName
+
+
+class RemovePermissionsResponse(BatchOperationResponse):
+    pass
+
+
 class GetPermissionsRequest(APIRequest):
     server_name: ServerName
 

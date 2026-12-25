@@ -9851,6 +9851,103 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## RemovePermissionsRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "players": {
+      "description": "List of player XUIDs to remove from permissions.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "players",
+    "server_name"
+  ],
+  "title": "RemovePermissionsRequest",
+  "type": "object"
+}
+```
+
+## RemovePermissionsResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "server_name"
+  ],
+  "title": "RemovePermissionsResponse",
+  "type": "object"
+}
+```
+
 ## RemovePlayersRequest
 
 ```json

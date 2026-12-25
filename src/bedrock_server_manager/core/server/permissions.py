@@ -139,6 +139,71 @@ class ServerPermissions:
             [{"xuid": xuid, "permission": permission_level, "name": player_name}]
         )
 
+    async def remove_player_permissions_batch(
+        self, xuids: List[str]
+    ) -> Tuple[List[str], List[str]]:
+        """Remove permission entries for a batch of XUIDs and return ``(applied, skipped)``."""
+        async with self.server.get_file_lock(self.server.paths.permissions_json_path):
+            if not await aiofiles.ospath.isdir(self.server.paths.server_dir):
+                raise AppFileNotFoundError(
+                    self.server.paths.server_dir, "Server directory"
+                )
+            normalized = [str(xuid).strip() for xuid in xuids]
+            if not await aiofiles.ospath.isfile(
+                self.server.paths.permissions_json_path
+            ):
+                return [], normalized
+
+            try:
+                loaded_data = await load_json(self.server.paths.permissions_json_path)
+                permissions_list = [
+                    entry.model_dump(mode="json", exclude_unset=True)
+                    for entry in PERMISSIONS.validate_python(loaded_data)
+                ]
+            except ValueError as error:
+                raise ConfigParseError("Invalid permissions configuration.") from error
+            except OSError as e:
+                raise FileOperationError(
+                    f"Failed to read permissions '{self.server.paths.permissions_json_path}': {e}"
+                ) from e
+
+            existing_xuids = {
+                str(entry["xuid"])
+                for entry in permissions_list
+                if isinstance(entry, dict) and entry.get("xuid") is not None
+            }
+            to_remove = set(normalized)
+            applied = [xuid for xuid in normalized if xuid in existing_xuids]
+            skipped = [xuid for xuid in normalized if xuid not in existing_xuids]
+
+            if applied:
+                updated_list = [
+                    entry
+                    for entry in permissions_list
+                    if not (
+                        isinstance(entry, dict)
+                        and entry.get("xuid") is not None
+                        and str(entry["xuid"]) in to_remove
+                    )
+                ]
+                try:
+                    await save_json(
+                        updated_list,
+                        self.server.paths.permissions_json_path,
+                        indent=4,
+                    )
+                    self.logger.info(
+                        "Successfully removed permissions for %s player(s) for '%s'.",
+                        len(applied),
+                        self.server.server_name,
+                    )
+                except OSError as e:
+                    raise FileOperationError(
+                        f"Failed to write permissions '{self.server.paths.permissions_json_path}': {e}"
+                    ) from e
+
+            return applied, skipped
+
     async def get_formatted_permissions(self, storage: Any) -> List[Dict[str, Any]]:
         """Return permissions and maps XUIDs to known player names asynchronously."""
         if not await aiofiles.ospath.isdir(self.server.paths.server_dir):
