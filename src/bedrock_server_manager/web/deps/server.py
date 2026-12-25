@@ -14,7 +14,6 @@ async def validate_server_exists(
     app_context: AppContext = Depends(get_app_context),
 ) -> str:
     """Resolve a registered server or respond with HTTP 404."""
-    logger.debug("Dependency: Validating existence of server '%s'.", server_name)
     from ...utils import server as server_utils
 
     try:
@@ -29,7 +28,6 @@ async def validate_server_exists(
                 detail=f"Server '{server_name}' is not installed or the installation is invalid.",
             )
         # If server exists, the dependency does nothing and request proceeds.
-        logger.debug("Dependency: Server '%s' validated successfully.", server_name)
         return server_name  # Can return the validated item if needed by the route
 
     except InvalidServerNameError as e:  # If server_name format is invalid

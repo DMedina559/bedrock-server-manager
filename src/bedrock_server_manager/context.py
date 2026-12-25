@@ -11,6 +11,8 @@ from sqlalchemy import inspect, select
 
 from .services.lifecycle import LifecyclePhase, is_application_ready, run_stage
 
+logger = getLogger(__name__)
+
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop
 
@@ -199,6 +201,18 @@ class AppContext:
         self._log_level = None
         self._log_dir = None
 
+        from .logging import apply_logging_config
+
+        cfg = self.pre_app_config
+        apply_logging_config(
+            logging_level=str(cfg.get("logging_level", "DEBUG")),
+            console_logging_level=str(cfg.get("console_logging_level", "INFO")),
+            log_max_bytes=int(cfg["log_max_bytes"]) if "log_max_bytes" in cfg else None,
+            log_backup_count=(
+                int(cfg["log_backup_count"]) if "log_backup_count" in cfg else None
+            ),
+        )
+
         await self.settings.reload()
 
         if self._plugin_manager is not None:
@@ -258,7 +272,7 @@ class AppContext:
                         name, require_installation=False
                     ).backups.recover_pending_restore()
                 except Exception:
-                    getLogger(__name__).warning(
+                    logger.warning(
                         "Restore recovery for '%s' requires attention; the server remains blocked from starting.",
                         name,
                         exc_info=True,
@@ -297,14 +311,14 @@ class AppContext:
                 )
             self.lifecycle_phase = LifecyclePhase.READY
             self.scheduler._wake.set()
-            getLogger(__name__).info("Application runtime ready.")
+            logger.info("Application runtime ready.")
         except BaseException as error:
             self._startup_failed = True
             try:
                 await self.shutdown()
             except BaseException as cleanup_error:
                 error.add_note(f"Startup rollback also failed: {cleanup_error}")
-                getLogger(__name__).error("Startup rollback failed.", exc_info=True)
+                logger.error("Startup rollback failed.", exc_info=True)
             self.lifecycle_phase = LifecyclePhase.FAILED
             raise
 
@@ -358,7 +372,7 @@ class AppContext:
         """Quiesce producers, drain operations, and persist state before disposal."""
         errors: list[Exception] = []
         self.lifecycle_phase = LifecyclePhase.STOPPING
-        getLogger(__name__).info("Application runtime stopping.")
+        logger.info("Application runtime stopping.")
         timeout = self.settings.get("lifecycle.shutdown_timeout_seconds", 15.0)
         grace = self.settings.get("lifecycle.cancellation_grace_seconds", 2.0)
         started = self._started_components
@@ -382,7 +396,7 @@ class AppContext:
                 errors.append(failure)
                 if any(not task.done() for task in self._lifecycle_tasks):
                     self.lifecycle_phase = LifecyclePhase.FAILED
-                    getLogger(__name__).error(
+                    logger.error(
                         "Shutdown paused while lifecycle work drains; dependencies remain available."
                     )
                     raise ExceptionGroup("Application shutdown failed", errors)
@@ -478,7 +492,7 @@ class AppContext:
         )
         if errors:
             raise ExceptionGroup("Application shutdown failed", errors)
-        getLogger(__name__).info("Application runtime stopped.")
+        logger.info("Application runtime stopped.")
 
     @property
     def pre_app_config(self) -> Dict[str, Any]:
@@ -524,7 +538,7 @@ class AppContext:
     def log_level(self) -> str:
         """str: The application's configured log level."""
         if self._log_level is None:
-            self._log_level = str(self.pre_app_config.get("logging_level", "INFO"))
+            self._log_level = str(self.pre_app_config.get("logging_level", "DEBUG"))
         return self._log_level
 
     @property
@@ -812,7 +826,9 @@ class AppContext:
             self._log_streamer = LogStreamer(
                 connection_manager=self.connection_manager,
                 log_dir=self.log_dir,
-                server_provider=self.get_server,
+                server_provider=lambda name: self.get_server(
+                    name, require_installation=False
+                ),
             )
         return self._log_streamer
 

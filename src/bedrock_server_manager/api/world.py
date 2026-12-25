@@ -180,7 +180,7 @@ async def import_world(
     try:
         await server.operation_lock.acquire(timeout=300)
     except asyncio.TimeoutError:
-        logger.debug(
+        logger.warning(
             "An operation for '%s' is already in progress. Skipping concurrent import.",
             server_name,
         )
@@ -242,7 +242,7 @@ async def reset_world(
     try:
         await server.operation_lock.acquire(timeout=300)
     except asyncio.TimeoutError:
-        logger.debug(
+        logger.warning(
             "An operation for '%s' is already in progress. Skipping concurrent reset.",
             server_name,
         )

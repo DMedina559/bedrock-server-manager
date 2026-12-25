@@ -65,9 +65,7 @@ async def get_global_setting(
             require_plugin_permission(
                 app_context, plugin_name, PluginScope.SETTINGS_READ
             )
-    logger.debug("Reading global setting '%s'.", key)
     retrieved_value = app_context.settings.get(key)
-    logger.debug("Successfully read global setting '%s'.", key)
     return GetGlobalSettingResponse.model_validate(
         {"status": "success", "value": retrieved_value}
     )
@@ -81,7 +79,6 @@ async def get_all_global_settings(
     plugin_name: str | None = None,
 ) -> GetAllGlobalSettingsResponse:
     """Reads the entire global application settings configuration."""
-    logger.debug("Reading all global settings.")
     all_settings = dict(app_context.settings.state.settings.to_dict())
     if plugin_name is not None:
         paths = all_settings.get("paths")
@@ -97,7 +94,6 @@ async def get_all_global_settings(
                 all_settings.pop("paths", None)
         else:
             all_settings.pop("paths", None)
-    logger.debug("Successfully retrieved all global settings.")
     return GetAllGlobalSettingsResponse.model_validate(
         {"status": "success", "settings": all_settings}
     )

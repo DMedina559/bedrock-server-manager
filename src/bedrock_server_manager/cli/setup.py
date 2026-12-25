@@ -1,12 +1,17 @@
+import logging
+
 import click
 import questionary
 
 from ..config import bcm_config
 from ..config.const import app_name_title
 from ..context import AppContext
+from ..logging import log_operation_error
 from ..utils.general import run_async
 from .service import interactive_web_service_workflow
 from .utils import assert_bsm_offline_cli
+
+logger = logging.getLogger(__name__)
 
 
 def _ask_or_abort(answer):
@@ -143,4 +148,5 @@ def setup(ctx: click.Context):  # noqa: C901
     except (click.Abort, KeyboardInterrupt):
         click.secho("\nOperation cancelled.", fg="yellow")
     except Exception as e:
+        log_operation_error(logger, "Interactive setup failed: %s", e, error=e)
         raise click.ClickException("Configuration could not be completed.") from e

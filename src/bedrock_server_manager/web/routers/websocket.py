@@ -153,6 +153,7 @@ async def websocket_endpoint(  # noqa: C901
         await websocket.close(code=e.code, reason=e.reason)
         return
     except ValidationError:
+        logger.debug("WebSocket auth failed: Invalid authentication message.")
         await websocket.close(code=1008, reason="Invalid authentication message")
         return
     except Exception as e:
@@ -330,14 +331,10 @@ async def websocket_endpoint(  # noqa: C901
                             error=error,
                         )
 
-    except WebSocketDisconnect:
-        logger.debug("WebSocket client disconnected: %s", client_id)
-    except ConnectionResetError:
-        logger.debug("WebSocket client connection reset: %s", client_id)
+    except (WebSocketDisconnect, ConnectionResetError):
+        pass
     except RuntimeError as e:
-        if "WebSocket is not connected" in str(e):
-            logger.debug("WebSocket client disconnected (RuntimeError): %s", client_id)
-        else:
+        if "WebSocket is not connected" not in str(e):
             log_operation_error(
                 logger, "Error in WebSocket for client %s: %s", client_id, e, error=e
             )

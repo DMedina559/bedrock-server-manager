@@ -146,8 +146,14 @@ class ConnectionManager:
                 ),
                 timeout=self.io_timeout,
             )
-        except Exception:
-            logger.exception("Could not close revoked connection %s", client.id)
+        except Exception as error:
+            log_operation_error(
+                logger,
+                "Could not close revoked connection %s: %s",
+                client.id,
+                error,
+                error=error,
+            )
         finally:
             await self.disconnect(client.id, reason="authorization_changed")
 
@@ -218,7 +224,6 @@ class ConnectionManager:
             self.subscriptions[topic] = []
         if client_id not in self.subscriptions[topic]:
             self.subscriptions[topic].append(client_id)
-        logger.debug("Client %s subscribed to topic '%s'", client_id, topic)
 
     async def unsubscribe(self, client_id: str, topic: str):
         """Unsubscribes a client from a given topic."""
@@ -226,7 +231,6 @@ class ConnectionManager:
             self.subscriptions[topic].remove(client_id)
             if not self.subscriptions[topic]:
                 del self.subscriptions[topic]
-            logger.debug("Client %s unsubscribed from topic '%s'", client_id, topic)
 
     def has_subscribers(self, topic: str) -> bool:
         """Return whether any connected client is subscribed to topic or wildcard."""
@@ -253,7 +257,7 @@ class ConnectionManager:
             except Exception as error:
                 log_operation_error(
                     logger,
-                    "Error closing websocket for client %s: %s",
+                    "Error closing WebSocket for client %s: %s",
                     client.id,
                     error,
                     error=error,

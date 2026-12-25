@@ -91,9 +91,11 @@ def create_cli_app():
                     "Starting %s v%s (CLI context)...", app_name_title, __version__
                 )
             except Exception as log_setup_e:
-                print(
+                click.secho(
                     f"CRITICAL ERROR: Failed to set up logging: {log_setup_e}",
-                    file=sys.stderr,
+                    fg="red",
+                    bold=True,
+                    err=True,
                 )
                 sys.exit(1)
 

@@ -1,6 +1,5 @@
 import asyncio
 import codecs
-import hashlib
 import logging
 import os
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Optional
@@ -11,6 +10,7 @@ from pydantic import BaseModel
 
 from ..core.system import find_files
 from ..logging import RepeatedFailureReporter, get_application_log_path
+from ..logs.reader import compute_file_id, read_byte_page
 from .websocket_manager import ConnectionManager
 
 if TYPE_CHECKING:
@@ -82,6 +82,7 @@ class LogStreamer:
                 ] = []
 
                 files_to_watch: Dict[str, str] = {}  # topic -> file_path
+                resolved_servers: Dict[str, "BedrockServer"] = {}
 
                 # Check for app log subscription
                 for topic in ("app_log", "app_logs"):
@@ -104,6 +105,7 @@ class LogStreamer:
                         except Exception:
                             server = None
                         if server:
+                            resolved_servers[topic] = server
                             runs = server.process.console_runs
                             if runs:
                                 self._history_topics.add(topic)
@@ -120,11 +122,15 @@ class LogStreamer:
                 async def deliver(job):
                     async with delivery_slots:
                         callback, arguments = job
+                        delivery_key = (
+                            f"log-delivery:{arguments[0] if arguments else 'unknown'}"
+                        )
                         try:
                             await callback(*arguments)
+                            self._failures.recover(delivery_key)
                         except Exception as delivery_error:
                             self._failures.report(
-                                f"log-delivery:{arguments[0] if arguments else 'unknown'}",
+                                delivery_key,
                                 "Log delivery (%s) failed: %s",
                                 delivery_error,
                             )
@@ -133,19 +139,9 @@ class LogStreamer:
                 if deliveries:
                     await asyncio.gather(*(deliver(job) for job in deliveries))
                 watched = set(files_to_watch.items())
-                for topic in list(active_topics):
-                    if (
-                        topic.startswith("server_log:")
-                        and subscriptions.get(topic)
-                        and callable(self.server_provider)
-                    ):
-                        try:
-                            server = self.server_provider(topic.split(":", 1)[1])
-                        except Exception:
-                            server = None
-                        if server is not None:
-                            for run in server.process.console_runs:
-                                watched.add((topic, run.log_path))
+                for topic, server in resolved_servers.items():
+                    for run in server.process.console_runs:
+                        watched.add((topic, run.log_path))
                 for key in list(self.file_positions):
                     if key not in watched:
                         self.file_positions.pop(key, None)
@@ -180,6 +176,7 @@ class LogStreamer:
                 "historical": True,
                 "live": False,
             },
+            include_wildcard=False,
         )
 
     async def _process_runs(self, topic, runs) -> None:
@@ -191,11 +188,11 @@ class LogStreamer:
         cursor = self.file_positions.get(key)
         if cursor is None:
             cursor = run.journal[0][0] if run.journal else run.persisted_offset
+        file_id: str | None = None
         for start, data in list(run.journal):
             end = start + len(data)
             if end <= cursor:
                 continue
-            stat = await asyncio.to_thread(os.stat, run.log_path)
             decoder = self._decoders.setdefault(
                 key, codecs.getincrementaldecoder("utf-8")(errors="replace")
             )
@@ -204,21 +201,25 @@ class LogStreamer:
             offset = max(0, cursor - start)
             pending = len(decoder.getstate()[0])
             text = decoder.decode(data[offset:])
-            file_id = await asyncio.to_thread(self._file_id, run.log_path, stat)
-            await self.connection_manager.broadcast_to_topic(
-                topic,
-                {
-                    "type": "log_update",
-                    "topic": topic,
-                    "data": text,
-                    "start": start + offset - pending,
-                    "end": end - len(decoder.getstate()[0]),
-                    "file_id": file_id,
-                    "generation": run.generation,
-                    "live": not run.closed.is_set(),
-                    "gap": start > cursor,
-                },
-            )
+            if text:
+                if file_id is None:
+                    stat = await asyncio.to_thread(os.stat, run.log_path)
+                    file_id = await asyncio.to_thread(self._file_id, run.log_path, stat)
+                await self.connection_manager.broadcast_to_topic(
+                    topic,
+                    {
+                        "type": "log_update",
+                        "topic": topic,
+                        "data": text,
+                        "start": start + offset - pending,
+                        "end": end - len(decoder.getstate()[0]),
+                        "file_id": file_id,
+                        "generation": run.generation,
+                        "live": not run.closed.is_set(),
+                        "gap": start > cursor,
+                    },
+                    include_wildcard=False,
+                )
             cursor = end
         self.file_positions[key] = cursor
 
@@ -270,8 +271,7 @@ class LogStreamer:
 
     @staticmethod
     def _file_id(file_path: str, stat: os.stat_result) -> str:
-        identity = f"{os.path.realpath(file_path)}:{stat.st_dev}:{stat.st_ino}"
-        return hashlib.sha256(identity.encode()).hexdigest()
+        return compute_file_id(file_path, stat)
 
     async def read_history(
         self, topic: str, before: int | None = None, file_id: str | None = None
@@ -280,32 +280,14 @@ class LogStreamer:
         path = await self._resolve_topic_path(topic)
         if not path:
             raise FileNotFoundError("Log is unavailable.")
-        async with aiofiles.open(path, "rb") as file:
-            stat = await asyncio.to_thread(os.fstat, file.fileno())
-            identity = await asyncio.to_thread(self._file_id, path, stat)
-            if file_id is not None and file_id != identity:
-                raise ValueError("Log file changed; reload the viewer.")
-            end = stat.st_size if before is None else before
-            if end < 0 or end > stat.st_size:
-                raise ValueError("Log file changed; reload the viewer.")
-            start = max(0, end - 64 * 1024)
-            await file.seek(start)
-            content = await file.read(end - start)
-            # Page boundaries are UTF-8 boundaries so concatenated pages preserve
-            # the complete file, including partial lines and blank lines.
-            while content and start > 0 and content[0] & 0xC0 == 0x80:
-                content = content[1:]
-                start += 1
-            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            text = decoder.decode(content)
-            end -= len(decoder.getstate()[0])
-            return LogHistoryPage(
-                data=text,
-                start=start,
-                end=end,
-                file_id=identity,
-                has_more=start > 0,
-            )
+        page = await read_byte_page(path, before=before, file_id=file_id)
+        return LogHistoryPage(
+            data=page.data,
+            start=page.start,
+            end=page.end,
+            file_id=page.file_id,
+            has_more=page.has_more,
+        )
 
     async def _process_file(self, topic: str, file_path: str):
         """Reads new lines from a file and broadcasts them to a topic."""
@@ -349,6 +331,7 @@ class LogStreamer:
                             "end": end - len(decoder.getstate()[0]),
                             "file_id": file_id,
                         },
+                        include_wildcard=False,
                     )
             self._failures.recover(file_path)
 

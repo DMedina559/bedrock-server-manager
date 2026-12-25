@@ -327,8 +327,6 @@ async def get_validate_server(
     """
     Validates if a server installation exists and is minimally correct.
     """
-    identity = current_user.username
-    logger.debug("Request to validate server '%s' by user '%s'.", server_name, identity)
     from ...utils.server import validate_server
 
     if await validate_server(server_name=server_name, app_context=app_context):
@@ -356,8 +354,6 @@ async def get_server_process_info(
     app_context: AppContext = Depends(get_app_context),
 ) -> GetBedrockProcessInfoResponse:
     """Return resource usage information for a running server process."""
-    identity = current_user.username
-    logger.debug("Process info request for '%s' by user '%s'.", server_name, identity)
     return await system_api.get_bedrock_process_info(
         request=GetBedrockProcessInfoRequest(server_name=server_name),
         app_context=app_context,
@@ -378,8 +374,6 @@ async def get_servers_list(
     app_context: AppContext = Depends(get_app_context),
 ) -> GetAllServersDataResponse:
     """Return a list of all detected server instances with their status and version."""
-    identity = current_user.username
-    logger.debug("Request for all servers list by user '%s'.", identity)
     result = await app_api.get_all_servers_data(
         request=GetAllServersDataRequest(), app_context=app_context
     )

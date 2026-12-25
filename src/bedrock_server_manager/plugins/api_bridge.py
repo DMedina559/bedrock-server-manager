@@ -173,15 +173,6 @@ def api_method(
             api_domain,
             required_scope,
         )
-        logger.debug(
-            "API registered: '%s' from '%s' (expose_to_plugins=%s, requires_context=%s, requires_plugin_name=%s, required_scope=%s).",
-            name,
-            module_name,
-            expose_to_plugins,
-            requires_context,
-            requires_plugin_name,
-            required_scope,
-        )
         return func
 
     return decorator

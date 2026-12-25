@@ -118,3 +118,24 @@ def test_logs_cli_validation_and_edge_cases(runner, app_context, real_bedrock_se
     )
     assert full_res.exit_code == 0, full_res.output
     assert "line1\nline2\nline3" in full_res.output
+
+    # Structured --level and --search filtering on application logs
+    structured_log = log_dir / "structured.log"
+    structured_log.write_text(
+        "2026-12-24T12:00:00.000+00:00 - DEBUG - bsm.core - verbose boot\n"
+        "2026-12-24T12:00:01.000+00:00 - ERROR - bsm.backup [server=alpha] - backup failed\n"
+        "Traceback (most recent call last):\n"
+        "RuntimeError: disk full\n"
+        "2026-12-24T12:00:02.000+00:00 - INFO - bsm.web - ready\n",
+        encoding="utf-8",
+    )
+    filtered_res = runner.invoke(
+        logs,
+        ["--file", "structured.log", "--level", "ERROR", "--search", "disk full"],
+        obj={"app_context": app_context},
+    )
+    assert filtered_res.exit_code == 0, filtered_res.output
+    assert "backup failed" in filtered_res.output
+    assert "RuntimeError: disk full" in filtered_res.output
+    assert "verbose boot" not in filtered_res.output
+    assert "ready" not in filtered_res.output

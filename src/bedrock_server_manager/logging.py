@@ -20,6 +20,22 @@ MAX_LOG_BYTES = 10 * 1024 * 1024
 LOG_BACKUP_COUNT = 4
 _logging_configured = False
 _HANDLER_MARKER = "_bsm_handler"
+_CONSOLE_MARKER = "_bsm_console_handler"
+_FILE_MARKER = "_bsm_file_handler"
+
+_NOISY_DEPENDENCY_LOGGERS = (
+    "aiosqlite",
+    "sqlalchemy.engine",
+    "httpcore",
+    "httpx",
+    "httpx2",
+    "websockets",
+    "multipart",
+    "python_multipart",
+    "urllib3",
+    "watchfiles",
+    "asyncio",
+)
 
 # Protect common credential representations in URLs, messages, and tracebacks.
 _CREDENTIAL = re.compile(
@@ -59,6 +75,14 @@ def log_operation_error(
         if getattr(current, "_bsm_failure_log_level", 0) >= level:
             return
         current = current.__cause__
+    error_text = str(error)
+    if (
+        error_text
+        and error_text not in message
+        and all(arg is not error and arg != error_text for arg in args)
+    ):
+        message = f"{message.rstrip('.')}: %s"
+        args = (*args, error)
     logger.log(
         level,
         message,
@@ -71,7 +95,7 @@ def log_operation_error(
 class RepeatedFailureReporter:
     """Report a retrying background failure once per minute, and its recovery."""
 
-    def __init__(self, logger: logging.Logger):
+    def __init__(self, logger: logging.Logger | logging.LoggerAdapter):
         self.logger = logger
         self.failures: dict[str, tuple[type[Exception], str, float]] = {}
 
@@ -89,31 +113,63 @@ class RepeatedFailureReporter:
 
 
 class _TransportFilter(logging.Filter):
-    """Keep HTTP access and routine WebSocket lifecycle records at DEBUG."""
+    """Filter routine HTTP access and WebSocket lifecycle chatter.
+
+    When ``debug_transport`` is False (default), routine access and WebSocket
+    open/close records below WARNING are suppressed so default DEBUG file
+    logging stays focused on application diagnostics. When ``debug_transport``
+    is True (``bsm web start --debug``), they are emitted at DEBUG while raw
+    protocol frame dumps remain dropped.
+    """
+
+    def __init__(self, *, debug_transport: bool = False):
+        super().__init__()
+        self.debug_transport = debug_transport
 
     def filter(self, record: logging.LogRecord) -> bool:
         # Protocol frame dumps include arbitrary client payloads and cannot be
         # made safe by credential-pattern redaction alone.
-        if record.levelno <= logging.DEBUG and str(record.msg).startswith(("< ", "> ")):
+        msg = str(record.msg)
+        if record.levelno <= logging.DEBUG and msg.startswith(("< ", "> ")):
+            return False
+        if (
+            not self.debug_transport
+            and record.levelno <= logging.DEBUG
+            and record.name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi")
+        ):
             return False
         routine = record.name == "uvicorn.access" or (
             record.msg in ("connection open", "connection closed")
-            or ('"WebSocket %s" [accepted]' in str(record.msg))
+            or ('"WebSocket %s" [accepted]' in msg)
         )
-        if routine and record.levelno == logging.INFO:
-            record.levelno = logging.DEBUG
-            record.levelname = "DEBUG"
+        if routine and record.levelno < logging.WARNING:
+            if not self.debug_transport:
+                return False
+            if record.levelno == logging.INFO:
+                record.levelno = logging.DEBUG
+                record.levelname = "DEBUG"
         return True
 
 
-def configure_web_logging() -> None:
+def configure_web_logging(*, debug: bool = False) -> None:
     """Inherit application verbosity without replacing host handlers."""
     for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
         logger = logging.getLogger(name)
         logger.setLevel(logging.NOTSET)
         logger.propagate = True
-        if not any(isinstance(f, _TransportFilter) for f in logger.filters):
-            logger.addFilter(_TransportFilter())
+        existing = [f for f in logger.filters if isinstance(f, _TransportFilter)]
+        if existing:
+            for flt in existing:
+                flt.debug_transport = debug
+        else:
+            logger.addFilter(_TransportFilter(debug_transport=debug))
+    if debug:
+        root = logging.getLogger()
+        for handler in root.handlers:
+            if getattr(handler, _CONSOLE_MARKER, False):
+                handler.setLevel(logging.DEBUG)
+        if root.level > logging.DEBUG:
+            root.setLevel(logging.DEBUG)
 
 
 def _safe_text(value: str) -> str:
@@ -141,9 +197,21 @@ class ApplicationFormatter(logging.Formatter):
             else moment.isoformat(timespec="milliseconds")
         )
 
-    def __init__(self, fmt: str, *, console: bool = False):
+    def __init__(
+        self,
+        fmt: str,
+        *,
+        console: bool = False,
+        handler: logging.Handler | None = None,
+    ):
         super().__init__(fmt)
         self.console = console
+        self._handler = handler
+
+    def _console_debug_enabled(self) -> bool:
+        if self._handler is not None:
+            return self._handler.level <= logging.DEBUG
+        return logging.getLogger().isEnabledFor(logging.DEBUG)
 
     @staticmethod
     def _escape_controls(value: str) -> str:
@@ -175,7 +243,7 @@ class ApplicationFormatter(logging.Formatter):
         local.args = ()
         # Another handler's formatter may have populated this cache already.
         local.exc_text = None
-        if self.console and not logging.getLogger().isEnabledFor(logging.DEBUG):
+        if self.console and not self._console_debug_enabled():
             local.exc_info = None
             local.stack_info = None
         return _safe_text(super().format(local))
@@ -206,10 +274,25 @@ def _prune_old_logs(
         )
 
 
+def _configured_log_keep(keep: int | None) -> int:
+    if keep is not None:
+        return keep
+    try:
+        from .config.bcm_config import get_explicit_logging_overrides
+
+        explicit = get_explicit_logging_overrides()
+        if "log_keep" in explicit:
+            return int(explicit["log_keep"])
+    except Exception:
+        pass
+    return DEFAULT_LOG_KEEP
+
+
 def prepare_server_log_path(
-    log_dir: str, server_name: str, keep: int = DEFAULT_LOG_KEEP
+    log_dir: str, server_name: str, keep: int | None = None
 ) -> str:
     """Prune old server logs and return a new timestamped log file path."""
+    effective_keep = _configured_log_keep(keep)
     os.makedirs(log_dir, exist_ok=True)
     for legacy_name in ("server_output.log", "server_output.txt"):
         legacy_path = os.path.join(log_dir, legacy_name)
@@ -228,7 +311,7 @@ def prepare_server_log_path(
                     os.remove(legacy_path)
             except OSError:
                 pass
-    _prune_old_logs(log_dir, base_name=server_name, keep=keep)
+    _prune_old_logs(log_dir, base_name=server_name, keep=effective_keep)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     return os.path.join(
         log_dir,
@@ -238,6 +321,7 @@ def prepare_server_log_path(
 
 def _configure_handler(handler: logging.Handler, level: int, *, console: bool) -> None:
     setattr(handler, _HANDLER_MARKER, True)
+    setattr(handler, _CONSOLE_MARKER if console else _FILE_MARKER, True)
     handler.setLevel(level)
     handler.setFormatter(
         ApplicationFormatter(
@@ -247,8 +331,16 @@ def _configure_handler(handler: logging.Handler, level: int, *, console: bool) -
                 else "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
             ),
             console=console,
+            handler=handler,
         )
     )
+
+
+def _parse_level(value: object, *, default: int) -> tuple[int, bool]:
+    level = logging.getLevelName(str(value).upper())
+    if isinstance(level, int):
+        return level, False
+    return default, True
 
 
 def get_application_log_path(log_dir: str) -> str | None:
@@ -272,38 +364,79 @@ def setup_logging(
     force_reconfigure: bool = False,
     config_dir: Optional[str] = None,
     log_level: Optional[str] = None,
+    console_log_level: Optional[str] = None,
 ) -> logging.Logger:
     """Configure BSM handlers while preserving handlers installed by the host.
 
     Reconfiguration replaces only owned handlers. Repeated setup updates all
     owned handler levels, and a failed file setup leaves console logging usable.
+    File logging defaults to ``DEBUG`` while console logging defaults to ``INFO``
+    unless overridden explicitly.
     """
     global _logging_configured
-    from .config.bcm_config import get_config_dir, load_config
-
-    requested_level = (
-        log_level
-        if log_level is not None
-        else load_config().get("logging_level", "INFO")
+    from .config.bcm_config import (
+        get_config_dir,
+        get_explicit_logging_overrides,
+        load_config,
     )
-    level = logging.getLevelName(str(requested_level).upper())
-    invalid_level = not isinstance(level, int)
-    if invalid_level:
-        level = logging.INFO
+
+    loaded_cfg: dict[str, object] | None = None
+
+    def _cfg() -> dict[str, object]:
+        nonlocal loaded_cfg
+        if loaded_cfg is None:
+            loaded_cfg = load_config()
+        return loaded_cfg
+
+    requested_file = (
+        log_level if log_level is not None else _cfg().get("logging_level", "DEBUG")
+    )
+    if console_log_level is not None:
+        requested_console: object = console_log_level
+    elif log_level is not None:
+        requested_console = log_level
+    else:
+        requested_console = _cfg().get("console_logging_level", "INFO")
+
+    file_level, invalid_file_level = _parse_level(requested_file, default=logging.INFO)
+    console_level, invalid_console_level = _parse_level(
+        requested_console, default=logging.INFO
+    )
+    root_level = min(file_level, console_level)
+
     root = logging.getLogger()
-    root.setLevel(level)
-    # Dependency DEBUG records can dump SQL bind values and request URLs. Keep
-    # their warnings/errors while application diagnostics remain independently usable.
-    for name in ("aiosqlite", "sqlalchemy.engine", "httpcore", "httpx", "httpx2"):
+    root.setLevel(root_level)
+    # Dependency DEBUG records can dump SQL bind values, frames, and request URLs.
+    # Keep their warnings/errors while application diagnostics remain usable.
+    for name in _NOISY_DEPENDENCY_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+
+    try:
+        explicit = get_explicit_logging_overrides()
+    except Exception:
+        explicit = {}
+    keep_count = int(explicit.get("log_keep", DEFAULT_LOG_KEEP))
+    max_bytes = int(explicit.get("log_max_bytes", MAX_LOG_BYTES))
+    backup_count = int(explicit.get("log_backup_count", LOG_BACKUP_COUNT))
+
     owned = [
         handler for handler in root.handlers if getattr(handler, _HANDLER_MARKER, False)
     ]
     if _logging_configured and owned and not force_reconfigure:
         for handler in owned:
-            handler.setLevel(level)
-        if invalid_level:
-            root.warning("Invalid logging level %r; using INFO.", requested_level)
+            if getattr(handler, _CONSOLE_MARKER, False):
+                handler.setLevel(console_level)
+            else:
+                handler.setLevel(file_level)
+                if isinstance(handler, RotatingFileHandler):
+                    handler.maxBytes = max_bytes
+                    handler.backupCount = backup_count
+        if invalid_file_level:
+            root.warning("Invalid logging level %r; using INFO.", requested_file)
+        if invalid_console_level and console_log_level is not None:
+            root.warning(
+                "Invalid console logging level %r; using INFO.", requested_console
+            )
         return root
     for handler in owned:
         root.removeHandler(handler)
@@ -311,17 +444,19 @@ def setup_logging(
     _logging_configured = False
 
     console = logging.StreamHandler(sys.stdout)
-    _configure_handler(console, level, console=True)
+    _configure_handler(console, console_level, console=True)
     root.addHandler(console)
-    if invalid_level:
-        root.warning("Invalid logging level %r; using INFO.", requested_level)
+    if invalid_file_level:
+        root.warning("Invalid logging level %r; using INFO.", requested_file)
+    if invalid_console_level and console_log_level is not None:
+        root.warning("Invalid console logging level %r; using INFO.", requested_console)
 
     log_dir = os.path.join(
         config_dir if config_dir is not None else get_config_dir(), "logs"
     )
     try:
         os.makedirs(log_dir, exist_ok=True)
-        _prune_old_logs(log_dir, keep=DEFAULT_LOG_KEEP)
+        _prune_old_logs(log_dir, keep=keep_count)
         # Windows clock resolution can repeat even with microseconds displayed.
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         path = os.path.join(
@@ -329,9 +464,9 @@ def setup_logging(
             f"bedrock_server_manager_{timestamp}_{os.getpid()}_{uuid4().hex}.log",
         )
         file_handler = RotatingFileHandler(
-            path, maxBytes=MAX_LOG_BYTES, backupCount=LOG_BACKUP_COUNT, encoding="utf-8"
+            path, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
         )
-        _configure_handler(file_handler, level, console=False)
+        _configure_handler(file_handler, file_level, console=False)
         root.addHandler(file_handler)
         _logging_configured = True
     except OSError as error:
@@ -342,8 +477,55 @@ def setup_logging(
         )
 
     logging.captureWarnings(True)
-    root.debug("Logging configured at %s.", logging.getLevelName(level))
+    root.debug(
+        "Logging configured (file=%s, console=%s).",
+        logging.getLevelName(file_level),
+        logging.getLevelName(console_level),
+    )
     return root
+
+
+def apply_logging_config(
+    *,
+    logging_level: Optional[str] = None,
+    console_logging_level: Optional[str] = None,
+    log_max_bytes: Optional[int] = None,
+    log_backup_count: Optional[int] = None,
+) -> None:
+    """Update active owned logging handlers live without rotating session files."""
+    root = logging.getLogger()
+    owned = [h for h in root.handlers if getattr(h, _HANDLER_MARKER, False)]
+    if not owned:
+        return
+
+    file_level: int | None = None
+    console_level: int | None = None
+    if logging_level is not None:
+        parsed, invalid = _parse_level(logging_level, default=logging.INFO)
+        if not invalid:
+            file_level = parsed
+    if console_logging_level is not None:
+        parsed, invalid = _parse_level(console_logging_level, default=logging.INFO)
+        if not invalid:
+            console_level = parsed
+
+    levels: list[int] = []
+    for handler in owned:
+        if getattr(handler, _CONSOLE_MARKER, False):
+            if console_level is not None:
+                handler.setLevel(console_level)
+            levels.append(handler.level)
+        else:
+            if file_level is not None:
+                handler.setLevel(file_level)
+            if isinstance(handler, RotatingFileHandler):
+                if log_max_bytes is not None:
+                    handler.maxBytes = log_max_bytes
+                if log_backup_count is not None:
+                    handler.backupCount = log_backup_count
+            levels.append(handler.level)
+    if levels:
+        root.setLevel(min(levels))
 
 
 def log_separator(

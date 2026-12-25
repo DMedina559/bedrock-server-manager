@@ -15,6 +15,8 @@ import questionary
 from ..context import AppContext
 from ..core.system import process as system_process
 from ..logging import get_application_log_path
+from ..logs.inventory import list_app_log_files, list_server_log_files
+from ..logs.parser import query_application_log, query_server_log
 from ..web.process import WebProcessPaths, read_control, verify_web_owner
 
 if TYPE_CHECKING:
@@ -104,12 +106,8 @@ def resolve_active_app_log(
     """
     if not log_dir.is_dir():
         return ([], None, None)
-    all_files = [
-        p
-        for p in log_dir.iterdir()
-        if p.is_file() and (p.suffix == ".log" or ".log." in p.name)
-    ]
-    all_files.sort(key=os.path.getmtime, reverse=True)
+    all_meta = list_app_log_files(log_dir, active_path="")
+    all_files = [item.path for item in all_meta]
     non_cli_files = [p for p in all_files if not _is_cli_own_log(p, log_dir)]
     files = non_cli_files if non_cli_files else all_files
 
@@ -141,12 +139,10 @@ def resolve_server_logs(
     s_dir = log_dir / "servers" / server_name
     if not s_dir.is_dir():
         return ([], None, None)
-    files = [
-        p
-        for p in s_dir.iterdir()
-        if p.is_file() and (p.suffix == ".log" or ".log." in p.name)
-    ]
-    files.sort(key=os.path.getmtime, reverse=True)
+    try:
+        files = [item.path for item in list_server_log_files(log_dir, server_name)]
+    except Exception:
+        return ([], None, None)
     if server_process is None or not files:
         return (files, None, None)
     primary_logs = [p for p in files if p.suffix == ".log"]
@@ -308,6 +304,22 @@ def _print_log_inventory(
     is_flag=True,
     help="Stream new log output continuously (like tail -f).",
 )
+@click.option(
+    "--level",
+    "levels",
+    multiple=True,
+    type=click.Choice(
+        ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], case_sensitive=False
+    ),
+    help="Filter application log entries by level (repeatable).",
+)
+@click.option(
+    "--search",
+    "search_text",
+    type=str,
+    default=None,
+    help="Filter displayed log entries/lines by case-insensitive substring.",
+)
 @click.pass_context
 def logs(
     ctx: click.Context,
@@ -317,6 +329,8 @@ def logs(
     list_only: bool,
     lines: int,
     follow: bool,
+    levels: Tuple[str, ...],
+    search_text: Optional[str],
 ):
     """List, select, view, or live-stream application and server logs."""
     app_context: AppContext = ctx.obj["app_context"]
@@ -434,15 +448,65 @@ def logs(
 
     assert target_path is not None
     click.secho(f"=== {target_path} ===", fg="green", bold=True)
+    if levels:
+        is_server_log = bool(server_name) or (
+            (log_dir / "servers") in target_path.parents
+        )
+        try:
+            query_fn = query_server_log if is_server_log else query_application_log
+            result = query_fn(
+                target_path,
+                levels=levels,
+                search=search_text,
+                order="asc",
+                offset=0,
+                limit=lines if lines > 0 else 10_000,
+            )
+            if lines > 0 and result.total_matched > lines:
+                result = query_fn(
+                    target_path,
+                    levels=levels,
+                    search=search_text,
+                    order="asc",
+                    offset=result.total_matched - lines,
+                    limit=lines,
+                )
+        except OSError as error:
+            raise click.ClickException(f"Could not read log file: {error}") from error
+        if result.entries:
+            for entry in result.entries:
+                tag = f" [server={entry.server_name}]" if entry.server_name else ""
+                prefix = f"{entry.timestamp} - " if entry.timestamp else ""
+                click.echo(
+                    f"{prefix}{entry.level} - {entry.logger}{tag} - {entry.message}"
+                )
+                if entry.traceback:
+                    click.echo(entry.traceback)
+        else:
+            click.secho("(no matching log entries)", fg="yellow")
+        if follow:
+            _follow_file(target_path, target_path.stat().st_size)
+        return
+
     try:
-        text, end_pos = _read_tail_lines(target_path, lines)
+        text, end_pos = _read_tail_lines(target_path, 0 if search_text else lines)
     except OSError as error:
         raise click.ClickException(f"Could not read log file: {error}") from error
+
+    if search_text:
+        needle = search_text.lower()
+        matched = [line for line in text.splitlines() if needle in line.lower()]
+        if lines > 0:
+            matched = matched[-lines:]
+        text = "\n".join(matched) + ("\n" if matched else "")
 
     if text:
         click.echo(text, nl=not text.endswith("\n"))
     else:
-        click.secho("(log file is empty)", fg="yellow")
+        click.secho(
+            "(no matching log lines)" if search_text else "(log file is empty)",
+            fg="yellow",
+        )
 
     if follow:
         _follow_file(target_path, end_pos)

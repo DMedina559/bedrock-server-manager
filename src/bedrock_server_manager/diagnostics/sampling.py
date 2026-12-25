@@ -2,12 +2,16 @@
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Callable, Coroutine
 from typing import Any, Literal
 from uuid import uuid4
 
+from ..logging import RepeatedFailureReporter
 from .models import CollectionDiagnostics, DiagnosticHealthSample, DiagnosticSnapshot
+
+logger = logging.getLogger(__name__)
 
 
 class HealthSampler:
@@ -34,6 +38,7 @@ class HealthSampler:
         self._task: asyncio.Task | None = None
         self._signature: str | None = None
         self._closed = False
+        self._failures = RepeatedFailureReporter(logger)
 
     @property
     def status(
@@ -105,8 +110,13 @@ class HealthSampler:
         if self.notifier is not None:
             try:
                 await self.notifier(snapshot, code)
-            except Exception:
-                pass
+                self._failures.recover("health notifier")
+            except Exception as error:
+                self._failures.report(
+                    "health notifier",
+                    "Diagnostics %s failed: %s",
+                    error,
+                )
 
     async def _run(self) -> None:
         assert self.interval is not None
@@ -114,8 +124,13 @@ class HealthSampler:
             await asyncio.sleep(self.interval)
             try:
                 await self.record_once()
-            except Exception:
-                pass
+                self._failures.recover("health sampler")
+            except Exception as error:
+                self._failures.report(
+                    "health sampler",
+                    "Diagnostics %s failed: %s",
+                    error,
+                )
 
     async def close(self) -> None:
         self._closed = True
