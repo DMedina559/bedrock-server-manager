@@ -10,7 +10,7 @@ The default configuration directory is platform-specific. Keep services, manual 
 
 ## Stored settings
 
-Application and plugin settings use typed state backed by the database. Administrators can inspect and change supported settings under **Global Settings** (`GET /api/settings`, `POST /api/settings/set`). Modifying global settings requires `settings:manage` and a recent interactive login or step-up verification. Invalid values are rejected rather than silently becoming runtime configuration.
+Application and plugin settings use typed state backed by the database. Administrators can inspect and change supported settings under **Global Settings** (`GET /api/settings/get`, `POST /api/settings/set`, and `PUT /api/settings/reload`). Modifying global settings requires `settings:manage` and a recent interactive login or step-up verification. Invalid values are rejected rather than silently becoming runtime configuration.
 
 ```{figure} ../../images/web_global_settings.png
 :alt: Global settings showing backup retention and monitoring intervals
@@ -25,6 +25,7 @@ Application settings include retention limits and monitoring intervals.
 | Setting | Default | Constraints | Purpose |
 |---|---|---|---|
 | `general.timezone` | `"UTC"` | Valid IANA timezone | Default timezone offered for new schedules and application time display |
+| `general.io_workers` | `0` | `0–32` | Concurrent worker threads for bulk file I/O such as backups, restores, and archive extraction (`0` auto-selects up to 8 based on CPU cores; `1` forces sequential I/O on HDDs) |
 | `scheduler.max_concurrent_servers` | `4` | `1–32` | Maximum concurrent scheduled tasks across servers (applies after restart) |
 | `scheduler.poll_interval_seconds` | `60` | `1–60` | Maximum interval between scheduler loop checks in seconds (applies after restart) |
 
@@ -99,6 +100,7 @@ drains; a deadline does not imply that an underlying disk write has disappeared.
 | `web.token_expires_weeks` | `4` | `> 0` | Lifetime in weeks for `"remember_me"` bearer tokens |
 | `web.frame_ancestors` | `null` (unset) | Optional CSP source string | When set (e.g., `"'self' https://home.example.com"`), emits `Content-Security-Policy: frame-ancestors ...`. Leave unset (`null`) to allow cross-origin framing such as Home Assistant dashboards |
 | `web.csp_report_only` | `null` (unset) | Optional CSP policy string | When set to a full policy string, emits `Content-Security-Policy-Report-Only` for testing proxy or ingress policies |
+| `web.max_content_upload_bytes` | `4294967296` (4 GiB) | `>= 1` | Maximum upload size in bytes for `/api/content/upload` and `/api/downloads/custom/upload` (`413` if exceeded) |
 
 `web.cors_origins` entries must omit URL paths, credentials, queries, and fragments. Same-origin browser access does not require a CORS entry. Changes to `web.cors_origins` or `web.forwarded_allow_ips` take effect after restarting the web server. Existing bootstrap JSON `web.cors_origins` values are imported only when no database policy exists; once imported, the database is authoritative and the legacy JSON entry can be removed.
 
@@ -124,7 +126,6 @@ Lifecycle deadlines bound startup, shutdown, request draining, managed tasks, se
 |---|---|---|---|
 | `lifecycle.startup_timeout_seconds` | `30.0` | `(0, 600]` | Deadline in seconds for each application startup stage |
 | `lifecycle.shutdown_timeout_seconds` | `15.0` | `(0, 600]` | Default deadline in seconds for each application shutdown stage |
-| `lifecycle.server_stop_timeout_seconds` | `10.0` | `(0, 600]` | Grace period in seconds for a Bedrock server to stop after receiving `stop` |
 | `lifecycle.task_drain_timeout_seconds` | `30.0` | `(0, 600]` | Deadline in seconds to drain active background tasks during shutdown |
 | `lifecycle.plugin_timeout_seconds` | `10.0` | `(0, 600]` | Deadline in seconds for plugin load/unload lifecycle callbacks |
 | `lifecycle.request_drain_timeout_seconds` | `10.0` | `(0, 600]` | Deadline in seconds for in-flight HTTP requests to finish during shutdown |

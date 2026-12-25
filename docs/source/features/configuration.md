@@ -58,5 +58,22 @@ Review and manage bans for the selected server.
 
 BSM maintains a global database of known player Gamertag and XUID pairs (`GET /api/players/get`) so you can select players when editing allowlists, permissions, or bans without typing XUIDs manually:
 
-- **Scan server logs (`PUT /api/players/scan`, `players:manage_global`):** Scans all installed servers' log files for `Player connected: <Name>, xuid: <XUID>` lines and merges discovered players into the global database (also schedulable via the `player:scan_logs` task).
-- **Add known players manually (`POST /api/players/add`, `players:manage_global`):** Pre-populate `"Gamertag:XUID"` entries before a player has connected for the first time.
+- **Scan server logs (`PUT /api/players/scan`, `players:manage`):** Scans all installed servers' log files for `Player connected: <Name>, xuid: <XUID>` lines and merges discovered players into the global database (also schedulable via the `player:scan` task).
+- **Add known players manually (`POST /api/players/add`, `players:manage`):** Pre-populate `"Gamertag:XUID"` entries before a player has connected for the first time.
+
+## Batch access-control API payloads
+
+Allowlist, permission, and ban mutations accept typed `players` batch arrays and return `BatchOperationResponse` (`applied`, `skipped`, `failed`). `GET /api/server/{server_name}/permissions/get` returns only entries configured in that server's `permissions.json` (use `GET /api/players/get` for the global directory):
+
+```json
+// POST /api/server/{server_name}/allowlist/add
+{ "players": [{ "name": "Steve", "ignoresPlayerLimit": false }] }
+
+// POST /api/server/{server_name}/permissions/set
+{ "players": [{ "xuid": "2535412345678901", "name": "Steve", "permission": "operator" }] }
+
+// POST /api/server/{server_name}/bans/add
+{ "players": [{ "xuid": "2535412345678901", "name": "Griefer", "reason": "Rule violation" }] }
+```
+
+Removal endpoints (`DELETE .../allowlist/remove` with gamertags, `DELETE .../bans/remove` with XUIDs) accept `{"players": ["..."]}`.

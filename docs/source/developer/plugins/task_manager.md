@@ -71,7 +71,9 @@ Polling and WebSocket updates use the same task snapshot:
     "status": "completed",
     "message": "Task completed.",
     "result": {"message": "Collection finished."},
-    "error": null
+    "error": null,
+    "epoch": "7a8b9c0d-...",
+    "revision": 42
 }
 ```
 
@@ -108,10 +110,11 @@ to publish a short description (1 to 240 characters). Stage messages are visible
 to the task owner: never include credentials, raw exceptions, or request bodies.
 
 Call `await self.api.runtime.report_task_progress(percent)` with a
-finite percentage from 0 to 100. Updates are owner checked, revise the task
-snapshot, and notify polling/WebSocket consumers through the existing message
-field. A stage message can include the reported percentage; task diagnostics
-also expose the numeric value. Only report a percentage when its meaning is
+finite percentage from 0 to 100. Updates are owner checked, store
+`progress_percent` in task diagnostics metadata, bump the snapshot's `revision`,
+and notify polling/WebSocket consumers. Use `report_task_stage(...)` when you
+also want to update the human-readable `message` text (including any formatted
+percentage). Only report a percentage when its meaning is
 known. Successful completion sets a previously reported percentage to 100;
 failed and cancelled tasks retain their last reported value.
 
@@ -126,7 +129,7 @@ If you need a task to run continuously in the background on a fixed interval (e.
 Instead, use the `@task_loop(interval)` decorator provided by the plugin system. The `PluginManager` will automatically schedule these methods as background tasks when your plugin is loaded and cancel them when it is unloaded. (For administrator-configured per-server calendar tasks, use `@scheduled_task` or `scheduled_apis` instead; see [Scheduled tasks in plugins](scheduled_tasks.md).)
 
 - **Minimum interval:** `interval` is clamped to a minimum of `0.1` seconds (`max(0.1, float(interval))`).
-- **Automatic failure backoff:** If a `@task_loop` iteration raises an unhandled exception, `PluginManager` logs the error and applies exponential backoff (`min(max(interval, 1.0) * 2**(failures - 1), 300.0)`, up to 5 minutes) so a failing loop cannot spin at 100% CPU. A successful iteration resets the failure counter to `0`.
+- **Automatic failure backoff:** If a `@task_loop` iteration raises an unhandled exception, `PluginManager` logs the error and applies exponential backoff (`min(interval * (2 ** min(failures, 6)), 300.0)`, up to 5 minutes) so a failing loop cannot spin at 100% CPU. A successful iteration resets the failure counter to `0`.
 
 Both synchronous and asynchronous methods are supported.
 

@@ -1,12 +1,12 @@
 # First startup
 
-[Install BSM](../extras/installation.md), activate its Python environment, and start the web host:
+[Install BSM](../extras/installation.md), activate its Python environment, and start the web host (run `bedrock-server-manager setup` first if you want to interactively configure a custom data directory, database URL, host/port, or OS service):
 
 ```sh
 bedrock-server-manager web start --host 127.0.0.1 --port 11325
 ```
 
-Open `http://127.0.0.1:11325`. Complete the initial account setup presented by your installation, then sign in. Keep the host running while using the dashboard.
+Pass `--mode detached` to run the web host in the background without an OS service, and `bedrock-server-manager web stop` to stop it cleanly. Open `http://127.0.0.1:11325`, complete the initial account setup presented by your installation, then sign in.
 
 ```{figure} ../../images/web_first_time_setup.png
 :alt: Initial setup form for creating the BSM administrator account

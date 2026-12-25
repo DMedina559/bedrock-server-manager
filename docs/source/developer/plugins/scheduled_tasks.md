@@ -41,6 +41,7 @@ class AnnounceOptions(BaseModel):
 
 class MaintenancePlugin(PluginBase):
     version = "1.0.0"
+    permissions = ["servers:command"]
 
     @scheduled_task("announce", timeout_seconds=120, requires_server_lock=False)
     async def announce_maintenance(
@@ -67,10 +68,10 @@ class MaintenancePlugin(PluginBase):
 
 When `PluginManager` loads your plugin, `@scheduled_task` automatically resolves metadata from the method signature:
 
-- **Task name (`<plugin_name>:<task>`):** Passing `@scheduled_task("announce")` in `maintenance_plugin` registers `maintenance_plugin:announce`. Calling `@scheduled_task` without arguments defaults to `<plugin_name>:<method_name>`. If you include an explicit prefix, it must match your plugin's namespace (`<plugin_name>:...`).
+- **Task name (`<plugin_name>:<task>`):** Passing `@scheduled_task("announce")` in `maintenance_plugin` registers `maintenance_plugin:announce`. Calling `@scheduled_task()` (with parentheses) defaults to `<plugin_name>:<method_name>`. If you include an explicit prefix, it must match your plugin's namespace (`<plugin_name>:...`).
 - **Options schema (`options_model`):** If `options_model` is omitted on the decorator, BSM inspects the `options` parameter annotation. When annotated with a `pydantic.BaseModel` subclass (such as `options: AnnounceOptions`), that model is used automatically.
 - **Execution context (`with_context`):** Including `execution_context` in the method signature automatically enables `with_context=True` even when not passed to the decorator.
-- **Description:** If `description` is omitted, the first line of the method's docstring is published in the scheduler's task catalog.
+- **Description:** If `description` is omitted, the method's stripped docstring is published in the scheduler's task catalog.
 
 ### Options validation and UI schema generation
 
@@ -94,6 +95,7 @@ from bedrock_server_manager import PluginBase
 
 class CustomBackupPlugin(PluginBase):
     version = "1.0.0"
+    permissions = ["worlds:manage", "players:manage"]
 
     scheduled_apis = [
         {
@@ -117,12 +119,12 @@ Each dictionary entry in `scheduled_apis` supports the following keys:
 | `name` | `str` | Derived from `api_method` | Task name suffix (automatically prefixed with `<plugin_name>:`) |
 | `options_model` | `type[BaseModel] \| None` | Auto-derived from request model | Explicit Pydantic model for schedule options |
 | `default_options` | `dict[str, Any] \| None` | `None` | Default option overrides applied to the derived `options_model` |
-| `slot_field` | `str \| None` | `"schedule_slot"` if present on request | Request field that receives `execution_context["slot"]` |
+| `slot_field` | `str \| None` | `None` | Optional request field name (e.g., `"schedule_slot"`) that receives `execution_context["slot"]` |
 | `timeout_seconds` | `float \| None` | `300` | Per-attempt execution timeout in seconds |
 | `requires_server_lock` | `bool` | `True` | Whether to acquire the server's `operation_lock` before running |
 | `description` | `str` | Method docstring | Human-readable description shown in the Scheduler UI |
 
-You can also register API tasks dynamically during `on_load` via `self.api.runtime.register_api_task`:
+You can also register API tasks dynamically during `on_load` via `self.api.runtime.register_api_task` (the plugin must declare the capability required by the wrapped API method):
 
 ```python
 self.api.runtime.register_api_task(
@@ -179,7 +181,7 @@ Scheduled task registrations are bound to your plugin's `(owner, generation)`. W
 
 ## Inspect schedules from a plugin
 
-Plugins can read configured schedules, task availability, and recent run history through `self.api.scheduler.list_schedules`:
+Plugins declaring `permissions = ["scheduler:read"]` can read configured schedules, task availability, and recent run history through `self.api.scheduler.list_schedules`:
 
 ```python
 from bedrock_server_manager.models import ListSchedulesRequest

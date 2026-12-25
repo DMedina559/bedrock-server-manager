@@ -6,8 +6,8 @@ Plugins run in BSM's process and can access host resources. Review their source,
 
 Place the plugin's Python file (`<plugin_name>.py`) or package directory (`<plugin_name>/__init__.py`) in `<data_dir>/plugins/` (configurable via `paths.plugins`). Follow the plugin author's installation instructions for any third-party Python packages, installing them into the same Python environment and OS account as BSM.
 
-* **Discovery rules:** BSM scans `<data_dir>/plugins/` (plus its own bundled plugins). Files or folders starting with `_` or `.`, symlinked plugin entries that fail path checks, classes without a valid `version` attribute, and the reserved directory names `public`, `shared`, and `private` are ignored.
-* **Code vs. persistent data:** Plugin source code lives in `<data_dir>/plugins/`. Runtime plugin state lives separately in the database (`plugin_settings` table and `plugins.json` registry) and under dedicated persistent file roots:
+* **Discovery rules:** BSM scans `<data_dir>/plugins/` (plus its own bundled plugins). Files or folders starting with `_` or `.`, symlinked plugin entries that fail path checks, and classes without a valid `version` attribute are ignored. The names `public`, `shared`, and `private` are reserved by the plugin file storage system and cannot be loaded as plugins or used for plugin storage.
+* **Code vs. persistent data:** Plugin source code lives in `<data_dir>/plugins/`. Runtime plugin state lives separately in the database (`plugins` and `plugin_settings` tables) and under dedicated persistent file roots:
   * **Private plugin data:** `<config_dir>/plugins/<plugin_name>/` (isolated per plugin). Plugins access this directory via `await self.api.runtime.get_plugin_data_path()`, `read_plugin_file()`, and `write_plugin_file()`. No special filesystem permissions are required.
   * **Shared public plugin data:** `<config_dir>/plugins/public/` (shared cross-plugin artifacts or static web assets).
   See [Plugin Settings and Storage](../developer/plugins/settings.md) for code examples and storage scopes.
@@ -49,4 +49,4 @@ only its own declared message event and requires administrator authentication.
 
 Plugins may declare independent Pydantic models for their own settings, manager-wide settings, and per-server settings. Configure plugin-local values on **Plugin Settings**, global values under **Global Settings → Plugins**, and server values on **Server Settings**. Only plugins declaring a model for a scope appear in its editor. Server settings apply independently to each server.
 
-Defaults appear without writing to the database. Saving validates the complete namespace before committing. A disabled plugin's schema remains available while it is installed; uninstalling a plugin does not silently discard its saved values.
+Defaults appear without writing to the database. Saving validates the complete namespace before committing. Disabling an installed plugin retains its schema and saved values; removing (uninstalling) a plugin from disk prunes its orphaned settings during plugin synchronization.

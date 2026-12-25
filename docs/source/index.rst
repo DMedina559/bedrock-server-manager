@@ -94,9 +94,6 @@ documentation matching your installed release.
    developer/classes/classes
    developer/core/core
 
-
-Source Code: `Github <https://github.com/DMedina559/bedrock-server-manager>`_
-
 .. toctree::
    :maxdepth: 1
    :caption: Subsystem references
@@ -113,3 +110,5 @@ Source Code: `Github <https://github.com/DMedina559/bedrock-server-manager>`_
    developer/reference/scheduler/index
    developer/reference/plugins/index
    developer/reference/utils/index
+
+Source Code: `GitHub <https://github.com/DMedina559/bedrock-server-manager>`_
