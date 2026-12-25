@@ -383,3 +383,141 @@ async def test_backup_recovery_key_file_and_invalid_components(invoke_backup, tm
     )
     assert empty_file_res.exit_code != 0
     assert "is empty" in empty_file_res.output
+
+
+async def test_backup_recursive_plugin_credentials_encrypted_and_unencrypted(
+    invoke_backup, app_context, tmp_path
+):
+    import os
+    import stat
+
+    from bedrock_server_manager.backups.app import inspect_app_backup
+    from bedrock_server_manager.plugins.files import (
+        read_plugin_content,
+        write_plugin_content,
+    )
+
+    cfg = app_context.config_dir
+    core_jwt = Path(cfg) / "credentials" / "jwt.key"
+    core_jwt.parent.mkdir(parents=True, exist_ok=True)
+    core_jwt.write_text("host-signing-key\n", encoding="utf-8")
+
+    write_plugin_content(
+        cfg,
+        "demo_plugin",
+        "api.key",
+        "plugin-secret-1",
+        scope="credentials",
+        format="key",
+    )
+    write_plugin_content(
+        cfg,
+        "demo_plugin",
+        "oauth/token.json",
+        {"access_token": "tok-123"},
+        scope="credentials",
+        format="json",
+    )
+
+    # 1. Encrypted backup includes core and nested plugin credentials, passes drill, and restores recursively
+    enc_archive = tmp_path / "creds_encrypted.bsmappbackup"
+    key = "CredsBackupKey!42"
+    create_enc = await invoke_backup(
+        "create", "--output", str(enc_archive), "--recovery-key", key
+    )
+    assert create_enc.exit_code == 0, create_enc.output
+
+    _, enc_manifest = inspect_app_backup(enc_archive, recovery_key=key)
+    assert not enc_manifest.warnings
+    enc_map = {f.path: f.component for f in enc_manifest.files}
+    assert enc_map["credentials/jwt.key"] == "credentials"
+    assert enc_map["credentials/plugins/demo_plugin/api.key"] == "credentials"
+    assert enc_map["credentials/plugins/demo_plugin/oauth/token.json"] == "credentials"
+
+    drill_res = await invoke_backup("drill", str(enc_archive), "--recovery-key", key)
+    assert drill_res.exit_code == 0, drill_res.output
+    assert "PASSED" in drill_res.output
+
+    # Wipe credentials directory and restore only credentials component
+    import shutil
+
+    shutil.rmtree(Path(cfg) / "credentials")
+    restore_enc = await invoke_backup(
+        "restore",
+        str(enc_archive),
+        "--components",
+        "credentials",
+        "--recovery-key",
+        key,
+        "--yes",
+    )
+    assert restore_enc.exit_code == 0, restore_enc.output
+    assert core_jwt.read_text(encoding="utf-8") == "host-signing-key\n"
+    assert (
+        read_plugin_content(
+            cfg, "demo_plugin", "api.key", scope="credentials", format="key"
+        )
+        == "plugin-secret-1"
+    )
+    assert read_plugin_content(
+        cfg, "demo_plugin", "oauth/token.json", scope="credentials", format="json"
+    ) == {"access_token": "tok-123"}
+    if os.name != "nt":
+        creds_dir = Path(cfg) / "credentials"
+        assert stat.S_IMODE(creds_dir.stat().st_mode) == 0o700
+        assert (
+            stat.S_IMODE((creds_dir / "plugins" / "demo_plugin").stat().st_mode)
+            == 0o700
+        )
+        assert (
+            stat.S_IMODE(
+                (creds_dir / "plugins" / "demo_plugin" / "oauth").stat().st_mode
+            )
+            == 0o700
+        )
+        assert (
+            stat.S_IMODE(
+                (creds_dir / "plugins" / "demo_plugin" / "api.key").stat().st_mode
+            )
+            == 0o600
+        )
+
+    # 2. Unencrypted backup remains optional, surfaces a clear warning, and still restores recursively
+    plain_archive = tmp_path / "creds_plain.bsmappbackup"
+    create_plain = await invoke_backup(
+        "create", "--output", str(plain_archive), "--no-encrypt"
+    )
+    assert create_plain.exit_code == 0, create_plain.output
+    assert "Warnings:" in create_plain.output
+    assert "unencrypted and contains host or plugin credentials" in create_plain.output
+
+    _, plain_manifest = inspect_app_backup(plain_archive)
+    assert any("unencrypted" in w for w in plain_manifest.warnings)
+    assert any(
+        f.path == "credentials/plugins/demo_plugin/oauth/token.json"
+        for f in plain_manifest.files
+    )
+
+    # 3. Restore refuses symlinks inside credentials/plugins/ before writing any files
+    outside = tmp_path / "outside.json"
+    outside.write_text("untouched", encoding="utf-8")
+    target_nested = (
+        Path(cfg) / "credentials" / "plugins" / "demo_plugin" / "oauth" / "token.json"
+    )
+    target_nested.unlink()
+    try:
+        target_nested.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        return
+    symlink_restore = await invoke_backup(
+        "restore",
+        str(enc_archive),
+        "--components",
+        "credentials",
+        "--recovery-key",
+        key,
+        "--yes",
+    )
+    assert symlink_restore.exit_code != 0
+    assert "symbolic link" in symlink_restore.output
+    assert outside.read_text(encoding="utf-8") == "untouched"

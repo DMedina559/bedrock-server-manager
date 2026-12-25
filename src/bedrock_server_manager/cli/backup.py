@@ -80,6 +80,10 @@ def _display_manifest(
     for comp, status in manifest.components.items():
         color = "green" if status == "included" else "yellow"
         click.echo(f"    - {comp.ljust(12)}: {click.style(status, fg=color)}")
+    if manifest.warnings:
+        click.secho("\n  Warnings:", fg="yellow", bold=True)
+        for warning in manifest.warnings:
+            click.secho(f"    - {warning}", fg="yellow")
     click.echo()
 
 
