@@ -127,7 +127,7 @@ async def add_user_to_request(request: Request, call_next):
             "/api/account/security/passkeys/verify/options",
             "/api/account/security/passkeys/verify",
             "/api/info",
-            "/api/info/themes",
+            "/api/themes",
             "/api/panorama",
             "/auth/logout",
             "/auth/reauth",

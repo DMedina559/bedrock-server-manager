@@ -30,6 +30,7 @@ from .settings import router as settings_router
 from .setup import router as setup_router
 from .system import router as system_router
 from .tasks import router as tasks_router
+from .themes import router as themes_router
 from .users import router as users_router
 from .util import router as util_router
 from .websocket import router as websocket_router
@@ -58,6 +59,7 @@ all_routers = [
     settings_router,
     players_router,
     system_router,
+    themes_router,
     bans_router,
     plugin_router,
     tasks_router,
@@ -99,6 +101,7 @@ __all__ = [
     "setup_router",
     "system_router",
     "tasks_router",
+    "themes_router",
     "users_router",
     "util_router",
     "websocket_router",

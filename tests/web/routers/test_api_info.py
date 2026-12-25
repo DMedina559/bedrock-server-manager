@@ -87,7 +87,7 @@ async def test_system_info_and_real_custom_themes(
         themes.mkdir()
         (themes / "integration.css").write_text("body {}")
         await app_context.settings.set("paths.themes", str(themes))
-        response = await unauth_client.get("/api/info/themes")
+        response = await unauth_client.get("/api/themes")
         assert response.status_code == 200
         assert response.json()["themes"][0] == "default"
         assert "integration" in response.json()["themes"]

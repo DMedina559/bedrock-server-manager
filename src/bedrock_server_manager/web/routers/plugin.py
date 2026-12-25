@@ -3,17 +3,30 @@
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request, Security
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Security,
+    UploadFile,
+    status,
+)
 
 from ...api import plugins as plugins_api
 from ...context import AppContext
+from ...core.files import FileSizeLimitError
 from ...models import (
+    DeletePluginResponse,
     GetPluginSettingsRequest,
     GetPluginSettingsResponse,
     GetPluginStatusesRequest,
     GetPluginStatusesResponse,
     PluginSettingsPayload,
     PluginStatusSetPayload,
+    PluginUploadResponse,
     ReloadPluginsRequest,
     ReloadPluginsResponse,
     ReloadSinglePluginRequest,
@@ -26,11 +39,13 @@ from ...models import (
     TriggerExternalAppEventResponse,
     UpdatePluginSettingsRequest,
 )
+from ...plugins.installer import delete_user_plugin, install_uploaded_plugin
 from ..access_metadata import describe_access
 from ..access_policy import Permission
 from ..authorization import server_collection
 from ..deps import get_app_context
 from ..deps.auth import require_context_permission, require_permissions
+from ..middleware.upload_limit import DEFAULT_PLUGIN_UPLOAD_BYTES
 from ..schemas import (
     PluginPagesResponse,
     UserResponse,
@@ -126,6 +141,100 @@ async def post_trigger_event(
         ),
         app_context=app_context,
     )
+
+
+@router.post(
+    "/api/plugins/upload",
+    operation_id="upload_plugin",
+    response_model=PluginUploadResponse,
+)
+async def post_upload_plugin(
+    file: UploadFile = File(..., json_schema_extra={"format": "binary"}),
+    overwrite: bool = Query(
+        default=False,
+        description="Overwrite an existing user plugin with the same name.",
+    ),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> PluginUploadResponse:
+    """Upload, validate, and install a standalone ``.py`` or package ``.zip`` plugin."""
+    primary: BaseException | None = None
+    try:
+        max_upload_bytes = int(
+            app_context.settings.get(
+                "web.max_plugin_upload_bytes", DEFAULT_PLUGIN_UPLOAD_BYTES
+            )
+        )
+        try:
+            result = await install_uploaded_plugin(
+                app_context.plugin_manager,
+                file.file,
+                file.filename,
+                overwrite=overwrite,
+                max_bytes=max_upload_bytes,
+            )
+        except FileSizeLimitError as error:
+            raise HTTPException(
+                status_code=413,
+                detail="Uploaded plugin file exceeds the maximum allowed size.",
+            ) from error
+        except FileExistsError as error:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(error),
+            ) from error
+        logger.info(
+            "User '%s' uploaded %s plugin '%s' v%s (overrides_builtin=%s).",
+            current_user.username,
+            result.plugin_type,
+            result.plugin_name,
+            result.version,
+            result.overrides_builtin,
+        )
+        return result
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            await file.close()
+        except Exception as cleanup_error:
+            if primary is None:
+                raise
+            primary.add_note(
+                f"Upload close also failed: {type(cleanup_error).__name__}"
+            )
+
+
+@router.delete(
+    "/api/plugins/{plugin_name}",
+    operation_id="delete_plugin",
+    response_model=DeletePluginResponse,
+)
+async def delete_plugin(
+    plugin_name: str,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> DeletePluginResponse:
+    """Delete a user-installed plugin or revert a built-in plugin override."""
+    try:
+        result = await delete_user_plugin(app_context.plugin_manager, plugin_name)
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    logger.info(
+        "User '%s' deleted user plugin '%s' (reverted_to_builtin=%s).",
+        current_user.username,
+        result.plugin_name,
+        result.reverted_to_builtin,
+    )
+    return result
 
 
 @router.post(

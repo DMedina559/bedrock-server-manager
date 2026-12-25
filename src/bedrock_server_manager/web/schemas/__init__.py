@@ -65,6 +65,7 @@ from .system import (
     SettingItemPayload,
     SetupStatusResponse,
     ThemeListResponse,
+    ThemeUploadResponse,
 )
 from .users import (
     ChangePasswordPayload,
@@ -95,6 +96,7 @@ __all__ = [
     "RemovePlayersPayload",
     "UpdatePlayerPayload",
     "ThemeListResponse",
+    "ThemeUploadResponse",
     "InstallServerPayload",
     "InstallServerResponse",
     "InstallConfirmationResponse",

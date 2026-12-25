@@ -176,6 +176,9 @@ class PluginManager:
 
         # Cache of discovered plugin classes to avoid executing modules twice on startup
         self._discovered_classes: Dict[str, Type[PluginBase]] = {}
+        self._plugin_sources: Dict[str, str] = {}
+        self._plugin_overrides_builtin: Set[str] = set()
+        self._plugin_types: Dict[str, str] = {}
 
         # Establish synthetic parent namespace for isolated plugin imports
         if "bsm_plugins" not in sys.modules:
@@ -232,6 +235,62 @@ class PluginManager:
                     await self.storage.plugin_repo.save_plugin(session, record)
             for record in records:
                 self.state.plugins.publish(record)
+
+    @property
+    def user_plugin_dir(self) -> Path:
+        """Return the configured user plugins directory."""
+        if self.plugin_dirs:
+            return self.plugin_dirs[0]
+        return Path(self.settings.get("paths.plugins"))
+
+    @property
+    def default_plugin_dir(self) -> Optional[Path]:
+        """Return the built-in default plugins directory if configured."""
+        return self.plugin_dirs[1] if len(self.plugin_dirs) > 1 else None
+
+    def has_builtin_plugin(self, plugin_name: str) -> bool:
+        """Return True if a built-in plugin with ``plugin_name`` exists."""
+        default_dir = self.default_plugin_dir
+        if default_dir is None:
+            return False
+        default_resolved = default_dir.resolve()
+        if not default_resolved.is_dir():
+            return False
+        py_candidate = (default_resolved / f"{plugin_name}.py").resolve()
+        if py_candidate.is_relative_to(default_resolved) and py_candidate.is_file():
+            return True
+        pkg_candidate = (default_resolved / plugin_name).resolve()
+        return (
+            pkg_candidate.is_relative_to(default_resolved)
+            and pkg_candidate.is_dir()
+            and (pkg_candidate / "__init__.py").is_file()
+        )
+
+    def find_user_plugin_entries(self, plugin_name: str) -> List[Path]:
+        """Return existing user plugin file/package paths matching ``plugin_name``."""
+        user_resolved = self.user_plugin_dir.resolve()
+        if not user_resolved.is_dir():
+            return []
+        entries: List[Path] = []
+        py_candidate = user_resolved / f"{plugin_name}.py"
+        if not py_candidate.is_symlink():
+            py_resolved = py_candidate.resolve()
+            if py_resolved.is_relative_to(user_resolved) and py_resolved.is_file():
+                entries.append(py_resolved)
+        pkg_candidate = user_resolved / plugin_name
+        if not pkg_candidate.is_symlink():
+            pkg_resolved = pkg_candidate.resolve()
+            if pkg_resolved.is_relative_to(user_resolved) and pkg_resolved.is_dir():
+                entries.append(pkg_resolved)
+        return entries
+
+    def get_plugin_origin(self, plugin_name: str) -> Dict[str, Any]:
+        """Return source, override flag, and layout type for a discovered plugin."""
+        return {
+            "source": self._plugin_sources.get(plugin_name, "user"),
+            "overrides_builtin": plugin_name in self._plugin_overrides_builtin,
+            "plugin_type": self._plugin_types.get(plugin_name, "standalone"),
+        }
 
     def _find_plugin_path(self, plugin_name: str) -> Optional[Path]:
         """Searches for the plugin file or package in the configured plugin directories."""
@@ -735,38 +794,75 @@ class PluginManager:
         self._discovered_classes.clear()
         valid_plugin_names: Set[str] = set()
 
-        def _scan_disk_for_plugins() -> List[Tuple[Path, Optional[str]]]:
+        def _scan_dir(directory: Path) -> List[Tuple[Path, Optional[str]]]:
             found: List[Tuple[Path, Optional[str]]] = []
-            for directory in self.plugin_dirs:
-                resolved_dir = directory.resolve()
-                if not resolved_dir.exists() or not resolved_dir.is_dir():
+            resolved_dir = directory.resolve()
+            if not resolved_dir.exists() or not resolved_dir.is_dir():
+                return found
+            for item in sorted(resolved_dir.iterdir(), key=lambda p: p.name):
+                resolved_item = item.resolve()
+                try:
+                    if not resolved_item.is_relative_to(resolved_dir):
+                        continue
+                except ValueError:
                     continue
-                for item in resolved_dir.iterdir():
-                    resolved_item = item.resolve()
-                    try:
-                        if not resolved_item.is_relative_to(resolved_dir):
-                            continue
-                    except ValueError:
-                        continue
-                    if resolved_item.name.startswith(("_", ".")):
-                        continue
-                    if resolved_item.is_file() and resolved_item.suffix == ".py":
-                        found.append((resolved_item, None))
-                    elif (
-                        resolved_item.is_dir()
-                        and (resolved_item / "__init__.py").is_file()
-                    ):
-                        found.append(
-                            (resolved_item / "__init__.py", resolved_item.name)
-                        )
+                if resolved_item.name.startswith(("_", ".")):
+                    continue
+                if resolved_item.is_file() and resolved_item.suffix == ".py":
+                    found.append((resolved_item, None))
+                elif (
+                    resolved_item.is_dir() and (resolved_item / "__init__.py").is_file()
+                ):
+                    found.append((resolved_item / "__init__.py", resolved_item.name))
             return found
 
+        def _scan_disk_for_plugins() -> List[Tuple[Path, Optional[str], str, bool]]:
+            user_entries = _scan_dir(self.user_plugin_dir) if self.plugin_dirs else []
+            default_dir = self.default_plugin_dir
+            builtin_entries = _scan_dir(default_dir) if default_dir is not None else []
+            builtin_names = {
+                override if override else path.stem
+                for path, override in builtin_entries
+            }
+            seen: Set[str] = set()
+            merged: List[Tuple[Path, Optional[str], str, bool]] = []
+            for path, override in user_entries:
+                name = override if override else path.stem
+                if name in seen:
+                    continue
+                seen.add(name)
+                merged.append((path, override, "user", name in builtin_names))
+            for path, override in builtin_entries:
+                name = override if override else path.stem
+                if name in seen:
+                    continue
+                seen.add(name)
+                merged.append((path, override, "builtin", False))
+            # Support any extra custom plugin directories beyond index 1.
+            for extra_dir in self.plugin_dirs[2:]:
+                for path, override in _scan_dir(extra_dir):
+                    name = override if override else path.stem
+                    if name in seen:
+                        continue
+                    seen.add(name)
+                    merged.append((path, override, "user", name in builtin_names))
+            return merged
+
         found_paths = await run_in_thread(_scan_disk_for_plugins)
+        self._plugin_sources.clear()
+        self._plugin_overrides_builtin.clear()
+        self._plugin_types.clear()
         existing_modules = set(sys.modules)
 
         try:
-            for path, override_name in found_paths:
+            for path, override_name, source_kind, overrides_builtin in found_paths:
                 p_name = override_name if override_name else path.stem
+                self._plugin_sources[p_name] = source_kind
+                if overrides_builtin:
+                    self._plugin_overrides_builtin.add(p_name)
+                self._plugin_types[p_name] = (
+                    "package" if path.name == "__init__.py" else "standalone"
+                )
                 p_class = await run_in_thread(
                     self._get_plugin_class_from_path, path, override_name
                 )

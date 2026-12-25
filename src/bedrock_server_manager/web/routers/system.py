@@ -1,10 +1,7 @@
-"""FastAPI router for system info, themes, metrics, and health endpoints."""
+"""FastAPI router for system info, metrics, and health endpoints."""
 
-import asyncio
 import logging
-import os
 
-import aiofiles.ospath
 from fastapi import APIRouter, Depends, Request, Security
 
 from ...api import system as system_api
@@ -23,7 +20,7 @@ from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..runtime import WebRuntime
-from ..schemas import ThemeListResponse, UserResponse
+from ..schemas import UserResponse
 from .runtime import HEALTH_ACCESS, require_health_access
 
 logger = logging.getLogger(__name__)
@@ -47,49 +44,6 @@ async def get_system_info(
     return get_system_and_app_info(
         request=GetSystemAndAppInfoRequest(), app_context=app_context
     )
-
-
-@router.get(
-    "/api/info/themes",
-    operation_id="list_themes",
-    tags=["Appearance"],
-    response_model=ThemeListResponse,
-)
-@describe_access("public", authentication="none", additional_checks=[])
-async def get_themes(
-    app_context: AppContext = Depends(get_app_context),
-) -> ThemeListResponse:
-    """Return a list of available themes (standard and custom)."""
-    STANDARD_THEMES = [
-        "default",
-        "light",
-        "gradient",
-        "black",
-        "red",
-        "green",
-        "blue",
-        "yellow",
-        "pink",
-    ]
-    themes = set(STANDARD_THEMES)
-    themes_path = app_context.settings.get("paths.themes")
-
-    if themes_path and await aiofiles.ospath.isdir(themes_path):
-
-        def list_themes():
-            return os.listdir(themes_path)
-
-        filenames = await asyncio.to_thread(list_themes)
-        for filename in filenames:
-            if filename.endswith(".css"):
-                themes.add(filename[:-4])
-
-    sorted_themes = sorted(list(themes))
-    if "default" in sorted_themes:
-        sorted_themes.remove("default")
-        sorted_themes.insert(0, "default")
-
-    return ThemeListResponse(status="success", themes=sorted_themes)
 
 
 @router.get(

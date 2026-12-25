@@ -147,6 +147,16 @@ class WebSettings(SettingsRecord):
         ge=1,
         description="Maximum size in bytes for uploaded content (.mcworld, .mcpack, .mcaddon) and custom server installer (.zip) files.",
     )
+    max_plugin_upload_bytes: int = Field(
+        default=50 * 1024 * 1024,
+        ge=1,
+        description="Maximum size in bytes for uploaded standalone (.py) and package (.zip) plugins.",
+    )
+    max_theme_upload_bytes: int = Field(
+        default=2 * 1024 * 1024,
+        ge=1,
+        description="Maximum size in bytes for uploaded custom theme (.css) files.",
+    )
 
     @field_validator("frame_ancestors", "csp_report_only")
     @classmethod

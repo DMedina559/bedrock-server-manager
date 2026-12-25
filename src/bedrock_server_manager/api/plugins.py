@@ -59,6 +59,7 @@ async def get_plugin_statuses(
             perms = normalize_permissions(config.get("permissions")) or frozenset()
         statuses[name] = {
             **config,
+            **pm.get_plugin_origin(name),
             "permissions": sorted(perms),
             "status": pm.get_plugin_status(name),
             "has_global_settings": name
