@@ -75,7 +75,7 @@ async def test_app_log_files_entries_content_and_download(
     assert app_file.name in dl_res.headers.get("content-disposition", "")
     assert dl_res.headers.get("cache-control") == "no-store"
     assert dl_res.headers.get("x-content-type-options") == "nosniff"
-    assert dl_res.text == app_file.read_text(encoding="utf-8")
+    assert dl_res.content == app_file.read_bytes()
 
     # 5. Path traversal and non-log names are rejected
     bad_res = await admin_auth_client.get(
