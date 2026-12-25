@@ -4,10 +4,10 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/source/developer/development
 
 ## Architecture & Separation of Responsibilities
 
-- Respect the **`UI > API > Core`** layering:
-  - **Core** (`src/bedrock_server_manager/core/`): Business logic, models, storage, and process/runtime control. Keep independent of API routes and UI presentation.
-  - **API / Web** (`src/bedrock_server_manager/api/`, `src/bedrock_server_manager/web/`): Request validation, auth/permissions, serialization, and orchestrating Core.
-  - **UI / CLI**: Interact through the API layer; never call Core directly from UI code.
+- Respect the **`UI > API > Subsystems`** layering:
+  - **UI / Clients** (`bsm-frontend`, `bsm-app`, `bsm-cli`, Home Assistant cards): Interact through the API layer; never call backend subsystems directly from UI code.
+  - **API / Web** (`src/bedrock_server_manager/api/`, `src/bedrock_server_manager/web/`): Typed operation boundary, request validation, auth/permissions, serialization, and orchestrating dedicated subsystems.
+  - **Dedicated Subsystems** (`services/`, `backups/`, `scheduler/`, `events/`, `diagnostics/`, `plugins/`, `state/`, `db/`, `core/`): Domain business logic, models, storage, and process/runtime control. Keep each subsystem focused on its own domain and independent of HTTP routes and UI presentation.
 - Keep shared logic compatible across both Web UI/API and CLI (`bsm-cli`).
 - Typed plugin data APIs use `@api_method(...)`, request/response models, and `@validate_contract`.
 - Runnable plugin examples belong in `plugins/`; fault injection and recursive-operation diagnostics belong in `tests/`.
