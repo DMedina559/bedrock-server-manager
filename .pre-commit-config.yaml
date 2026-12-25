@@ -4,8 +4,8 @@ ci:
 
     for more information, see https://pre-commit.ci
   autofix_prs: true
-  autoupdate_branch: ''
-  autoupdate_commit_msg: '[pre-commit.ci] pre-commit autoupdate'
+  autoupdate_branch: dev
+  autoupdate_commit_msg: "chore: update pre-commit hooks"
   autoupdate_schedule: weekly
   submodules: false
 
