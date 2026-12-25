@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bedrock_server_manager.backups.credentials import (
+from bedrock_server_manager.credentials import (
     BACKUP_KEYRING_HEADER,
     BackupCredentials,
 )

@@ -160,16 +160,18 @@ async def test_server_log_http_and_socket_scopes_respect_token_server_ids(
 
 
 async def test_mfa_key_protects_new_and_existing_paths(app_context, monkeypatch):
-    from bedrock_server_manager.backups import credentials
+    from bedrock_server_manager.credentials import mfa as mfa_mod
+    from bedrock_server_manager.credentials import storage as cred_storage
 
-    actual = credentials.protect
+    actual = cred_storage.protect
     calls = []
 
     def protect(path, *, directory=False):
         calls.append((path.name, directory))
         actual(path, directory=directory)
 
-    monkeypatch.setattr(credentials, "protect", protect)
+    monkeypatch.setattr(cred_storage, "protect", protect)
+    monkeypatch.setattr(mfa_mod, "protect", protect)
     cipher = app_context.session_service._cipher(create=True)
     path = Path(app_context.config_dir) / "credentials" / "mfa.key"
     original = path.read_bytes()
