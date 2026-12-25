@@ -68,7 +68,7 @@ def startup_checks(
         ),
     }
 
-    logger.debug("Insuring essential directories exist...")
+    logger.debug("Ensuring essential directories exist...")
 
     for name, dir_path in dirs_to_create.items():
         if dir_path and isinstance(dir_path, str):

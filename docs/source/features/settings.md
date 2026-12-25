@@ -4,7 +4,7 @@ Application settings control BSM as a whole. Per-server Bedrock properties are c
 
 ## Bootstrap configuration
 
-Startup configuration selects the configuration directory, data directory, database URL, and logging level. Resolution follows command-line options, environment variables, the bootstrap configuration file (`<config_dir>/bootstrap/bedrock_server_manager.json`), then defaults. Supported environment variables include `BSM_CONFIG_DIR`, `BSM_DATA_DIR`, `BSM_DB_URL`, and `BSM_LOG_LEVEL`.
+Startup configuration selects the configuration directory, data directory, database URL, and DB-free logging configuration. Resolution follows command-line options, environment variables, the bootstrap configuration file (`<config_dir>/bootstrap/bedrock_server_manager.json`), then defaults. Supported environment variables include `BSM_CONFIG_DIR`, `BSM_DATA_DIR`, `BSM_DB_URL`, `BSM_LOG_LEVEL` (default `DEBUG` for log files), `BSM_CONSOLE_LOG_LEVEL` (default `INFO` for console output), `BSM_LOG_KEEP`, `BSM_LOG_MAX_BYTES`, and `BSM_LOG_BACKUP_COUNT`. Logging settings can also be inspected and updated live via `GET/PUT /api/logs/config` without requiring database access.
 
 The default configuration directory is platform-specific. Keep services, manual commands, and maintenance tools pointed at the same directory. Do not assume it is a `.config` folder beside your checkout.
 
@@ -151,7 +151,7 @@ Increasing a lifecycle deadline may also require a longer OS service stop allowa
 
 The `--config-dir` option (or `BSM_CONFIG_DIR`) identifies BSM's configuration root:
 
-- `<config_dir>/bootstrap/bedrock_server_manager.json` — Bootstrap JSON configuration (`data_dir`, `db_url`, `logging_level`).
+- `<config_dir>/bootstrap/bedrock_server_manager.json` — Bootstrap JSON configuration (`data_dir`, `db_url`, `logging_level`, `console_logging_level`, `log_keep`, `log_max_bytes`, `log_backup_count`).
 - `<config_dir>/db/` — Default SQLite database directory (`bedrock_server_manager.db`) for new installations.
 - `<config_dir>/logs/` — Application logs and `<config_dir>/logs/servers/<server_name>/` for per-server process logs.
 - `<config_dir>/runtime/` — Web runtime PID, lock, and shutdown control files (`web_server.pid`, `web_server.lock`, `web_server.control.json`), plus `<config_dir>/runtime/servers/<server_name>/` for server PID files.

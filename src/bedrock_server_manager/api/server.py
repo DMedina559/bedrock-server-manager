@@ -635,7 +635,7 @@ async def server_lifecycle_manager(
                     logger.debug("Server '%s' restart initiated.", server_name)
                 except Exception as e:
                     log_operation_error(
-                        logger, "FAILED to restart '%s': %s", server_name, e, error=e
+                        logger, "Failed to restart '%s': %s", server_name, e, error=e
                     )
                     if operation_succeeded:
                         raise

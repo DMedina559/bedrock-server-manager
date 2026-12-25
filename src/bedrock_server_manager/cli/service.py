@@ -287,9 +287,11 @@ def configure_web_service(
         )
         click.secho("\nWeb UI configuration applied successfully.", fg="green")
     except MissingArgumentError as e:
-        click.secho(f"Configuration Error: {e}", fg="red")
+        click.secho(f"Configuration Error: {e}", fg="red", err=True)
+        raise click.Abort() from e
     except BSMError as e:
-        click.secho(f"Operation failed: {e}", fg="red")
+        click.secho(f"Operation failed: {e}", fg="red", err=True)
+        raise click.Abort() from e
     except (click.Abort, KeyboardInterrupt):
         click.secho("\nOperation cancelled.", fg="yellow")
 

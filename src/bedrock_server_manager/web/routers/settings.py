@@ -45,8 +45,6 @@ async def get_all_settings(
     app_context: AppContext = Depends(get_app_context),
 ) -> GetAllGlobalSettingsResponse:
     """Return all global application settings."""
-    identity = current_user.username
-    logger.debug("Get global settings request by '%s'.", identity)
     result = await settings_api.get_all_global_settings(
         request=GetAllGlobalSettingsRequest(), app_context=app_context
     )

@@ -118,9 +118,9 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
                 self.ReportServiceStatus(win32service.SERVICE_START_PENDING)
             if self.runtime.snapshot().phase == LifecyclePhase.READY:
                 self.ReportServiceStatus(win32service.SERVICE_RUNNING)
-            self.logger.debug(
-                "Web Service '%s': Status reported as RUNNING.", self._svc_name_
-            )
+                self.logger.debug(
+                    "Web service '%s': Status reported as RUNNING.", self._svc_name_
+                )
 
             # Wait loop that also checks if the web thread crashes.
             while not self.shutdown_event.is_set():
@@ -151,7 +151,7 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
             failed = True
             log_operation_error(
                 self.logger,
-                "Web Service '%s': FATAL ERROR in SvcDoRun: %s",
+                "Web service '%s' encountered a fatal error in SvcDoRun: %s",
                 self._svc_name_,
                 e,
                 error=e,

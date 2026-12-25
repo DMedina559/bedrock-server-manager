@@ -29,7 +29,6 @@ async def list_available_worlds(
     request: ListAvailableWorldsRequest, *, app_context: AppContext
 ) -> ListAvailableWorldsResponse:
     """Lists available .mcworld files from the content directory."""
-    logger.debug("Requesting list of available worlds.")
     content_dir = app_context.settings.get("paths.content")
     worlds = await list_content_files(content_dir, "worlds", [".mcworld"])
     return ListAvailableWorldsResponse.model_validate(
@@ -42,7 +41,6 @@ async def get_all_servers_data(
     request: GetAllServersDataRequest, *, app_context: AppContext
 ) -> GetAllServersDataResponse:
     """Return status and version for all detected servers."""
-    logger.debug("Getting status for all servers...")
     from ..utils import server as server_utils
 
     revision = revision_clock.capture()
@@ -68,7 +66,6 @@ def get_system_and_app_info(
     """Return basic system and application information."""
     import platform
 
-    logger.debug("Requesting system and app info.")
     splash_txt = app_context.splash_txt
     data = {
         "os_type": platform.system(),
@@ -76,7 +73,6 @@ def get_system_and_app_info(
         "splash_text": splash_txt,
         "timezone": str(app_context.settings.get("general.timezone", "UTC")),
     }
-    logger.debug("System information retrieved.")
     return GetSystemAndAppInfoResponse.model_validate({"status": "success", **data})
 
 

@@ -192,8 +192,6 @@ async def get_world_icon(
     app_context: AppContext = Depends(get_app_context),
 ):
     """Serves the ``world_icon.jpeg`` for a server, or a default icon if not found."""
-    logger.debug("Request to serve world icon for server '%s'.", server_name)
-
     try:
         server = app_context.get_server(server_name)
         icon_path = await server.worlds.get_world_icon_filesystem_path()
@@ -203,19 +201,12 @@ async def get_world_icon(
             and icon_path
             and await aiofiles.ospath.isfile(icon_path)
         ):
-            logger.debug("Serving world icon from path: %s", icon_path)
             return FileResponse(
                 icon_path,
                 media_type="image/jpeg",
                 headers={"Cache-Control": "private, no-store"},
             )
         else:
-
-            logger.debug(
-                "World icon for '%s' not found at '%s'. Serving default.",
-                server_name,
-                icon_path,
-            )
             raise AppFileNotFoundError(str(icon_path), "World icon")
 
     except AppFileNotFoundError as e:
@@ -223,7 +214,6 @@ async def get_world_icon(
             STATIC_DIR, "image", "icon", "web-app-manifest-192x192.png"
         )
         if await aiofiles.ospath.isfile(default_icon_path):
-            logger.debug("Serving default world icon from: %s", default_icon_path)
             return FileResponse(
                 default_icon_path,
                 media_type="image/png",

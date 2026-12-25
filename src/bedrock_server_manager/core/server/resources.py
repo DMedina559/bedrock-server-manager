@@ -38,7 +38,9 @@ class ServerResources:
             raise MissingArgumentError(
                 "BedrockServer cannot be initialized without a server_name."
             )
-        self.logger: logging.Logger = logging.getLogger(__name__)
+        self.logger: logging.LoggerAdapter = logging.LoggerAdapter(
+            logging.getLogger(__name__), {"server_name": server_name}
+        )
         if settings is None:
             raise ConfigurationError("Settings instance is required but not provided.")
         self.settings = settings
@@ -49,7 +51,6 @@ class ServerResources:
         from ...events.operations import OperationService
 
         self.operations = operations if operations is not None else OperationService()
-        self.logger.debug("Server resources for '%s' initialized", server_name)
         _base_dir_val = self.settings.get("paths.servers")
         if not _base_dir_val:
             raise ConfigurationError(

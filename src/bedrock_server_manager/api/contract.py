@@ -107,7 +107,6 @@ def validate_contract(func: F) -> F:
         @functools.wraps(func)
         async def async_wrapper(*args: Any, **kwargs: Any) -> BaseModel:
             started = time.monotonic()
-            logger.debug("API %s started", func.__name__)
             outcome = "completed"
             try:
                 bound = bind(args, kwargs)
@@ -142,7 +141,6 @@ def validate_contract(func: F) -> F:
     def sync_wrapper(*args: Any, **kwargs: Any) -> BaseModel:
         started = time.monotonic()
         outcome = "completed"
-        logger.debug("API %s started", func.__name__)
         try:
             bound = bind(args, kwargs)
             try:

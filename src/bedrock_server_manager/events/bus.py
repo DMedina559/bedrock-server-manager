@@ -936,13 +936,6 @@ class EventBus:
                 if definition.phase == "before" and not subscription.observer
                 else self.options.listener_timeout_seconds
             )
-            logger.debug(
-                "Event listener started: owner=%s event=%s event_id=%s deadline_seconds=%.3f",
-                subscription.owner,
-                envelope.name,
-                record.event_id,
-                timeout,
-            )
             async with asyncio.timeout(timeout):
                 result = await self._invoke(
                     subscription, envelope, args, data, targeted=targeted
@@ -993,14 +986,15 @@ class EventBus:
                 raise
         finally:
             listener.duration_ms = (monotonic() - started) * 1000
-            logger.debug(
-                "Event listener finished: owner=%s event=%s event_id=%s status=%s duration_ms=%.3f",
-                subscription.owner,
-                envelope.name,
-                record.event_id,
-                listener.status,
-                listener.duration_ms,
-            )
+            if listener.status != "completed":
+                logger.debug(
+                    "Event listener finished: owner=%s event=%s event_id=%s status=%s duration_ms=%.3f",
+                    subscription.owner,
+                    envelope.name,
+                    record.event_id,
+                    listener.status,
+                    listener.duration_ms,
+                )
             if stats is not None and listener in record.listeners:
                 stats["calls"] += 1
                 stats["failures"] += int(listener.status in {"failed", "timed_out"})

@@ -58,24 +58,35 @@ def test_prune_old_logs(tmp_path):
 
 
 def test_setup_logging_writes_configured_output(isolated_bcm_config, capsys):
-    config = bcm_config.load_config()
-    config["logging_level"] = "DEBUG"
-    bcm_config.save_config(config)
+    # Default: file handler captures DEBUG while console stays at INFO.
     logger = setup_logging(force_reconfigure=True)
-    logger.debug("debug message from real configuration")
+    logger.debug("debug message from default configuration")
+    logger.info("info message from default configuration")
     log_separator(logger, app_name="TestApp", app_version="1.0")
     for handler in logger.handlers:
         handler.flush()
     files = list((isolated_bcm_config / "logs").glob("bedrock_server_manager_*.log"))
     assert len(files) == 1
     content = files[0].read_text()
-    assert "DEBUG - root - debug message from real configuration" in content
+    assert "DEBUG - root - debug message from default configuration" in content
+    assert "INFO - root - info message from default configuration" in content
     assert "TestApp v1.0" in content
     assert "Operating System" in content
     assert "Python Version" in content
     assert "Timestamp" in content
-    assert "DEBUG: debug message from real configuration" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "DEBUG: debug message from default configuration" not in out
+    assert "INFO: info message from default configuration" in out
     assert len([h for h in logger.handlers if getattr(h, "_bsm_handler", False)]) == 2
+
+    # Explicitly enabling console DEBUG writes DEBUG to stdout as well.
+    config = bcm_config.load_config()
+    config["logging_level"] = "DEBUG"
+    config["console_logging_level"] = "DEBUG"
+    bcm_config.save_config(config)
+    logger = setup_logging(force_reconfigure=True)
+    logger.debug("debug message from console configuration")
+    assert "DEBUG: debug message from console configuration" in capsys.readouterr().out
 
 
 def test_setup_logging_falls_back_when_directory_is_a_file(tmp_path, capsys):
@@ -441,3 +452,79 @@ def test_rotating_session_logs_and_retention(isolated_bcm_config, monkeypatch):
         handler.close()
     _prune_old_logs(str(log_dir), keep=1)
     assert not list(log_dir.glob("*.log*"))
+
+
+def test_transport_filter_suppresses_routine_access_unless_debug_enabled():
+    quiet = bsm_logging._TransportFilter(debug_transport=False)
+    verbose = bsm_logging._TransportFilter(debug_transport=True)
+
+    access_info = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '127.0.0.1 - "GET /api/info"',
+        (),
+        None,
+    )
+    access_warn = logging.LogRecord(
+        "uvicorn.access", logging.WARNING, __file__, 1, "access warning", (), None
+    )
+    ws_open = logging.LogRecord(
+        "uvicorn.error", logging.INFO, __file__, 1, "connection open", (), None
+    )
+    frame_dump = logging.LogRecord(
+        "uvicorn.error", logging.DEBUG, __file__, 1, "< TEXT secret-frame", (), None
+    )
+
+    assert quiet.filter(access_info) is False
+    assert quiet.filter(ws_open) is False
+    assert quiet.filter(access_warn) is True
+    assert quiet.filter(frame_dump) is False
+
+    assert verbose.filter(access_info) is True
+    assert access_info.levelno == logging.DEBUG
+    assert verbose.filter(frame_dump) is False
+
+
+def test_apply_logging_config_updates_handlers_live(isolated_bcm_config):
+    from logging.handlers import RotatingFileHandler
+
+    logger = setup_logging(force_reconfigure=True)
+    initial_files = list((isolated_bcm_config / "logs").glob("*.log"))
+    assert len(initial_files) == 1
+
+    bsm_logging.apply_logging_config(
+        logging_level="WARNING",
+        console_logging_level="ERROR",
+        log_max_bytes=512 * 1024,
+        log_backup_count=7,
+    )
+    file_handler = next(
+        h for h in logger.handlers if getattr(h, "_bsm_file_handler", False)
+    )
+    console_handler = next(
+        h for h in logger.handlers if getattr(h, "_bsm_console_handler", False)
+    )
+    assert file_handler.level == logging.WARNING
+    assert console_handler.level == logging.ERROR
+    assert logger.level == logging.WARNING
+    assert isinstance(file_handler, RotatingFileHandler)
+    assert file_handler.maxBytes == 512 * 1024
+    assert file_handler.backupCount == 7
+    assert len(list((isolated_bcm_config / "logs").glob("*.log"))) == 1
+
+
+async def test_server_polling_is_quiet_at_debug_level(real_bedrock_server, caplog):
+    server = real_bedrock_server
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        for _ in range(3):
+            assert not await server.is_running()
+    noisy = [
+        record.getMessage()
+        for record in caplog.records
+        if "Checking if server" in record.getMessage()
+        or "PID file not found" in record.getMessage()
+    ]
+    assert noisy == []

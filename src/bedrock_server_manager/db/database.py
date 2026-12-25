@@ -26,6 +26,8 @@ from sqlalchemy.orm import DeclarativeBase
 
 from ..error import ConfigurationError
 
+logger = logging.getLogger(__name__)
+
 REMOVED_PRE_4_0_REVISIONS = frozenset(
     {
         "f2a7eb2d7c36",
@@ -348,7 +350,7 @@ class Database:
                     "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
                 )
             if not has_users or (head_rev and current_rev != head_rev):
-                logging.info("Auto-upgrading database schema to head...")
+                logger.info("Auto-upgrading database schema to head...")
                 await asyncio.to_thread(self._run_alembic_upgrade)
                 upgraded = True
 

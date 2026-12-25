@@ -613,7 +613,8 @@ def cleanup(
                 f"Success: {verb} {deleted_count} __pycache__ director(ies).",
                 fg="green",
             )
-            logger.info("Cleaned %s __pycache__ directories.", deleted_count)
+            if not dry_run:
+                logger.info("Cleaned %s __pycache__ directories.", deleted_count)
             was_anything_cleaned = True
         else:
             click.secho("Info: No __pycache__ directories found to clean.", fg="cyan")
@@ -655,7 +656,10 @@ def cleanup(
                 f"Success: {verb} {deleted_count} log file(s) from '{final_log_dir}'.",
                 fg="green",
             )
-            logger.info("Cleaned %s log files from '%s'.", deleted_count, final_log_dir)
+            if not dry_run:
+                logger.info(
+                    "Cleaned %s log files from '%s'.", deleted_count, final_log_dir
+                )
             was_anything_cleaned = True
         else:
             click.secho(
@@ -692,12 +696,12 @@ def cleanup(
         ):
             was_anything_cleaned = True
 
-    if was_anything_cleaned:
-        logger.info("Cleanup operations finished successfully.")
-    else:
-        logger.info("Cleanup operations finished, nothing was cleaned.")
+    if not dry_run:
+        if was_anything_cleaned:
+            logger.info("Cleanup operations finished successfully.")
+        else:
+            logger.info("Cleanup operations finished, nothing was cleaned.")
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
     cleanup()

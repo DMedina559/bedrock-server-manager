@@ -16,17 +16,23 @@ def clean_env(monkeypatch):
     monkeypatch.delenv("BSM_DB_URL", raising=False)
     monkeypatch.delenv("BSM_CONFIG_DIR", raising=False)
     monkeypatch.delenv("BSM_LOG_LEVEL", raising=False)
+    monkeypatch.delenv("BSM_CONSOLE_LOG_LEVEL", raising=False)
+    monkeypatch.delenv("BSM_LOG_KEEP", raising=False)
+    monkeypatch.delenv("BSM_LOG_MAX_BYTES", raising=False)
+    monkeypatch.delenv("BSM_LOG_BACKUP_COUNT", raising=False)
 
     # Also clean up the module-level globals so they don't bleed across tests
     bcm_config.set_custom_config_dir(None)
     bcm_config.set_custom_data_dir(None)
     bcm_config.set_custom_db_url(None)
     bcm_config.set_custom_log_level(None)
+    bcm_config.set_custom_console_log_level(None)
     yield
     bcm_config.set_custom_config_dir(None)
     bcm_config.set_custom_data_dir(None)
     bcm_config.set_custom_db_url(None)
     bcm_config.set_custom_log_level(None)
+    bcm_config.set_custom_console_log_level(None)
 
 
 def test_get_config_dir_and_path(isolated_bcm_config, monkeypatch):
@@ -114,7 +120,11 @@ def test_load_config_defaults(clean_env, monkeypatch, tmp_path):
         config["db_url"]
         == f"sqlite:///{os.path.join(str(mock_config_dir), 'db', 'bedrock-server-manager.db')}"
     )
-    assert config["logging_level"] == "INFO"
+    assert config["logging_level"] == "DEBUG"
+    assert config["console_logging_level"] == "INFO"
+    assert config["log_keep"] == 5
+    assert config["log_max_bytes"] == 10 * 1024 * 1024
+    assert config["log_backup_count"] == 4
     # Ensure config file is not implicitly written by load_config
     assert not os.path.exists(
         os.path.join(str(mock_config_dir), "bootstrap", "bedrock_server_manager.json")
@@ -224,14 +234,16 @@ def test_invalid_save_and_replace_failure_preserve_existing_file(
             bcm_config.save_config(data)
         assert path.read_bytes() == before
 
-    monkeypatch.setattr(
-        bcm_config.os, "replace", lambda *args: (_ for _ in ()).throw(OSError("fail"))
-    )
-    with pytest.raises(ConfigurationError):
-        bcm_config.save_config({"custom": "new"})
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            bcm_config.os,
+            "replace",
+            lambda *args: (_ for _ in ()).throw(OSError("fail")),
+        )
+        with pytest.raises(ConfigurationError):
+            bcm_config.save_config({"custom": "new"})
     assert path.read_bytes() == before
     assert not list(path.parent.glob(".bsm-config-*"))
-    monkeypatch.undo()
 
     bcm_config.set_config_value("extension.nested.value", 42)
     assert bcm_config.get_config_value("extension.nested.value") == 42
@@ -336,3 +348,47 @@ def test_conflicting_default_databases_are_never_deleted(clean_env, tmp_path, in
     with pytest.raises(ConfigurationError, match="Both legacy and nested"):
         bcm_config.load_config()
     assert {p: p.read_bytes() for p in before} == before
+
+
+def test_logging_bootstrap_config_roundtrip_and_env_overrides(
+    clean_env, monkeypatch, tmp_path
+):
+    from bedrock_server_manager.error import ConfigurationError
+
+    bcm_config.set_custom_config_dir(str(tmp_path))
+
+    defaults = bcm_config.get_logging_config()
+    assert defaults == {
+        "logging_level": "DEBUG",
+        "console_logging_level": "INFO",
+        "log_keep": 5,
+        "log_max_bytes": 10 * 1024 * 1024,
+        "log_backup_count": 4,
+    }
+
+    updated = bcm_config.update_logging_config(
+        {
+            "logging_level": "warning",
+            "console_logging_level": "error",
+            "log_keep": 12,
+            "log_max_bytes": 2 * 1024 * 1024,
+            "log_backup_count": 6,
+        }
+    )
+    assert updated == {
+        "logging_level": "WARNING",
+        "console_logging_level": "ERROR",
+        "log_keep": 12,
+        "log_max_bytes": 2 * 1024 * 1024,
+        "log_backup_count": 6,
+    }
+
+    # Environment overrides take precedence over saved bootstrap JSON.
+    monkeypatch.setenv("BSM_CONSOLE_LOG_LEVEL", "debug")
+    monkeypatch.setenv("BSM_LOG_KEEP", "20")
+    env_cfg = bcm_config.get_logging_config()
+    assert env_cfg["console_logging_level"] == "DEBUG"
+    assert env_cfg["log_keep"] == 20
+
+    with pytest.raises(ConfigurationError):
+        bcm_config.update_logging_config({"unsupported_key": 1})
