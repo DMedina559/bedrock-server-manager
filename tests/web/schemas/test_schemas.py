@@ -6,7 +6,11 @@ from bedrock_server_manager.web.schemas.addon import (
     AddonBatchActionPayload,
     AddonInstallPayload,
 )
-from bedrock_server_manager.web.schemas.server import AddPlayersPayload, CommandPayload
+from bedrock_server_manager.web.schemas.server import (
+    AddPlayersPayload,
+    CommandPayload,
+    PlayerPayload,
+)
 from bedrock_server_manager.web.schemas.users import (
     ChangePasswordPayload,
     ProfileUpdatePayload,
@@ -27,15 +31,28 @@ def test_command_payload_validation():
 def test_add_players_payload_validation():
     """Test AddPlayersPayload validates correctly."""
     # Valid
-    payload = AddPlayersPayload(players=["Gamer:123"])
-    assert payload.players == ["Gamer:123"]
+    payload = AddPlayersPayload(players=[PlayerPayload(name="Gamer", xuid="123")])
+    assert payload.players == [PlayerPayload(name="Gamer", xuid="123")]
 
-    # Validation logic doesn't actually check the format inside the string at the pydantic level,
-    # it just requires a list of strings
-
-    # Invalid: not a list
+    # Invalid: legacy string list, empty list, duplicate XUIDs, non-uint64 XUIDs
     with pytest.raises(ValidationError):
-        AddPlayersPayload(players="Gamer:123")
+        AddPlayersPayload(players=["Gamer:123"])
+    with pytest.raises(ValidationError):
+        AddPlayersPayload(players=[])
+    with pytest.raises(ValidationError):
+        AddPlayersPayload(
+            players=[
+                PlayerPayload(name="Gamer", xuid="123"),
+                PlayerPayload(name="Other", xuid="123"),
+            ]
+        )
+    for bad_xuid in ("abc", "-1", "18446744073709551616", "123 456", ""):
+        with pytest.raises(ValidationError):
+            PlayerPayload(name="Gamer", xuid=bad_xuid)
+    assert (
+        PlayerPayload(name="MaxUint64", xuid="18446744073709551615").xuid
+        == "18446744073709551615"
+    )
 
 
 def test_addon_action_payload_validation():

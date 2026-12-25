@@ -321,6 +321,30 @@ async def some_function(self, request, result, **kwargs):
 ---
 
 
+## `after_player_update`
+**Description:** Triggered after 'update_player'. Updates an existing player's gamertag and/or XUID in the database.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `current_xuid`
+
+### Listener Signature:
+```python
+@app_event("after_player_update")
+async def some_function(self, request, name, xuid, current_xuid, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `UpdatePlayerRequest` |
+| `name` | `str` |
+| `xuid` | `str` |
+| `current_xuid` | `str` |
+| `result` | `UpdatePlayerResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_players_add`
 **Description:** Triggered after 'add_players_manually'. Adds or updates player data in the database.
 - **Cancellable:** No
@@ -328,15 +352,36 @@ async def some_function(self, request, result, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("after_players_add")
-async def some_function(self, request, player_strings, result, **kwargs):
+async def some_function(self, request, players, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `AddPlayersManuallyRequest` |
-| `player_strings` | `list[str]` |
+| `players` | `list[bedrock_server_manager.models.player.PlayerPayload]` |
 | `result` | `AddPlayersManuallyResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_players_remove`
+**Description:** Triggered after 'remove_players'. Removes one or more players from the central player database by XUID.
+- **Cancellable:** No
+
+### Listener Signature:
+```python
+@app_event("after_players_remove")
+async def some_function(self, request, players, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `RemovePlayersRequest` |
+| `players` | `list[str]` |
+| `result` | `RemovePlayersResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -1225,6 +1270,30 @@ async def some_function(self, request, event, **kwargs):
 ---
 
 
+## `before_player_update`
+**Description:** Triggered before 'update_player'. Updates an existing player's gamertag and/or XUID in the database.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `current_xuid`
+
+### Listener Signature:
+```python
+@app_event("before_player_update")
+async def some_function(self, request, name, xuid, current_xuid, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `UpdatePlayerRequest` |
+| `name` | `str` |
+| `xuid` | `str` |
+| `current_xuid` | `str` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `before_players_add`
 **Description:** Triggered before 'add_players_manually'. Adds or updates player data in the database.
 - **Cancellable:** Yes (`event.cancel()`)
@@ -1232,14 +1301,35 @@ async def some_function(self, request, event, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("before_players_add")
-async def some_function(self, request, player_strings, event, **kwargs):
+async def some_function(self, request, players, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `AddPlayersManuallyRequest` |
-| `player_strings` | `list[str]` |
+| `players` | `list[bedrock_server_manager.models.player.PlayerPayload]` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_players_remove`
+**Description:** Triggered before 'remove_players'. Removes one or more players from the central player database by XUID.
+- **Cancellable:** Yes (`event.cancel()`)
+
+### Listener Signature:
+```python
+@app_event("before_players_remove")
+async def some_function(self, request, players, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `RemovePlayersRequest` |
+| `players` | `list[str]` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 

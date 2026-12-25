@@ -4,19 +4,21 @@
 import logging
 
 from ..context import AppContext
-from ..core.player import (
-    discover_and_store_players,
-    parse_player_string,
-)
+from ..core.player import discover_and_store_players
 from ..error import BSMError
 from ..events import trigger_event
+from ..models.common import FailureInfo, PlayerInfo
 from ..models.player import (
     AddPlayersManuallyRequest,
     AddPlayersManuallyResponse,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    RemovePlayersRequest,
+    RemovePlayersResponse,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
+    UpdatePlayerRequest,
+    UpdatePlayerResponse,
 )
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
@@ -30,25 +32,90 @@ async def add_players_manually(
     request: AddPlayersManuallyRequest, *, app_context: AppContext
 ) -> AddPlayersManuallyResponse:
     """Adds or updates player data in the database."""
-    player_strings = request.player_strings
-    logger.debug("Registering %s player entries.", len(player_strings))
+    logger.debug("Registering %s player entries.", len(request.players))
     storage = app_context.storage
     if storage is None:
         raise BSMError("Storage is not initialized.")
-    combined_input = ",".join(player_strings)
-    players_data = parse_player_string(combined_input)
-    unique = {player["xuid"]: player for player in players_data}
-    saved_count = (
-        int(await storage.save_players(list(unique.values()))) if unique else 0
-    )
+    players_data = [
+        {"name": player.name.strip(), "xuid": player.xuid.strip()}
+        for player in request.players
+    ]
+    applied, skipped, conflicts = await storage.save_players_detailed(players_data)
+    failed = {
+        xuid: FailureInfo(code="conflict", message=msg)
+        for xuid, msg in conflicts.items()
+    }
+    if failed:
+        message = (
+            f"Completed with {len(applied)} saved/updated, "
+            f"{len(skipped)} unchanged, {len(failed)} failed."
+        )
+    elif applied and skipped:
+        message = f"Saved/updated {len(applied)} player(s); {len(skipped)} unchanged."
+    elif applied:
+        message = f"Saved/updated {len(applied)} player(s)."
+    else:
+        message = f"No changes applied ({len(skipped)} unchanged)."
     return AddPlayersManuallyResponse.model_validate(
         {
-            "status": "success",
-            "message": f"{saved_count} player records saved/updated ({len(unique)} unique players submitted).",
-            "count": saved_count,
-            "submitted_count": len(player_strings),
-            "parsed_count": len(players_data),
-            "unique_count": len(unique),
+            "message": message,
+            "applied": applied,
+            "skipped": skipped,
+            "failed": failed,
+        }
+    )
+
+
+@api_method("update_player", required_scope=PluginScope.PLAYERS_MANAGE)
+@trigger_event(
+    before="before_player_update",
+    after="after_player_update",
+    identity_keys=("current_xuid",),
+)
+async def update_player(
+    request: UpdatePlayerRequest, *, app_context: AppContext
+) -> UpdatePlayerResponse:
+    """Updates an existing player's gamertag and/or XUID in the database."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    updated = await storage.update_player(
+        request.current_xuid.strip(),
+        name=request.name.strip(),
+        xuid=request.xuid.strip(),
+    )
+    return UpdatePlayerResponse(
+        status="success",
+        message=f"Updated player '{updated['name']}' ({updated['xuid']}).",
+        player=PlayerInfo(name=updated["name"], xuid=updated["xuid"]),
+    )
+
+
+@api_method("remove_players", required_scope=PluginScope.PLAYERS_MANAGE)
+@trigger_event(
+    before="before_players_remove", after="after_players_remove", identity_keys=()
+)
+async def remove_players(
+    request: RemovePlayersRequest, *, app_context: AppContext
+) -> RemovePlayersResponse:
+    """Removes one or more players from the central player database by XUID."""
+    xuids = [xuid.strip() for xuid in request.players]
+    logger.debug("Removing %s player entries.", len(xuids))
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    applied, skipped = await storage.remove_players(xuids)
+    if applied and skipped:
+        message = f"Removed {len(applied)} player(s); {len(skipped)} not found."
+    elif applied:
+        message = f"Removed {len(applied)} player(s)."
+    else:
+        message = f"No players removed ({len(skipped)} not found)."
+    return RemovePlayersResponse.model_validate(
+        {
+            "message": message,
+            "applied": applied,
+            "skipped": skipped,
         }
     )
 

@@ -62,19 +62,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "player_strings": {
+    "players": {
+      "description": "List of players to add or update in the global player database.",
       "items": {
-        "minLength": 1,
-        "pattern": ".*\\S.*",
-        "type": "string"
+        "$ref": "#/$defs/PlayerPayload"
       },
       "minItems": 1,
-      "title": "Player Strings",
+      "title": "Players",
       "type": "array"
     }
   },
   "required": [
-    "player_strings"
+    "players"
   ],
   "title": "AddPlayersManuallyRequest",
   "type": "object"
@@ -86,51 +85,47 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
+  "description": "Batch response for adding or updating global players.",
   "properties": {
-    "count": {
-      "minimum": 0,
-      "title": "Count",
-      "type": "integer"
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
     },
     "message": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Message"
-    },
-    "parsed_count": {
-      "minimum": 0,
-      "title": "Parsed Count",
-      "type": "integer"
-    },
-    "status": {
-      "const": "success",
-      "default": "success",
-      "title": "Status",
+      "title": "Message",
       "type": "string"
     },
-    "submitted_count": {
-      "minimum": 0,
-      "title": "Submitted Count",
-      "type": "integer"
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
     },
-    "unique_count": {
-      "minimum": 0,
-      "title": "Unique Count",
-      "type": "integer"
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
     }
   },
   "required": [
-    "count",
-    "submitted_count",
-    "parsed_count",
-    "unique_count"
+    "message"
   ],
   "title": "AddPlayersManuallyResponse",
   "type": "object"
@@ -224,8 +219,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "AddServerBanResponse",
   "type": "object"
@@ -319,8 +314,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "AddToAllowlistResponse",
   "type": "object"
@@ -419,8 +414,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "xuid": {
       "anyOf": [
         {
+          "examples": [
+            "2535412345678901"
+          ],
+          "maxLength": 20,
           "minLength": 1,
-          "pattern": ".*\\S.*",
+          "pattern": "^\\d{1,20}$",
           "type": "string"
         },
         {
@@ -1433,8 +1432,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Reason"
     },
     "xuid": {
+      "examples": [
+        "2535412345678901"
+      ],
+      "maxLength": 20,
       "minLength": 1,
-      "pattern": ".*\\S.*",
+      "pattern": "^\\d{1,20}$",
       "title": "Xuid",
       "type": "string"
     }
@@ -2973,8 +2976,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "DisableAddonResponse",
   "type": "object"
@@ -3080,8 +3083,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "EnableAddonResponse",
   "type": "object"
@@ -6333,8 +6336,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "ImportAddonResponse",
   "type": "object"
@@ -8090,6 +8093,39 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## PlayerPayload
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Single player entry for adding or updating the global player database.",
+  "properties": {
+    "name": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Name",
+      "type": "string"
+    },
+    "xuid": {
+      "examples": [
+        "2535412345678901"
+      ],
+      "maxLength": 20,
+      "minLength": 1,
+      "pattern": "^\\d{1,20}$",
+      "title": "Xuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "xuid"
+  ],
+  "title": "PlayerPayload",
+  "type": "object"
+}
+```
+
 ## PlayerPermission
 
 ```json
@@ -8150,8 +8186,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "type": "string"
     },
     "xuid": {
+      "examples": [
+        "2535412345678901"
+      ],
+      "maxLength": 20,
       "minLength": 1,
-      "pattern": ".*\\S.*",
+      "pattern": "^\\d{1,20}$",
       "title": "Xuid",
       "type": "string"
     }
@@ -9803,10 +9843,88 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "RemoveFromAllowlistResponse",
+  "type": "object"
+}
+```
+
+## RemovePlayersRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "players": {
+      "description": "List of player XUIDs to remove from the global player database.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    }
+  },
+  "required": [
+    "players"
+  ],
+  "title": "RemovePlayersRequest",
+  "type": "object"
+}
+```
+
+## RemovePlayersResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Batch response for removing global players.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "title": "RemovePlayersResponse",
   "type": "object"
 }
 ```
@@ -9900,8 +10018,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "RemoveServerBanResponse",
   "type": "object"
@@ -11710,8 +11828,8 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "server_name",
-    "message"
+    "message",
+    "server_name"
   ],
   "title": "SetPermissionsResponse",
   "type": "object"
@@ -12767,6 +12885,82 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "topics"
   ],
   "title": "TransportDiagnostics",
+  "type": "object"
+}
+```
+
+## UpdatePlayerRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "current_xuid": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Current Xuid",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Name",
+      "type": "string"
+    },
+    "xuid": {
+      "examples": [
+        "2535412345678901"
+      ],
+      "maxLength": 20,
+      "minLength": 1,
+      "pattern": "^\\d{1,20}$",
+      "title": "Xuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "xuid",
+    "current_xuid"
+  ],
+  "title": "UpdatePlayerRequest",
+  "type": "object"
+}
+```
+
+## UpdatePlayerResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for updating an existing player.",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player": {
+      "$ref": "#/$defs/PlayerInfo"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "player"
+  ],
+  "title": "UpdatePlayerResponse",
   "type": "object"
 }
 ```

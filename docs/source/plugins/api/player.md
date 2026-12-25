@@ -22,7 +22,7 @@ Runtime context and plugin identity are injected by the bridge. Failures raise a
 
 ```python
 from bedrock_server_manager.models import AddPlayersManuallyRequest
-request = AddPlayersManuallyRequest(player_strings=...)
+request = AddPlayersManuallyRequest(players=...)
 result = await self.api.player.add_players_manually(request)
 ```
 - **Request schema:** [AddPlayersManuallyRequest](models.md#addplayersmanuallyrequest)
@@ -68,6 +68,37 @@ result = await self.api.player.get_all_known_players(request)
 ---
 
 
+## `player.remove_players`
+```python
+await self.api.player.remove_players(request: bedrock_server_manager.models.player.RemovePlayersRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Removes one or more players from the central player database by XUID.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `RemovePlayersResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import RemovePlayersRequest
+request = RemovePlayersRequest(players=...)
+result = await self.api.player.remove_players(request)
+```
+- **Request schema:** [RemovePlayersRequest](models.md#removeplayersrequest)
+- **Response schema:** [RemovePlayersResponse](models.md#removeplayersresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.RemovePlayersRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.scan_and_update_player_db`
 ```python
 await self.api.player.scan_and_update_player_db(request: bedrock_server_manager.models.player.ScanAndUpdatePlayerDbRequest)
@@ -95,3 +126,34 @@ result = await self.api.player.scan_and_update_player_db(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.ScanAndUpdatePlayerDbRequest` | `REQUIRED` |
+
+---
+
+
+## `player.update_player`
+```python
+await self.api.player.update_player(request: bedrock_server_manager.models.player.UpdatePlayerRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Updates an existing player's gamertag and/or XUID in the database.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `UpdatePlayerResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import UpdatePlayerRequest
+request = UpdatePlayerRequest(name=..., xuid='2535412345678901', current_xuid=...)
+result = await self.api.player.update_player(request)
+```
+- **Request schema:** [UpdatePlayerRequest](models.md#updateplayerrequest)
+- **Response schema:** [UpdatePlayerResponse](models.md#updateplayerresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.UpdatePlayerRequest` | `REQUIRED` |
