@@ -11,11 +11,15 @@ from typing import Optional, Set
 
 import click
 
+from ..backups.credentials import CREDENTIALS_DIR_NAME
 from ..context import AppContext
 from ..error import FileOperationError
 from ..failures import classify_failure
 from ..models.common import CleanupResult, FailureInfo
-from ..plugins.files import RESERVED_PLUGIN_NAMES
+from ..plugins.files import (
+    RESERVED_PLUGIN_NAMES,
+)
+from ..plugins.files import purge_plugin_credentials as _purge_plugin_credentials_dir
 from .logs import (
     _discover_all_server_names,
     _is_cli_own_log,
@@ -320,6 +324,62 @@ async def _cleanup_orphaned_plugins_async(
     return CleanupResult(deleted=deleted, retained=retained, failures=failures)
 
 
+def _cleanup_orphaned_plugin_credentials(
+    app_context: AppContext, dry_run: bool = False
+) -> CleanupResult:
+    """Explicitly purge credential directories belonging to removed plugins."""
+    try:
+        installed = _discover_installed_plugin_names(app_context)
+    except OSError as error:
+        return CleanupResult(
+            failures={"inventory:plugins": classify_failure(error).error}
+        )
+
+    deleted: list[str] = []
+    retained: list[str] = sorted(installed)
+    failures: dict[str, FailureInfo] = {}
+
+    creds_root = Path(app_context.config_dir) / CREDENTIALS_DIR_NAME
+    creds_plugins_root = creds_root / "plugins"
+    if creds_root.is_symlink() or creds_plugins_root.is_symlink():
+        failures[str(creds_plugins_root)] = classify_failure(
+            FileOperationError(
+                "Plugin credential paths must not follow symbolic links."
+            )
+        ).error
+        return CleanupResult(deleted=deleted, retained=retained, failures=failures)
+    if not creds_plugins_root.is_dir():
+        return CleanupResult(deleted=deleted, retained=retained, failures=failures)
+
+    try:
+        for sub in sorted(creds_plugins_root.iterdir()):
+            if sub.is_symlink():
+                failures[str(sub)] = classify_failure(
+                    FileOperationError(
+                        "Plugin credential paths must not follow symbolic links."
+                    )
+                ).error
+                continue
+            if not sub.is_dir():
+                continue
+            if sub.name.lower() in RESERVED_PLUGIN_NAMES:
+                continue
+            if sub.name not in installed:
+                try:
+                    if dry_run:
+                        deleted.append(str(sub))
+                    elif _purge_plugin_credentials_dir(
+                        app_context.config_dir, sub.name
+                    ):
+                        deleted.append(str(sub))
+                except Exception as error:
+                    failures[str(sub)] = classify_failure(error).error
+    except OSError as error:
+        failures[str(creds_plugins_root)] = classify_failure(error).error
+
+    return CleanupResult(deleted=deleted, retained=retained, failures=failures)
+
+
 async def _cleanup_orphaned_servers_async(
     app_context: AppContext, dry_run: bool = False
 ) -> CleanupResult:
@@ -547,6 +607,11 @@ def _report_result(
     help="Run all cleanup targets (--cache --logs --plugins --servers --addons).",
 )
 @click.option(
+    "--purge-plugin-credentials",
+    is_flag=True,
+    help="Explicitly purge stored credential directories for removed plugins (never enabled by --plugins, --orphans, or --all).",
+)
+@click.option(
     "-n",
     "--dry-run",
     is_flag=True,
@@ -563,6 +628,7 @@ def cleanup(
     addons: bool,
     orphans: bool,
     all_targets: bool,
+    purge_plugin_credentials: bool,
     dry_run: bool,
 ):
     """Clean up caches, logs, and orphaned plugin/server/addon records and directories."""
@@ -574,15 +640,15 @@ def cleanup(
     elif orphans:
         plugins = servers = addons = True
 
-    if not any((cache, logs, plugins, servers, addons)):
+    if not any((cache, logs, plugins, servers, addons, purge_plugin_credentials)):
         click.secho(
-            "No cleanup options specified. Use --cache, --logs, --plugins, --servers, --addons, --orphans, or --all.",
+            "No cleanup options specified. Use --cache, --logs, --plugins, --servers, --addons, --orphans, --all, or --purge-plugin-credentials.",
             fg="yellow",
         )
         logger.warning("Cleanup command run without any action flags.")
         return
 
-    if plugins or servers or addons:
+    if plugins or servers or addons or purge_plugin_credentials:
         assert_bsm_offline_cli(
             app_context, operation_name="Pruning server, plugin, or addon records"
         )
@@ -673,6 +739,17 @@ def cleanup(
             _cleanup_orphaned_plugins_async(app_context, dry_run=dry_run)
         )
         if _report_result("Plugin", result, "orphaned plugin item(s)", dry_run=dry_run):
+            was_anything_cleaned = True
+
+    if purge_plugin_credentials:
+        click.secho("\nPurging orphaned plugin credential directories...", bold=True)
+        result = _cleanup_orphaned_plugin_credentials(app_context, dry_run=dry_run)
+        if _report_result(
+            "Plugin credentials",
+            result,
+            "orphaned plugin credential director(ies)",
+            dry_run=dry_run,
+        ):
             was_anything_cleaned = True
 
     if servers:

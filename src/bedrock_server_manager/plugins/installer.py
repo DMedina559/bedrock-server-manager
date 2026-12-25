@@ -27,7 +27,7 @@ from ..core.files import (
 from ..error import UserInputError
 from ..models.plugins import DeletePluginResponse, PluginUploadResponse
 from ..utils.threads import run_in_thread
-from .files import RESERVED_PLUGIN_NAMES
+from .files import RESERVED_PLUGIN_NAMES, purge_plugin_credentials
 from .plugin_base import PluginBase
 from .scopes import plugin_permissions
 
@@ -459,10 +459,18 @@ async def install_uploaded_plugin(
 
 
 async def delete_user_plugin(
-    plugin_manager: "PluginManager", plugin_name: str
+    plugin_manager: "PluginManager",
+    plugin_name: str,
+    *,
+    purge_credentials: bool = False,
 ) -> DeletePluginResponse:
-    """Unload and remove a user-installed plugin or built-in override from ``paths.plugins``."""
+    """Unload and remove a user-installed plugin or built-in override from ``paths.plugins``.
+
+    Plugin credentials under ``<config_dir>/credentials/plugins/<plugin_name>/``
+    are retained by default and removed only when ``purge_credentials`` is ``True``.
+    """
     validated_name = validate_plugin_identifier(plugin_name)
+    credentials_purged = False
 
     async with plugin_manager._lifecycle_lock:
         existing_entries = plugin_manager.find_user_plugin_entries(validated_name)
@@ -473,6 +481,11 @@ async def delete_user_plugin(
                     f"Built-in plugin '{validated_name}' cannot be deleted."
                 )
             raise FileNotFoundError(f"Plugin '{validated_name}' not found.")
+
+        if has_builtin and purge_credentials:
+            raise UserInputError(
+                f"Cannot purge credentials while reverting custom override for built-in plugin '{validated_name}'."
+            )
 
         existing_cfg = plugin_manager.plugin_config.get(validated_name)
         was_enabled = bool(
@@ -492,19 +505,29 @@ async def delete_user_plugin(
                     entry.unlink(missing_ok=True)
 
         await run_in_thread(_remove_entries)
+        if purge_credentials:
+            credentials_purged = await run_in_thread(
+                purge_plugin_credentials,
+                plugin_manager.settings.config_dir,
+                validated_name,
+            )
         await plugin_manager._synchronize_config_with_disk()
 
         if has_builtin and was_enabled:
             await plugin_manager.load_plugin_by_name(validated_name)
 
-    message = (
-        f"Removed custom override for '{validated_name}' and reverted to the built-in plugin."
-        if has_builtin
-        else f"Deleted plugin '{validated_name}'."
-    )
+    if has_builtin:
+        message = f"Removed custom override for '{validated_name}' and reverted to the built-in plugin."
+    elif credentials_purged:
+        message = (
+            f"Deleted plugin '{validated_name}' and purged its stored credentials."
+        )
+    else:
+        message = f"Deleted plugin '{validated_name}'."
     return DeletePluginResponse(
         status="success",
         plugin_name=validated_name,
         reverted_to_builtin=has_builtin,
+        credentials_purged=credentials_purged,
         message=message,
     )

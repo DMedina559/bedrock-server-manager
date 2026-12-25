@@ -215,6 +215,10 @@ async def post_upload_plugin(
 )
 async def delete_plugin(
     plugin_name: str,
+    purge_credentials: bool = Query(
+        default=False,
+        description="Also permanently delete stored credentials for this plugin.",
+    ),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PLUGINS_MANAGE]
     ),
@@ -222,17 +226,22 @@ async def delete_plugin(
 ) -> DeletePluginResponse:
     """Delete a user-installed plugin or revert a built-in plugin override."""
     try:
-        result = await delete_user_plugin(app_context.plugin_manager, plugin_name)
+        result = await delete_user_plugin(
+            app_context.plugin_manager,
+            plugin_name,
+            purge_credentials=purge_credentials,
+        )
     except FileNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
     logger.info(
-        "User '%s' deleted user plugin '%s' (reverted_to_builtin=%s).",
+        "User '%s' deleted user plugin '%s' (reverted_to_builtin=%s, credentials_purged=%s).",
         current_user.username,
         result.plugin_name,
         result.reverted_to_builtin,
+        result.credentials_purged,
     )
     return result
 

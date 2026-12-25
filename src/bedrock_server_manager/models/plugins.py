@@ -49,6 +49,7 @@ class DeletePluginResponse(ActionResponse):
 
     plugin_name: str
     reverted_to_builtin: bool = False
+    credentials_purged: bool = False
 
 
 class PluginStatusSetPayload(APIRequest):

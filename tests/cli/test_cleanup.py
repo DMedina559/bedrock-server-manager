@@ -351,3 +351,81 @@ def test_cleanup_cache_allowed_when_bsm_running(
     result = runner.invoke(cleanup, ["--cache"], obj={"app_context": app_context})
     assert result.exit_code == 0
     assert "Cleaning Python cache files" in result.output
+
+
+def test_cleanup_retains_plugin_credentials_unless_explicitly_purged(
+    runner, app_context, monkeypatch
+):
+    from bedrock_server_manager.plugins.files import write_plugin_content
+
+    cfg = app_context.config_dir
+    core_jwt = Path(cfg) / "credentials" / "jwt.key"
+    core_jwt.parent.mkdir(parents=True, exist_ok=True)
+    core_jwt.write_text("core-jwt\n", encoding="utf-8")
+
+    # Seed credentials for one installed plugin and one removed plugin
+    user_plugins_dir = Path(str(app_context.settings.get("paths.plugins")))
+    user_plugins_dir.mkdir(parents=True, exist_ok=True)
+    (user_plugins_dir / "installed_plugin.py").write_text(
+        "from bedrock_server_manager import PluginBase\nclass P(PluginBase):\n    version = '1.0'\n",
+        encoding="utf-8",
+    )
+    write_plugin_content(
+        cfg,
+        "installed_plugin",
+        "api.key",
+        "keep-secret",
+        scope="credentials",
+        format="key",
+    )
+    write_plugin_content(
+        cfg,
+        "removed_plugin",
+        "api.key",
+        "orphan-secret",
+        scope="credentials",
+        format="key",
+    )
+
+    orphan_dir = Path(cfg) / "credentials" / "plugins" / "removed_plugin"
+    installed_dir = Path(cfg) / "credentials" / "plugins" / "installed_plugin"
+
+    # --plugins, --orphans, and --all must NEVER remove plugin credentials
+    for flag in ("--plugins", "--orphans"):
+        res = runner.invoke(cleanup, [flag], obj={"app_context": app_context})
+        assert res.exit_code == 0, res.output
+        assert orphan_dir.exists()
+        assert installed_dir.exists()
+        assert core_jwt.exists()
+
+    # --purge-plugin-credentials is offline-guarded
+    with monkeypatch.context() as scoped:
+        scoped.setattr(
+            "bedrock_server_manager.web.process.check_bsm_offline",
+            lambda *args, **kwargs: (False, 7777),
+        )
+        blocked = runner.invoke(
+            cleanup, ["--purge-plugin-credentials"], obj={"app_context": app_context}
+        )
+        assert blocked.exit_code != 0
+        assert "currently running (PID 7777)" in blocked.output
+
+    # --purge-plugin-credentials --dry-run previews without deleting
+    dry = runner.invoke(
+        cleanup,
+        ["--purge-plugin-credentials", "--dry-run"],
+        obj={"app_context": app_context},
+    )
+    assert dry.exit_code == 0, dry.output
+    assert "Would clean up 1 orphaned plugin credential" in dry.output
+    assert orphan_dir.exists()
+
+    # Real --purge-plugin-credentials removes only the orphan, preserving installed plugin and core credentials
+    real = runner.invoke(
+        cleanup, ["--purge-plugin-credentials"], obj={"app_context": app_context}
+    )
+    assert real.exit_code == 0, real.output
+    assert "Cleaned up 1 orphaned plugin credential" in real.output
+    assert not orphan_dir.exists()
+    assert installed_dir.exists()
+    assert core_jwt.read_text(encoding="utf-8") == "core-jwt\n"
