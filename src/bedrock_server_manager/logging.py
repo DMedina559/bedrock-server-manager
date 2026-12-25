@@ -78,8 +78,8 @@ def log_operation_error(
     error_text = str(error)
     if (
         error_text
+        and error_text not in message
         and all(arg is not error and arg != error_text for arg in args)
-        and "%s" not in message.split(":")[-1]
     ):
         message = f"{message.rstrip('.')}: %s"
         args = (*args, error)

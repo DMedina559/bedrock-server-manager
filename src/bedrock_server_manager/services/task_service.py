@@ -169,18 +169,36 @@ class TaskManager:
     ):
         """Helper function to update the status of a task and notify client."""
         if task_id in self._tasks:
-            logger.log(
-                (
-                    logging.INFO
-                    if status in {"completed", "failed", "cancelled"}
-                    else logging.DEBUG
-                ),
-                "Task %s status=%s name=%s correlation_id=%s",
-                task_id,
-                status,
-                self._metadata.get(task_id, {}).get("name", "background_task"),
-                self._metadata.get(task_id, {}).get("correlation_id"),
-            )
+            task_name = self._metadata.get(task_id, {}).get("name", "background_task")
+            correlation_id = self._metadata.get(task_id, {}).get("correlation_id")
+            if status == "failed":
+                detail = ""
+                if isinstance(error, dict):
+                    detail = str(error.get("message") or "")
+                elif error is not None:
+                    detail = str(getattr(error, "message", "") or error)
+                detail = detail or message
+                logger.warning(
+                    "Task %s status=%s name=%s correlation_id=%s: %s",
+                    task_id,
+                    status,
+                    task_name,
+                    correlation_id,
+                    detail,
+                )
+            else:
+                logger.log(
+                    (
+                        logging.INFO
+                        if status in {"completed", "cancelled"}
+                        else logging.DEBUG
+                    ),
+                    "Task %s status=%s name=%s correlation_id=%s",
+                    task_id,
+                    status,
+                    task_name,
+                    correlation_id,
+                )
             data = dict(self._tasks[task_id])
             data.update(
                 status=status,
