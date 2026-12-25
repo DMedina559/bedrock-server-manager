@@ -407,6 +407,27 @@ class Storage:
         self._scheduler_state = state
         return state
 
+    async def save_players_detailed(
+        self, players_data: list[dict[str, str]]
+    ) -> tuple[list[str], list[str], dict[str, str]]:
+        """Save player data via player repository and return ``(applied, skipped, conflicts)``."""
+        async with self.transaction() as session:
+            return await self.player_repo.save_players_detailed(session, players_data)
+
+    async def update_player(
+        self, current_xuid: str, *, name: str, xuid: str
+    ) -> dict[str, str]:
+        """Update an existing player's gamertag and/or XUID within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.update_player(
+                session, current_xuid, name=name, xuid=xuid
+            )
+
+    async def remove_players(self, xuids: list[str]) -> tuple[list[str], list[str]]:
+        """Remove players by XUID via player repository within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.remove_players(session, xuids)
+
     async def save_players(self, players_data: list[dict[str, str]]) -> int:
         """Save player data to the database via player repository within a transaction."""
         async with self.transaction() as session:

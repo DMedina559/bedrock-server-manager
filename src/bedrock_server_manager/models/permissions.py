@@ -12,6 +12,7 @@ from .common import (
     PermissionLevel,
     ServerName,
     SuccessResponse,
+    Xuid,
 )
 
 
@@ -36,7 +37,7 @@ class PlayerPermission(APIResponse):
 class PlayerPermissionPayload(APIRequest):
     """Represent a single player's permission entry sent from the client."""
 
-    xuid: NonEmptyStr
+    xuid: Xuid
     name: NonEmptyStr | None = None
     permission: PermissionLevel
 

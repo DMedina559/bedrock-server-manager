@@ -11,6 +11,7 @@ from .common import (
     NonEmptyStr,
     ServerName,
     SuccessResponse,
+    Xuid,
 )
 
 
@@ -36,7 +37,7 @@ class BanInfo(APIResponse):
 class BanPlayerPayload(APIRequest):
     """Single player entry for server ban batch addition."""
 
-    xuid: NonEmptyStr
+    xuid: Xuid
     name: NonEmptyStr
     reason: str | None = None
 

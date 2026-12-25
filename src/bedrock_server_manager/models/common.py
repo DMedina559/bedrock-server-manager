@@ -20,6 +20,34 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 
 NonEmptyStr = Annotated[str, Field(strict=True, min_length=1, pattern=r".*\S.*")]
+_MAX_UINT64 = (1 << 64) - 1
+
+
+def validate_xuid(value: str) -> str:
+    """Validate an Xbox User ID as an unsigned 64-bit integer string."""
+    stripped = value.strip()
+    if not stripped or not stripped.isascii() or not stripped.isdigit():
+        raise ValueError(
+            "XUID must be an unsigned 64-bit integer (0 to 18446744073709551615)."
+        )
+    if int(stripped) > _MAX_UINT64:
+        raise ValueError(
+            "XUID must be an unsigned 64-bit integer (0 to 18446744073709551615)."
+        )
+    return stripped
+
+
+Xuid = Annotated[
+    str,
+    Field(
+        strict=True,
+        min_length=1,
+        max_length=20,
+        pattern=r"^\d{1,20}$",
+        examples=["2535412345678901"],
+    ),
+    AfterValidator(validate_xuid),
+]
 ServerName = Annotated[
     str,
     Field(strict=True, min_length=1, pattern=r"^[a-zA-Z0-9_-]+$", examples=["example"]),
@@ -326,10 +354,9 @@ class PartialResponse(APIResponse):
     message: str | None = None
 
 
-class BatchOperationResponse(APIResponse):
-    """Standardized batch response for multi-player access control mutations."""
+class BatchResultResponse(APIResponse):
+    """Standardized batch response for multi-item mutations."""
 
-    server_name: ServerName
     status: Literal["success", "partial", "skipped", "failed"] = "success"
     message: str
     applied: list[str] = Field(default_factory=list)
@@ -379,6 +406,12 @@ class BatchOperationResponse(APIResponse):
                 "Batch result keys must be disjoint across applied, skipped, and failed."
             )
         return self
+
+
+class BatchOperationResponse(BatchResultResponse):
+    """Standardized batch response for multi-player access control mutations."""
+
+    server_name: ServerName
 
 
 def action_response_schema(schema: JsonSchemaValue, model: type[BaseModel]) -> None:
@@ -450,6 +483,7 @@ __all__ = [
     "DeliveryResult",
     "BanMutation",
     "BatchOperationResponse",
+    "BatchResultResponse",
     "ResourceFailure",
     "PlayerScanError",
     "PlayerScanDetails",
@@ -465,6 +499,8 @@ __all__ = [
     "APIResponse",
     "APIErrorResponse",
     "NonEmptyStr",
+    "Xuid",
+    "validate_xuid",
     "ServerName",
     "PermissionLevel",
     "PackType",

@@ -20,10 +20,31 @@ async def test_player_endpoints_use_persistent_database(
     admin_auth_client, app_context, real_bedrock_server
 ):
     response = await admin_auth_client.post(
-        "/api/players/add", json={"players": ["Steve:1234"]}
+        "/api/players/add", json={"players": [{"name": "Steve", "xuid": "1234"}]}
     )
     assert response.status_code == 200
-    assert response.json()["count"] == 1
+    assert response.json()["status"] == "success"
+    assert response.json()["applied"] == ["1234"]
+    assert response.json()["skipped"] == []
+
+    # Update player gamertag and XUID via PUT /api/players/{xuid}
+    update_resp = await admin_auth_client.put(
+        "/api/players/1234",
+        json={"name": "SteveUpdated", "xuid": "2535412345678901"},
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["player"] == {
+        "name": "SteveUpdated",
+        "xuid": "2535412345678901",
+    }
+
+    # Invalid non-uint64 XUID is rejected with 422
+    bad_xuid_resp = await admin_auth_client.put(
+        "/api/players/2535412345678901",
+        json={"name": "SteveUpdated", "xuid": "not-a-number"},
+    )
+    assert bad_xuid_resp.status_code == 422
+
     Path(real_bedrock_server.paths.server_log_path).write_text(
         "[INFO] Player connected: Alex, xuid: 5678\n"
     )
@@ -32,8 +53,24 @@ async def test_player_endpoints_use_persistent_database(
     response = await admin_auth_client.get("/api/players/get")
     assert response.status_code == 200
     assert {player["name"] for player in response.json()["players"]} == {
-        "Steve",
+        "SteveUpdated",
         "Alex",
+    }
+
+    # Remove player via DELETE /api/players/remove
+    del_resp = await admin_auth_client.request(
+        "DELETE",
+        "/api/players/remove",
+        json={"players": ["5678", "missing-xuid"]},
+    )
+    assert del_resp.status_code == 200
+    assert del_resp.json()["status"] == "partial"
+    assert del_resp.json()["applied"] == ["5678"]
+    assert del_resp.json()["skipped"] == ["missing-xuid"]
+
+    after_del = await admin_auth_client.get("/api/players/get")
+    assert {player["name"] for player in after_del.json()["players"]} == {
+        "SteveUpdated"
     }
 
 
@@ -62,7 +99,8 @@ async def test_information_endpoints_enforce_roles(request_client, test_user):
     async with request_client(test_user) as authenticated:
         assert (
             await authenticated.post(
-                "/api/players/add", json={"players": ["Steve:1234"]}
+                "/api/players/add",
+                json={"players": [{"name": "Steve", "xuid": "1234"}]},
             )
         ).status_code == 403
 
