@@ -168,6 +168,7 @@ class MfaCredentials:
             else None
         )
 
+        should_promote = False
         async with self.context.storage.transaction() as session:
             rows = list(
                 (
@@ -182,53 +183,62 @@ class MfaCredentials:
                 ).all()
             )
             if not rows:
-                if not has_current:
-                    await run_in_thread(self._promote_next_key_sync)
-                else:
-                    await run_in_thread(self._cleanup_next_key_sync)
-                return True
-
-            any_next = False
-            any_current_only = False
-            for row in rows:
-                for val in (row.totp_secret, row.pending_secret):
-                    if val is None:
-                        continue
-                    if self._can_decrypt(next_fernet, val):
-                        any_next = True
-                    elif current_fernet is not None and self._can_decrypt(
-                        current_fernet, val
-                    ):
-                        any_current_only = True
-                    else:
-                        raise ConfigurationError(
-                            "Stored TOTP secrets cannot be decrypted by either mfa.key or mfa.key.next."
-                        )
-
-            if any_next:
-                if any_current_only and current_fernet is not None:
-                    for row in rows:
-                        updated = False
-                        if row.totp_secret is not None and not self._can_decrypt(
-                            next_fernet, row.totp_secret
-                        ):
-                            pt = current_fernet.decrypt(row.totp_secret.encode("utf-8"))
-                            row.totp_secret = next_fernet.encrypt(pt).decode("utf-8")
-                            updated = True
-                        if row.pending_secret is not None and not self._can_decrypt(
-                            next_fernet, row.pending_secret
-                        ):
-                            pt = current_fernet.decrypt(
-                                row.pending_secret.encode("utf-8")
-                            )
-                            row.pending_secret = next_fernet.encrypt(pt).decode("utf-8")
-                            updated = True
-                        if updated:
-                            row.version += 1
-                await run_in_thread(self._promote_next_key_sync)
+                should_promote = not has_current
             else:
-                await run_in_thread(self._cleanup_next_key_sync)
-            return True
+                any_next = False
+                any_current_only = False
+                for row in rows:
+                    for val in (row.totp_secret, row.pending_secret):
+                        if val is None:
+                            continue
+                        if self._can_decrypt(next_fernet, val):
+                            any_next = True
+                        elif current_fernet is not None and self._can_decrypt(
+                            current_fernet, val
+                        ):
+                            any_current_only = True
+                        else:
+                            raise ConfigurationError(
+                                "Stored TOTP secrets cannot be decrypted by either mfa.key or mfa.key.next."
+                            )
+
+                if any_next:
+                    if any_current_only and current_fernet is not None:
+                        for row in rows:
+                            updated = False
+                            if row.totp_secret is not None and not self._can_decrypt(
+                                next_fernet, row.totp_secret
+                            ):
+                                pt = current_fernet.decrypt(
+                                    row.totp_secret.encode("utf-8")
+                                )
+                                row.totp_secret = next_fernet.encrypt(pt).decode(
+                                    "utf-8"
+                                )
+                                updated = True
+                            if (
+                                row.pending_secret is not None
+                                and not self._can_decrypt(
+                                    next_fernet, row.pending_secret
+                                )
+                            ):
+                                pt = current_fernet.decrypt(
+                                    row.pending_secret.encode("utf-8")
+                                )
+                                row.pending_secret = next_fernet.encrypt(pt).decode(
+                                    "utf-8"
+                                )
+                                updated = True
+                            if updated:
+                                row.version += 1
+                    should_promote = True
+
+        # Only promote or clean up the staged key AFTER the DB transaction has committed.
+        if should_promote:
+            await run_in_thread(self._promote_next_key_sync)
+        else:
+            await run_in_thread(self._cleanup_next_key_sync)
+        return True
 
     async def rotate(self) -> dict[str, Any]:
         """Rotate ``mfa.key`` and atomically re-encrypt all stored TOTP secrets."""

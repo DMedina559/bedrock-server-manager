@@ -132,8 +132,13 @@ def serialize_credentials_value(value: Any, *, _top_level: bool = True) -> Any:
 
 def _schema_key(field_name: str, field_info: Any) -> str:
     """Return the external schema key for a Pydantic field (alias if set, else field name)."""
-    if isinstance(field_info.validation_alias, str) and field_info.validation_alias:
-        return field_info.validation_alias
+    val_alias = field_info.validation_alias
+    if isinstance(val_alias, str) and val_alias:
+        return val_alias
+    if isinstance(val_alias, AliasChoices):
+        for choice in val_alias.choices:
+            if isinstance(choice, str) and choice:
+                return choice
     if isinstance(field_info.alias, str) and field_info.alias:
         return field_info.alias
     return field_name

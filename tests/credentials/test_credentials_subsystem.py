@@ -697,6 +697,9 @@ async def test_secret_collections_and_nested_and_choice_aliases_roundtrip(app_co
 
     status = await app_context.credentials.plugins.get_status("adv_creds")
     assert status["status"] == "configured"
+    assert "primaryKey" in status["fields"]
+    assert "primaryKey" in status["credentials_schema"]["properties"]
+    assert status["fields"]["primaryKey"]["configured"] is True
 
 
 @pytest.mark.asyncio
@@ -788,3 +791,124 @@ class BadUploadPlugin(PluginBase):
     )
     assert resp.status_code == 400
     assert "SecretBytes" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_mfa_mixed_key_recovery_preserves_keys_on_db_commit_failure(
+    app_context, monkeypatch
+):
+    """Mixed-key recovery must not promote mfa.key.next if the DB commit fails and rolls back."""
+    from contextlib import asynccontextmanager
+
+    old_cipher = app_context.credentials.mfa.cipher(create=True)
+    next_key = generate_secret("fernet").encode("ascii")
+    next_cipher = Fernet(next_key)
+    app_context.credentials.mfa._stage_next_key_sync(next_key)
+
+    secret_old = pyotp.random_base32()
+    secret_next = pyotp.random_base32()
+    async with app_context.storage.transaction() as session:
+        session.add(
+            AccountSecurity(
+                owner_id="mixed-old",
+                totp_secret=old_cipher.encrypt(secret_old.encode("utf-8")).decode(
+                    "utf-8"
+                ),
+                recovery_hashes=[],
+                last_counter=-1,
+                version=1,
+            )
+        )
+        session.add(
+            AccountSecurity(
+                owner_id="mixed-next",
+                totp_secret=next_cipher.encrypt(secret_next.encode("utf-8")).decode(
+                    "utf-8"
+                ),
+                recovery_hashes=[],
+                last_counter=-1,
+                version=1,
+            )
+        )
+
+    real_tx = app_context.storage.transaction
+
+    @asynccontextmanager
+    async def failing_commit_tx():
+        async with real_tx() as session:
+            yield session
+            raise RuntimeError("Simulated DB commit failure")
+
+    from bedrock_server_manager.error import StorageError
+
+    monkeypatch.setattr(app_context.storage, "transaction", failing_commit_tx)
+    with pytest.raises(StorageError):
+        async with app_context.credentials.mfa.async_lock():
+            await app_context.credentials.mfa.recover_pending_rotation()
+
+    # Both keys must still exist on disk and both DB rows remain decryptable via MultiFernet
+    assert app_context.credentials.mfa.path.exists()
+    assert app_context.credentials.mfa.next_path.exists()
+
+    monkeypatch.setattr(app_context.storage, "transaction", real_tx)
+    recovery_cipher = app_context.credentials.mfa.cipher(create=False)
+    async with app_context.storage.transaction() as session:
+        row_old = await session.get(AccountSecurity, "mixed-old")
+        row_next = await session.get(AccountSecurity, "mixed-next")
+        assert row_old is not None and row_old.totp_secret is not None
+        assert row_next is not None and row_next.totp_secret is not None
+        assert (
+            recovery_cipher.decrypt(row_old.totp_secret.encode("utf-8")).decode("utf-8")
+            == secret_old
+        )
+        assert (
+            recovery_cipher.decrypt(row_next.totp_secret.encode("utf-8")).decode(
+                "utf-8"
+            )
+            == secret_next
+        )
+
+    # Retrying recovery now succeeds and promotes mfa.key.next cleanly
+    async with app_context.credentials.mfa.async_lock():
+        recovered = await app_context.credentials.mfa.recover_pending_rotation()
+    assert recovered is True
+    assert not app_context.credentials.mfa.next_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_jwt_rotation_still_disconnects_websockets_on_db_failure(
+    app_context, monkeypatch
+):
+    """WebSocket session invalidation runs even if DB settings commit fails after jwt.key write."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    await app_context.credentials.jwt.get_signing_key(create=True)
+    disconnected = []
+
+    class FakeCM:
+        active_connections = {
+            "c1": SimpleNamespace(
+                id="c1", authorization=SimpleNamespace(token_id=None)
+            ),
+            "c2": SimpleNamespace(
+                id="c2", authorization=SimpleNamespace(token_id="tok-123")
+            ),
+        }
+
+        async def _authorization_changed(self, client):
+            disconnected.append(client.id)
+
+    app_context._connection_manager = FakeCM()
+    monkeypatch.setattr(
+        app_context.settings.storage,
+        "commit_settings",
+        AsyncMock(side_effect=RuntimeError("DB commit failed")),
+    )
+
+    with pytest.raises(RuntimeError, match="DB commit failed"):
+        await app_context.credentials.rotate_host("jwt")
+
+    # Session-backed socket c1 was disconnected; integration-token socket c2 was untouched
+    assert disconnected == ["c1"]
+    app_context._connection_manager = None

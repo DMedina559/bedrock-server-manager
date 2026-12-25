@@ -236,30 +236,31 @@ class JwtCredentials:
                 candidate.set("web.jwt_secret_key", None)
                 candidate.set("web.jwt_key_initialized", True)
 
-            await self.context.settings.storage.commit_settings(
-                self.context.settings.state, mark_initialized
-            )
-
-            now = int(time.time())
-            async with self.context.storage.transaction() as session:
-                result = await session.execute(
-                    update(LoginSession)
-                    .where(LoginSession.revoked_at.is_(None))
-                    .values(revoked_at=now)
+            try:
+                await self.context.settings.storage.commit_settings(
+                    self.context.settings.state, mark_initialized
                 )
-                sessions_revoked = int(getattr(result, "rowcount", 0) or 0)
 
-            if self.context._connection_manager is not None:
-                cm = self.context._connection_manager
-                for client in list(cm.active_connections.values()):
-                    if (
-                        client.authorization is None
-                        or client.authorization.token_id is None
-                    ):
-                        try:
-                            await cm._authorization_changed(client)
-                        except Exception:
-                            pass
+                now = int(time.time())
+                async with self.context.storage.transaction() as session:
+                    result = await session.execute(
+                        update(LoginSession)
+                        .where(LoginSession.revoked_at.is_(None))
+                        .values(revoked_at=now)
+                    )
+                    sessions_revoked = int(getattr(result, "rowcount", 0) or 0)
+            finally:
+                if self.context._connection_manager is not None:
+                    cm = self.context._connection_manager
+                    for client in list(cm.active_connections.values()):
+                        if (
+                            client.authorization is None
+                            or client.authorization.token_id is None
+                        ):
+                            try:
+                                await cm._authorization_changed(client)
+                            except Exception:
+                                pass
 
             return {
                 "configured": True,
