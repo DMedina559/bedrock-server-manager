@@ -197,6 +197,7 @@ ROLE_BASELINE = {
     "reorder_addons": ["admin"],
     "install_addon": ["admin"],
     "set_permissions": ["moderator", "admin"],
+    "remove_permissions": ["moderator", "admin"],
     "get_permissions": ["moderator", "admin"],
     "get_log_history": ["moderator", "admin"],
     "list_log_files": ["moderator", "admin"],

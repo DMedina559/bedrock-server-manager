@@ -1,13 +1,18 @@
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.api.permissions import get_permissions, set_permissions
+from bedrock_server_manager.api.permissions import (
+    get_permissions,
+    remove_permissions,
+    set_permissions,
+)
 from bedrock_server_manager.api.player import add_players_manually
 from bedrock_server_manager.models import (
     AddPlayersManuallyRequest,
     GetPermissionsRequest,
     PlayerPayload,
     PlayerPermissionPayload,
+    RemovePermissionsRequest,
     SetPermissionsRequest,
 )
 
@@ -55,6 +60,29 @@ async def test_permission_api_updates_real_file_and_omits_global_players(
     assert unchanged.status == "skipped"
     assert unchanged.applied == []
     assert unchanged.skipped == ["123"]
+
+    # Batch remove deletes existing entry and skips missing XUIDs
+    removed = await remove_permissions(
+        RemovePermissionsRequest(server_name=name, players=["123", "999"]),
+        app_context=app_context,
+    )
+    assert removed.status == "partial"
+    assert removed.applied == ["123"]
+    assert removed.skipped == ["999"]
+
+    after_remove = await get_permissions(
+        GetPermissionsRequest(server_name=name), app_context=app_context
+    )
+    assert after_remove.permissions == []
+
+    # Removing again skips cleanly
+    removed_again = await remove_permissions(
+        RemovePermissionsRequest(server_name=name, players=["123"]),
+        app_context=app_context,
+    )
+    assert removed_again.status == "skipped"
+    assert removed_again.applied == []
+    assert removed_again.skipped == ["123"]
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,11 @@ from ...models.allowlist import (
 )
 from ...models.common import APIResponse, SuccessResponse
 from ...models.install import CustomZipInfo, InstallServerPayload
-from ...models.permissions import PermissionsSetPayload, PlayerPermissionPayload
+from ...models.permissions import (
+    PermissionsRemovePayload,
+    PermissionsSetPayload,
+    PlayerPermissionPayload,
+)
 from ...models.properties import PropertiesPayload
 from .base import BaseApiResponse, TaskAcceptedResponse
 
@@ -52,6 +56,7 @@ __all__ = [
     "InstallServerPayload",
     "InstallServerResponse",
     "InstallationAcceptedResponse",
+    "PermissionsRemovePayload",
     "PermissionsSetPayload",
     "PlayerPermissionPayload",
     "PropertiesPayload",

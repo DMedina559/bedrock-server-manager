@@ -7,7 +7,10 @@ from ...context import AppContext
 from ...models import (
     GetPermissionsRequest,
     GetPermissionsResponse,
+    PermissionsRemovePayload,
     PermissionsSetPayload,
+    RemovePermissionsRequest,
+    RemovePermissionsResponse,
     SetPermissionsRequest,
     SetPermissionsResponse,
 )
@@ -36,6 +39,29 @@ async def post_permissions_set(
 ) -> SetPermissionsResponse:
     return await permissions_api.set_permissions(
         request=SetPermissionsRequest(
+            server_name=server_name,
+            players=payload.players,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.delete(
+    "/api/server/{server_name}/permissions/remove",
+    operation_id="remove_permissions",
+    response_model=RemovePermissionsResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def delete_permissions_remove(
+    payload: PermissionsRemovePayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PERMISSIONS_MANAGE]
+    ),
+    server_name: str = Depends(validate_server_exists),
+    app_context: AppContext = Depends(get_app_context),
+) -> RemovePermissionsResponse:
+    return await permissions_api.remove_permissions(
+        request=RemovePermissionsRequest(
             server_name=server_name,
             players=payload.players,
         ),

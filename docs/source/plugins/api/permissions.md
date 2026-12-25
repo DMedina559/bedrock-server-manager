@@ -37,6 +37,37 @@ result = await self.api.permissions.get_permissions(request)
 ---
 
 
+## `permissions.remove_permissions`
+```python
+await self.api.permissions.remove_permissions(request: bedrock_server_manager.models.permissions.RemovePermissionsRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Remove permission entries for a batch of players on a given server.
+
+- **Required Permission:** `permissions:manage`
+
+- **Returns:** `RemovePermissionsResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import RemovePermissionsRequest
+request = RemovePermissionsRequest(players=..., server_name='example')
+result = await self.api.permissions.remove_permissions(request)
+```
+- **Request schema:** [RemovePermissionsRequest](models.md#removepermissionsrequest)
+- **Response schema:** [RemovePermissionsResponse](models.md#removepermissionsresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.permissions.RemovePermissionsRequest` | `REQUIRED` |
+
+---
+
+
 ## `permissions.set_permissions`
 ```python
 await self.api.permissions.set_permissions(request: bedrock_server_manager.models.permissions.SetPermissionsRequest)
