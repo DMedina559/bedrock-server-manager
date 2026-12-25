@@ -67,6 +67,7 @@ class PluginManager:
             (self.settings_models, "settings_model"),
             (self.global_settings_models, "global_settings_model"),
             (self.server_settings_models, "server_settings_model"),
+            (self.credentials_models, "credentials_model"),
         ]
         try:
             if (
@@ -106,6 +107,7 @@ class PluginManager:
         settings_models: dict[str, type[BaseModel]] | None = None,
         global_settings_models: dict[str, type[BaseModel]] | None = None,
         server_settings_models: dict[str, type[BaseModel]] | None = None,
+        credentials_models: dict[str, type[BaseModel]] | None = None,
         diagnostic_cleanup: Callable[[str], None] | None = None,
         diagnostic_pending: Callable[[str], bool] | None = None,
         diagnostic_failure: (
@@ -155,6 +157,9 @@ class PluginManager:
         )
         self.server_settings_models = (
             server_settings_models if server_settings_models is not None else {}
+        )
+        self.credentials_models = (
+            credentials_models if credentials_models is not None else {}
         )
         self.task_manager_provider = task_manager_provider or (lambda: None)
         self.connection_manager_provider = connection_manager_provider or (lambda: None)
@@ -941,6 +946,7 @@ class PluginManager:
                     self.settings_models.pop(plugin_name, None)
                     self.global_settings_models.pop(plugin_name, None)
                     self.server_settings_models.pop(plugin_name, None)
+                    self.credentials_models.pop(plugin_name, None)
 
             await self._save_config()
             await self._reconcile_plugin_settings(

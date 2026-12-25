@@ -734,6 +734,7 @@ class AppContext:
                 settings_models=self.plugin_service.settings_models,
                 global_settings_models=self.plugin_service.global_settings_models,
                 server_settings_models=self.plugin_service.server_settings_models,
+                credentials_models=self.plugin_service.credentials_models,
                 task_manager_provider=lambda: self._task_manager,
                 connection_manager_provider=lambda: self.connection_manager,
                 scheduler_provider=lambda: self.scheduler,
@@ -867,7 +868,9 @@ class AppContext:
         if self._plugin_service is None:
             from .services.plugin_service import PluginService
 
-            self._plugin_service = PluginService(state=self.state, storage=self.storage)
+            self._plugin_service = PluginService(
+                state=self.state, storage=self.storage, config_dir=self.config_dir
+            )
         return self._plugin_service
 
     @property

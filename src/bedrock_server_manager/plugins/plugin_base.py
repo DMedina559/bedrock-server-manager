@@ -47,6 +47,7 @@ class PluginBase(ABC):
     settings_model: ClassVar[type[BaseModel] | None] = None
     global_settings_model: ClassVar[type[BaseModel] | None] = None
     server_settings_model: ClassVar[type[BaseModel] | None] = None
+    credentials_model: ClassVar[type[BaseModel] | None] = None
 
     name: str = "N/A"  # Optional class attribute for a friendly display name.
     version: str = "N/A"  # Default placeholder, should be overridden.
@@ -162,6 +163,56 @@ class PluginBase(ABC):
                 )
             ),
         )
+
+    async def get_plugin_credentials(self) -> Any:
+        """Load and validate this plugin's declarative ``credentials_model`` from secured credential storage.
+
+        Returns a validated instance of :attr:`credentials_model` (preserving
+        ``SecretStr`` fields), or ``None`` if credentials have not been configured
+        yet or required fields are unset.
+        """
+        import json
+
+        from pydantic import ValidationError
+
+        from ..services.plugin_service import MANAGED_CREDENTIALS_FILENAME
+        from .settings import prune_dropped_fields
+
+        model = self.credentials_model
+        if model is None:
+            raise UserInputError(
+                f"Plugin '{self.name}' does not declare a credentials_model."
+            )
+
+        try:
+            raw = await self.api.runtime.read_plugin_file(
+                MANAGED_CREDENTIALS_FILENAME,
+                scope="credentials",
+                format="json",
+            )
+        except FileNotFoundError:
+            raw = {}
+
+        if not isinstance(raw, dict):
+            raise UserInputError(
+                "Stored plugin credentials must contain a JSON object."
+            )
+
+        pruned, _ = prune_dropped_fields(model, raw)
+        try:
+            return model.model_validate_json(
+                json.dumps(pruned),
+                strict=True,
+                context={"plugin_name": self.name},
+            )
+        except ValidationError:
+            return None
+
+    async def has_plugin_credentials(self) -> bool:
+        """Return whether this plugin's declared ``credentials_model`` is currently configured."""
+        if self.credentials_model is None:
+            return False
+        return (await self.get_plugin_credentials()) is not None
 
     async def get_custom_setting(
         self,

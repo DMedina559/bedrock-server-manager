@@ -3,6 +3,7 @@
 Service managing plugin state mutations and configuration persistence.
 """
 
+import asyncio
 import copy
 import json
 from typing import TYPE_CHECKING, Any, Dict, Optional, cast
@@ -13,6 +14,9 @@ from pydantic_core import PydanticUndefined, to_jsonable_python
 from ..state.models import PluginInfoState
 from ..state.updates import UNSET, PluginUpdate, Unset
 from ..utils.server import valid_server_names
+from ..utils.threads import run_in_thread
+
+MANAGED_CREDENTIALS_FILENAME = "credentials.json"
 
 if TYPE_CHECKING:
     from ..db.storage import Storage
@@ -31,6 +35,28 @@ def _json_settings(value):
     return to_jsonable_python(value)
 
 
+def _sanitize_credentials_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Ensure credential schema fields are write-only, masked, and free of default secrets."""
+    sanitized = copy.deepcopy(schema)
+    properties = sanitized.get("properties")
+    if isinstance(properties, dict):
+        for prop in properties.values():
+            if not isinstance(prop, dict):
+                continue
+            prop["writeOnly"] = True
+            if "default" in prop and prop["default"] is not None:
+                prop.pop("default", None)
+            if prop.get("type") == "string":
+                prop.setdefault("format", "password")
+            any_of = prop.get("anyOf")
+            if isinstance(any_of, list):
+                for branch in any_of:
+                    if isinstance(branch, dict) and branch.get("type") == "string":
+                        branch["writeOnly"] = True
+                        branch.setdefault("format", "password")
+    return sanitized
+
+
 class PluginService:
     """Handle domain logic and mutations for application plugins."""
 
@@ -38,13 +64,272 @@ class PluginService:
         self,
         state: "AppState",
         storage: "Storage",
+        *,
+        config_dir: str | None = None,
     ):
         self.state = state
         self.storage = storage
+        self.config_dir = config_dir
         self.settings_models: dict[str, type[BaseModel]] = {}
         self.global_settings_models: dict[str, type[BaseModel]] = {}
         self.server_settings_models: dict[str, type[BaseModel]] = {}
+        self.credentials_models: dict[str, type[BaseModel]] = {}
+        self._credential_locks: dict[str, asyncio.Lock] = {}
         storage.custom_settings_validator = self.validate_custom
+
+    def _credential_lock(self, name: str) -> asyncio.Lock:
+        lock = self._credential_locks.get(name)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._credential_locks[name] = lock
+        return lock
+
+    def _require_credentials_model(self, name: str) -> type[BaseModel]:
+        from ..error import UserInputError
+
+        model = self.credentials_models.get(name)
+        if model is None or not model.model_fields:
+            raise UserInputError(
+                f"Plugin '{name}' does not declare a credentials model."
+            )
+        return model
+
+    def _resolve_config_dir(self, config_dir: str | None) -> str:
+        from ..error import ConfigurationError
+
+        resolved = config_dir or self.config_dir
+        if not resolved:
+            raise ConfigurationError(
+                "Configuration directory is required for plugin credential operations."
+            )
+        return resolved
+
+    def get_credentials_schema(self, name: str) -> dict[str, Any] | None:
+        """Return the sanitized write-only JSON schema for a plugin's ``credentials_model``."""
+        model = self.credentials_models.get(name)
+        if model is None or not model.model_fields:
+            return None
+        return _sanitize_credentials_schema(model.model_json_schema())
+
+    def _read_stored_credentials(
+        self, config_dir: str, name: str, model: type[BaseModel]
+    ) -> tuple[dict[str, Any], Any]:
+        from ..error import UserInputError
+        from ..plugins.files import read_plugin_content, stat_plugin_file
+        from ..plugins.settings import prune_dropped_fields
+
+        try:
+            raw = read_plugin_content(
+                config_dir,
+                name,
+                MANAGED_CREDENTIALS_FILENAME,
+                scope="credentials",
+                format="json",
+            )
+            file_stat = stat_plugin_file(
+                config_dir,
+                name,
+                MANAGED_CREDENTIALS_FILENAME,
+                scope="credentials",
+            )
+            updated_at = file_stat.modified_at
+        except FileNotFoundError:
+            return {}, None
+
+        if not isinstance(raw, dict):
+            raise UserInputError(
+                f"Stored credentials for plugin '{name}' must contain a JSON object."
+            )
+        pruned, _ = prune_dropped_fields(model, raw)
+        return pruned, updated_at
+
+    def _build_credentials_status(
+        self,
+        name: str,
+        model: type[BaseModel],
+        stored: dict[str, Any],
+        updated_at: Any,
+        *,
+        include_schema: bool = True,
+    ) -> dict[str, Any]:
+        fields: dict[str, dict[str, bool]] = {}
+        for field_name, field_info in model.model_fields.items():
+            value = stored.get(field_name)
+            is_configured = field_name in stored and value is not None and value != ""
+            fields[field_name] = {
+                "configured": is_configured,
+                "required": field_info.is_required(),
+            }
+        required_names = [k for k, v in fields.items() if v["required"]]
+        configured = (
+            all(fields[k]["configured"] for k in required_names)
+            if required_names
+            else any(v["configured"] for v in fields.values())
+        )
+        result: dict[str, Any] = {
+            "configured": configured,
+            "fields": fields,
+            "updated_at": updated_at,
+        }
+        if include_schema:
+            result["credentials_schema"] = _sanitize_credentials_schema(
+                model.model_json_schema()
+            )
+        return result
+
+    async def get_credentials_status(
+        self, name: str, *, config_dir: str | None = None
+    ) -> dict[str, Any]:
+        """Return configured/unset metadata and sanitized schema for a plugin's credentials."""
+        model = self._require_credentials_model(name)
+        resolved_dir = self._resolve_config_dir(config_dir)
+        stored, updated_at = await run_in_thread(
+            self._read_stored_credentials, resolved_dir, name, model
+        )
+        return self._build_credentials_status(
+            name, model, stored, updated_at, include_schema=True
+        )
+
+    async def update_credentials(
+        self,
+        name: str,
+        values: dict[str, Any],
+        *,
+        replace: bool = False,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and atomically write or replace a plugin's managed credentials without returning secret values."""
+        from ..error import UserInputError
+        from ..plugins.files import write_plugin_content
+
+        model = self._require_credentials_model(name)
+        resolved_dir = self._resolve_config_dir(config_dir)
+        if not isinstance(values, dict):
+            raise UserInputError("Plugin credentials must contain an object.")
+
+        unknown_fields = sorted(set(values) - set(model.model_fields))
+        if unknown_fields:
+            raise UserInputError(
+                f"Unknown credential field(s) for plugin '{name}': {', '.join(unknown_fields)}."
+            )
+
+        async with self._credential_lock(name):
+            existing: dict[str, Any] = {}
+            if not replace:
+                existing, _ = await run_in_thread(
+                    self._read_stored_credentials, resolved_dir, name, model
+                )
+
+            candidate = dict(existing)
+            for key, val in values.items():
+                if val is None or val == "":
+                    candidate.pop(key, None)
+                else:
+                    candidate[key] = val
+
+            try:
+                validated = model.model_validate_json(
+                    json.dumps(candidate),
+                    strict=True,
+                    context={"plugin_name": name},
+                )
+            except ValidationError as error:
+                fields = ", ".join(
+                    ".".join(str(part) for part in item["loc"]) or "credentials"
+                    for item in error.errors(
+                        include_input=False, include_context=False
+                    )[:10]
+                )
+                raise UserInputError(
+                    f"Invalid credentials for plugin '{name}'. Check: {fields}."
+                ) from None
+
+            serialized = cast(dict[str, Any], _json_settings(validated))
+            persisted = {
+                k: v
+                for k, v in serialized.items()
+                if k in candidate and v is not None and v != ""
+            }
+
+            await run_in_thread(
+                write_plugin_content,
+                resolved_dir,
+                name,
+                MANAGED_CREDENTIALS_FILENAME,
+                persisted,
+                scope="credentials",
+                format="json",
+            )
+            stored, updated_at = await run_in_thread(
+                self._read_stored_credentials, resolved_dir, name, model
+            )
+            return self._build_credentials_status(
+                name, model, stored, updated_at, include_schema=False
+            )
+
+    async def delete_credentials(
+        self,
+        name: str,
+        *,
+        field: str | None = None,
+        config_dir: str | None = None,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Delete all managed credentials or a single credential field for a plugin."""
+        from ..error import UserInputError
+        from ..plugins.files import delete_plugin_file, write_plugin_content
+
+        model = self._require_credentials_model(name)
+        resolved_dir = self._resolve_config_dir(config_dir)
+        if field is not None and field not in model.model_fields:
+            raise UserInputError(
+                f"Unknown credential field '{field}' for plugin '{name}'."
+            )
+
+        async with self._credential_lock(name):
+            if field is None:
+                deleted = await run_in_thread(
+                    delete_plugin_file,
+                    resolved_dir,
+                    name,
+                    MANAGED_CREDENTIALS_FILENAME,
+                    scope="credentials",
+                    missing_ok=True,
+                )
+            else:
+                existing, _ = await run_in_thread(
+                    self._read_stored_credentials, resolved_dir, name, model
+                )
+                if field not in existing:
+                    deleted = False
+                else:
+                    existing.pop(field, None)
+                    deleted = True
+                    if not existing:
+                        await run_in_thread(
+                            delete_plugin_file,
+                            resolved_dir,
+                            name,
+                            MANAGED_CREDENTIALS_FILENAME,
+                            scope="credentials",
+                            missing_ok=True,
+                        )
+                    else:
+                        await run_in_thread(
+                            write_plugin_content,
+                            resolved_dir,
+                            name,
+                            MANAGED_CREDENTIALS_FILENAME,
+                            existing,
+                            scope="credentials",
+                            format="json",
+                        )
+
+            stored, updated_at = await run_in_thread(
+                self._read_stored_credentials, resolved_dir, name, model
+            )
+            return deleted, self._build_credentials_status(
+                name, model, stored, updated_at, include_schema=False
+            )
 
     def _models(self, scope: str) -> dict[str, type[BaseModel]]:
         from ..error import UserInputError

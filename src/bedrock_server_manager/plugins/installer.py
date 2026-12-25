@@ -264,6 +264,7 @@ def _inspect_staged_plugin(
             "settings_model",
             "global_settings_model",
             "server_settings_model",
+            "credentials_model",
         ):
             model = getattr(plugin_class, attr, None)
             if model is not None:
