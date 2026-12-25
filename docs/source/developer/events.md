@@ -16,7 +16,7 @@ Declare built-in payloads in the registry and use the event decorator at operati
 
 Test cancellation before side effects, observer isolation, recursion, capacity, controlled elapsed time and unload/reload behavior. Use `tests/events` and plugin ownership tests as examples. Regenerate the event catalog after changing definitions.
 
-See [event references](reference/events/index.rst) and [diagnostics architecture](diagnostics.md). Diagnostic live counters reset on restart; retained failure records are a separate best-effort journal. There is no diagnostic change-stream protocol.
+See [event references](reference/events/index.rst) and [diagnostics architecture](diagnostics.md). Diagnostic live counters reset on restart; retained failure records are a separate best-effort journal. There is no incremental diagnostic delta stream (WebSocket clients can subscribe to `diagnostics` and `diagnostics:summary` for full snapshot pushes).
 
 ## Operation sequences
 

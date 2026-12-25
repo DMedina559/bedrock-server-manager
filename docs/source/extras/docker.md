@@ -1,6 +1,6 @@
 # Run BSM in Docker
 
-Official images are available as `dmedina559/bedrock-server-manager` and `ghcr.io/dmedina559/bedrock-server-manager`. Choose `stable` for a stable release or pin a published version tag for repeatable upgrades. Check the image's release notes before replacing a running installation.
+Official images are available as `dmedina559/bedrock-server-manager` and `ghcr.io/dmedina559/bedrock-server-manager`. Choose `stable` for the latest stable release or pin a published version tag for repeatable upgrades (no `latest` tag is published). Check the image's release notes before replacing a running installation.
 
 ## Persist configuration and data
 
@@ -31,6 +31,16 @@ volumes:
 
 Start with `docker compose up -d` and inspect `docker compose logs bsm`. Open the host's port 11325 to reach BSM. The HTTP port is separate from Minecraft's UDP game ports; publish the configured game ports for each server. Review firewall exposure before using this example on a public host.
 
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST` | `0.0.0.0` | Web server bind address inside the container |
+| `PORT` | `11325` | Web server bind port inside the container |
+| `PUID` / `PGID` | `1000` / `1000` | Runtime UID/GID used after entrypoint ownership checks |
+| `BSM_CONFIG_DIR` | `/config` (recommended) | Configuration, database, logs, runtime, and credentials root |
+| `BSM_DATA_DIR` | `<config_dir>/data` | Server installations, backups, content, downloads, plugins, and themes |
+| `BSM_DB_URL` | SQLite under `<config_dir>/db/` | Optional external PostgreSQL, MySQL, or MariaDB connection URL |
+| `BSM_LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+
 The image starts the web host using `HOST` and `PORT`, drops privileges to `PUID:PGID` (defaulting to `1000:1000`, the `bsm` account) after updating non-symlink ownership mismatches on `/config` and `/data` (and configured `BSM_CONFIG_DIR`/`BSM_DATA_DIR`), and includes a built-in `HEALTHCHECK` (`bedrock-server-manager web health --quiet`) that probes `/api/health` over loopback using the local runtime readiness token. Set `PUID` and `PGID` to match your host user when using bind mounts, or run the container directly with `--user <uid>:<gid>` (such as Kubernetes `runAsNonRoot: true`) once volume ownership matches. If an older container stored data under `/root/.config/bedrock-server-manager` without setting `BSM_CONFIG_DIR`, startup refuses to initialize a fresh config in `/home/bsm`—migrate that directory to `/config` with `BSM_CONFIG_DIR=/config` (or explicitly set `PUID=0` until migrated). Its backend installation includes external-database extras; `BSM_DB_URL` selects another database. Database storage outside these volumes needs its own backup policy.
 
 ## Stop, upgrade, and run local recovery commands
@@ -46,6 +56,8 @@ docker compose exec -u 1000:1000 bsm bedrock-server-manager --config-dir /config
 docker compose exec -u 1000:1000 bsm bedrock-server-manager --config-dir /config database status
 ```
 
-Back up both volumes (`bsm_config` and `bsm_data`) and any external database before upgrading. In particular, `/config/credentials/` holds `jwt_secret.key`, `encryption_key.key` (used for MFA secret encryption), `internal_service_token.key`, and `backup.key` (used for encrypted `.bsmbackup` archives)—losing `/config/credentials/` invalidates existing TOTP enrollments and host-managed backup keys. Pull the chosen image and recreate the container while retaining its mounts. Deleting a container differs from deleting its volumes; avoid volume removal unless you intend to discard persisted data.
+*(Note: `database upgrade` requires stopping BSM first so no active process holds the database.)*
+
+Back up both volumes (`bsm_config` and `bsm_data`) and any external database before upgrading. In particular, `/config/credentials/` holds `jwt.key` (JWT session signing key), `mfa.key` (Fernet key encrypting stored TOTP secrets), and `backup.key` (host keyring for encrypted `.bsmbackup` archives). Losing `/config/credentials/jwt.key` after initialization prevents BSM from starting and invalidates active sessions; losing `mfa.key` or `backup.key` invalidates existing TOTP enrollments and host-managed backup keys. Pull the chosen image and recreate the container while retaining its mounts. Deleting a container differs from deleting its volumes; avoid volume removal unless you intend to discard persisted data.
 
 See [runtime supervision](web_runtime.md), [backups](../features/backups.md) and [troubleshooting](../general/troubleshooting.md).

@@ -10,7 +10,7 @@ For Minecraft connections, check the Bedrock process and its UDP game ports sepa
 
 ## Logs and background tasks
 
-Inspect the task result when an operation was accepted but failed later. Application logs are written under `<config_dir>/logs/` and per-server logs under `<config_dir>/logs/servers/<server_name>/`. Use `bedrock-server-manager logs --list`, `bedrock-server-manager logs --app --follow`, or `bedrock-server-manager logs --server <name> --follow` to inspect them directly from the host terminal, and use `--log-level DEBUG` when reproducing an issue. If an administrator is locked out of the Web UI, use `bedrock-server-manager reset-password <username>` or `bedrock-server-manager reset-mfa <username>` on the host. To preview or clean up orphaned data after failed operations, run `bedrock-server-manager cleanup --orphans --dry-run`.
+Inspect the task result when an operation was accepted but failed later. Application logs are written under `<config_dir>/logs/` and per-server logs under `<config_dir>/logs/servers/<server_name>/`. Use `bedrock-server-manager logs --list`, `bedrock-server-manager logs --app --follow`, or `bedrock-server-manager logs --server <name> --follow` to inspect them directly from the host terminal, and use `--log-level DEBUG` when reproducing an issue. If an administrator is locked out of the Web UI, use `bedrock-server-manager reset-password <username>` or `bedrock-server-manager reset-mfa <username>` on the host. To preview or clean up orphaned data after failed operations, stop BSM first and run `bedrock-server-manager cleanup --orphans --dry-run`.
 
 ```{figure} ../../images/web_background_task_operations.png
 :alt: Operations dialog showing completed addon tasks and their result messages
@@ -36,7 +36,7 @@ If startup reports missing Alembic revision metadata on an existing database, st
 
 ## Diagnostic snapshots
 
-Administrators can collect a [sanitized diagnostic report](../extras/diagnostics.md) to inspect runtime stages, event failures, pending state changes, storage writes, and background operations. Retained records identify their application instance, so previous-run failures remain distinguishable after a restart. Unavailable sections and dropped records are reported explicitly.
+Administrators can collect a [sanitized diagnostic report](../extras/diagnostics.md) to inspect runtime stages, event failures, pending state changes, storage writes, and background operations. Retained records identify their application instance, so previous-run failures remain distinguishable after a restart. Unavailable sections and dropped records are reported explicitly. Stale diagnostic sections retain prior successful data with freshness metadata; unknown or unavailable values are not zeros, so inspect provider failures and collection age before blaming the monitored subsystem.
 
 ## Report an issue
 
@@ -55,5 +55,3 @@ A 404 can mean the running backend predates an endpoint or the proxy sent it to 
 Bundled themes are served under `/app/assets/css/themes/`; custom themes use `/themes/`. Check package contents, the requested URL and ingress/proxy routing when assets return 404. A browser refresh does not install a corrected frontend package.
 
 If a newly published dependency is missing from pip's available-version list, verify the exact release on PyPI and retry against the intended index. Index propagation or caching can temporarily differ from the release page; do not weaken a required contract version.
-
-Stale diagnostic sections retain prior successful data with freshness metadata. Unknown/unavailable values are not zeros. Inspect provider failures and collection age before blaming the monitored subsystem. A plugin drain failure can block reload while an old callback still runs; repeated reload requests cannot terminate its thread.

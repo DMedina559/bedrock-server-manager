@@ -6,6 +6,7 @@ request model or mapping and returns a Pydantic response model.
 ```python
 from bedrock_server_manager.models import StartServerRequest
 
+# Requires permissions = ["servers:lifecycle"] on your PluginBase subclass.
 result = await self.api.server.start(StartServerRequest(server_name="example"))
 self.logger.info(result.message)
 ```
@@ -48,6 +49,7 @@ failed recipients, so an absent connection does not imply delivery.
 ```python
 from bedrock_server_manager.models import CreateSnapshotRequest
 
+# Requires permissions = ["backups:create"] on your PluginBase subclass.
 result = await self.api.backup_restore.create_server_backup(
     CreateSnapshotRequest(server_name="example")
 )
@@ -82,7 +84,7 @@ except PermissionError as error:
     self.logger.error("Missing required capability: %s", error)
 ```
 
-At load time, `PluginManager` checks the plugin's declared permissions and logs a warning if an unrecognized permission scope is declared. See [Write a plugin](introduction.md#capability-permissions-permissions--) for the complete list of valid capability scopes.
+At load time, `PluginManager` validates the plugin's declared permissions; unknown scope names or invalid declaration types log an error, mark the plugin `ERROR`, and prevent it from loading. See [Write a plugin](introduction.md#capability-permissions-permissions--) for the complete list of valid capability scopes.
 
 ## Events
 
@@ -115,7 +117,7 @@ Runtime helpers, plugin-owned files, dynamic API task registration, and lifecycl
 # Managed background task
 task_id = await self.api.runtime.run_task(collect_stats, username="admin")
 
-# Dynamic API scheduled task registration
+# Dynamic API scheduled task registration (requires the wrapped API's capability, e.g. "backups:prune")
 self.api.runtime.register_api_task("prune", "backup_restore.prune_old_backups")
 
 # Scoped plugin file I/O (private to <config_dir>/plugins/<plugin_name>/ or shared in <config_dir>/plugins/public/)
@@ -123,7 +125,7 @@ await self.api.runtime.write_plugin_file("state.json", {"ready": True}, scope="p
 state = await self.api.runtime.read_plugin_file("state.json", scope="private", format="json")
 data_dir = await self.api.runtime.get_plugin_data_path(scope="private")
 
-# Temporary server stop/start wrapper
+# Temporary server stop/start wrapper (requires "servers:lifecycle")
 async with self.api.runtime.server_lifecycle_manager(
     server_name="example", stop_before=True, start_after=True
 ):

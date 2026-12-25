@@ -10,13 +10,20 @@ use typed Pydantic models.
 
 ## HTTP control
 
-Administrators can inspect `GET /api/runtime` (`get_web_runtime`) and submit an
-empty JSON object to `POST /api/runtime/shutdown` (`shutdown_web_runtime`). The
+Clients with `runtime:read` (administrators by default) can inspect `GET /api/runtime` (`get_web_runtime`), and clients with `runtime:shutdown` can submit an
+empty JSON object (`{}`) to `POST /api/runtime/shutdown` (`shutdown_web_runtime`). The
 shutdown response is HTTP **202**, with the instance ID, PID, stopping phase and
 reason. It confirms acceptance, not completed cleanup. The response is sent
 before signalling Uvicorn to exit; Uvicorn then drains requests and runs lifespan
 cleanup. Duplicate shutdown requests preserve the original reason. New API
 mutations receive HTTP 503 once shutdown is accepted.
+
+```sh
+curl -H "Authorization: Bearer bsm_it_your_token" http://127.0.0.1:11325/api/runtime
+curl -X POST http://127.0.0.1:11325/api/runtime/shutdown \
+  -H "Authorization: Bearer bsm_it_your_token" \
+  -H "Content-Type: application/json" -d '{}'
+```
 
 An ASGI app hosted without BSM's runtime controller returns HTTP 503 for runtime
 control. Embedders can use `create_server(context, options, runtime)` or attach an
@@ -32,7 +39,7 @@ bedrock-server-manager web health
 bedrock-server-manager web stop --timeout 180
 ```
 
-Detached startup waits for HTTP readiness and reports failure if its child exits.
+Detached startup waits up to 30 seconds for `web_server.control.json` and HTTP `200` from `/api/info` (distinct from `web health`, which probes `/api/health`) and reports failure if its child exits.
 The hosting process owns `runtime/web_server.pid`, `runtime/web_server.control.json` and an OS-held
 lock (`runtime/web_server.lock`) under `<config_dir>`. Runtime records are written atomically and removed after cleanup, including
 startup failures. A second host using the same configuration is rejected.
@@ -96,10 +103,15 @@ A local supervisor can also read `readiness_token` directly from the private
 `GET /api/health` (`get_application_health`). No user account or
 user bearer token is required, so this works before first-user setup.
 
-The same typed health response is used for local and user authentication. It
-includes `pid`, `instance_id` (null for an unmanaged ASGI host), `version`,
-`ready`, `lifecycle`, `health`, and dependency `checks`. HTTP 200 reports observations; callers must inspect readiness, lifecycle,
+The same typed health response is used for local and user (`health:read`) authentication. It
+includes `status`, `pid`, `instance_id` (null for an unmanaged ASGI host), `version`,
+`ready`, `lifecycle`, `health`, `checked_at`, and dependency `checks`. HTTP 200 reports observations; callers must inspect readiness, lifecycle,
 each check, the version, and runtime identity before accepting a startup.
+
+```sh
+curl -H "X-BSM-Readiness-Token: <readiness_token_from_control_json>" \
+  http://127.0.0.1:11325/api/health
+```
 
 Both the immediate socket peer and the effective client must be loopback
 addresses. Forwarded headers cannot turn a remote peer into a local one. Use the

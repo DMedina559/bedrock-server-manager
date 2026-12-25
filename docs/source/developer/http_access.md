@@ -112,8 +112,8 @@ invalidates the old set. Enabling or disabling MFA revokes other login sessions.
 Back up the database together with `credentials/mfa.key` (relative to the
 installation configuration directory). The key encrypts authenticator secrets;
 losing it requires recovery codes or an administrator MFA reset. Recovery codes
-are stored as hashes. Security activity is retained for 90 days with opportunistic
-cleanup; it excludes passwords, bearer credentials, and authenticator secrets.
+are stored as hashes. Security activity is retained for 90 days and pruned by
+the background `authentication-retention` task; it excludes passwords, bearer credentials, and authenticator secrets.
 
 Upgrading requires one new sign-in: older JWTs without a tracked session are
 rejected. Database migration creates the session and MFA records automatically.
@@ -148,10 +148,8 @@ Named integration credentials (`bsm_it_...`) are designed specifically for headl
 Pass the integration credential in the standard `Authorization` header:
 
 ```bash
-curl -X POST http://localhost:11325/api/server/start \
-  -H "Authorization: Bearer bsm_it_your_token_here" \
-  -H "Content-Type: application/json" \
-  -d '{"server_name": "Survival"}'
+curl -X POST http://localhost:11325/api/server/Survival/start \
+  -H "Authorization: Bearer bsm_it_your_token_here"
 ```
 
 Integration credentials grant access to all core REST APIs and any custom endpoints registered by plugins via `router` or `routers`, subject to the permissions configured on the token.
@@ -187,16 +185,21 @@ Send a subscription frame:
 ```json
 {
   "action": "subscribe",
-  "topic": "logs:Survival"
+  "topic": "server_log:Survival"
 }
 ```
 
-BSM's log streamer will stream each log line emitted by BDS in real time:
+BSM's log streamer emits `log_update` frames in real time (initial snapshot plus incremental chunks):
 
 ```json
 {
-  "topic": "logs:Survival",
-  "data": "[2026-11-02 11:45:00:123 INFO] Server started.\n"
+  "type": "log_update",
+  "topic": "server_log:Survival",
+  "data": "[2026-11-02 11:45:00:123 INFO] Server started.\n",
+  "start": 1024,
+  "end": 1076,
+  "file_id": "12345:67890",
+  "live": true
 }
 ```
 
@@ -205,7 +208,7 @@ When the client is done or the server is ready, unsubscribe or close the socket:
 ```json
 {
   "action": "unsubscribe",
-  "topic": "logs:Survival"
+  "topic": "server_log:Survival"
 }
 ```
 
@@ -374,7 +377,7 @@ existing supported process model; this task adds no cross-worker locking promise
 
 ### Reproducible workload measurements
 
-Run `BSM_AUTH_BENCHMARK=1 python -m pytest -s tests/web/test_auth_workload.py` with
+Run `BSM_AUTH_BENCHMARK=1 python -m pytest -s benchmarks/test_auth_workload.py` with
 the same interpreter, hardware and empty SQLite fixture before and after a change.
 The opt-in test records statement, write and transaction counts, elapsed time and
 owned write-lock wait time, without recording SQL parameters or credentials.
@@ -608,8 +611,7 @@ Remembered-device events refresh account security views and have fixed, non-secr
 notification messages. Revocation records contain the affected device ID/mode and
 count; replacement records identify replaced grants. SDK/CLI requests have distinct
 client hints, which are descriptive metadata and never proof of hardware identity.
-`auth devices list` and `auth devices forget <id>`, `--others` or `--all` manage this
-trust independently of login sessions. CLI setup stores the new account label;
+Trusted devices can be inspected and revoked via `GET/DELETE /api/account/security/trusted-devices` (or `bsm-cli api call list_trusted_devices` / `revoke_trusted_devices`) independently of login sessions. CLI setup stores the new account label;
 remembering reauthentication resolves the authenticated account before saving the
 proof. Environment credential overrides do not implicitly reuse a saved owner's
 remembered proof. The frontend offers a fresh-authenticator choice for deliberate
@@ -695,7 +697,9 @@ Read-only inventory consumers receive icon availability without absolute host pa
 existing management consumers retain their full inventory. Bundled global content
 uploads require `content:manage`; bundled download pages/files select `backups:read`
 with server checks or global `content:read` according to their validated request.
-The development event-sender and dynamic-page plugins require `plugins:manage`.
+The development event-sender and dynamic-page plugins declare and require their
+own admin-only HTTP permissions (`plugin:event_sender_plugin:manage` and
+`plugin:dynamic_page_test:manage`).
 
 All core tags are declared in the central catalog. Access metadata includes recent
 verification and ownership conditions; administrative advisory previews are explicitly

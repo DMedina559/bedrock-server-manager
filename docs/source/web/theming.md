@@ -13,7 +13,7 @@ Open **Appearance** from the navigation menu to adjust the following settings:
 | Account theme | The built-in or server-installed CSS theme associated with your account. | Bedrock Emerald, described as **BSM Default** |
 | Display mode | Use the theme default, force Light or Dark, or follow your system preference. | Use theme default |
 | Density | Comfortable or Compact sizing for text, cards, spacing, and controls. Mobile controls retain accessible touch targets. | Comfortable |
-| Panorama | Show the server-provided panorama behind the interface. | Off |
+| Panorama | Show the server-provided panorama behind the interface, with layout, parallax/scroll, and motion controls (respecting reduced-motion preferences). | Off |
 | Panorama visibility | Adjust how prominent the panorama appears when enabled. | 18% |
 | Sidebar transparency | Adjust the sidebar background while keeping its text and controls opaque. | 0% |
 
@@ -119,7 +119,7 @@ Selecting the theme saves its identifier through `POST /api/account/theme`. Appe
 
 ### Custom background panorama
 
-To replace the default background panorama across the Web UI, place an image named `panorama.jpeg`, `panorama.jpg`, `panorama.png`, or `panorama.webp` directly in the **configuration directory** (`<config_dir>/panorama.<ext>`). BSM serves the custom image at `GET /api/panorama` (falling back to `/image/panorama.jpeg` when no custom file is present). Users can toggle **Panorama** and adjust **Panorama visibility** in **Appearance**.
+To replace the default background panorama across the Web UI, place an image named `panorama.jpeg`, `panorama.jpg`, `panorama.png`, or `panorama.webp` directly in the **configuration directory** (`<config_dir>/panorama.<ext>`). BSM serves the custom image at `GET /api/panorama` (falling back to `/image/panorama.png` when no custom file is present). Users can toggle **Panorama** and adjust **Panorama visibility** in **Appearance**.
 
 ## Writing a CSS theme
 
@@ -171,7 +171,7 @@ For a theme that deliberately uses the same colors in every mode, place its colo
 
 ## Theme variables
 
-The frontend's `src/styles/tokens.css` defines the shared token contract. The following variables are useful for custom themes and plugin pages.
+The `bsm-frontend` stylesheet `frontend/src/styles/tokens.css` defines the shared token contract. The following variables are useful for custom themes and plugin pages.
 
 ### Colors and surfaces
 
@@ -216,7 +216,7 @@ The frontend's `src/styles/tokens.css` defines the shared token contract. The fo
 | `--bsm-radius-sm`, `--bsm-radius-md`, `--bsm-radius-lg`, `--bsm-radius-xl` | Shared corner radii. |
 | `--bsm-space-1` through `--bsm-space-6` | Shared spacing scale. |
 
-Density also controls layout and typography tokens in `src/styles/density.css`. Prefer those shared rules over hardcoded sizes when extending the interface, and check both Comfortable and Compact layouts on desktop and mobile.
+Density also controls layout and typography tokens in `bsm-frontend`'s `frontend/src/styles/density.css`. Prefer those shared rules over hardcoded sizes when extending the interface, and check both Comfortable and Compact layouts on desktop and mobile.
 
 ## Migrating older themes
 

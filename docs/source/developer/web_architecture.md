@@ -12,7 +12,7 @@
 | Frontend/theme static mounts | `web.static` |
 | Windows SCM web host | `web.windows_service` |
 
-Middleware executes ingress first, followed by CORS, identity, setup, and shutdown admission. Preserve this order when adding a layer. Static mounts handle ingress prefixes, but are ASGI applications rather than HTTP middleware.
+Middleware executes ingress first, followed by CORS, auth/multipart body limits, security and registration-privacy headers, identity, setup, and shutdown admission. Preserve this order when adding a layer. Static mounts handle ingress prefixes, but are ASGI applications rather than HTTP middleware.
 
 Core system helpers manage operating-system services without importing the web runtime. The Windows web-service host belongs to `web`; the CLI composes that host when running under the Windows service dispatcher.
 

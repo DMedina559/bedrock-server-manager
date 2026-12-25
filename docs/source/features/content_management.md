@@ -34,6 +34,17 @@ Inspect installed behavior and resource packs, adjust their order, and enable or
 
 Removing a pack can affect existing world content. Back up the world, check task results and verify it in-game after restarting. The [manual content guide](../extras/install_content.md) explains direct filesystem placement in the content library.
 
+### Batch addon operations and optional restart
+
+All addon mutation endpoints (`addons:manage`) operate in batch mode, return `202 Accepted` with a background task ID, and accept optional `stop_start_server` (default `false`) and `restart_only_on_success` (default `true`) lifecycle flags:
+
+- `POST /api/server/{server_name}/addon/install` — install one or more staged archives (`{"files": ["pack1.mcaddon", "pack2.mcpack"], "stop_start_server": true, "restart_only_on_success": true}`)
+- `POST /api/server/{server_name}/addon/enable`, `POST .../addon/disable`, `DELETE .../addon/uninstall` — enable, disable, or uninstall one or more packs (`{"addons": [{"pack_uuid": "...", "pack_type": "behavior"}], "stop_start_server": true}`)
+- `POST /api/server/{server_name}/addon/reorder` — set activation order (`{"pack_type": "behavior", "uuids": [...], "stop_start_server": false}`)
+- `POST /api/server/{server_name}/addon/subpack` — select a subpack (`{"pack_uuid": "...", "pack_type": "resource", "subpack_name": "...", "stop_start_server": false}`)
+
+Batch task results summarize per-item outcomes under `applied`, `skipped`, and `failed`.
+
 ## Choose a subpack
 
 Some resource packs declare multiple subpacks. In **Manage Installed Addons**, open the resource-pack tab and choose an available subpack for the intended pack. Packs without declared subpacks do not offer this selector.
@@ -50,8 +61,8 @@ Choose a declared subpack from the installed resource pack's selector.
 
 Manage staged files in `<data_dir>/content/worlds/` and `<data_dir>/content/addons/` through the **Content Library** page or API:
 
-- **List & download:** List staged worlds (`GET /api/content/worlds`) and addons (`GET /api/content/addons`), or download staged files (`GET /api/content/worlds/{filename}/download` and `GET /api/content/addons/{filename}/download`, requires `content:download`).
-- **Upload:** Upload `.mcworld`, `.mcpack`, `.mcaddon`, or `.zip` packages (`POST /api/content/upload`, requires `content:upload`). Passing `overwrite=true` replaces an existing file of the same name; otherwise conflicts return `409 Conflict`.
-- **Delete:** Remove staged files from the content library (`DELETE /api/content/{category}/{filename}` where `category` is `worlds` or `addons`, requires `content:delete`).
-- **World & addon icons:** Authenticated endpoints serve the active world's icon (`GET /api/server/{server_name}/world/icon`, fallback `/image/icon.png`) and installed pack icons (`GET /api/server/{server_name}/addons/{pack_type}/{pack_uuid}/icon`).
-- **Archive & filename validation:** Filenames are restricted to `[a-zA-Z0-9_.\- ()\[\]]+` (up to 200 characters) with no leading dot or trailing space/dot. Uploaded archives are inspected before extraction to reject path traversal, absolute paths, symlinks, encrypted ZIP entries, nested ZIP bombs, excessive entry counts (>100,000 entries), excessive expansion (>10 GiB), or extreme compression ratios.
+- **List & download:** List staged worlds (`GET /api/content/worlds`) and addons (`GET /api/content/addons`), or download staged files (`GET /api/content/worlds/{filename}/download` and `GET /api/content/addons/{filename}/download`, requires `content:read`).
+- **Upload:** Upload `.mcworld`, `.mcpack`, or `.mcaddon` packages (`POST /api/content/upload`, requires `content:manage`). Uploads are bounded by `web.max_content_upload_bytes` (default 4 GiB, returning `413` if exceeded) and atomically overwrite an existing file of the same name. Custom Bedrock server `.zip` installers use `POST /api/downloads/custom/upload` instead (see [Install and update game servers](installation.md)).
+- **Delete:** Remove staged files from the content library (`DELETE /api/content/{category}/{filename}` where `category` is `worlds` or `addons`, requires `content:manage`).
+- **World & addon icons:** Authenticated endpoints serve the active world's icon (`GET /api/server/{server_name}/world/icon`, falling back to BSM's default app icon) and installed pack icons (`GET /api/server/{server_name}/addon/icon?pack_type=<behavior|resource>&uuid=<pack_uuid>`, requires `addons:read`).
+- **Archive & filename validation:** Filenames are restricted to `[A-Za-z0-9._\- ()\[\]+',&~]+` (up to 255 characters) with no `..`, leading dot, trailing space/dot, or Windows reserved names. Uploaded archives are validated before extraction to reject path traversal, absolute paths, colons, symlinks, case-insensitive duplicate entries, conflicting file/directory parent paths, excessive entry counts (`>50,000` entries), and excessive uncompressed size (`>4 GiB`).

@@ -53,13 +53,13 @@ Enable the plugin to register its routes in the running web server. The example
 adds `GET /my_web_plugin/info`. It also appears in the application's OpenAPI
 schema and API documentation.
 
-Declare custom HTTP permissions with `http_permissions` on the plugin class or instance, using 2-, 3-, or 4-tuples `(permission, description[, default_roles[, server_scoped]])` or dictionaries `{"permission": ..., "description": ..., "default_roles": [...], "server_scoped": bool}`. Omitting the `plugin:` prefix automatically prefixes `plugin:<plugin_name>:`. Permission names must match `^plugin:[A-Za-z0-9_.-]+:[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)*$`, `default_roles` may only include `"user"`, `"moderator"`, and `"admin"` (defaulting to `["admin"]`), and `server_scoped=True` marks the permission as eligible for per-server access grants.
+Declare custom HTTP permissions with `http_permissions` on the plugin class or instance, using 3- or 4-tuples `(permission, description, roles[, server_scoped])` or dictionaries `{"permission": ..., "description": ..., "roles": [...], "server_scoped": bool}`. Omitting the `plugin:` prefix automatically prefixes `plugin:<plugin_name>:`. Permission names must match `^plugin:[A-Za-z0-9_.-]+:[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)*$`, `roles` must be a non-empty list drawn from `"user"`, `"moderator"`, and `"admin"`, and `server_scoped=True` marks the permission as eligible for per-server access grants.
 
 ## Static asset mounts (`static_mounts`)
 
 Declare static asset directories with `static_mounts = [(mount_prefix, local_dir_path, route_name)]`. BSM validates each mount before exposing it over HTTP:
 
-- **`mount_prefix`:** Must start with `/<plugin_name>` or `/api/plugins/<plugin_name>` and cannot contain `..` or `//`.
+- **`mount_prefix`:** Must start with `/<plugin_name>` or `/plugins/<plugin_name>` and cannot contain `..` path segments, `\`, `?`, `#`, spaces, or control characters.
 - **Allowed directory roots (`local_dir_path`):** Static mounts may **only** serve directories located inside one of these three roots:
   1. `<plugin_dir>/<plugin_name>/...` — requires your plugin to be structured as a **package directory** (`<data_dir>/plugins/<plugin_name>/__init__.py`) so `Path(__file__).parent / "static"` resolves inside `<plugin_dir>/<plugin_name>/static`. A single-file plugin (`<data_dir>/plugins/my_plugin.py`) cannot mount `Path(__file__).parent / "static"` because that points outside `<plugin_dir>/<plugin_name>/`.
   2. `<config_dir>/plugins/<plugin_name>/...` — your plugin's private data directory (resolved via `await self.api.runtime.get_plugin_data_path(..., scope="private")`).

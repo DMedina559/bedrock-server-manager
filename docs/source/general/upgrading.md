@@ -6,13 +6,18 @@ Choose the target backend release and read its release notes before changing a w
 
 Direct database upgrades are supported from any stable `4.0.x` or newer release. Installations on `3.x` or early `4.0` prereleases must upgrade to a stable `4.0.x` release first before upgrading further.
 
-Record the current package versions, Python interpreter, service account, configuration/data directories and database connection. Back up the bootstrap configuration, database and required data files, plus game worlds and configuration. Preserve external plugin files and settings.
+Record the current package versions, Python interpreter, service account, configuration/data directories, and database connection. Stop the manager gracefully, then create an offline backup before replacing packages or running migrations:
 
-Stop the manager gracefully before replacing packages or moving storage. For containers, stop through Docker so its restart policy does not immediately relaunch the old process.
+```sh
+bedrock-server-manager web stop --timeout 180
+bedrock-server-manager backup create
+```
+
+For containers, stop through Docker so its restart policy does not immediately relaunch the old process. Preserve external plugin files and settings alongside your game worlds and configuration.
 
 ## Install and verify
 
-Upgrade in the environment used by the service, or pull the chosen container image while preserving its mounts. Retain the same configuration directory and account permissions. Start BSM and inspect startup/migration logs, account access, server discovery and plugin status before starting game servers.
+Upgrade in the environment used by the service, or pull the chosen container image while preserving its mounts. Retain the same configuration directory and account permissions. Check or apply pending schema migrations with `bedrock-server-manager database status` and `bedrock-server-manager database upgrade`, then start BSM and inspect startup logs, account access, server discovery, and plugin status before starting game servers.
 
 Regenerate or update API clients when contracts change. Check external plugins against typed requests, response models and event payloads. A frontend installed separately from the backend must remain within the backend's supported dependency range.
 

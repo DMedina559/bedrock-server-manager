@@ -74,13 +74,15 @@ page refreshes, redirects, downloads, themes, plugin content, and live updates.
 
 HTML and token responses use `Cache-Control: no-store`. Fingerprinted build
 bundles are immutable; mutable static files and custom themes revalidate.
-To allow embedding the Web UI inside a trusted parent frame on another origin
-(such as an external Home Assistant dashboard), set `web.frame_ancestors` to a
-space-separated CSP source list (for example, `"'self' https://ha.example.com"`);
-when left empty (`""`, the default), BSM sends `frame-ancestors 'none'` and
-`X-Frame-Options: DENY`. Setting `web.csp_report_only` to `true` emits
-`Content-Security-Policy-Report-Only` instead of an enforced
-`Content-Security-Policy` header so you can test CSP changes before enforcing them.
+By default, `web.frame_ancestors` is unset (`null`), so BSM emits neither a
+`Content-Security-Policy` `frame-ancestors` directive nor `X-Frame-Options`—allowing
+cross-origin embedding such as Home Assistant dashboards. To restrict framing to
+specific origins (or disallow framing altogether), set `web.frame_ancestors` to a
+space-separated CSP source list (for example, `"'none'"` or `"'self' https://ha.example.com"`),
+which emits `Content-Security-Policy: frame-ancestors <value>`. Independently,
+`web.csp_report_only` accepts an optional CSP policy string (default `null`, not a
+boolean) sent verbatim as `Content-Security-Policy-Report-Only` so you can test
+CSP policies without replacing or disabling `web.frame_ancestors`.
 
 ## Appearance
 

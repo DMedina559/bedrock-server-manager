@@ -34,7 +34,7 @@ Choose a content mode:
 
 - **World only:** active world, including its world-local packs and activation files.
 - **Selected components:** choose from the table above. Global defaults include the first six components and exclude all server-level pack directories.
-- **Full server directory:** every world, executable, log, configuration file and server-level pack in this server's directory. BSM server settings are exported separately. Stop the server first and keep backup storage outside the server directory. BSM's reserved `.bsm-*` staging and recovery entries are excluded.
+- **Full server directory:** every world, executable, log, configuration file and server-level pack in this server's directory. BSM server settings are exported separately. Stop the server first (or enable `stop_start_server: true` on the backup request/schedule so BSM stops the server before capture and restarts it afterward) and keep backup storage outside the server directory. BSM's reserved `.bsm-*` staging and recovery entries are excluded.
 
 The same component choices are available in manual creation, global defaults,
 schedules and Backup on Start settings. Select at least one component in
@@ -58,13 +58,13 @@ needed.
 | `backups.encryption` | `false` | Encryption default, overridable for an individual capture |
 | `backups.verify_after_create` | `false` | Optional full readback immediately after creation |
 | `retention.backups` | `3` | Per-server count of recent recovery points to retain (`0` disables automatic pruning) |
-| `backups.keep_daily` | `7` | Daily retention buckets (`0`–`365`) |
-| `backups.keep_weekly` | `4` | Weekly retention buckets (`0`–`104`) |
-| `backups.keep_monthly` | `3` | Monthly retention buckets (`0`–`120`) |
+| `backups.keep_daily` | `0` | Daily retention buckets (`0`–`365`) |
+| `backups.keep_weekly` | `0` | Weekly retention buckets (`0`–`520`) |
+| `backups.keep_monthly` | `0` | Monthly retention buckets (`0`–`120`) |
 | `backups.storage_budget_bytes` | `0` | Optional local per-server archive storage budget in bytes (`0` disables budget trimming) |
-| `backups.destinations` | `[]` | Off-host copy destinations (`id`, `name`, `path`, `enabled`, `keep_count`, `storage_budget_bytes`, `min_free_bytes`) |
+| `backups.destinations` | `{}` | Map of destination names to off-host copy configs (`path`, `enabled`, `keep_count`, `storage_budget_bytes`, `min_free_bytes`) |
 
-A full-directory default also requires servers to be stopped for captures. For
+A full-directory default also requires servers to be stopped for captures unless `stop_start_server` is enabled. For
 frequent pre-start protection, world only avoids copying binaries and bundled
 server packs.
 
@@ -82,7 +82,7 @@ to recover the manager installation.
 
 1. Open the server's **Backups** page.
 2. Choose a content mode and encryption. In selected mode, check the components
-   to include. Stop Minecraft first for a full-directory capture.
+   to include. For a full-directory capture, stop Minecraft first or enable **Stop and restart server** (`stop_start_server: true` on `POST /api/server/{server_name}/backup/action`, which stops a running server before capture and restarts it afterward even if capture fails).
 3. Select **Create backup**.
 4. Wait for completion and check verification and destination-copy results.
 5. Download the archive or confirm that a copy exists outside the BSM host.
@@ -142,7 +142,7 @@ with BSM's operating-system permissions can access them.
 
 Configure recurring backup creation (`backup:create`), archive verification (`backup:verify`), and retention pruning (`backup:prune`) on the **Scheduler** page:
 
-- **`backup:create`** — Captures a `.bsmbackup` snapshot archive using global encryption and content defaults unless overridden in the schedule's options (`encrypted`, `mode`, `components`). Full-directory schedules (`mode="full"`) require Minecraft to be stopped when the job runs.
+- **`backup:create`** — Captures a `.bsmbackup` snapshot archive using global encryption and content defaults unless overridden in the schedule's options (`encrypted`, `mode`, `components`, `stop_start_server`). Full-directory schedules (`mode="full"`) require Minecraft to be stopped when the job runs unless `stop_start_server` is `true`.
 - **`backup:verify`** — Verifies unverified archives and archives whose last verification is older than `minimum_age_hours` (default `168` hours) without stopping Minecraft.
 - **`backup:prune`** — Prunes older recovery points for the server according to configured retention policies.
 
@@ -164,7 +164,7 @@ packs. Leave its server selection empty to cover all valid servers.
 | `encryption` | `default` | Inherit global encryption, or force `on` or `off` |
 | `reuse_sequence_backup` | `true` | Reuse an eligible backup from the same operation sequence |
 | `require_complete_backup` | `false` | Cancel startup if the requested backup cannot complete |
-| `timeout_seconds` | `300` | Maximum time in seconds (`1`–`3600`) allowed for the pre-start backup |
+| `timeout_seconds` | `300` | Maximum time in seconds (`(0, 3600]`) allowed for the pre-start backup |
 
 Update Before Start runs first. Backup on Start can reuse a valid, completed
 pre-update capture for the same server if it covers the currently requested
@@ -393,23 +393,27 @@ key and save its kit before future automatic encrypted captures.
 
 ### Extract without a running manager
 
-These local commands do not need a running BSM instance or its database:
+To extract a server `.bsmbackup` archive locally without a running BSM instance or its database:
 
 ```console
-bedrock-server-manager backup inspect server.bsmbackup
 bedrock-server-manager backup extract server.bsmbackup recovered-server
 ```
 
-For an encrypted archive, add `--recovery-key` to prompt privately:
+For an encrypted `.bsmbackup` archive, add `--recovery-key` to prompt privately:
 
 ```console
-bedrock-server-manager backup inspect server.bsmbackup --recovery-key
 bedrock-server-manager backup extract server.bsmbackup recovered-server --recovery-key
 ```
 
 The extraction destination must not exist. BSM validates the archive before
 publishing extracted components and `manifest.json`. Extraction does not install
 Bedrock or automatically turn the extracted layout into a runnable server.
+
+Offline **application** backups (`.bsmappbackup`, covering the BSM configuration directory, database, and optional data) are managed separately with `bedrock-server-manager backup create`, `list`, `inspect`, `drill`, and `restore` (pass `--prompt-recovery-key`, `--recovery-key-file <path>`, or `BSM_RECOVERY_KEY` for encrypted `.bsmappbackup` archives):
+
+```console
+bedrock-server-manager backup inspect app-backup.bsmappbackup --prompt-recovery-key
+```
 
 ### Export recovery evidence
 

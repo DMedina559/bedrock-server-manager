@@ -14,9 +14,19 @@ Create a server with a unique name and choose a release selector: `LATEST`, `PRE
 Choose a server name and release before starting installation.
 ```
 
-For `CUSTOM`, upload a Bedrock server ZIP to the configured downloads root's `custom` directory (`<data_dir>/.downloads/custom/`) via `POST /api/downloads/custom/upload` (or place it there directly), list available archives with `GET /api/downloads/list`, remove unused archives with `DELETE /api/downloads/custom/{filename}`, and select that archive when installing. Paths come from application settings (`paths.downloads`); they need not be beside your checkout. You can prune older cached release archives from `<data_dir>/.downloads/stable/` and `preview/` via `PUT /api/downloads/prune` (keeping the newest `keep` archives, or according to `retention.downloads`).
+For `CUSTOM` releases, manage installer ZIPs in `<data_dir>/.downloads/custom/` (resolved from `paths.downloads`):
 
-If a server directory with the chosen `server_name` already exists, installation stops and returns `status: "confirm_needed"` unless `overwrite: true` is confirmed (which deletes the existing server directory before installing).
+- **Upload (`POST /api/downloads/custom/upload`, `downloads:manage`):** Upload a Bedrock server `.zip` via multipart `file`. Pass `?overwrite=true` to replace an existing file of the same name (otherwise duplicates return `409 Conflict`). Uploads enforce `web.max_content_upload_bytes` (default 4 GiB, returning `413`). Filenames must match `[A-Za-z0-9._\- ]+`, end in `.zip`, and be at most 255 characters. Archives are CRC-checked and must contain the host-matching executable (`bedrock_server` on Linux or `bedrock_server.exe` on Windows) and `server.properties` at the **ZIP root**.
+- **List & delete:** List available custom archives with `GET /api/downloads/list` (`downloads:read`) and remove unused ones with `DELETE /api/downloads/custom/{filename}` (`downloads:manage`).
+- **Install & prune:** Pass `"server_version": "CUSTOM"` and `"server_zip_path": "<filename>.zip"` (basename only) to `POST /api/server/install`. Prune older cached `stable` or `preview` release archives via `PUT /api/downloads/prune` (`downloads:prune`, body `{"directory": "stable"|"preview", "keep": 3}`).
+
+```sh
+curl -X POST "http://127.0.0.1:11325/api/downloads/custom/upload?overwrite=true" \
+  -H "Authorization: Bearer bsm_it_your_token" \
+  -F "file=@bedrock-server-1.21.90.zip"
+```
+
+If a server directory with the chosen `server_name` already exists, installation stops and returns `status: "confirm_needed"` unless `overwrite: true` is confirmed (which deletes the existing server directory before installing and requires `servers:delete` plus recent interactive verification for interactive sessions).
 
 Follow installation progress to completion, then review properties, game ports, allowlist and player permissions before starting. Each simultaneously running server needs distinct game ports. Confirm the process is running and inspect its logs before connecting.
 
