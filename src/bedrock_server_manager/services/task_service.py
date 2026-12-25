@@ -172,13 +172,26 @@ class TaskManager:
             task_name = self._metadata.get(task_id, {}).get("name", "background_task")
             correlation_id = self._metadata.get(task_id, {}).get("correlation_id")
             if status == "failed":
+                error_code = ""
                 detail = ""
                 if isinstance(error, dict):
+                    error_code = str(error.get("code") or "")
                     detail = str(error.get("message") or "")
                 elif error is not None:
+                    error_code = str(getattr(error, "code", "") or "")
                     detail = str(getattr(error, "message", "") or error)
                 detail = detail or message
-                logger.warning(
+                expected_failure = error_code in {
+                    "validation_error",
+                    "conflict",
+                    "forbidden",
+                    "not_found",
+                    "operation_canceled",
+                    "invalid_server_name",
+                    "unauthorized",
+                }
+                logger.log(
+                    logging.WARNING if expected_failure else logging.ERROR,
                     "Task %s status=%s name=%s correlation_id=%s: %s",
                     task_id,
                     status,
