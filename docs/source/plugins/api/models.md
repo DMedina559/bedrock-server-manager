@@ -8407,12 +8407,35 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Has Settings",
       "type": "boolean"
     },
+    "overrides_builtin": {
+      "default": false,
+      "title": "Overrides Builtin",
+      "type": "boolean"
+    },
     "permissions": {
       "items": {
         "type": "string"
       },
       "title": "Permissions",
       "type": "array"
+    },
+    "plugin_type": {
+      "default": "standalone",
+      "enum": [
+        "standalone",
+        "package"
+      ],
+      "title": "Plugin Type",
+      "type": "string"
+    },
+    "source": {
+      "default": "user",
+      "enum": [
+        "builtin",
+        "user"
+      ],
+      "title": "Source",
+      "type": "string"
     },
     "status": {
       "default": "UNKNOWN",

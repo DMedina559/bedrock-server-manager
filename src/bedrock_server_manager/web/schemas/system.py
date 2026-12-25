@@ -40,6 +40,15 @@ class ThemeListResponse(BaseApiResponse):
     themes: Optional[List[str]] = None
 
 
+class ThemeUploadResponse(BaseApiResponse):
+    """Response model for uploading a custom CSS theme."""
+
+    theme_name: str
+    filename: str
+    size_bytes: int
+    url: str
+
+
 __all__ = [
     "AuditLogResponse",
     "ContentCategory",
@@ -49,4 +58,5 @@ __all__ = [
     "SettingItemPayload",
     "SetupStatusResponse",
     "ThemeListResponse",
+    "ThemeUploadResponse",
 ]

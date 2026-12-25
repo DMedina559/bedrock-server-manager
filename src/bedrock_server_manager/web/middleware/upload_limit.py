@@ -7,6 +7,8 @@ from ...models.common import APIErrorResponse, ErrorEnvelope
 from .ingress import route_path
 
 DEFAULT_CONTENT_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
+DEFAULT_PLUGIN_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB
+DEFAULT_THEME_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MiB
 
 
 def _payload_too_large_response(message: str) -> JSONResponse:
@@ -28,7 +30,15 @@ class MultipartUploadLimit:
         )
         is_content_upload = path == "/api/content/upload"
         is_custom_download_upload = path == "/api/downloads/custom/upload"
-        if not (is_backup_import or is_content_upload or is_custom_download_upload):
+        is_plugin_upload = path == "/api/plugins/upload"
+        is_theme_upload = path == "/api/themes/upload"
+        if not (
+            is_backup_import
+            or is_content_upload
+            or is_custom_download_upload
+            or is_plugin_upload
+            or is_theme_upload
+        ):
             return await self.app(scope, receive, send)
 
         context = scope["app"].state.app_context
@@ -38,6 +48,26 @@ class MultipartUploadLimit:
                 int(context.settings.get("backups.max_archive_bytes", 1024**4)) + 65536
             )
             message = "Backup exceeds upload limit."
+        elif is_plugin_upload:
+            limit = (
+                int(
+                    context.settings.get(
+                        "web.max_plugin_upload_bytes", DEFAULT_PLUGIN_UPLOAD_BYTES
+                    )
+                )
+                + 65536
+            )
+            message = "Uploaded plugin file exceeds upload limit."
+        elif is_theme_upload:
+            limit = (
+                int(
+                    context.settings.get(
+                        "web.max_theme_upload_bytes", DEFAULT_THEME_UPLOAD_BYTES
+                    )
+                )
+                + 65536
+            )
+            message = "Uploaded theme file exceeds upload limit."
         else:
             limit = (
                 int(

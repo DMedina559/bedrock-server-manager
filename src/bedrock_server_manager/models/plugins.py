@@ -25,6 +25,30 @@ class PluginInfo(APIResponse):
     author: str = ""
     status: str = "UNKNOWN"
     permissions: list[str] = Field(default_factory=list)
+    source: Literal["builtin", "user"] = "user"
+    overrides_builtin: bool = False
+    plugin_type: Literal["standalone", "package"] = "standalone"
+
+
+class PluginUploadResponse(SuccessResponse):
+    """Response model for uploading a standalone or package plugin."""
+
+    plugin_name: str
+    plugin_type: Literal["standalone", "package"]
+    source: Literal["user", "override"]
+    overrides_builtin: bool = False
+    version: str
+    author: str = ""
+    description: str = ""
+    permissions: list[str] = Field(default_factory=list)
+    enabled: bool = False
+
+
+class DeletePluginResponse(ActionResponse):
+    """Response model for deleting a user-installed plugin or override."""
+
+    plugin_name: str
+    reverted_to_builtin: bool = False
 
 
 class PluginStatusSetPayload(APIRequest):

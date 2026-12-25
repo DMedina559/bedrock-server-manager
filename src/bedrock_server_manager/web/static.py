@@ -59,5 +59,12 @@ def mount_static(app: FastAPI, themes_path: str) -> None:
             logger.debug("Mounted bsm-frontend %s from %s", folder, directory)
     else:
         logger.warning("bsm-frontend static directory not found at %s", static_dir)
-    if os.path.isdir(themes_path):
+    if themes_path:
+        try:
+            os.makedirs(themes_path, exist_ok=True)
+        except OSError as error:
+            logger.warning(
+                "Could not create themes directory at %s: %s", themes_path, error
+            )
+    if themes_path and os.path.isdir(themes_path):
         app.mount("/themes", CachedStaticFiles(directory=themes_path), name="themes")

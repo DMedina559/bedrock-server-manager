@@ -192,6 +192,7 @@ from .player import (
     UpdatePlayerResponse,
 )
 from .plugins import (
+    DeletePluginResponse,
     EventDispatchSummary,
     GetPluginSettingRequest,
     GetPluginSettingResponse,
@@ -202,6 +203,7 @@ from .plugins import (
     PluginInfo,
     PluginSettingsPayload,
     PluginStatusSetPayload,
+    PluginUploadResponse,
     ReloadPluginsRequest,
     ReloadPluginsResponse,
     ReloadSinglePluginRequest,
@@ -393,6 +395,7 @@ __all__ = [
     "CreateWebUiServiceResponse",
     "CustomZipInfo",
     "DataContract",
+    "DeletePluginResponse",
     "DeleteScheduleRequest",
     "DeleteServerDataRequest",
     "DeleteServerDataResponse",
@@ -520,6 +523,7 @@ __all__ = [
     "PluginInfo",
     "PluginSettingsPayload",
     "PluginStatusSetPayload",
+    "PluginUploadResponse",
     "PrepareBackupCopyRequest",
     "PrepareBackupCopyResponse",
     "ProcessExitStatus",

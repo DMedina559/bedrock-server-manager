@@ -113,9 +113,9 @@ Place a CSS file in the backend's `themes` directory under your application data
 
 For example, `my-theme.css` uses the theme identifier `my-theme`. Prefer a simple filename and avoid the built-in identifiers listed above, because the frontend loads those identifiers from its bundled stylesheets.
 
-The backend lists discovered identifiers through `GET /api/info/themes` and serves the stylesheet at `/themes/my-theme.css`. Reload Appearance after installing the file, then select the theme from **Built-in and installed CSS themes**.
+The backend lists discovered identifiers through `GET /api/themes` and serves the stylesheet at `/themes/my-theme.css`. Administrators can also upload or delete custom CSS themes directly via `POST /api/themes/upload`, `DELETE /api/themes/{theme_name}`, the Appearance settings page, or `bsm-cli theme`.
 
-Selecting the theme saves its identifier through `POST /api/account/theme`. Appearance does not upload CSS files to the server; installation is an administrator task.
+Selecting the theme saves its identifier through `POST /api/account/theme`.
 
 ### Custom background panorama
 
@@ -289,7 +289,7 @@ Check text contrast, focus visibility, error states, light and dark modes, both 
 
 | Symptom | What to check |
 | --- | --- |
-| A custom theme does not appear. | Confirm the backend lists its filename without `.css` in `/api/info/themes`, then reload Appearance. |
+| A custom theme does not appear. | Confirm the backend lists its filename without `.css` in `/api/themes`, then reload Appearance. |
 | A selected stylesheet fails to load. | Check that `/themes/NAME.css` returns CSS and that its name matches the listed identifier. |
 | Colors stay unchanged. | Turn off the personal palette override and check that your CSS selectors match the selected theme. |
 | Light mode overrides custom colors. | Define mode-specific selectors as shown above, or explicitly define fixed colors for every mode. |
