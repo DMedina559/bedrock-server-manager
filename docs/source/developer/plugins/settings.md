@@ -190,6 +190,40 @@ if await self.api.runtime.plugin_file_exists("webhook.key", scope="credentials")
 - **Core credential isolation and backup/retention policy:** Core host secrets (`backup.key`, `jwt.key`, `mfa.key`) live directly in `<config_dir>/credentials/` and are never reachable from plugin file APIs, whereas plugin credentials live under `<config_dir>/credentials/plugins/<plugin_name>/`. Both are excluded from server backups (`.bsmbackup`), diagnostics reports, settings APIs, and `static_mounts`. Offline application backups (`.bsmappbackup`) include `credentials` (encrypted by default, or with an explicit warning if `--no-encrypt` is chosen) and restore `credentials/plugins/` recursively with hardened permissions. Deleting a plugin retains its credentials by default unless explicitly purged via `DELETE /api/plugins/{plugin_name}?purge_credentials=true` or `bsm cleanup --purge-plugin-credentials`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs provide API-level isolation and OS file hardening, not in-process Python sandboxing.
 - **Generation binding:** Capabilities from an unloaded or reloaded plugin generation are revoked and raise `RuntimeError`.
 
+### Declarative `credentials_model` and write-only management API
+
+Plugins that want BSM to validate and manage secrets natively (similar to `settings_model`) can declare an optional Pydantic `credentials_model` on `PluginBase`:
+
+```python
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from bedrock_server_manager import PluginBase, app_event
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_token: SecretStr = Field(min_length=1, description="Bearer token for the remote API.")
+    webhook_secret: SecretStr | None = Field(default=None, description="Optional HMAC signing key.")
+
+class MyPlugin(PluginBase):
+    version = "1.0.0"
+    credentials_model = Credentials
+
+    @app_event("on_load")
+    async def on_load(self, **kwargs):
+        creds = await self.get_plugin_credentials()
+        if creds is None:
+            self.logger.warning("Configure credentials before using this plugin.")
+            return
+        token = creds.api_token.get_secret_value()
+```
+
+- **Backed by secured storage:** Managed credentials are stored in `<config_dir>/credentials/plugins/<plugin_name>/credentials.json` via the `scope="credentials"` file helpers (`0700` directories / `0600` files on POSIX, restricted DACLs on Windows), never in SQLite settings tables.
+- **Write-only HTTP API:**
+  - `GET /api/plugins/{plugin_name}/credentials` (`plugins:read`): returns configured-vs-unset status metadata (`configured`, per-field `fields.<name>.configured` and `required`, `updated_at`) and a sanitized write-only JSON Schema (`writeOnly: true`, `format: "password"`, non-null defaults stripped). Secret values are **never** returned.
+  - `PUT /api/plugins/{plugin_name}/credentials` (`plugins:manage`): validates and atomically writes credentials (`replace=false` merges updated fields with existing stored fields; `replace=true` replaces the entire credential set). Validation errors report field paths without echoing submitted values.
+  - `DELETE /api/plugins/{plugin_name}/credentials` (`plugins:manage`): deletes all stored managed credentials, or removes a single field when `?field=<name>` is passed.
+- **Plugin helpers:** Call `await self.get_plugin_credentials()` to load a validated `credentials_model` instance (preserving `SecretStr` fields, or returning `None` if unconfigured/incomplete) and `await self.has_plugin_credentials()` to check readiness.
+- **Discovery & isolation:** `GET /api/plugins` reports `has_credentials: true` for plugins declaring a non-empty `credentials_model`. The internal management APIs are never exposed to plugins, so plugins cannot inspect or modify another plugin's credentials.
+
 ### Host filesystem permissions and system paths (`permissions`)
 
 By default, plugins are restricted from querying raw host configuration directories under `paths.*`. Plugins that need to inspect or manage host storage directories must declare explicit capability permissions on their class:

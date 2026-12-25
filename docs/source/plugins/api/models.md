@@ -8392,6 +8392,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Enabled",
       "type": "boolean"
     },
+    "has_credentials": {
+      "default": false,
+      "title": "Has Credentials",
+      "type": "boolean"
+    },
     "has_global_settings": {
       "default": false,
       "title": "Has Global Settings",
