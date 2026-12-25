@@ -872,9 +872,6 @@ class SessionService:
                     503, "Restore the existing MFA configuration key before enrollment"
                 )
         secret = pyotp.random_base32()
-        encrypted = await run_in_thread(
-            lambda: self._cipher(create=True).encrypt(secret.encode()).decode()
-        )
         uri = pyotp.TOTP(secret).provisioning_uri(
             name=username, issuer_name="Bedrock Server Manager"
         )
@@ -885,18 +882,25 @@ class SessionService:
             return base64.b64encode(stream.getvalue()).decode()
 
         svg = await run_in_thread(image)
-        async with self.context.storage.transaction() as session:
-            row = await session.get(AccountSecurity, owner_id)
-            if row and row.totp_secret:
-                raise HTTPException(409, "MFA is already enabled")
-            if row is None:
-                row = AccountSecurity(
-                    owner_id=owner_id, recovery_hashes=[], last_counter=-1, version=0
-                )
-                session.add(row)
-            row.version += 1
-            row.pending_secret = encrypted
-            row.pending_until = int(time.time()) + 600
+        async with self.context.credentials.mfa.async_lock():
+            encrypted = await run_in_thread(
+                lambda: self._cipher(create=True).encrypt(secret.encode()).decode()
+            )
+            async with self.context.storage.transaction() as session:
+                row = await session.get(AccountSecurity, owner_id)
+                if row and row.totp_secret:
+                    raise HTTPException(409, "MFA is already enabled")
+                if row is None:
+                    row = AccountSecurity(
+                        owner_id=owner_id,
+                        recovery_hashes=[],
+                        last_counter=-1,
+                        version=0,
+                    )
+                    session.add(row)
+                row.version += 1
+                row.pending_secret = encrypted
+                row.pending_until = int(time.time()) + 600
         return {
             "secret": secret,
             "provisioning_uri": uri,

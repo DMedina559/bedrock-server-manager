@@ -10,7 +10,14 @@ from contextlib import nullcontext
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast
 
-from pydantic import BaseModel, SecretBytes, SecretStr, ValidationError
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    SecretBytes,
+    SecretStr,
+    ValidationError,
+    create_model,
+)
 from pydantic_core import to_jsonable_python
 
 from ..error import ConfigurationError, UserInputError
@@ -21,7 +28,9 @@ if TYPE_CHECKING:
     from ..context import AppContext
 
 MANAGED_CREDENTIALS_FILENAME = "credentials.json"
-CredentialReadiness = Literal["unconfigured", "incomplete", "invalid", "configured"]
+CredentialReadiness = Literal[
+    "unconfigured", "incomplete", "invalid", "configured", "corrupt"
+]
 
 
 def _annotation_contains_secret_bytes(
@@ -85,8 +94,13 @@ def validate_credentials_model(model: type[BaseModel]) -> None:
             )
 
 
-def serialize_credentials_value(value: Any) -> Any:
-    """Recursively unwrap ``SecretStr`` values for private JSON persistence."""
+def serialize_credentials_value(value: Any, *, _top_level: bool = True) -> Any:
+    """Recursively unwrap ``SecretStr`` values for private JSON persistence.
+
+    Top-level models serialize by canonical Python field name so status/merge
+    keys stay consistent, while nested models serialize ``by_alias=True`` so
+    nested aliases round-trip cleanly through ``model_validate_json``.
+    """
     if isinstance(value, SecretStr):
         return value.get_secret_value()
     if isinstance(value, SecretBytes):
@@ -94,16 +108,46 @@ def serialize_credentials_value(value: Any) -> Any:
             "SecretBytes is not supported in credentials_model; use SecretStr instead."
         )
     if isinstance(value, BaseModel):
-        return serialize_credentials_value(value.model_dump(mode="python"))
+        if _top_level:
+            return {
+                field_name: serialize_credentials_value(
+                    getattr(value, field_name), _top_level=False
+                )
+                for field_name in type(value).model_fields
+            }
+        dumped = value.model_dump(mode="python", by_alias=True)
+        return {
+            key: serialize_credentials_value(item, _top_level=False)
+            for key, item in dumped.items()
+        }
     if isinstance(value, dict):
-        return {key: serialize_credentials_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [serialize_credentials_value(item) for item in value]
+        return {
+            key: serialize_credentials_value(item, _top_level=False)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [serialize_credentials_value(item, _top_level=False) for item in value]
     return to_jsonable_python(value)
 
 
 def _schema_key(field_name: str, field_info: Any) -> str:
     """Return the external schema key for a Pydantic field (alias if set, else field name)."""
+    if isinstance(field_info.validation_alias, str) and field_info.validation_alias:
+        return field_info.validation_alias
+    if isinstance(field_info.alias, str) and field_info.alias:
+        return field_info.alias
+    return field_name
+
+
+def _validation_key(field_name: str, field_info: Any) -> str:
+    """Return the primary key accepted by ``model_validate_json`` for a field."""
+    val_alias = field_info.validation_alias
+    if isinstance(val_alias, str) and val_alias:
+        return val_alias
+    if isinstance(val_alias, AliasChoices):
+        for choice in val_alias.choices:
+            if isinstance(choice, str) and choice:
+                return choice
     if isinstance(field_info.alias, str) and field_info.alias:
         return field_info.alias
     return field_name
@@ -121,8 +165,13 @@ def _field_lookup_maps(
         accepted_to_canonical[field_name] = field_name
         if isinstance(field_info.alias, str) and field_info.alias:
             accepted_to_canonical[field_info.alias] = field_name
-        if isinstance(field_info.validation_alias, str) and field_info.validation_alias:
-            accepted_to_canonical[field_info.validation_alias] = field_name
+        val_alias = field_info.validation_alias
+        if isinstance(val_alias, str) and val_alias:
+            accepted_to_canonical[val_alias] = field_name
+        elif isinstance(val_alias, AliasChoices):
+            for choice in val_alias.choices:
+                if isinstance(choice, str) and choice:
+                    accepted_to_canonical[choice] = field_name
     return accepted_to_canonical, canonical_to_schema
 
 
@@ -134,18 +183,67 @@ def _normalize_for_validation(
     for field_name, field_info in model.model_fields.items():
         if field_name not in canonical_data:
             continue
-        val_key = (
-            field_info.validation_alias
-            if isinstance(field_info.validation_alias, str)
-            and field_info.validation_alias
-            else (
-                field_info.alias
-                if isinstance(field_info.alias, str) and field_info.alias
-                else field_name
-            )
-        )
-        payload[val_key] = canonical_data[field_name]
+        payload[_validation_key(field_name, field_info)] = canonical_data[field_name]
     return payload
+
+
+def _validate_generated_fields(
+    plugin_id: str,
+    model: type[BaseModel],
+    candidate: dict[str, Any],
+    generated_canonicals: list[str],
+) -> None:
+    """Validate newly generated field values against their declared Pydantic constraints."""
+    for canonical in generated_canonicals:
+        field_info = model.model_fields[canonical]
+        field_copy = copy.copy(field_info)
+        field_copy.alias = None
+        field_copy.validation_alias = None
+        field_copy.serialization_alias = None
+        field_annotation: Any = (
+            field_info.annotation if field_info.annotation is not None else Any
+        )
+        field_defs: dict[str, Any] = {canonical: (field_annotation, field_copy)}
+        single_model = create_model(
+            f"_GeneratedFieldCheck_{canonical}",
+            **field_defs,
+        )
+        try:
+            single_model.model_validate_json(
+                json.dumps({canonical: candidate[canonical]}),
+                strict=True,
+                context={"plugin_name": plugin_id},
+            )
+        except ValidationError:
+            raise UserInputError(
+                f"Generated credential for field '{canonical}' in plugin '{plugin_id}' "
+                "does not satisfy the declared field constraints."
+            ) from None
+
+    all_required_present = all(
+        name in candidate and _is_value_set(candidate[name])
+        for name, info in model.model_fields.items()
+        if info.is_required()
+    )
+    if all_required_present:
+        validation_payload = _normalize_for_validation(model, candidate)
+        try:
+            model.model_validate_json(
+                json.dumps(validation_payload),
+                strict=True,
+                context={"plugin_name": plugin_id},
+            )
+        except ValidationError as error:
+            bad_fields = ", ".join(
+                ".".join(str(part) for part in item["loc"]) or "credentials"
+                for item in error.errors(include_input=False, include_context=False)[
+                    :10
+                ]
+            )
+            raise UserInputError(
+                f"Generated credentials for plugin '{plugin_id}' failed model validation. "
+                f"Check: {bad_fields}."
+            ) from None
 
 
 def _sanitize_schema_node(node: Any, *, is_property: bool = False) -> None:
@@ -405,28 +503,41 @@ class PluginCredentialsStore:
         )
 
     async def list_plugins(self) -> list[dict[str, Any]]:
-        """List all plugins declaring ``credentials_model`` with readiness summaries."""
+        """List all plugins declaring ``credentials_model`` with fault-isolated readiness summaries."""
         models = dict(self._models_provider())
         items: list[dict[str, Any]] = []
         for plugin_id in sorted(models):
             model = models[plugin_id]
             if not model.model_fields:
                 continue
-            stored, updated_at = await run_in_thread(
-                self._read_stored_sync, self.context.config_dir, plugin_id, model
-            )
-            evaluated = evaluate_credentials_status(
-                plugin_id, model, stored, updated_at, include_schema=False
-            )
-            items.append(
-                {
-                    "plugin_id": plugin_id,
-                    "status": evaluated["status"],
-                    "configured": evaluated["configured"],
-                    "fields": evaluated["fields"],
-                    "updated_at": evaluated["updated_at"],
-                }
-            )
+            try:
+                stored, updated_at = await run_in_thread(
+                    self._read_stored_sync, self.context.config_dir, plugin_id, model
+                )
+                evaluated = evaluate_credentials_status(
+                    plugin_id, model, stored, updated_at, include_schema=False
+                )
+                items.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "status": evaluated["status"],
+                        "configured": evaluated["configured"],
+                        "fields": evaluated["fields"],
+                        "updated_at": evaluated["updated_at"],
+                        "error": None,
+                    }
+                )
+            except Exception as error:
+                items.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "status": "corrupt",
+                        "configured": False,
+                        "fields": {},
+                        "updated_at": None,
+                        "error": f"Stored credentials unreadable: {type(error).__name__}",
+                    }
+                )
         return items
 
     async def get_status(
@@ -602,6 +713,7 @@ class PluginCredentialsStore:
                     self._read_stored_sync, self.context.config_dir, plugin_id, model
                 )
                 candidate = dict(existing)
+                generated_canonicals: list[str] = []
                 generated_schema_fields: list[str] = []
                 revealed: dict[str, str] = {}
 
@@ -614,12 +726,16 @@ class PluginCredentialsStore:
                     spec = specs[canonical]
                     new_value = spec.generate()
                     candidate[canonical] = new_value
+                    generated_canonicals.append(canonical)
                     schema_name = canonical_to_schema[canonical]
                     generated_schema_fields.append(schema_name)
                     if return_all_generated or spec.reveal_once:
                         revealed[schema_name] = new_value
 
                 if generated_schema_fields:
+                    _validate_generated_fields(
+                        plugin_id, model, candidate, generated_canonicals
+                    )
                     from ..plugins.files import write_plugin_content
 
                     await run_in_thread(

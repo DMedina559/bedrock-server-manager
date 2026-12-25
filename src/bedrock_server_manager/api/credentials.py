@@ -54,6 +54,7 @@ async def list_host_credentials(
                 BackupCredentialKeyEntry(**item) for item in overview["backup"]["keys"]
             ],
             updated_at=overview["backup"]["updated_at"],
+            error=overview["backup"].get("error"),
         ),
     )
 
@@ -90,6 +91,7 @@ async def list_plugin_credentials(
                 configured=item["configured"],
                 fields=_field_status_map(item["fields"]),
                 updated_at=item["updated_at"],
+                error=item.get("error"),
             )
             for item in items
         ],

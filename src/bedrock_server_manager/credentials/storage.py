@@ -18,7 +18,6 @@ _INTERNAL_ROOT_FILES = frozenset(
         ".jwt.key.lock",
         ".mfa.key.lock",
         ".backup.key.lock",
-        "mfa.key.next",
     }
 )
 

@@ -272,6 +272,14 @@ def _inspect_staged_plugin(
                     raise UserInputError(
                         f"Plugin '{plugin_name}' attribute '{attr}' must be a Pydantic BaseModel subclass."
                     )
+                if attr == "credentials_model":
+                    from ..credentials.plugins import validate_credentials_model
+                    from ..error import ConfigurationError
+
+                    try:
+                        validate_credentials_model(model)
+                    except ConfigurationError as error:
+                        raise UserInputError(str(error)) from error
                 try:
                     model.model_json_schema()
                 except Exception as error:

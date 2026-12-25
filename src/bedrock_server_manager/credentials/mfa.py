@@ -138,11 +138,103 @@ class MfaCredentials:
         with _LOCK:
             self.next_path.unlink(missing_ok=True)
 
+    def async_lock(self) -> asyncio.Lock:
+        """Return the per-event-loop lock coordinating MFA encryption and rotation."""
+        loop = asyncio.get_running_loop()
+        return _ASYNC_LOCKS.setdefault(loop, asyncio.Lock())
+
+    def _can_decrypt(self, fernet: Fernet, ciphertext: str) -> bool:
+        try:
+            fernet.decrypt(ciphertext.encode("utf-8"))
+            return True
+        except InvalidToken:
+            return False
+
+    async def recover_pending_rotation(self) -> bool:
+        """Reconcile an interrupted MFA key rotation if ``mfa.key.next`` exists.
+
+        Returns ``True`` if a pending rotation artifact was recovered or cleaned up.
+        Must be called while holding :meth:`async_lock`.
+        """
+        if not await run_in_thread(self.next_path.exists):
+            return False
+
+        next_bytes = await run_in_thread(self._load_key_bytes, self.next_path)
+        next_fernet = Fernet(next_bytes)
+        has_current = await run_in_thread(self.path.exists)
+        current_fernet = (
+            Fernet(await run_in_thread(self._load_key_bytes, self.path))
+            if has_current
+            else None
+        )
+
+        async with self.context.storage.transaction() as session:
+            rows = list(
+                (
+                    await session.scalars(
+                        select(AccountSecurity).where(
+                            or_(
+                                AccountSecurity.totp_secret.is_not(None),
+                                AccountSecurity.pending_secret.is_not(None),
+                            )
+                        )
+                    )
+                ).all()
+            )
+            if not rows:
+                if not has_current:
+                    await run_in_thread(self._promote_next_key_sync)
+                else:
+                    await run_in_thread(self._cleanup_next_key_sync)
+                return True
+
+            any_next = False
+            any_current_only = False
+            for row in rows:
+                for val in (row.totp_secret, row.pending_secret):
+                    if val is None:
+                        continue
+                    if self._can_decrypt(next_fernet, val):
+                        any_next = True
+                    elif current_fernet is not None and self._can_decrypt(
+                        current_fernet, val
+                    ):
+                        any_current_only = True
+                    else:
+                        raise ConfigurationError(
+                            "Stored TOTP secrets cannot be decrypted by either mfa.key or mfa.key.next."
+                        )
+
+            if any_next:
+                if any_current_only and current_fernet is not None:
+                    for row in rows:
+                        updated = False
+                        if row.totp_secret is not None and not self._can_decrypt(
+                            next_fernet, row.totp_secret
+                        ):
+                            pt = current_fernet.decrypt(row.totp_secret.encode("utf-8"))
+                            row.totp_secret = next_fernet.encrypt(pt).decode("utf-8")
+                            updated = True
+                        if row.pending_secret is not None and not self._can_decrypt(
+                            next_fernet, row.pending_secret
+                        ):
+                            pt = current_fernet.decrypt(
+                                row.pending_secret.encode("utf-8")
+                            )
+                            row.pending_secret = next_fernet.encrypt(pt).decode("utf-8")
+                            updated = True
+                        if updated:
+                            row.version += 1
+                await run_in_thread(self._promote_next_key_sync)
+            else:
+                await run_in_thread(self._cleanup_next_key_sync)
+            return True
+
     async def rotate(self) -> dict[str, Any]:
         """Rotate ``mfa.key`` and atomically re-encrypt all stored TOTP secrets."""
-        loop = asyncio.get_running_loop()
-        lock = _ASYNC_LOCKS.setdefault(loop, asyncio.Lock())
-        async with lock:
+        async with self.async_lock():
+            await self.recover_pending_rotation()
+
             new_key_str = generate_secret("fernet")
             new_key = new_key_str.encode("ascii")
             new_fernet = Fernet(new_key)

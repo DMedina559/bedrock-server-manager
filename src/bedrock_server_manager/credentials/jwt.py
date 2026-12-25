@@ -228,6 +228,9 @@ class JwtCredentials:
             new_key, updated_at = await run_in_thread(
                 _rotate_file_key, self.context.config_dir
             )
+            # Immediately align in-memory signing key with durable disk state so a
+            # subsequent DB error never leaves this process signing with the retired key.
+            self.context.settings._jwt_signing_credential = new_key
 
             def mark_initialized(candidate: Any) -> None:
                 candidate.set("web.jwt_secret_key", None)
@@ -236,7 +239,6 @@ class JwtCredentials:
             await self.context.settings.storage.commit_settings(
                 self.context.settings.state, mark_initialized
             )
-            self.context.settings._jwt_signing_credential = new_key
 
             now = int(time.time())
             async with self.context.storage.transaction() as session:
@@ -254,7 +256,10 @@ class JwtCredentials:
                         client.authorization is None
                         or client.authorization.token_id is None
                     ):
-                        await cm._authorization_changed(client)
+                        try:
+                            await cm._authorization_changed(client)
+                        except Exception:
+                            pass
 
             return {
                 "configured": True,

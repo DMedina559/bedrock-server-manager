@@ -46,17 +46,48 @@ class CredentialsService:
         return self._backup
 
     async def host_overview(self) -> dict[str, Any]:
-        """Return non-secret status and metadata for all host credentials."""
-        jwt_meta = await self.jwt.metadata()
-        mfa_meta = await self.mfa.metadata()
-        backup_raw = await run_in_thread(self.backup.metadata)
-        backup_meta = {
-            "configured": backup_raw["active"] is not None,
-            "active_key_id": backup_raw["active"],
-            "key_count": len(backup_raw["keys"]),
-            "keys": backup_raw["keys"],
-            "updated_at": backup_raw["updated_at"],
-        }
+        """Return fault-isolated, non-secret status metadata for all host credentials."""
+        try:
+            jwt_meta: dict[str, Any] = await self.jwt.metadata()
+        except Exception as error:
+            jwt_meta = {
+                "configured": False,
+                "updated_at": None,
+                "fingerprint": None,
+                "active_sessions_count": 0,
+                "error": f"JWT credential unreadable: {type(error).__name__}",
+            }
+
+        try:
+            mfa_meta: dict[str, Any] = await self.mfa.metadata()
+        except Exception as error:
+            mfa_meta = {
+                "configured": False,
+                "updated_at": None,
+                "fingerprint": None,
+                "enrolled_accounts_count": 0,
+                "error": f"MFA credential unreadable: {type(error).__name__}",
+            }
+
+        try:
+            backup_raw = await run_in_thread(self.backup.metadata)
+            backup_meta: dict[str, Any] = {
+                "configured": backup_raw["active"] is not None,
+                "active_key_id": backup_raw["active"],
+                "key_count": len(backup_raw["keys"]),
+                "keys": backup_raw["keys"],
+                "updated_at": backup_raw["updated_at"],
+            }
+        except Exception as error:
+            backup_meta = {
+                "configured": False,
+                "active_key_id": None,
+                "key_count": 0,
+                "keys": [],
+                "updated_at": None,
+                "error": f"Backup keyring unreadable: {type(error).__name__}",
+            }
+
         return {
             "jwt": jwt_meta,
             "mfa": mfa_meta,

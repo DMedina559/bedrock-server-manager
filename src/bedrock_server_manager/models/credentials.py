@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field, JsonValue
 from .common import ActionResponse, APIRequest, NonEmptyStr, SuccessResponse
 
 HostCredentialKind = Literal["jwt", "mfa", "backup"]
-CredentialReadiness = Literal["unconfigured", "incomplete", "invalid", "configured"]
+CredentialReadiness = Literal[
+    "unconfigured", "incomplete", "invalid", "configured", "corrupt"
+]
 
 
 class JwtCredentialStatus(BaseModel):
@@ -20,6 +22,7 @@ class JwtCredentialStatus(BaseModel):
     updated_at: Optional[datetime] = None
     fingerprint: Optional[str] = None
     active_sessions_count: int = 0
+    error: Optional[str] = None
 
 
 class MfaCredentialStatus(BaseModel):
@@ -29,6 +32,7 @@ class MfaCredentialStatus(BaseModel):
     updated_at: Optional[datetime] = None
     fingerprint: Optional[str] = None
     enrolled_accounts_count: int = 0
+    error: Optional[str] = None
 
 
 class BackupCredentialKeyEntry(BaseModel):
@@ -46,6 +50,7 @@ class BackupCredentialStatus(BaseModel):
     key_count: int = 0
     keys: List[BackupCredentialKeyEntry] = Field(default_factory=list)
     updated_at: Optional[datetime] = None
+    error: Optional[str] = None
 
 
 class ListHostCredentialsRequest(APIRequest):
@@ -98,6 +103,7 @@ class PluginCredentialsSummaryItem(BaseModel):
     configured: bool
     fields: Dict[str, PluginCredentialFieldStatus] = Field(default_factory=dict)
     updated_at: Optional[datetime] = None
+    error: Optional[str] = None
 
 
 class ListPluginCredentialsRequest(APIRequest):
