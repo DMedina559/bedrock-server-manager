@@ -40,6 +40,7 @@ python -m sphinx -W --keep-going -b html docs/source docs/_build/html
 ## Git, Commits & Pull Requests
 
 - Branch from `dev` (`feature/...`, `fix/...`) and target `dev`.
+- Prefer smaller, focused, logical commits over a single monolithic commit that bundles everything at once; each commit should represent one coherent unit of change.
 - Use Conventional Commits for commit messages and PR titles (`<type>(<optional-scope>)<!>: <lowercase concise summary>`), with `!` for breaking changes.
 - Format PR descriptions with `## Summary`, `## Breaking Changes` (when applicable), and `## Verification` (exact commands run).
 - Keep commits, PRs, code comments, docstrings, and docs strictly about what the code changes do and why — never include chat-specific language or internal tracking references.

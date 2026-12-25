@@ -254,7 +254,7 @@ AI tools (such as coding assistants and LLMs) are allowed when contributing to B
 1.  Ensure all pre-commit checks (`black`, `isort`, `flake8`, `mypy`) pass.
 2.  Ensure your code includes appropriate docstrings and tests for edge cases.
 3.  Ensure all tests, contract checks, and documentation checks pass.
-4.  Ensure your branch is rebased on the latest `upstream/dev`.
+4.  Ensure your branch is rebased on the latest `upstream/dev` and split into smaller, focused, logical commits rather than one monolithic commit bundling everything at once.
 5.  Push your feature branch to your fork:
     ```bash
     git push origin feature/your-descriptive-branch-name
