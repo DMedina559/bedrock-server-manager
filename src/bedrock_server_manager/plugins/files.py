@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ..backups.archive import safe_name
-from ..backups.credentials import (
+from ..credentials.storage import (
     CREDENTIALS_DIR_NAME,
     atomic_bytes,
     atomic_json,
@@ -170,7 +170,12 @@ def _encode_key_value(value: Any) -> bytes:
         raise UserInputError(
             "Key plugin files require a non-empty single-line printable string."
         )
-    return f"{value}\n".encode("utf-8")
+    encoded = f"{value}\n".encode("utf-8")
+    if len(encoded) > MAX_KEY_FILE_BYTES:
+        raise UserInputError(
+            f"Key plugin file exceeds maximum allowed size of {MAX_KEY_FILE_BYTES} bytes."
+        )
+    return encoded
 
 
 def plugin_path(

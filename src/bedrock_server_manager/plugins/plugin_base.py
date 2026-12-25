@@ -71,6 +71,7 @@ class PluginBase(ABC):
     def __init__(self, plugin_name: str, api: AppAPI, logger: Logger):
         """Bind this plugin to its name, scoped API and logger."""
         # Use class property name if provided, else fallback to module name
+        self._plugin_id: str = plugin_name
         class_name = getattr(self.__class__, "name", "N/A")
         self.name: str = class_name if class_name != "N/A" else plugin_name
         from .scopes import normalize_permissions
@@ -168,20 +169,24 @@ class PluginBase(ABC):
         """Load and validate this plugin's declarative ``credentials_model`` from secured credential storage.
 
         Returns a validated instance of :attr:`credentials_model` (preserving
-        ``SecretStr`` fields), or ``None`` if credentials have not been configured
-        yet or required fields are unset.
+        ``SecretStr`` fields), or ``None`` if stored credentials do not satisfy
+        the declared model.
         """
         import json
 
         from pydantic import ValidationError
 
-        from ..services.plugin_service import MANAGED_CREDENTIALS_FILENAME
+        from ..credentials.plugins import (
+            MANAGED_CREDENTIALS_FILENAME,
+            _field_lookup_maps,
+            _normalize_for_validation,
+        )
         from .settings import prune_dropped_fields
 
         model = self.credentials_model
         if model is None:
             raise UserInputError(
-                f"Plugin '{self.name}' does not declare a credentials_model."
+                f"Plugin '{self._plugin_id}' does not declare a credentials_model."
             )
 
         try:
@@ -198,21 +203,75 @@ class PluginBase(ABC):
                 "Stored plugin credentials must contain a JSON object."
             )
 
-        pruned, _ = prune_dropped_fields(model, raw)
+        accepted_to_canonical, _ = _field_lookup_maps(model)
+        normalized = {
+            accepted_to_canonical[k]: v
+            for k, v in raw.items()
+            if k in accepted_to_canonical
+        }
+        pruned, _ = prune_dropped_fields(model, normalized)
+        validation_payload = _normalize_for_validation(model, pruned)
         try:
             return model.model_validate_json(
-                json.dumps(pruned),
+                json.dumps(validation_payload),
                 strict=True,
-                context={"plugin_name": self.name},
+                context={"plugin_name": self._plugin_id},
             )
         except ValidationError:
             return None
 
     async def has_plugin_credentials(self) -> bool:
-        """Return whether this plugin's declared ``credentials_model`` is currently configured."""
-        if self.credentials_model is None:
+        """Return whether this plugin's declared ``credentials_model`` has valid stored credentials."""
+        from ..credentials.plugins import (
+            MANAGED_CREDENTIALS_FILENAME,
+            _field_lookup_maps,
+            evaluate_credentials_status,
+        )
+        from .settings import prune_dropped_fields
+
+        model = self.credentials_model
+        if model is None or not model.model_fields:
             return False
-        return (await self.get_plugin_credentials()) is not None
+
+        try:
+            raw = await self.api.runtime.read_plugin_file(
+                MANAGED_CREDENTIALS_FILENAME,
+                scope="credentials",
+                format="json",
+            )
+        except FileNotFoundError:
+            return False
+
+        if not isinstance(raw, dict):
+            return False
+
+        accepted_to_canonical, _ = _field_lookup_maps(model)
+        normalized = {
+            accepted_to_canonical[k]: v
+            for k, v in raw.items()
+            if k in accepted_to_canonical
+        }
+        pruned, _ = prune_dropped_fields(model, normalized)
+        evaluated = evaluate_credentials_status(
+            self._plugin_id, model, pruned, None, include_schema=False
+        )
+        return bool(evaluated["configured"])
+
+    async def ensure_plugin_credentials(self) -> Any:
+        """Auto-generate any unset ``auto_init=True`` credential fields and return the validated model."""
+        if self.credentials_model is None:
+            raise UserInputError(
+                f"Plugin '{self._plugin_id}' does not declare a credentials_model."
+            )
+        return await self.api.runtime.ensure_plugin_credentials()
+
+    async def regenerate_plugin_credential(self, field_name: str) -> Any:
+        """Regenerate one declarative generatable credential field and return its new ``SecretStr``."""
+        if self.credentials_model is None:
+            raise UserInputError(
+                f"Plugin '{self._plugin_id}' does not declare a credentials_model."
+            )
+        return await self.api.runtime.regenerate_plugin_credential(field_name)
 
     async def get_custom_setting(
         self,

@@ -1,4 +1,5 @@
 # bedrock_server_manager/plugins/__init__.py
+from ..credentials.generators import GeneratedSecret, generated_secret
 from ..events import CancellableEvent
 from .api_bridge import AppAPI, api_method
 from .app_event import app_event
@@ -25,5 +26,7 @@ __all__ = [
     "diagnostic_provider",
     "data_provider",
     "CancellableEvent",
+    "GeneratedSecret",
+    "generated_secret",
     "task_loop",
 ]

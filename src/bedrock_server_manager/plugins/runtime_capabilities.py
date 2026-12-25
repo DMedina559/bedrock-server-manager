@@ -91,8 +91,19 @@ async def write_plugin_file(
     plugin_name: str,
 ) -> None:
     """Atomically write a file inside this plugin's private, shared public, or credentials directory."""
+    from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
+    from ..error import UserInputError
     from ..utils.threads import run_in_thread
     from .files import write_plugin_content
+
+    if (
+        scope == "credentials"
+        and filename.strip().strip("/\\") == MANAGED_CREDENTIALS_FILENAME
+        and app_context.credentials.plugins.has_model(plugin_name)
+    ):
+        raise UserInputError(
+            f"'{MANAGED_CREDENTIALS_FILENAME}' is managed by credentials_model and cannot be written directly."
+        )
 
     await run_in_thread(
         write_plugin_content,
@@ -114,8 +125,19 @@ async def delete_plugin_file(
     plugin_name: str,
 ) -> bool:
     """Delete a regular file from this plugin's private, shared public, or credentials directory."""
+    from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
+    from ..error import UserInputError
     from ..utils.threads import run_in_thread
     from .files import delete_plugin_file as _delete_plugin_file
+
+    if (
+        scope == "credentials"
+        and filename.strip().strip("/\\") == MANAGED_CREDENTIALS_FILENAME
+        and app_context.credentials.plugins.has_model(plugin_name)
+    ):
+        raise UserInputError(
+            f"'{MANAGED_CREDENTIALS_FILENAME}' is managed by credentials_model and cannot be deleted directly."
+        )
 
     return await run_in_thread(
         _delete_plugin_file,
@@ -125,6 +147,41 @@ async def delete_plugin_file(
         scope=scope,
         missing_ok=missing_ok,
     )
+
+
+async def ensure_plugin_credentials(
+    *,
+    app_context: AppContext,
+    plugin_name: str,
+) -> Any:
+    """Auto-generate any unset ``auto_init=True`` credential fields and return the validated model."""
+    await app_context.credentials.plugins.generate(
+        plugin_name,
+        fields=None,
+        force=False,
+        only_auto_init=True,
+    )
+    return await app_context.credentials.plugins.load_validated(plugin_name)
+
+
+async def regenerate_plugin_credential(
+    field_name: str,
+    *,
+    app_context: AppContext,
+    plugin_name: str,
+) -> Any:
+    """Regenerate one declarative generatable credential field and return its new ``SecretStr``."""
+    from pydantic import SecretStr
+
+    generated, revealed, _ = await app_context.credentials.plugins.generate(
+        plugin_name,
+        fields=[field_name],
+        force=True,
+        return_all_generated=True,
+    )
+    if not generated:
+        return None
+    return SecretStr(revealed[generated[0]])
 
 
 async def list_plugin_files(
