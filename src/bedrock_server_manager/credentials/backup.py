@@ -1,160 +1,27 @@
-"""Private host credentials; never included in server settings exports."""
+"""Backup encryption keyring management under ``config/credentials/backup.key``."""
 
 import hashlib
-import json
 import logging
-import os
-import secrets
-import tempfile
 import threading
-import time
-from contextlib import contextmanager
 from datetime import datetime, timezone
-from importlib import import_module
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from ..error import ConfigurationError
+from .generators import generate_secret
+from .storage import (
+    CREDENTIALS_DIR_NAME,
+    atomic_bytes,
+    locked_credential_file,
+    private_directory,
+    protect,
+)
 
 _LOCK = threading.RLock()
 logger = logging.getLogger(__name__)
-CREDENTIALS_DIR_NAME = "credentials"
 BACKUP_KEYRING_HEADER = "# BSM-KEYRING-V1"
-
-
-def protect(path: Path, *, directory: bool = False) -> None:
-    """Restrict a private path to the service identity and host administrators."""
-    if path.is_symlink():
-        raise ConfigurationError("Private storage must not be a symbolic link.")
-    if os.name != "nt":
-        path.chmod(0o700 if directory else 0o600)
-        return
-    import ntsecuritycon
-    import win32api
-    import win32con
-    import win32security
-
-    token = win32security.OpenProcessToken(
-        win32api.GetCurrentProcess(), win32con.TOKEN_QUERY
-    )
-    try:
-        owner = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
-    finally:
-        token.Close()
-    acl = win32security.ACL()
-    flags = (
-        (win32con.OBJECT_INHERIT_ACE | win32con.CONTAINER_INHERIT_ACE)
-        if directory
-        else 0
-    )
-    for sid in (
-        owner,
-        win32security.CreateWellKnownSid(
-            win32security.WinBuiltinAdministratorsSid, None
-        ),
-        win32security.CreateWellKnownSid(win32security.WinLocalSystemSid, None),
-    ):
-        acl.AddAccessAllowedAceEx(
-            win32security.ACL_REVISION, flags, ntsecuritycon.FILE_ALL_ACCESS, sid
-        )
-    win32security.SetNamedSecurityInfo(
-        str(path),
-        win32security.SE_FILE_OBJECT,
-        win32security.DACL_SECURITY_INFORMATION
-        | win32security.PROTECTED_DACL_SECURITY_INFORMATION,
-        None,
-        None,
-        acl,
-        None,
-    )
-
-
-def private_directory(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    protect(path, directory=True)
-    return path
-
-
-def fsync_directory(path: Path) -> None:
-    """Fsync a directory on POSIX systems to make renames durable."""
-    if os.name != "nt":
-        folder = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
-
-
-def atomic_bytes(path: Path, data: bytes) -> None:
-    """Durably replace a private credential file without following its symlink."""
-    if path.is_symlink():
-        raise ConfigurationError("Private storage must not be a symbolic link.")
-    descriptor, name = tempfile.mkstemp(prefix=".bsm-", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            protect(temporary)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        protect(path)
-        fsync_directory(path.parent)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def atomic_json(path: Path, value: Any) -> None:
-    """Durably replace a private JSON document without following its symlink."""
-    encoded = json.dumps(value, allow_nan=False).encode("utf-8")
-    atomic_bytes(path, encoded)
-
-
-@contextmanager
-def locked_credential_file(
-    lock_path: Path,
-    *,
-    busy_message: str = "Credential store is busy; retry startup.",
-) -> Iterator[None]:
-    """Serialize initial creation or migration of a private `.key` file across processes."""
-    if lock_path.is_symlink():
-        raise ConfigurationError("Private storage must not be a symbolic link.")
-    fd = os.open(
-        lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600
-    )
-    with os.fdopen(fd, "r+b") as stream:
-        protect(lock_path)
-        if os.name == "nt" and lock_path.stat().st_size == 0:
-            stream.write(b"0")
-            stream.flush()
-        started = time.monotonic()
-        while True:
-            try:
-                if os.name == "nt":
-                    platform_lock: Any = import_module("msvcrt")
-                    stream.seek(0)
-                    platform_lock.locking(fd, platform_lock.LK_NBLCK, 1)
-                else:
-                    platform_lock = import_module("fcntl")
-                    platform_lock.flock(
-                        fd, platform_lock.LOCK_EX | platform_lock.LOCK_NB
-                    )
-                break
-            except OSError:
-                if time.monotonic() - started >= 5:
-                    raise ConfigurationError(busy_message) from None
-                time.sleep(0.05)
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                stream.seek(0)
-                platform_lock.locking(fd, platform_lock.LK_UNLCK, 1)
-            else:
-                platform_lock.flock(fd, platform_lock.LOCK_UN)
-
 
 _KEY_ID_SALT = b"bsm-backup-key-id-v1"
 _KEY_ID_ITERATIONS = 600_000
@@ -172,6 +39,8 @@ def key_id(secret: str) -> str:
 
 
 class KeyRecord(BaseModel):
+    """Single backup recovery key entry in the keyring."""
+
     model_config = ConfigDict(extra="forbid")
     key_id: str
     created_at: str
@@ -179,6 +48,8 @@ class KeyRecord(BaseModel):
 
 
 class KeyStore(BaseModel):
+    """Parsed versioned backup keyring."""
+
     model_config = ConfigDict(extra="forbid")
     version: int = 1
     active: str | None = None
@@ -225,7 +96,7 @@ def _serialize_keyring(store: KeyStore) -> bytes:
 
 
 class BackupCredentials:
-    """Keep old keys available for recovery when rotating the active key."""
+    """Keep old backup keys available for recovery when rotating the active key."""
 
     def __init__(self, config_dir: str):
         self.config_dir = Path(config_dir)
@@ -248,7 +119,6 @@ class BackupCredentials:
 
     def _rotate_incompatible_store(self, *, _locked: bool = False) -> KeyStore:
         def _do_rotate() -> KeyStore:
-            # Re-read under the cross-process lock in case another process already rotated it.
             if self.path.exists() and not self.path.is_symlink():
                 try:
                     current = self._validate_structure(
@@ -267,7 +137,7 @@ class BackupCredentials:
                 backup_path = self.directory / "backup.key.legacy.bak"
                 if not backup_path.exists():
                     atomic_bytes(backup_path, self.path.read_bytes())
-            secret = secrets.token_urlsafe(32)
+            secret = generate_secret("urlsafe", nbytes=32)
             record = KeyRecord(
                 key_id=key_id(secret),
                 secret=SecretStr(secret),
@@ -320,12 +190,13 @@ class BackupCredentials:
         self._cached_store = store.model_copy(deep=True)
 
     def rotate(self) -> KeyRecord:
+        """Generate a new active backup key and retain all previous keys."""
         with _LOCK:
             private_directory(self.directory)
             lock_path = self.directory / ".backup.key.lock"
             with locked_credential_file(lock_path):
                 store = self._load(_locked=True)
-                secret = secrets.token_urlsafe(32)
+                secret = generate_secret("urlsafe", nbytes=32)
                 record = KeyRecord(
                     key_id=key_id(secret),
                     secret=SecretStr(secret),
@@ -337,6 +208,7 @@ class BackupCredentials:
                 return record
 
     def get(self, identifier: str | None = None) -> KeyRecord:
+        """Return the requested backup key record or the active key."""
         with _LOCK:
             store = self._load()
             selected = identifier or store.active
@@ -348,17 +220,25 @@ class BackupCredentials:
         )
 
     def metadata(self) -> dict[str, Any]:
+        """Return non-secret keyring metadata."""
         with _LOCK:
             store = self._load()
+            updated_at = None
+            if self.path.exists():
+                updated_at = datetime.fromtimestamp(
+                    self.path.stat().st_mtime, tz=timezone.utc
+                )
             return {
                 "active": store.active,
                 "keys": [
                     {"key_id": item.key_id, "created_at": item.created_at}
                     for item in store.keys
                 ],
+                "updated_at": updated_at,
             }
 
     def emergency_kit(self, identifier: str | None = None) -> str:
+        """Format a printable offline recovery kit for one backup key."""
         record = self.get(identifier)
         return (
             "BSM backup emergency kit\n\n"

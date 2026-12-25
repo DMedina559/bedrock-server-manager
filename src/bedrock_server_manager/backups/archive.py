@@ -18,10 +18,10 @@ from typing import Any
 
 from securetar import SecureTarArchive, SecureTarHeader
 
+from ..credentials import fsync_directory, private_directory
 from ..error import BackupRestoreError
 from ..utils.io import resolve_io_workers
 from ..utils.threads import check_cancellation
-from .credentials import fsync_directory, private_directory
 from .models import PREFIXES, BackupHeader, BackupManifest
 from .spool import CaptureSpool
 from .work import FileWork

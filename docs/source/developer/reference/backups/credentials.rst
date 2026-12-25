@@ -1,6 +1,6 @@
 credentials
 ===========
 
-.. automodule:: bedrock_server_manager.backups.credentials
+.. automodule:: bedrock_server_manager.credentials
    :members:
    :member-order: bysource

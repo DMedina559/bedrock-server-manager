@@ -66,6 +66,8 @@ class Permission(StrEnum):
     RUNTIME_SHUTDOWN = "runtime:shutdown"
     BANS_READ = "bans:read"
     BANS_MANAGE = "bans:manage"
+    CREDENTIALS_READ = "credentials:read"
+    CREDENTIALS_MANAGE = "credentials:manage"
 
 
 @dataclass(frozen=True)
@@ -313,6 +315,14 @@ PERMISSION_SPECS = MappingProxyType(
         ),
         Permission.BANS_MANAGE: PermissionSpec(
             "Ban or unban players on a server", resource="server"
+        ),
+        Permission.CREDENTIALS_READ: PermissionSpec(
+            "Inspect host and plugin credential status metadata without reading secret values",
+            delegatable=False,
+        ),
+        Permission.CREDENTIALS_MANAGE: PermissionSpec(
+            "Rotate host encryption and signing keys and manage plugin credentials",
+            delegatable=False,
         ),
     }
 )

@@ -31,7 +31,7 @@ ALGORITHM = "HS256"
 
 async def get_jwt_secret_key(settings: Settings) -> str:
     """Return the protected signing credential, migrating legacy storage once."""
-    from ..services.jwt_credentials import signing_key
+    from ..credentials.jwt import signing_key
 
     key = await signing_key(settings)
     if key is None:

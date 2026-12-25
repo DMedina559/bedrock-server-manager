@@ -55,8 +55,8 @@ class SettingsService:
     async def update_setting(self, key: str, value: Any) -> None:
         """Updates a setting value in AppState and commits it to storage."""
 
+        from ..credentials.jwt import PRIVATE_FIELDS
         from ..error import UserInputError
-        from .jwt_credentials import PRIVATE_FIELDS
 
         if key in {f"web.{name}" for name in PRIVATE_FIELDS} or (
             key == "web"

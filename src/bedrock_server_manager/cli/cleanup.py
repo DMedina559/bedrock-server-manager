@@ -11,8 +11,8 @@ from typing import Optional, Set
 
 import click
 
-from ..backups.credentials import CREDENTIALS_DIR_NAME
 from ..context import AppContext
+from ..credentials import CREDENTIALS_DIR_NAME
 from ..error import FileOperationError
 from ..failures import classify_failure
 from ..models.common import CleanupResult, FailureInfo

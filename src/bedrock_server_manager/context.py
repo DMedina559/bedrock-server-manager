@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .config.settings import Settings
     from .core.bedrock_process_manager import BedrockProcessManager
     from .core.bedrock_server import BedrockServer
+    from .credentials.service import CredentialsService
     from .db.database import Database
     from .db.storage import Storage
     from .diagnostics.service import Diagnostics
@@ -96,6 +97,7 @@ class AppContext:
         self._access_service = None
         self._session_service = None
         self._trusted_device_service = None
+        self._credentials: Optional["CredentialsService"] = None
 
     async def load(self):
         """Load the application context by initializing the settings, AppState, and
@@ -159,6 +161,7 @@ class AppContext:
         self._access_service = None
         self._session_service = None
         self._trusted_device_service = None
+        self._credentials = None
         legacy_web = self.pre_app_config.get("web")
         if isinstance(legacy_web, dict) and "cors_origins" in legacy_web:
             from .services.settings_service import migrate_bootstrap_cors
@@ -174,7 +177,7 @@ class AppContext:
             )
         await self._settings.load()
 
-        from .services.jwt_credentials import signing_key
+        from .credentials.jwt import signing_key
 
         await signing_key(self._settings, create=False)
 
@@ -897,6 +900,15 @@ class AppContext:
 
             self._access_service = AccessService(self)
         return self._access_service
+
+    @property
+    def credentials(self) -> "CredentialsService":
+        """Dedicated host and plugin credentials subsystem."""
+        if self._credentials is None:
+            from .credentials.service import CredentialsService
+
+            self._credentials = CredentialsService(self)
+        return self._credentials
 
     @property
     def user_service(self) -> "UserService":

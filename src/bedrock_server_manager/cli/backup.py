@@ -786,7 +786,7 @@ def extract_backup_cmd(archive: Path, destination: Path, recovery_key: bool):
     import tempfile
 
     from ..backups.archive import unpack
-    from ..backups.credentials import private_directory
+    from ..credentials import private_directory
     from ..error import BSMError
 
     if destination.exists():

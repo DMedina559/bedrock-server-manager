@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
-    from .credentials import BackupCredentials
+    from ..credentials import BackupCredentials
     from .spool import CaptureSpool
 
+from ..credentials import atomic_json, private_directory
 from ..error import BackupRestoreError
 from ..events.backup import BackupActivity
 from ..models.common import CleanupResult
@@ -20,7 +21,6 @@ from ..utils.io import temporary_directory
 from ..utils.progress import report_stage
 from ..utils.threads import check_cancellation, run_in_thread
 from .archive import digest, safe_name
-from .credentials import atomic_json, private_directory
 from .models import (
     BackupHealth,
     BackupSummary,
@@ -79,7 +79,7 @@ class DirectoryDestination:
                 raise BackupRestoreError("Destination copy verification failed.")
             check_cancellation(cancellation_event)
             os.replace(temporary, target)
-            from .credentials import fsync_directory
+            from ..credentials import fsync_directory
 
             fsync_directory(root)
         finally:

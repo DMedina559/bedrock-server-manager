@@ -106,7 +106,7 @@ class ControlFiles:
         self._write("web_server.pid", str(record.pid))
 
     def _write(self, name: str, data: str) -> None:
-        from ..backups.credentials import protect
+        from ..credentials.storage import protect
 
         temporary = self.directory / f".{name}.{uuid4().hex}"
         try:
