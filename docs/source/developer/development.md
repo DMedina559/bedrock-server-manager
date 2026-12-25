@@ -30,7 +30,7 @@ Run focused tests during development and the appropriate full checks before subm
 
 - Branch from `dev` and target `dev`.
 - Format commit messages and PR titles using Conventional Commits (`<type>(<optional-scope>)<!>: <lowercase concise summary>`, with `!` for breaking changes), and structure PR descriptions with `## Summary`, `## Breaking Changes` (when applicable), and `## Verification`.
-- See the repository's `CONTRIBUTING.md` for full `UI > API > Core` layering, CLI/Web parity, test isolation, and AI-assisted contribution boundaries (AI tools are allowed, provided you read and understand all code, verify it locally yourself, and keep commits and docs strictly about what changed and why).
+- See the repository's `CONTRIBUTING.md` for full `UI > API > Subsystems` layering, CLI/Web parity, test isolation, and AI-assisted contribution boundaries (AI tools are allowed, provided you read and understand all code, verify it locally yourself, and keep commits and docs strictly about what changed and why).
 
 ## Documentation Builds
 

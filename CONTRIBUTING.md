@@ -24,7 +24,7 @@ We welcome all contributions, including bug reports, feature requests, documenta
     *   [Edge Cases & Reliability](#edge-cases--reliability)
     *   [Understanding Existing Code](#understanding-existing-code)
     *   [Explaining Your Code](#explaining-your-code)
-5.  [Project Architecture (UI > API > Core)](#project-architecture-ui--api--core)
+5.  [Project Architecture (UI > API > Subsystems)](#project-architecture-ui--api--subsystems)
 6.  [CLI and Web UI/API Compatibility](#cli-and-web-uiapi-compatibility)
 7.  [Testing & Validation](#testing--validation)
     *   [Test Cost and Isolation](#test-cost-and-isolation)
@@ -181,18 +181,18 @@ This helps maintain consistency and reduces the chances of introducing unintende
 
 Be prepared to explain any piece of code you've written or modified during the Pull Request review process. Clear, well-documented code is preferred, and reviewers may ask for clarification on complex logic or design choices.
 
-## Project Architecture (UI > API > Core)
+## Project Architecture (UI > API > Subsystems)
 
 Our project follows a layered architecture to promote separation of concerns and maintainability:
 
-*   **UI (User Interface):** Responsible for presentation and user interaction. This includes the Web UI and the Command Line Interface (CLI). The UI interacts with the system through the API layer.
-*   **API (Application Programming Interface):** Provides a well-defined interface for the UI and external services to interact with core functionalities. It handles request validation, authentication/authorization, data transformation, and orchestrates calls to the Core layer.
-*   **Core:** Contains business logic, data models, storage, and core runtime functionalities. It must remain independent of the UI and API layers.
+*   **UI / Clients (User Interface):** Responsible for presentation and user interaction. This includes the Web UI (`bsm-frontend`), mobile app (`bsm-app`), CLI (`bsm-cli`), and Home Assistant cards. Clients interact with the system through the API layer.
+*   **API (Application Programming Interface):** Provides a well-defined, typed boundary (`api/`, `web/`) for clients, plugins, and external services. It handles request validation, authentication/authorization, data transformation, and orchestrates calls to dedicated subsystems.
+*   **Dedicated Subsystems:** Domain-specific packages (`services/`, `backups/`, `scheduler/`, `events/`, `diagnostics/`, `plugins/`, `state/`, `db/`, `core/`) own business logic, data models, storage, and runtime/process operations. Each subsystem should stay focused on its own domain and independent of HTTP routes and UI presentation.
 
 When making contributions:
 
-*   **Respect the layers:** UI changes go through the API. API changes utilize Core logic. Avoid direct calls from UI to Core.
-*   **Encapsulate logic:** New business logic belongs in the Core layer.
+*   **Respect the layers:** UI changes go through the API. API handlers delegate work to the owning subsystem rather than embedding business logic in routes. Avoid direct calls from UI to backend subsystems.
+*   **Encapsulate logic:** Place new business logic in the dedicated subsystem that owns that domain.
 *   **API design:** When adding or modifying API endpoints, follow RESTful principles and clear, consistent naming.
 
 ## CLI and Web UI/API Compatibility
