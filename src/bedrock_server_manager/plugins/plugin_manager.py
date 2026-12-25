@@ -1019,6 +1019,7 @@ class PluginManager:
     def _validate_static_mounts(
         self, plugin_name: str, mounts: list[Any], *, warn_invalid: bool = False
     ) -> list[tuple[str, Path, str]]:
+        from ..backups.credentials import CREDENTIALS_DIR_NAME
         from .files import plugin_path
 
         allowed_roots: list[Path] = []
@@ -1032,7 +1033,9 @@ class PluginManager:
                 continue
 
         config_dir = getattr(self.settings, "config_dir", None)
+        credentials_root: Path | None = None
         if config_dir:
+            credentials_root = (Path(config_dir) / CREDENTIALS_DIR_NAME).resolve()
             for scope in ("private", "public"):
                 try:
                     data_root = plugin_path(
@@ -1076,6 +1079,18 @@ class PluginManager:
                         )
                     continue
                 resolved_dir = candidate.resolve()
+                if credentials_root is not None:
+                    try:
+                        if resolved_dir.is_relative_to(credentials_root):
+                            if warn_invalid:
+                                logger.warning(
+                                    "Plugin '%s' attempted to mount restricted credentials directory: '%s'",
+                                    plugin_name,
+                                    static_dir,
+                                )
+                            continue
+                    except ValueError:
+                        pass
                 is_safe = False
                 for allowed_root in allowed_roots:
                     try:

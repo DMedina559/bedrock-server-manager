@@ -196,6 +196,9 @@ from bedrock_server_manager.models import (
     WaitForServerLogRequest,
     WaitForServerLogResponse,
 )
+from bedrock_server_manager.plugins.files import (  # noqa: F401
+    PluginFileStat as PluginFileStat,
+)
 from bedrock_server_manager.plugins.operation_api import (  # noqa: F401
     PluginOperationAPI as PluginOperationAPI,
 )
@@ -678,8 +681,8 @@ class RuntimeAPI(Protocol):
         self,
         filename: str,
         *,
-        scope: Literal["private", "public"] = "private",
-        format: Literal["json", "text", "bytes"] = "json",
+        scope: Literal["private", "public", "credentials"] = "private",
+        format: Literal["json", "text", "bytes", "key"] = "json",
     ) -> Any: ...
 
     async def write_plugin_file(
@@ -687,9 +690,39 @@ class RuntimeAPI(Protocol):
         filename: str,
         value: Any,
         *,
-        scope: Literal["private", "public"] = "private",
-        format: Literal["json", "text", "bytes"] = "json",
+        scope: Literal["private", "public", "credentials"] = "private",
+        format: Literal["json", "text", "bytes", "key"] = "json",
     ) -> None: ...
+
+    async def delete_plugin_file(
+        self,
+        filename: str,
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+        missing_ok: bool = False,
+    ) -> bool: ...
+
+    async def list_plugin_files(
+        self,
+        prefix: str = "",
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+        recursive: bool = True,
+    ) -> list[str]: ...
+
+    async def plugin_file_exists(
+        self,
+        filename: str,
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+    ) -> bool: ...
+
+    async def stat_plugin_file(
+        self,
+        filename: str,
+        *,
+        scope: Literal["private", "public", "credentials"] = "private",
+    ) -> PluginFileStat: ...
 
     async def get_plugin_data_path(
         self, filename: str = "", *, scope: Literal["private", "public"] = "private"
