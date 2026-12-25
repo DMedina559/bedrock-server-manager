@@ -35,7 +35,7 @@ Administrators can leave an account's server access unrestricted (`all`) or rest
 ### Role and permission reference
 
 <!-- BEGIN GENERATED PERMISSIONS -->
-BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
+BSM defines 60 built-in permissions across 26 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
 
 | Permission | Category | `user` | `moderator` | `admin` | Server-scoped? | Delegatable to integration tokens? |
 |---|---|---|---|---|---|---|
@@ -51,7 +51,6 @@ BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin pe
 | `backups:create` | backups | — | Yes | Yes | Yes | Yes |
 | `backups:destinations` | backups | — | — | Yes | Yes | Yes |
 | `backups:export` | backups | — | — | Yes | Yes | Yes |
-| `backups:keys` | backups | — | — | Yes | No | Yes |
 | `backups:manage` | backups | — | Yes | Yes | Yes | Yes |
 | `backups:prune` | backups | — | Yes | Yes | Yes | Yes |
 | `backups:read` | backups | — | Yes | Yes | Yes | Yes |

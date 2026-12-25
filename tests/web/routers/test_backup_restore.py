@@ -25,7 +25,7 @@ async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     assert (
         await auth_client.post(f"/api/server/{name}/backups", json={})
     ).status_code == 403
-    assert (await auth_client.get("/api/backups/keys")).status_code == 403
+    assert (await auth_client.get("/api/credentials/host")).status_code == 403
     assert (
         await auth_client.get(f"/api/server/{name}/backups/report")
     ).status_code == 403
@@ -109,9 +109,11 @@ async def test_recovery_key_is_not_in_tasks_or_diagnostics(
     assert result["backup"]["encrypted"]
     tasks = await admin_auth_client.get("/api/tasks/list")
     assert key.secret.get_secret_value() not in tasks.text
-    metadata = await admin_auth_client.get("/api/backups/keys")
+    metadata = await admin_auth_client.get("/api/credentials/host")
     assert key.secret.get_secret_value() not in metadata.text
-    kit = await admin_auth_client.get(f"/api/backups/keys/{key.key_id}/emergency-kit")
+    kit = await admin_auth_client.get(
+        f"/api/credentials/host/backup/{key.key_id}/emergency-kit"
+    )
     assert key.secret.get_secret_value() in kit.text
     assert kit.headers["cache-control"] == "no-store"
 

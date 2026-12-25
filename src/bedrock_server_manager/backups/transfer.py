@@ -12,7 +12,6 @@ from ..utils.io import temporary_directory
 from ..utils.progress import report_stage
 from ..utils.threads import run_in_thread
 from .archive import MAX_BYTES, publish_archive, write_archive
-from .models import BackupKeyInfo, BackupKeysInfo
 from .recovery import sync_tree
 from .work import backup_worker
 
@@ -169,22 +168,3 @@ async def export_decrypted_snapshot(
             await run_in_thread(temporary.cleanup)
 
     return chunks()
-
-
-async def list_backup_keys(app_context: "AppContext") -> BackupKeysInfo:
-    """List key identifiers without exposing recovery credentials."""
-    meta = await run_in_thread(app_context.credentials.backup.metadata)
-    return BackupKeysInfo.model_validate(
-        {"active": meta["active"], "keys": meta["keys"]}
-    )
-
-
-async def rotate_backup_key(app_context: "AppContext") -> BackupKeyInfo:
-    """Generate a new active key and retain all previous keys."""
-    key = await run_in_thread(app_context.credentials.backup.rotate)
-    return BackupKeyInfo(key_id=key.key_id, created_at=key.created_at)
-
-
-async def get_backup_emergency_kit(app_context: "AppContext", key_id: str) -> str:
-    """Export one recovery credential for administrative download."""
-    return await app_context.credentials.backup_emergency_kit(key_id)

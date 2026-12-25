@@ -329,7 +329,7 @@ async def test_token_tracks_role_and_assignment_changes(
             "account:read",
             "servers:read",
             "servers:lifecycle",
-            "backups:keys",
+            "settings:read",
         ],
     )
     bearer = {"Authorization": f"Bearer {issued['token']}"}
@@ -348,19 +348,20 @@ async def test_token_tracks_role_and_assignment_changes(
     ).status_code == 200
 
 
-async def test_server_limited_token_cannot_read_global_backup_keys(
+async def test_server_limited_token_cannot_read_global_credentials(
     admin_auth_client, access_servers
 ):
     issued = await issue(
         admin_auth_client,
-        permissions=["account:read", "servers:read", "backups:keys"],
+        permissions=["account:read", "servers:read", "settings:read"],
         server_ids=[access_servers["alpha"]],
     )
     bearer = {"Authorization": f"Bearer {issued['token']}"}
     account = (await admin_auth_client.get("/api/account", headers=bearer)).json()
-    assert "backups:keys" not in account["permissions"]
+    assert "settings:read" not in account["permissions"]
+    assert "credentials:read" not in account["permissions"]
     # Actual global routes remain guarded even though the owning account is admin.
-    response = await admin_auth_client.get("/api/backups/keys", headers=bearer)
+    response = await admin_auth_client.get("/api/credentials/host", headers=bearer)
     assert response.status_code == 403
 
 

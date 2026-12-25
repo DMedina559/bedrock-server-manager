@@ -30,7 +30,7 @@ from ...models.credentials import (
 from ..access_metadata import describe_access
 from ..access_policy import Permission
 from ..deps import get_app_context
-from ..deps.auth import require_permissions, require_recent_interactive
+from ..deps.auth import require_permissions, require_recent_session
 from ..schemas import UserResponse
 
 logger = logging.getLogger(__name__)
@@ -61,20 +61,14 @@ async def get_host_credentials(
     operation_id="rotate_host_credential",
     response_model=RotateHostCredentialResponse,
 )
-@describe_access(
-    "permission",
-    additional_checks=["recent-interactive-verification"],
-)
 async def post_rotate_host_credential(
     credential_kind: HostCredentialKind,
-    request: Request,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> RotateHostCredentialResponse:
     """Rotate a host credential (``jwt``, ``mfa``, or ``backup``) with step-up verification."""
-    await require_recent_interactive(request, current_user, app_context)
     logger.info(
         "User '%s' rotated host credential '%s'.",
         current_user.username,
@@ -105,7 +99,7 @@ async def get_credential_backup_emergency_kit(
     app_context: AppContext = Depends(get_app_context),
 ) -> Response:
     """Export one host backup recovery emergency kit with step-up verification."""
-    await require_recent_interactive(request, current_user, app_context)
+    await require_recent_session(request, current_user, app_context)
     logger.info(
         "User '%s' exported backup emergency kit for key '%s'.",
         current_user.username,

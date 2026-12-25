@@ -416,16 +416,24 @@ async def test_backup_recovery_secret_requires_recent_interactive_auth(
             .where(LoginSession.id == account["session_id"])
             .values(verified_at=0)
         )
-    from bedrock_server_manager.web.routers import backup_restore
-
     export = AsyncMock(return_value="private-key")
-    monkeypatch.setattr(
-        backup_restore.backup_transfer, "get_backup_emergency_kit", export
+    monkeypatch.setattr(app_context.credentials, "backup_emergency_kit", export)
+    response = await admin_auth_client.get(
+        "/api/credentials/host/backup/example/emergency-kit"
     )
-    response = await admin_auth_client.get("/api/backups/keys/example/emergency-kit")
     assert response.status_code == 403
     assert response.headers["X-BSM-Recent-Auth"] == "required"
     export.assert_not_awaited()
+
+    # Plugin credential mutations also require recent interactive verification
+    for method, path, body in (
+        ("PUT", "/api/credentials/plugins/demo", {"credentials": {"k": "v"}}),
+        ("DELETE", "/api/credentials/plugins/demo", None),
+        ("POST", "/api/credentials/plugins/demo/generate", {"force": False}),
+    ):
+        resp = await admin_auth_client.request(method, path, json=body)
+        assert resp.status_code == 403, (method, path, resp.text)
+        assert resp.headers["X-BSM-Recent-Auth"] == "required"
 
 
 async def test_queued_work_cannot_outlive_assignment_resource_or_session(
@@ -562,19 +570,15 @@ async def test_maintenance_removes_historical_orphaned_secrets(app_context):
         assert await session.get(AuthSecurityEvent, "historical") is not None
 
 
-async def test_emergency_export_explicit_integration_capability_is_preserved(
-    admin_auth_client, app_context, monkeypatch
+async def test_credentials_manage_is_not_delegatable_to_integration_tokens(
+    admin_auth_client,
 ):
-    from bedrock_server_manager.web.routers import backup_restore
-
-    issued = await issue(admin_auth_client, ["backups:keys"])
-    export = AsyncMock(return_value="explicit-recovery-key")
-    monkeypatch.setattr(
-        backup_restore.backup_transfer, "get_backup_emergency_kit", export
+    response = await admin_auth_client.post(
+        "/api/account/tokens",
+        json={
+            "name": "cred-attempt",
+            "permissions": ["credentials:manage"],
+            "expires_in_days": 1,
+        },
     )
-    response = await admin_auth_client.get(
-        "/api/backups/keys/example/emergency-kit",
-        headers={"Authorization": f"Bearer {issued['token']}"},
-    )
-    assert response.status_code == 200 and response.text == "explicit-recovery-key"
-    assert response.headers["Cache-Control"] == "no-store"
+    assert response.status_code in (400, 403, 422)
