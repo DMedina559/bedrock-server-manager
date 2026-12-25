@@ -301,6 +301,29 @@ async def some_function(self, request, players, server_name, result, **kwargs):
 ---
 
 
+## `after_permission_remove`
+**Description:** Triggered after 'remove_permissions'. Remove permission entries for a batch of players on a given server.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("after_permission_remove")
+async def some_function(self, request, players, server_name, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `RemovePermissionsRequest` |
+| `players` | `list[str]` |
+| `server_name` | `str` |
+| `result` | `RemovePermissionsResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_player_db_scan`
 **Description:** Triggered after 'scan_and_update_player_db'. Scans all server logs to discover and save player data.
 - **Cancellable:** No
@@ -1243,6 +1266,29 @@ async def some_function(self, request, players, server_name, event, **kwargs):
 |----------|------|
 | `request` | `SetPermissionsRequest` |
 | `players` | `list[bedrock_server_manager.models.permissions.PlayerPermissionPayload]` |
+| `server_name` | `str` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_permission_remove`
+**Description:** Triggered before 'remove_permissions'. Remove permission entries for a batch of players on a given server.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("before_permission_remove")
+async def some_function(self, request, players, server_name, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `RemovePermissionsRequest` |
+| `players` | `list[str]` |
 | `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
