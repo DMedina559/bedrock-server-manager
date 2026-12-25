@@ -224,13 +224,13 @@ def test_copy_credentials_tree_includes_special_plugin_names_and_excludes_stagin
     rels = {rel for _, rel in copied}
 
     assert "jwt.key" in rels
+    assert "mfa.key.next" in rels
     assert "plugins/data/credentials.json" in rels
     assert "plugins/tmp_example/credentials.json" in rels
     assert "plugins/demo/logs/api.key" in rels
     assert "plugins/demo/session.lock" in rels
 
     assert ".jwt.key.lock" not in rels
-    assert "mfa.key.next" not in rels
     assert "plugins/demo/.bsm-stale" not in rels
 
 
@@ -521,3 +521,270 @@ class SymlinkCredPlugin(PluginBase):
 
     assert plugin_file.exists()
     assert outside.exists()
+
+
+# ---------------------------------------------------------------------------
+# Follow-up Audit S01–S09 Regression Tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mfa_rotation_interrupted_after_commit_recovers_on_retry(
+    app_context, monkeypatch
+):
+    """S01: Retrying an interrupted MFA rotation promotes mfa.key.next before rotating again."""
+    initial_cipher = app_context.credentials.mfa.cipher(create=True)
+    secret = pyotp.random_base32()
+    encrypted = initial_cipher.encrypt(secret.encode("utf-8")).decode("utf-8")
+    async with app_context.storage.transaction() as session:
+        session.add(
+            AccountSecurity(
+                owner_id="crash-owner",
+                totp_secret=encrypted,
+                recovery_hashes=[],
+                last_counter=-1,
+                version=1,
+            )
+        )
+
+    # Simulate crash right after DB commit (before promoting mfa.key.next)
+    real_promote = app_context.credentials.mfa._promote_next_key_sync
+
+    def crash_on_promote():
+        raise RuntimeError("Simulated crash before promotion")
+
+    monkeypatch.setattr(
+        app_context.credentials.mfa, "_promote_next_key_sync", crash_on_promote
+    )
+    with pytest.raises(RuntimeError, match="Simulated crash"):
+        await app_context.credentials.rotate_host("mfa")
+
+    assert app_context.credentials.mfa.next_path.exists()
+
+    # Restore promotion and retry rotation: must recover mfa.key.next first, never lose data
+    monkeypatch.setattr(
+        app_context.credentials.mfa, "_promote_next_key_sync", real_promote
+    )
+    rotated = await app_context.credentials.rotate_host("mfa")
+    assert rotated["reencrypted_accounts"] == 1
+    assert not app_context.credentials.mfa.next_path.exists()
+
+    final_cipher = app_context.credentials.mfa.cipher(create=False)
+    async with app_context.storage.transaction() as session:
+        row = await session.get(AccountSecurity, "crash-owner")
+        assert row is not None and row.totp_secret is not None
+        assert (
+            final_cipher.decrypt(row.totp_secret.encode("utf-8")).decode("utf-8")
+            == secret
+        )
+
+
+@pytest.mark.asyncio
+async def test_mfa_rotation_interrupted_before_commit_cleans_stale_next_key(
+    app_context,
+):
+    """S01: A stale mfa.key.next left before DB commit is cleaned up cleanly on recovery."""
+    initial_cipher = app_context.credentials.mfa.cipher(create=True)
+    secret = pyotp.random_base32()
+    encrypted = initial_cipher.encrypt(secret.encode("utf-8")).decode("utf-8")
+    async with app_context.storage.transaction() as session:
+        session.add(
+            AccountSecurity(
+                owner_id="pre-crash-owner",
+                totp_secret=encrypted,
+                recovery_hashes=[],
+                last_counter=-1,
+                version=1,
+            )
+        )
+
+    # Plant an unused mfa.key.next (simulating crash before DB commit)
+    stale_key = generate_secret("fernet").encode("ascii")
+    app_context.credentials.mfa._stage_next_key_sync(stale_key)
+    assert app_context.credentials.mfa.next_path.exists()
+
+    rotated = await app_context.credentials.rotate_host("mfa")
+    assert rotated["reencrypted_accounts"] == 1
+    assert not app_context.credentials.mfa.next_path.exists()
+
+    final_cipher = app_context.credentials.mfa.cipher(create=False)
+    async with app_context.storage.transaction() as session:
+        row = await session.get(AccountSecurity, "pre-crash-owner")
+        assert row is not None and row.totp_secret is not None
+        assert (
+            final_cipher.decrypt(row.totp_secret.encode("utf-8")).decode("utf-8")
+            == secret
+        )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_mfa_enrollment_and_rotation_stay_consistent(app_context):
+    """S02: Concurrent enrollment and MFA key rotation never leave pending_secret unreadable."""
+    import asyncio
+
+    app_context.credentials.mfa.cipher(create=True)
+    enrollment_result, _ = await asyncio.gather(
+        app_context.session_service.enrollment("enroll-race-owner", "race_user"),
+        app_context.credentials.rotate_host("mfa"),
+    )
+    final_cipher = app_context.credentials.mfa.cipher(create=False)
+    async with app_context.storage.transaction() as session:
+        row = await session.get(AccountSecurity, "enroll-race-owner")
+        assert row is not None and row.pending_secret is not None
+        decrypted = final_cipher.decrypt(row.pending_secret.encode("utf-8")).decode(
+            "utf-8"
+        )
+        assert decrypted == enrollment_result["secret"]
+
+
+@pytest.mark.asyncio
+async def test_generated_credentials_fail_validation_before_persisting(app_context):
+    """S03: Generated secret violating field constraints must never overwrite a valid credential."""
+
+    class ConstrainedCreds(BaseModel):
+        token: SecretStr | None = generated_secret(
+            kind="hex", nbytes=16, min_length=100, reveal_once=True
+        )
+
+    app_context.plugin_service.credentials_models["constrained_demo"] = ConstrainedCreds
+    valid_token = "a" * 120
+    await app_context.credentials.plugins.update(
+        "constrained_demo", {"token": valid_token}
+    )
+
+    with pytest.raises(UserInputError, match="does not satisfy"):
+        await app_context.credentials.plugins.generate(
+            "constrained_demo", fields=["token"], force=True
+        )
+
+    # Original valid credential remains untouched
+    loaded = await app_context.credentials.plugins.load_validated("constrained_demo")
+    assert loaded is not None
+    assert loaded.token.get_secret_value() == valid_token
+
+
+@pytest.mark.asyncio
+async def test_secret_collections_and_nested_and_choice_aliases_roundtrip(app_context):
+    """S04 & S05: set[SecretStr], nested aliases, and AliasChoices round-trip losslessly."""
+    from pydantic import AliasChoices
+
+    class NestedAuth(BaseModel):
+        inner_secret: SecretStr = Field(alias="innerSecret")
+
+    class AdvancedCreds(BaseModel):
+        tokens: set[SecretStr]
+        nested: NestedAuth
+        choice_key: SecretStr = Field(
+            validation_alias=AliasChoices("primaryKey", "legacyKey")
+        )
+
+    app_context.plugin_service.credentials_models["adv_creds"] = AdvancedCreds
+    res = await app_context.credentials.plugins.update(
+        "adv_creds",
+        {
+            "tokens": ["tok-one", "tok-two"],
+            "nested": {"innerSecret": "deep-secret"},
+            "legacyKey": "chosen-secret",
+        },
+    )
+    assert res["status"] == "configured"
+
+    loaded = await app_context.credentials.plugins.load_validated("adv_creds")
+    assert loaded is not None
+    assert {s.get_secret_value() for s in loaded.tokens} == {"tok-one", "tok-two"}
+    assert loaded.nested.inner_secret.get_secret_value() == "deep-secret"
+    assert loaded.choice_key.get_secret_value() == "chosen-secret"
+
+    status = await app_context.credentials.plugins.get_status("adv_creds")
+    assert status["status"] == "configured"
+
+
+@pytest.mark.asyncio
+async def test_jwt_rotation_aligns_in_memory_key_even_if_db_commit_fails(
+    app_context, monkeypatch
+):
+    """S06: If settings DB commit fails after jwt.key write, process uses the new key."""
+    await app_context.credentials.jwt.get_signing_key(create=True)
+    old_key = app_context.settings._jwt_signing_credential
+
+    async def fail_commit(*args, **kwargs):
+        raise RuntimeError("DB temporarily unavailable")
+
+    monkeypatch.setattr(app_context.settings.storage, "commit_settings", fail_commit)
+    with pytest.raises(RuntimeError, match="DB temporarily unavailable"):
+        await app_context.credentials.rotate_host("jwt")
+
+    on_disk = app_context.credentials.jwt.path.read_text(encoding="utf-8").strip()
+    assert on_disk != old_key
+    assert app_context.settings._jwt_signing_credential == on_disk
+
+
+@pytest.mark.asyncio
+async def test_credential_event_is_registered_and_overview_is_fault_isolated(
+    admin_auth_client, app_context
+):
+    """S07 & S08: Event is registered as built-in, and corrupt stores isolate cleanly."""
+    from bedrock_server_manager.events.registry import builtin_events
+
+    assert builtin_events.declared("after_plugin_credentials_update")
+    defn = builtin_events.definition("after_plugin_credentials_update")
+    assert defn.phase == "after"
+
+    # External custom-event endpoint cannot spoof built-in event name
+    spoof = await admin_auth_client.post(
+        "/api/plugins/trigger_event",
+        json={"event_name": "after_plugin_credentials_update", "payload": {}},
+    )
+    assert spoof.status_code in (400, 403)
+
+    # S08: Corrupt one plugin's credentials.json; overview still lists healthy plugins
+    class GoodCreds(BaseModel):
+        key: SecretStr
+
+    app_context.plugin_service.credentials_models["healthy_p"] = GoodCreds
+    app_context.plugin_service.credentials_models["corrupt_p"] = GoodCreds
+    corrupt_dir = Path(app_context.config_dir) / "credentials" / "plugins" / "corrupt_p"
+    corrupt_dir.mkdir(parents=True, exist_ok=True)
+    (corrupt_dir / "credentials.json").write_text("{not-valid-json", encoding="utf-8")
+
+    plugins_resp = await admin_auth_client.get("/api/credentials/plugins")
+    assert plugins_resp.status_code == 200
+    by_id = {p["plugin_id"]: p for p in plugins_resp.json()["plugins"]}
+    assert by_id["healthy_p"]["readiness"] == "unconfigured"
+    assert by_id["corrupt_p"]["readiness"] == "corrupt"
+    assert by_id["corrupt_p"]["error"] is not None
+
+    # Corrupt backup.key; host overview still returns jwt and mfa cleanly
+    backup_key_path = Path(app_context.config_dir) / "credentials" / "backup.key"
+    backup_key_path.parent.mkdir(parents=True, exist_ok=True)
+    backup_key_path.write_text("CORRUPT-HEADER\n", encoding="utf-8")
+    host_resp = await admin_auth_client.get("/api/credentials/host")
+    assert host_resp.status_code == 200
+    host_data = host_resp.json()
+    assert host_data["jwt"]["configured"] is True
+    assert host_data["backup"]["configured"] is False
+    assert host_data["backup"]["error"] is not None
+
+
+@pytest.mark.asyncio
+async def test_installer_rejects_secret_bytes_credentials_model_at_upload(
+    admin_auth_client,
+):
+    """S09: Staged plugin upload validation rejects unsupported SecretBytes fields."""
+    bad_plugin = b"""
+from pydantic import BaseModel, SecretBytes
+from bedrock_server_manager.plugins import PluginBase
+
+class BadCreds(BaseModel):
+    raw: SecretBytes
+
+class BadUploadPlugin(PluginBase):
+    version = "1.0.0"
+    credentials_model = BadCreds
+"""
+    resp = await admin_auth_client.post(
+        "/api/plugins/upload",
+        files={"file": ("bad_secret_bytes.py", bad_plugin, "text/x-python")},
+    )
+    assert resp.status_code == 400
+    assert "SecretBytes" in resp.text
