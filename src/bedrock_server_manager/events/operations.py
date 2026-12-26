@@ -16,6 +16,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .protocols import GuardedOperationConflictPolicy, OperationConflictPolicy
+
 
 class OperationName(StrEnum):
     SERVER_START = "server.start"
@@ -25,6 +27,19 @@ class OperationName(StrEnum):
     BACKUP_REQUEST = "backup.request"
     BACKUP_CREATE = "backup.create"
     BACKUP_RESTORE = "backup.restore"
+
+
+DEFAULT_GUARDED_OPERATIONS: frozenset[str] = frozenset(
+    {
+        OperationName.SERVER_START,
+        OperationName.SERVER_STOP,
+        OperationName.SERVER_RESTART,
+        OperationName.SERVER_UPDATE,
+        OperationName.BACKUP_RESTORE,
+        OperationName.BACKUP_REQUEST,
+        OperationName.BACKUP_CREATE,
+    }
+)
 
 
 class OperationSnapshot(BaseModel):
@@ -158,11 +173,22 @@ def detached_operations() -> Iterator[None]:
 class OperationService:
     """Own live sequences and bounded metadata history across completed sequences."""
 
-    def __init__(self, *, max_sequences: int = 256, history_limit: int = 200):
+    def __init__(
+        self,
+        *,
+        max_sequences: int = 256,
+        history_limit: int = 200,
+        conflict_policy: OperationConflictPolicy | None = None,
+    ):
         if max_sequences < 1 or history_limit < 1:
             raise ValueError("Operation limits must be positive")
         self.max_sequences = max_sequences
         self.history_limit = history_limit
+        self._conflict_policy: OperationConflictPolicy = (
+            conflict_policy
+            if conflict_policy is not None
+            else GuardedOperationConflictPolicy(DEFAULT_GUARDED_OPERATIONS)
+        )
         self._active: dict[str, _Sequence] = {}
         self._lock = RLock()
         self._running: dict[str, OperationHandle] = {}
@@ -318,26 +344,11 @@ class OperationService:
                             "Operation sequence capacity reached"
                         )
                     self._active[sequence.sequence_id] = sequence
-                guarded = {
-                    OperationName.SERVER_START,
-                    OperationName.SERVER_STOP,
-                    OperationName.SERVER_RESTART,
-                    OperationName.SERVER_UPDATE,
-                    OperationName.BACKUP_RESTORE,
-                    OperationName.BACKUP_REQUEST,
-                    OperationName.BACKUP_CREATE,
-                }
-                conflict = next(
-                    (
-                        item.snapshot
-                        for item in self._running.values()
-                        if server_name is not None
-                        and item.snapshot.server_name == server_name
-                        and item.snapshot.name in guarded
-                        and name in guarded
-                        and item.snapshot.sequence_id != sequence.sequence_id
-                    ),
-                    None,
+                conflict = self._conflict_policy.find_conflict(
+                    (item.snapshot for item in self._running.values()),
+                    name=name,
+                    server_name=server_name,
+                    sequence_id=sequence.sequence_id,
                 )
                 if conflict is not None:
                     if not frames:

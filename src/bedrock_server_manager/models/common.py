@@ -19,6 +19,8 @@ from pydantic import (
 )
 from pydantic.json_schema import JsonSchemaValue
 
+from ..events.models import DeliveryResult as DeliveryResult
+
 NonEmptyStr = Annotated[str, Field(strict=True, min_length=1, pattern=r".*\S.*")]
 _MAX_UINT64 = (1 << 64) - 1
 
@@ -259,28 +261,6 @@ class CleanupResult(DataContract):
         if set(self.deleted) & (set(self.retained) | self.failures.keys()):
             raise ValueError("Deleted paths cannot also be retained or failed.")
         return self
-
-
-class DeliveryResult(DataContract):
-    targeted: int = Field(default=0, ge=0)
-    sent: int = Field(default=0, ge=0)
-    unavailable: int = Field(default=0, ge=0)
-    failed: int = Field(default=0, ge=0)
-
-    @model_validator(mode="after")
-    def coherent_counts(self) -> Self:
-        if self.targeted != self.sent + self.unavailable + self.failed:
-            raise ValueError("Every targeted recipient must have an outcome.")
-        return self
-
-    @classmethod
-    def combine(cls, items: list["DeliveryResult"]) -> "DeliveryResult":
-        return cls(
-            **{
-                key: sum(getattr(item, key) for item in items)
-                for key in cls.model_fields
-            }
-        )
 
 
 class BanMutation(DataContract):

@@ -140,6 +140,13 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="leaf",
         allowed_prefixes=(f"{PACKAGE_NAME}.error",),
     ),
+    # --- Foundation: events & operations ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.events",
+        layer="foundation",
+        allowed_prefixes=(f"{PACKAGE_NAME}.error",),
+        check_submodules=True,
+    ),
 )
 
 

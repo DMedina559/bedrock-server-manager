@@ -4,8 +4,6 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from ..models.common import DeliveryResult
-
 
 class EventModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -102,6 +100,39 @@ class ListenerFailure(EventModel):
         "event_depth_limit",
         "event_capacity",
     ]
+
+
+class DeliveryResult(BaseModel):
+    """Immutable delivery outcome counts for transport and event observers."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        hide_input_in_errors=True,
+        strict=True,
+        frozen=True,
+        revalidate_instances="always",
+        validate_default=True,
+        allow_inf_nan=False,
+    )
+    targeted: int = Field(default=0, ge=0)
+    sent: int = Field(default=0, ge=0)
+    unavailable: int = Field(default=0, ge=0)
+    failed: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def coherent_counts(self) -> Self:
+        if self.targeted != self.sent + self.unavailable + self.failed:
+            raise ValueError("Every targeted recipient must have an outcome.")
+        return self
+
+    @classmethod
+    def combine(cls, items: list["DeliveryResult"]) -> "DeliveryResult":
+        return cls(
+            **{
+                key: sum(getattr(item, key) for item in items)
+                for key in cls.model_fields
+            }
+        )
 
 
 class EventDelivery(DeliveryResult):

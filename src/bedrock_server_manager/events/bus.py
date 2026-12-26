@@ -106,9 +106,11 @@ class EventBus:
         options: EventOptions | None = None,
         *,
         revision_provider: Callable[[], Mapping[str, Any]] | None = None,
+        registry: EventRegistry | None = None,
+        operations: OperationService | None = None,
     ):
         self.options = options or EventOptions()
-        self.operations = OperationService()
+        self.operations = operations if operations is not None else OperationService()
         self._current: ContextVar[
             tuple[EventEnvelope, asyncio.Task[Any] | None] | None
         ] = ContextVar("current_event", default=None)
@@ -119,7 +121,9 @@ class EventBus:
         self._subscription_leases: Counter[str] = Counter()
         self._persistent_subscriptions: set[str] = set()
         self.diagnostic_recorder: Callable[[EventRecord], None] | None = None
-        self.registry = EventRegistry(builtin_events)
+        self.registry = (
+            registry if registry is not None else EventRegistry(builtin_events)
+        )
         self._revision_provider = revision_provider
         self._subscriptions: dict[str, Subscription] = {}
         self._owners: set[str] = set()
