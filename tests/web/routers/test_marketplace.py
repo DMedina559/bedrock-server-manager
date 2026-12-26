@@ -28,7 +28,6 @@ from bedrock_server_manager.marketplace.security import (
     validate_remote_url,
 )
 from bedrock_server_manager.marketplace.service import (
-    DEFAULT_MARKETPLACE_SEEDED_SETTING,
     DEFAULT_MARKETPLACE_SOURCE_NAME,
     DEFAULT_MARKETPLACE_SOURCE_REPO,
 )
@@ -1450,7 +1449,8 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
 async def test_default_marketplace_source_seeded_once_and_respects_deletion(
     admin_auth_client, app_context
 ):
-    """First access seeds DMedina559/bsm-market; deleting it does not re-seed."""
+    """First access seeds DMedina559/bsm-market; it cannot be deleted or retargeted, only disabled/enabled."""
+    del app_context
     list_resp = await admin_auth_client.get("/api/marketplace/sources")
     assert list_resp.status_code == 200, list_resp.text
     sources = list_resp.json()["sources"]
@@ -1461,17 +1461,37 @@ async def test_default_marketplace_source_seeded_once_and_respects_deletion(
     assert default_src["mode"] == "catalog"
     assert default_src["location"] == DEFAULT_MARKETPLACE_SOURCE_REPO
     assert default_src["enabled"] is True
-    assert app_context.settings.get(DEFAULT_MARKETPLACE_SEEDED_SETTING) is True
+    assert default_src["is_default"] is True
 
-    # Deleting the default source should not cause it to be re-created on subsequent reads.
+    # Deleting the default source is rejected; users disable it instead.
     del_resp = await admin_auth_client.delete(
         f"/api/marketplace/sources/{default_src['id']}"
     )
-    assert del_resp.status_code == 200, del_resp.text
+    assert del_resp.status_code == 400, del_resp.text
+    assert "disable" in del_resp.text.lower()
 
-    list_after = await admin_auth_client.get("/api/marketplace/sources")
-    assert list_after.status_code == 200, list_after.text
-    assert list_after.json()["sources"] == []
+    # Retargeting the default source repository is also rejected.
+    retarget_resp = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{default_src['id']}",
+        json={"location": "other/repo"},
+    )
+    assert retarget_resp.status_code == 400, retarget_resp.text
+
+    # Disabling and re-enabling the default source works cleanly.
+    disable_resp = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{default_src['id']}",
+        json={"enabled": False},
+    )
+    assert disable_resp.status_code == 200, disable_resp.text
+    assert disable_resp.json()["source"]["enabled"] is False
+    assert disable_resp.json()["source"]["is_default"] is True
+
+    enable_resp = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{default_src['id']}",
+        json={"enabled": True},
+    )
+    assert enable_resp.status_code == 200, enable_resp.text
+    assert enable_resp.json()["source"]["enabled"] is True
 
 
 async def test_marketplace_internet_connectivity_precheck(
@@ -1562,7 +1582,7 @@ async def test_credential_origin_binding_on_source_update(
             "name": "Bound GitHub",
             "source_type": "github",
             "mode": "catalog",
-            "location": "DMedina559/bsm-market",
+            "location": "example-org/bsm-plugins",
             "token": "ghp_original_secret",
             "sync_immediately": False,
         },

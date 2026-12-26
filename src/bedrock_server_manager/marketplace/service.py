@@ -61,7 +61,14 @@ DEFAULT_CATALOG_CACHE_TTL_SECONDS = 900  # 15 minutes
 MAX_CONCURRENT_SOURCE_SYNCS = 4
 DEFAULT_MARKETPLACE_SOURCE_NAME = "BSM Marketplace"
 DEFAULT_MARKETPLACE_SOURCE_REPO = "DMedina559/bsm-market"
-DEFAULT_MARKETPLACE_SEEDED_SETTING = "marketplace.default_source_seeded"
+
+
+def _is_default_source(source: "MarketplaceSource | SourceSnapshot") -> bool:
+    """Return True when ``source`` is the built-in official BSM Marketplace catalog."""
+    return (
+        source.source_type == "github"
+        and source.location.strip().lower() == DEFAULT_MARKETPLACE_SOURCE_REPO.lower()
+    )
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -98,6 +105,7 @@ def _source_to_dict(source: "MarketplaceSource") -> dict[str, Any]:
         "location": source.location,
         "ref": source.ref,
         "enabled": bool(source.enabled),
+        "is_default": _is_default_source(source),
         "allow_insecure": bool(getattr(source, "allow_insecure", False)),
         "has_credentials": bool(source.has_credentials),
         "plugin_count": len(cached),
@@ -198,7 +206,7 @@ class MarketplaceService:
         await system_base.check_internet_connectivity()
 
     async def ensure_default_source(self) -> bool:
-        """Seed the official ``DMedina559/bsm-market`` source once unless disabled or already seeded."""
+        """Ensure the built-in ``DMedina559/bsm-market`` source exists unless disabled in settings."""
         if self._default_source_checked:
             return False
         async with self._seed_lock:
@@ -209,9 +217,6 @@ class MarketplaceService:
             ):
                 self._default_source_checked = True
                 return False
-            if self.app_context.settings.get(DEFAULT_MARKETPLACE_SEEDED_SETTING, False):
-                self._default_source_checked = True
-                return False
 
             created = False
             async with self.app_context.storage.write_lock:
@@ -220,11 +225,7 @@ class MarketplaceService:
                     existing = await repo.list_sources(session)
                     already_present = any(
                         src.name == DEFAULT_MARKETPLACE_SOURCE_NAME
-                        or (
-                            src.source_type == "github"
-                            and src.location.lower()
-                            == DEFAULT_MARKETPLACE_SOURCE_REPO.lower()
-                        )
+                        or _is_default_source(src)
                         for src in existing
                     )
                     if not already_present:
@@ -241,16 +242,6 @@ class MarketplaceService:
                         )
                         created = True
 
-            try:
-                await self.app_context.settings.set(
-                    DEFAULT_MARKETPLACE_SEEDED_SETTING, True
-                )
-            except Exception:
-                logger.warning(
-                    "Could not persist '%s' setting after seeding default marketplace source.",
-                    DEFAULT_MARKETPLACE_SEEDED_SETTING,
-                    exc_info=True,
-                )
             self._default_source_checked = True
             return created
 
@@ -463,6 +454,20 @@ class MarketplaceService:
                     allow_insecure=effective_insecure,
                 )
 
+            if _is_default_source(snapshot):
+                if (
+                    normalized_location is not None
+                    and normalized_location.lower() != snapshot.location.lower()
+                ):
+                    raise UserInputError(
+                        "The default BSM Marketplace repository cannot be changed. "
+                        "Disable it or add a new source instead."
+                    )
+                if mode is not None and mode != snapshot.mode:
+                    raise UserInputError(
+                        "The default BSM Marketplace source mode cannot be changed."
+                    )
+
             cleaned_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
             if ref is not None and not cleaned_ref:
                 clear_ref = True
@@ -616,11 +621,17 @@ class MarketplaceService:
         async with self._source_lock(source_id):
             async with self.app_context.storage.write_lock:
                 async with self.app_context.storage.transaction() as session:
-                    deleted = (
-                        await self.app_context.storage.marketplace_repo.delete_source(
-                            session, source_id
+                    repo = self.app_context.storage.marketplace_repo
+                    existing = await repo.get_source(session, source_id)
+                    if existing is None:
+                        deleted = False
+                    elif _is_default_source(existing):
+                        raise UserInputError(
+                            "The default BSM Marketplace source cannot be deleted. "
+                            "Disable it instead."
                         )
-                    )
+                    else:
+                        deleted = await repo.delete_source(session, source_id)
             if not deleted:
                 raise ResourceNotFoundError(
                     f"Marketplace source '{source_id}' not found."

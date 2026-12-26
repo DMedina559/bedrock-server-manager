@@ -7,7 +7,7 @@ The BSM Marketplace lets administrators connect plugin and theme catalogs (local
 ## Quick Start (Web UI)
 
 1. Open **Global → BSM Marketplace** in the navigation sidebar.
-   - On first use, BSM automatically registers the official **BSM Marketplace** catalog (`DMedina559/bsm-market`) so you can browse and install plugins and themes right away. If you delete the default source, BSM remembers that it was already seeded (`marketplace.default_source_seeded`) and will not re-create it. To disable automatic seeding on fresh installs, set `marketplace.seed_default_source` to `false`.
+   - On first use, BSM automatically registers the built-in **BSM Marketplace** catalog (`DMedina559/bsm-market`) so you can browse and install plugins and themes right away. The default source cannot be deleted or retargeted, but can be disabled and re-enabled at any time from **Manage Sources** (or via `PATCH /api/marketplace/sources/{source_id}`). To disable automatic seeding on fresh installs, set `marketplace.seed_default_source` to `false`.
 2. (Optional) Click **Manage Sources → Add Source** to connect additional catalogs.
 3. Pick a source type (`Local Directory`, `GitHub Repository`, or `HTTP/HTTPS Catalog`), enter its location, and save.
    - BSM validates and fetches the catalog before persisting the source (unless `sync_immediately` is disabled).
