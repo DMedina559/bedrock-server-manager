@@ -298,3 +298,217 @@ async def test_invalid_shutdown_receipt_preserves_control_record(tmp_path, monke
     with pytest.raises(ServerStopError, match="Invalid shutdown response"):
         await stop_local(paths)
     assert paths.control_file.exists()
+
+
+async def test_restart_requires_permission_and_supports_integration_tokens(
+    app_context, test_app, unauth_client, auth_client, admin_auth_client
+):
+    from tests.web.helpers import issue_token
+
+    runtime, server = attach_runtime(app_context, test_app)
+    runtime.configure(restart_supported=True, hosting_mode="detached", debug=True)
+
+    status_resp = await admin_auth_client.get("/api/runtime")
+    assert status_resp.status_code == 200
+    status_body = status_resp.json()
+    assert status_body["hosting_mode"] == "detached"
+    assert status_body["debug"] is True
+    assert status_body["reload_enabled"] is False
+    assert status_body["restart_supported"] is True
+    assert status_body["restart_requested"] is False
+    assert status_body["restart_reason"] is None
+
+    assert (
+        await unauth_client.post("/api/runtime/restart", json={})
+    ).status_code == 401
+    assert (await auth_client.post("/api/runtime/restart", json={})).status_code == 403
+
+    # Integration token without runtime:restart is rejected; with runtime:restart succeeds.
+    without_perm = await issue_token(
+        admin_auth_client,
+        {"name": "no-restart", "permissions": ["runtime:read"]},
+    )
+    assert (
+        await unauth_client.post(
+            "/api/runtime/restart",
+            json={},
+            headers={"Authorization": f"Bearer {without_perm['token']}"},
+        )
+    ).status_code == 403
+
+    with_perm = await issue_token(
+        admin_auth_client,
+        {"name": "allow-restart", "permissions": ["runtime:restart"]},
+    )
+    response = await unauth_client.post(
+        "/api/runtime/restart",
+        json={},
+        headers={"Authorization": f"Bearer {with_perm['token']}"},
+    )
+    assert response.status_code == 202, response.text
+    payload = response.json()
+    assert payload["status"] == "accepted"
+    assert payload["restart_requested"] is True
+    assert payload["restart_reason"] == "administrator"
+    assert payload["shutdown_requested"] is False
+    assert payload["phase"] == "stopping"
+    assert server.should_exit
+
+    # Duplicate restart request is idempotent and preserves the original reason.
+    duplicate = await admin_auth_client.post("/api/runtime/restart", json={})
+    assert duplicate.status_code == 202
+    assert duplicate.json() == payload
+
+    # Other API mutations are rejected while restarting.
+    assert (
+        await admin_auth_client.post("/api/server/install", json={})
+    ).status_code == 503
+
+
+async def test_restart_unsupported_or_unmanaged_returns_503(
+    app_context, test_app, admin_auth_client
+):
+    assert (
+        await admin_auth_client.post("/api/runtime/restart", json={})
+    ).status_code == 503
+
+    runtime, server = attach_runtime(app_context, test_app)
+    assert runtime.snapshot().restart_supported is False
+    assert (
+        await admin_auth_client.post("/api/runtime/restart", json={})
+    ).status_code == 503
+    assert not server.should_exit
+
+
+async def test_local_restart_capability_is_scoped_and_loopback_only(
+    app_context, test_app, running_app, unauth_client
+):
+    from httpx2 import ASGITransport, AsyncClient
+
+    runtime, server = attach_runtime(app_context, test_app)
+    runtime.configure(restart_supported=True)
+
+    # Cross-capability and invalid tokens must fail.
+    for headers in (
+        {"X-BSM-Restart-Token": "invalid"},
+        {"X-BSM-Restart-Token": runtime._token},
+        {"X-BSM-Restart-Token": runtime._readiness_token},
+    ):
+        assert (
+            await unauth_client.post("/api/runtime/restart", json={}, headers=headers)
+        ).status_code == 401
+
+    restart_headers = {"X-BSM-Restart-Token": runtime._restart_token}
+    assert (
+        await unauth_client.get("/api/runtime", headers=restart_headers)
+    ).status_code == 401
+    assert (
+        await unauth_client.post(
+            "/api/runtime/shutdown", json={}, headers=restart_headers
+        )
+    ).status_code == 401
+    assert (
+        await unauth_client.get("/api/health", headers=restart_headers)
+    ).status_code == 401
+
+    # Remote peer must be rejected with 403 even with the valid local token.
+    async with AsyncClient(
+        transport=ASGITransport(app=running_app, client=("203.0.113.10", 12345)),
+        base_url="http://testserver",
+    ) as remote_client:
+        assert (
+            await remote_client.post(
+                "/api/runtime/restart", json={}, headers=restart_headers
+            )
+        ).status_code == 403
+
+    # Valid loopback local restart succeeds and never leaks token.
+    response = await unauth_client.post(
+        "/api/runtime/restart", json={}, headers=restart_headers
+    )
+    assert response.status_code == 202
+    assert response.json()["restart_reason"] == "local_cli"
+    assert response.json()["restart_requested"] is True
+    assert runtime._restart_token not in response.text
+    assert server.should_exit
+
+
+async def test_competing_shutdown_and_restart_requests(
+    app_context, test_app, admin_auth_client
+):
+    # Case 1: Shutdown pending -> restart returns 409 Conflict.
+    runtime, _ = attach_runtime(app_context, test_app)
+    runtime.configure(restart_supported=True)
+    assert (
+        await admin_auth_client.post("/api/runtime/shutdown", json={})
+    ).status_code == 202
+    conflict = await admin_auth_client.post("/api/runtime/restart", json={})
+    assert conflict.status_code == 409
+
+    # Case 2: Restart pending -> shutdown cancels restart and wins.
+    runtime2, _ = attach_runtime(app_context, test_app)
+    runtime2.configure(restart_supported=True)
+    restart_resp = await admin_auth_client.post("/api/runtime/restart", json={})
+    assert restart_resp.status_code == 202
+    assert restart_resp.json()["restart_requested"] is True
+
+    shutdown_resp = await admin_auth_client.post("/api/runtime/shutdown", json={})
+    assert shutdown_resp.status_code == 202
+    body = shutdown_resp.json()
+    assert body["shutdown_requested"] is True
+    assert body["shutdown_reason"] == "administrator"
+    assert body["restart_requested"] is False
+    assert body["restart_reason"] is None
+    assert not runtime2.should_restart
+
+
+async def test_restart_loop_rate_limit_returns_429(
+    app_context, test_app, admin_auth_client
+):
+    from bedrock_server_manager.web.runtime import WebHostController
+
+    now = [100.0]
+    host = WebHostController(
+        max_restarts=2,
+        restart_window_seconds=60.0,
+        clock=lambda: now[0],
+    )
+    for _ in range(2):
+        runtime, _ = attach_runtime(app_context, test_app)
+        host.bind_runtime(runtime)
+        resp = await admin_auth_client.post("/api/runtime/restart", json={})
+        assert resp.status_code == 202
+        now[0] += 5.0
+
+    runtime3, server3 = attach_runtime(app_context, test_app)
+    host.bind_runtime(runtime3)
+    limited = await admin_auth_client.post("/api/runtime/restart", json={})
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert not server3.should_exit
+    assert not runtime3.should_restart
+
+    # Once the window elapses, restarts are allowed again.
+    now[0] += 60.0
+    allowed = await admin_auth_client.post("/api/runtime/restart", json={})
+    assert allowed.status_code == 202
+    assert server3.should_exit
+
+
+def test_external_asgi_opt_in_restart_callback():
+    exits: list[str] = []
+    restarts: list[str] = []
+    runtime = WebRuntime(hosting_mode="external_asgi", restart_supported=False)
+    assert runtime.snapshot().hosting_mode == "external_asgi"
+    assert runtime.snapshot().restart_supported is False
+
+    runtime.attach(
+        lambda: exits.append("exit"),
+        request_restart=lambda: restarts.append("restart"),
+    )
+    runtime.ready()
+    assert runtime.snapshot().restart_supported is True
+    receipt = runtime.request_restart("administrator")
+    assert receipt.restart_requested is True
+    assert restarts == ["restart"]
+    assert exits == []

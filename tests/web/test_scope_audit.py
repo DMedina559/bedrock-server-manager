@@ -46,6 +46,7 @@ def test_conditional_access_contract_has_actual_capabilities(core_openapi_schema
     for path, method, permission, local in (
         ("/api/health", "get", "health:read", "LocalReadiness"),
         ("/api/runtime/shutdown", "post", "runtime:shutdown", "APIKeyHeader"),
+        ("/api/runtime/restart", "post", "runtime:restart", "LocalRestart"),
     ):
         operation = document["paths"][path][method]
         alternatives = operation["x-bsm-access"]["credential_alternatives"]

@@ -210,3 +210,54 @@ async def test_foreground_runtime_shutdown_exits_cleanly(web_process_config, tmp
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+
+
+async def test_foreground_web_cli_restart_rotates_generation_same_pid(
+    web_process_config, tmp_path
+):
+    from bedrock_server_manager.web.control import ControlRecord
+
+    config, command, environment, port = web_process_config
+    log = tmp_path / "restart-web.log"
+    with log.open("wb") as output:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            "web",
+            "start",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            env=environment,
+            stdout=output,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            await wait_for_http(port, process)
+            control_path = config / "runtime" / "web_server.control.json"
+            before = ControlRecord.model_validate_json(control_path.read_text())
+            assert before.pid == process.pid
+            assert before.restart_token is not None
+
+            restart_out = await run_cli(command, environment, "web", "restart")
+            assert "restarted" in restart_out.lower()
+
+            after = ControlRecord.model_validate_json(control_path.read_text())
+            assert after.pid == before.pid
+            assert after.instance_id != before.instance_id
+            assert after.token.get_secret_value() != before.token.get_secret_value()
+            assert after.restart_token is not None
+            assert (
+                after.restart_token.get_secret_value()
+                != before.restart_token.get_secret_value()
+            )
+
+            stop_out = await run_cli(command, environment, "web", "stop")
+            assert "stopped" in stop_out.lower()
+            await asyncio.wait_for(process.wait(), 20)
+            assert process.returncode == 0, log.read_text(errors="replace")
+            assert not control_path.exists()
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
