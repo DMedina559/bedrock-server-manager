@@ -2,8 +2,8 @@
 
 from typing import Literal
 
-from .models import EventDefinition, EventModel
-from .registry import builtin_events
+from ..models import EventDefinition, EventModel
+from ..registry import builtin_events
 
 
 class BackupActivity(EventModel):

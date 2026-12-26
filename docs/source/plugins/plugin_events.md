@@ -668,7 +668,7 @@ async def some_function(self, server_name, player_count, players, request, resul
 |----------|------|
 | `server_name` | `str` |
 | `player_count` | `int` |
-| `players` | `list[bedrock_server_manager.events.player.PlayerPresence] | list[bedrock_server_manager.models.common.PlayerInfo]` |
+| `players` | `list[bedrock_server_manager.events.builtin.player.PlayerPresence] | list[bedrock_server_manager.models.common.PlayerInfo]` |
 | `request` | `PlayerSnapshot | UpdateServerPlayerStatsRequest` |
 | `result` | `PlayerChangeResult | UpdateServerPlayerStatsResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -1564,7 +1564,7 @@ async def some_function(self, server_name, player_count, players, request, event
 |----------|------|
 | `server_name` | `str` |
 | `player_count` | `int` |
-| `players` | `list[bedrock_server_manager.events.player.PlayerPresence] | list[bedrock_server_manager.models.common.PlayerInfo]` |
+| `players` | `list[bedrock_server_manager.events.builtin.player.PlayerPresence] | list[bedrock_server_manager.models.common.PlayerInfo]` |
 | `request` | `PlayerSnapshot | UpdateServerPlayerStatsRequest` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |

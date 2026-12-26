@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 from ..credentials import atomic_json, private_directory
 from ..error import BackupRestoreError
-from ..events.backup import BackupActivity
+from ..events.builtin.backup import BackupActivity
 from ..models.common import CleanupResult
 from ..utils.io import temporary_directory
 from ..utils.progress import report_stage

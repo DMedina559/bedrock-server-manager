@@ -276,7 +276,7 @@ async def _maintain_assurance(backups: Any):
         await run_in_thread(backups.catalog.save, value)
         for alert in health.alerts:
             if alert["id"] not in old:
-                from ..events.backup import BackupAttention
+                from ..events.builtin.backup import BackupAttention
 
                 if backups.server.events is not None:
                     await backups.server.events.emit(

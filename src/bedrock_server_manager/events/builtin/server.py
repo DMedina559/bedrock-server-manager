@@ -4,8 +4,8 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field
 
-from .models import EventDefinition, EventModel
-from .registry import builtin_events
+from ..models import EventDefinition, EventModel
+from ..registry import builtin_events
 
 
 class StatusRequest(EventModel):

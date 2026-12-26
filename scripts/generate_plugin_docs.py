@@ -12,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from bedrock_server_manager.events import server as status_events  # noqa: E402, F401
+from bedrock_server_manager.events.builtin import (  # noqa: E402, F401
+    server as status_events,
+)
 from bedrock_server_manager.events.registry import builtin_events  # noqa: E402
 from bedrock_server_manager.plugins.api_bridge import create_app_api  # noqa: E402
 from bedrock_server_manager.plugins.api_types import API_METHODS  # noqa: E402

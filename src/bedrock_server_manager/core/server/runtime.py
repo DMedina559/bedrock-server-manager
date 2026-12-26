@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable
 from uuid import uuid4
 
 from ...error import BackupRestoreError, SendCommandError, ServerProcessError
-from ...events.player import PlayerSnapshot, publish_player_snapshot
+from ...events.builtin.player import PlayerSnapshot, publish_player_snapshot
 from ...logging import RepeatedFailureReporter
 from ...utils.threads import run_in_thread
 

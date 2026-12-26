@@ -240,7 +240,7 @@ async def test_core_status_and_player_events_do_not_use_api_facade(
     app_context, real_bedrock_server, monkeypatch
 ):
     from bedrock_server_manager.context import AppContext
-    from bedrock_server_manager.events.player import (
+    from bedrock_server_manager.events.builtin.player import (
         PlayerSnapshot,
         publish_player_snapshot,
     )

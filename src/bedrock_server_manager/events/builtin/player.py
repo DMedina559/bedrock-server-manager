@@ -4,9 +4,9 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from .models import EventDefinition, EventModel, EventRecord
-from .publisher import EventPublisher
-from .registry import builtin_events
+from ..models import EventDefinition, EventModel, EventRecord
+from ..publisher import EventPublisher
+from ..registry import builtin_events
 
 
 class PlayerPresence(EventModel):

@@ -15,8 +15,8 @@ from bedrock_server_manager.events import (
     PlayerSnapshot,
     trigger_event,
 )
+from bedrock_server_manager.events.builtin.player import publish_player_snapshot
 from bedrock_server_manager.events.models import EventDelivery
-from bedrock_server_manager.events.player import publish_player_snapshot
 from bedrock_server_manager.models.common import DeliveryResult
 
 

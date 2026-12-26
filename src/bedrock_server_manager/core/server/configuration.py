@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, cast
 from pydantic import JsonValue
 
 from ...error import APICancelledError, ConfigurationError, MissingArgumentError
+from ...events.builtin.server import StatusRequest, StatusResult
 from ...events.bus import correlation_scope
 from ...events.control import CancellableEvent
 from ...events.publisher import EventPublisher
-from ...events.server import StatusRequest, StatusResult
 from ...services.server_service import ServerService
 from ...state.models import ServerConfigState
 
