@@ -10,7 +10,8 @@ from zipfile import ZipFile
 import pytest
 from aiohttp import web
 
-from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.core.system import base as system_base
+from bedrock_server_manager.error import InternetConnectivityError, UserInputError
 from bedrock_server_manager.marketplace.credentials import (
     has_source_token,
     load_source_token,
@@ -24,6 +25,11 @@ from bedrock_server_manager.marketplace.security import (
     is_version_compatible,
     validate_github_repo,
     validate_remote_url,
+)
+from bedrock_server_manager.marketplace.service import (
+    DEFAULT_MARKETPLACE_SEEDED_SETTING,
+    DEFAULT_MARKETPLACE_SOURCE_NAME,
+    DEFAULT_MARKETPLACE_SOURCE_REPO,
 )
 
 STANDALONE_TEMPLATE = '''"""Sample marketplace plugin."""
@@ -65,6 +71,27 @@ def _make_zip_bytes(entries: dict[str, bytes | str]) -> bytes:
         for name, data in entries.items():
             archive.writestr(name, data)
     return buf.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _disable_default_marketplace_seed(request, monkeypatch):
+    """Disable automatic default-source seeding unless a test explicitly tests it."""
+    if (
+        request.node.name
+        == "test_default_marketplace_source_seeded_once_and_respects_deletion"
+    ):
+        return
+    if "app_context" not in request.fixturenames:
+        return
+    app_context = request.getfixturevalue("app_context")
+    orig_get = app_context.settings.get
+
+    def _patched_get(key, default=None):
+        if key == "marketplace.seed_default_source":
+            return False
+        return orig_get(key, default)
+
+    monkeypatch.setattr(app_context.settings, "get", _patched_get)
 
 
 def test_security_url_repo_and_version_helpers():
@@ -1409,3 +1436,105 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
     )
     assert ambig_inst.status_code == 400
     assert "kind" in ambig_inst.text.lower()
+
+
+async def test_default_marketplace_source_seeded_once_and_respects_deletion(
+    admin_auth_client, app_context
+):
+    """First access seeds DMedina559/bsm-market; deleting it does not re-seed."""
+    list_resp = await admin_auth_client.get("/api/marketplace/sources")
+    assert list_resp.status_code == 200, list_resp.text
+    sources = list_resp.json()["sources"]
+    assert len(sources) == 1
+    default_src = sources[0]
+    assert default_src["name"] == DEFAULT_MARKETPLACE_SOURCE_NAME
+    assert default_src["source_type"] == "github"
+    assert default_src["mode"] == "catalog"
+    assert default_src["location"] == DEFAULT_MARKETPLACE_SOURCE_REPO
+    assert default_src["enabled"] is True
+    assert app_context.settings.get(DEFAULT_MARKETPLACE_SEEDED_SETTING) is True
+
+    # Deleting the default source should not cause it to be re-created on subsequent reads.
+    del_resp = await admin_auth_client.delete(
+        f"/api/marketplace/sources/{default_src['id']}"
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    list_after = await admin_auth_client.get("/api/marketplace/sources")
+    assert list_after.status_code == 200, list_after.text
+    assert list_after.json()["sources"] == []
+
+
+async def test_marketplace_internet_connectivity_precheck(
+    admin_auth_client, app_context, tmp_path, monkeypatch
+):
+    """Remote marketplace operations fail fast with 503 when offline; local & catalog refresh degrade gracefully."""
+
+    async def _offline(*_args, **_kwargs):
+        raise InternetConnectivityError("No internet connection detected.")
+
+    monkeypatch.setattr(system_base, "check_internet_connectivity", _offline)
+
+    # Creating a remote GitHub source with sync_immediately=True fails fast with 503.
+    create_remote = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Offline GitHub",
+            "source_type": "github",
+            "mode": "catalog",
+            "location": "DMedina559/bsm-market",
+            "sync_immediately": True,
+        },
+    )
+    assert create_remote.status_code == 503, create_remote.text
+
+    # Creating a remote source with sync_immediately=False succeeds (no network needed).
+    create_deferred = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Offline GitHub Deferred",
+            "source_type": "github",
+            "mode": "catalog",
+            "location": "DMedina559/bsm-market",
+            "sync_immediately": False,
+        },
+    )
+    assert create_deferred.status_code == 201, create_deferred.text
+    remote_id = create_deferred.json()["source"]["id"]
+
+    # Explicit single-source sync on the remote source returns 503.
+    sync_remote = await admin_auth_client.post(
+        f"/api/marketplace/sources/{remote_id}/sync"
+    )
+    assert sync_remote.status_code == 503, sync_remote.text
+
+    # Local sources still work completely offline.
+    local_dir = tmp_path / "offline_local"
+    local_dir.mkdir()
+    (local_dir / "offline_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    create_local = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Offline Local",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(local_dir),
+        },
+    )
+    assert create_local.status_code == 201, create_local.text
+
+    # Batch sync skips remote sources cleanly (recording last_error) while syncing local sources.
+    sync_all = await admin_auth_client.post("/api/marketplace/sources/sync")
+    assert sync_all.status_code == 200, sync_all.text
+    by_name = {s["name"]: s for s in sync_all.json()["sources"]}
+    assert by_name["Offline Local"]["last_error"] is None
+    assert by_name["Offline GitHub Deferred"]["last_error"]
+    assert "internet" in by_name["Offline GitHub Deferred"]["last_error"].lower()
+
+    # Browsing the catalog does not fail offline and still returns the local plugin.
+    catalog = await admin_auth_client.get("/api/marketplace/catalog")
+    assert catalog.status_code == 200, catalog.text
+    ids = [item["plugin_id"] for item in catalog.json()["plugins"]]
+    assert "offline_plug" in ids

@@ -16,12 +16,14 @@ from ..core.files import (
     DEFAULT_PLUGIN_UPLOAD_BYTES,
     DEFAULT_THEME_UPLOAD_BYTES,
 )
+from ..core.system import base as system_base
 from ..core.themes import (
     get_themes_dir,
     install_theme_stream,
     list_installed_custom_themes,
 )
 from ..error import (
+    InternetConnectivityError,
     OperationConflictError,
     ResourceNotFoundError,
     UserInputError,
@@ -56,6 +58,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CATALOG_CACHE_TTL_SECONDS = 900  # 15 minutes
 MAX_CONCURRENT_SOURCE_SYNCS = 4
+DEFAULT_MARKETPLACE_SOURCE_NAME = "BSM Marketplace"
+DEFAULT_MARKETPLACE_SOURCE_REPO = "DMedina559/bsm-market"
+DEFAULT_MARKETPLACE_SEEDED_SETTING = "marketplace.default_source_seeded"
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -116,6 +121,8 @@ class MarketplaceService:
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
+        self._seed_lock = asyncio.Lock()
+        self._default_source_checked = False
         if providers is not None:
             for provider in providers.values():
                 self.register_provider(provider)
@@ -148,8 +155,87 @@ class MarketplaceService:
     def _config_dir(self) -> str:
         return self.app_context.settings.config_dir
 
+    def _requires_internet(
+        self, source_type: str, *, allow_insecure: bool = False
+    ) -> bool:
+        """Return True when contacting ``source_type`` requires public internet access."""
+        if source_type == "local":
+            return False
+        if source_type == "http_catalog" and allow_insecure:
+            return False
+        provider = self._providers.get(source_type)
+        if provider is not None and getattr(provider, "allow_insecure_local", False):
+            return False
+        return True
+
+    async def _ensure_internet_connectivity(
+        self, source_type: str, *, allow_insecure: bool = False
+    ) -> None:
+        """Probe internet connectivity before remote marketplace operations."""
+        if not self._requires_internet(source_type, allow_insecure=allow_insecure):
+            return
+        await system_base.check_internet_connectivity()
+
+    async def ensure_default_source(self) -> bool:
+        """Seed the official ``DMedina559/bsm-market`` source once unless disabled or already seeded."""
+        if self._default_source_checked:
+            return False
+        async with self._seed_lock:
+            if self._default_source_checked:
+                return False
+            if not self.app_context.settings.get(
+                "marketplace.seed_default_source", True
+            ):
+                self._default_source_checked = True
+                return False
+            if self.app_context.settings.get(DEFAULT_MARKETPLACE_SEEDED_SETTING, False):
+                self._default_source_checked = True
+                return False
+
+            created = False
+            async with self.app_context.storage.write_lock:
+                async with self.app_context.storage.transaction() as session:
+                    repo = self.app_context.storage.marketplace_repo
+                    existing = await repo.list_sources(session)
+                    already_present = any(
+                        src.name == DEFAULT_MARKETPLACE_SOURCE_NAME
+                        or (
+                            src.source_type == "github"
+                            and src.location.lower()
+                            == DEFAULT_MARKETPLACE_SOURCE_REPO.lower()
+                        )
+                        for src in existing
+                    )
+                    if not already_present:
+                        await repo.create_source(
+                            session,
+                            name=DEFAULT_MARKETPLACE_SOURCE_NAME,
+                            source_type="github",
+                            mode="catalog",
+                            location=DEFAULT_MARKETPLACE_SOURCE_REPO,
+                            ref=None,
+                            enabled=True,
+                            allow_insecure=False,
+                            has_credentials=False,
+                        )
+                        created = True
+
+            try:
+                await self.app_context.settings.set(
+                    DEFAULT_MARKETPLACE_SEEDED_SETTING, True
+                )
+            except Exception:
+                logger.warning(
+                    "Could not persist '%s' setting after seeding default marketplace source.",
+                    DEFAULT_MARKETPLACE_SEEDED_SETTING,
+                    exc_info=True,
+                )
+            self._default_source_checked = True
+            return created
+
     async def list_sources(self) -> list[dict[str, Any]]:
         """Return all configured marketplace sources without exposing secrets."""
+        await self.ensure_default_source()
         async with self.app_context.storage.transaction() as session:
             sources = await self.app_context.storage.marketplace_repo.list_sources(
                 session
@@ -217,6 +303,9 @@ class MarketplaceService:
         prefetched_etag: str | None = None
         prefetched_at: datetime | None = None
         if sync_immediately and enabled:
+            await self._ensure_internet_connectivity(
+                source_type, allow_insecure=effective_insecure
+            )
             probe_snapshot = SourceSnapshot(
                 id="__probe__",
                 name=cleaned_name,
@@ -544,6 +633,10 @@ class MarketplaceService:
             token = await run_in_thread(load_source_token, self._config_dir, source_id)
             now = datetime.now(timezone.utc)
             try:
+                await self._ensure_internet_connectivity(
+                    source_snapshot.source_type,
+                    allow_insecure=source_snapshot.allow_insecure,
+                )
                 result = await provider.fetch_catalog(
                     source_snapshot, token=token, etag=request_etag
                 )
@@ -591,11 +684,50 @@ class MarketplaceService:
     async def sync_all_sources(self, *, force: bool = False) -> list[dict[str, Any]]:
         """Sync all enabled marketplace sources concurrently, isolating per-source failures."""
         sources = await self.list_sources()
+        enabled_remote = [
+            src
+            for src in sources
+            if src["enabled"]
+            and self._requires_internet(
+                src["source_type"],
+                allow_insecure=bool(src.get("allow_insecure", False)),
+            )
+        ]
+        internet_error: str | None = None
+        if enabled_remote:
+            try:
+                await system_base.check_internet_connectivity()
+            except InternetConnectivityError as error:
+                internet_error = str(error) or "No internet connectivity."
+                logger.warning(
+                    "Skipping remote marketplace sync; internet connectivity check failed: %s",
+                    internet_error,
+                )
+
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_SOURCE_SYNCS)
 
         async def _sync_one(source: dict[str, Any]) -> dict[str, Any] | None:
             if not source["enabled"]:
                 return source
+            if internet_error is not None and self._requires_internet(
+                source["source_type"],
+                allow_insecure=bool(source.get("allow_insecure", False)),
+            ):
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        await self.app_context.storage.marketplace_repo.save_sync_state(
+                            session,
+                            source["id"],
+                            etag=None,
+                            cached_catalog=None,
+                            last_synced_at=None,
+                            last_error=internet_error,
+                            update_etag=False,
+                        )
+                try:
+                    return await self.get_source(source["id"])
+                except ResourceNotFoundError:
+                    return None
             async with semaphore:
                 try:
                     return await self.sync_source(source["id"], force=force)
@@ -630,6 +762,7 @@ class MarketplaceService:
         refresh: bool = False,
     ) -> dict[str, Any]:
         """Return aggregated marketplace items enriched with install/update state."""
+        await self.ensure_default_source()
         sources: list["MarketplaceSource"] | None = None
         installations_list: list["MarketplaceInstallation"] | None = None
 
@@ -655,9 +788,46 @@ class MarketplaceService:
                     installations_list = await repo.list_installations(session)
 
             if stale:
+                stale_remote = [
+                    src
+                    for src in stale
+                    if self._requires_internet(
+                        src.source_type,
+                        allow_insecure=bool(getattr(src, "allow_insecure", False)),
+                    )
+                ]
+                internet_error: str | None = None
+                if stale_remote:
+                    try:
+                        await system_base.check_internet_connectivity()
+                    except InternetConnectivityError as error:
+                        internet_error = str(error) or "No internet connectivity."
+                        logger.warning(
+                            "Skipping lazy remote marketplace sync; internet connectivity check failed: %s",
+                            internet_error,
+                        )
+
                 semaphore = asyncio.Semaphore(MAX_CONCURRENT_SOURCE_SYNCS)
 
                 async def _lazy_sync(src: "MarketplaceSource") -> None:
+                    if internet_error is not None and self._requires_internet(
+                        src.source_type,
+                        allow_insecure=bool(getattr(src, "allow_insecure", False)),
+                    ):
+                        async with self.app_context.storage.write_lock:
+                            async with (
+                                self.app_context.storage.transaction() as session
+                            ):
+                                await self.app_context.storage.marketplace_repo.save_sync_state(
+                                    session,
+                                    src.id,
+                                    etag=None,
+                                    cached_catalog=None,
+                                    last_synced_at=None,
+                                    last_error=internet_error,
+                                    update_etag=False,
+                                )
+                        return
                     async with semaphore:
                         try:
                             await self.sync_source(src.id, force=False)
@@ -922,6 +1092,10 @@ class MarketplaceService:
             )
 
         provider = self.get_provider(source_snapshot.source_type)
+        await self._ensure_internet_connectivity(
+            source_snapshot.source_type,
+            allow_insecure=source_snapshot.allow_insecure,
+        )
         token = await run_in_thread(load_source_token, self._config_dir, source_id)
         if target_entry.kind == "theme":
             max_bytes = int(
