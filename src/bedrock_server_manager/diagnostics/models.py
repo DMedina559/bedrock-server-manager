@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..db.protocols import StorageDiagnostics as StorageDiagnostics
 from ..events.models import EventDiagnostics, EventOptions, EventSubscriptions
 from ..events.operations import OperationActivity
 
@@ -110,28 +111,6 @@ class StateDiagnostics(DiagnosticModel):
     counts: dict[str, int]
     oldest_pending_age_seconds: float | None = None
     pending_changes: dict[str, int]
-
-
-class StorageDiagnostics(DiagnosticModel):
-    kind: Literal["storage"] = "storage"
-    attempts: int = 0
-    successes: int = 0
-    failures: int = 0
-    active: int = 0
-    last_success_at: float | None = None
-    last_duration_ms: float | None = None
-    last_error_type: str | None = None
-    lock_wait_ms: float | None = None
-    total_lock_wait_ms: float = 0
-    max_lock_wait_ms: float = 0
-    lock_waiters: int = 0
-    reload_attempts: int = 0
-    reload_successes: int = 0
-    reload_failures: int = 0
-    reload_active: bool = False
-    last_reload_at: float | None = None
-    last_reload_duration_ms: float | None = None
-    last_reload_error_type: str | None = None
 
 
 class EventsDiagnostics(DiagnosticModel):

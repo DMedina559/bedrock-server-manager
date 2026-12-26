@@ -5,6 +5,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Literal
 
+UserRole = Literal["admin", "moderator", "user"]
+
 
 class Permission(StrEnum):
     HEALTH_READ = "health:read"

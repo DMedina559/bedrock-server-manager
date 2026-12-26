@@ -65,7 +65,7 @@ class SchedulerRepository:
                     )
                 )
             elif row.configuration != config:
-                from ...scheduler.runner import has_active_lease
+                from ..protocols import has_active_lease
 
                 row.configuration = config
                 previous_state = dict(row.state)
@@ -80,9 +80,9 @@ class SchedulerRepository:
 
     @staticmethod
     def _activation(config):
-        from ...scheduler.runner import activation
+        from ..protocols import schedule_activation
 
-        return activation(config)
+        return schedule_activation(config)
 
     async def mutate(self, name, callback):
         """Serialize cursor transitions with configuration changes and deletion."""
@@ -160,7 +160,7 @@ class SchedulerRepository:
         return result
 
     async def delete(self, name):
-        from ...scheduler.runner import has_active_lease
+        from ..protocols import has_active_lease
 
         async with self._write((name,)) as session:
             row = await session.get(Schedule, name)
@@ -304,7 +304,7 @@ class SchedulerRepository:
                 row.status = "interrupted"
                 row.finished_at = datetime.now(timezone.utc).isoformat()
                 row.error = "Application stopped before the task completed."
-            from ...scheduler.runner import clear_lease
+            from ..protocols import clear_lease
 
             schedules = (await session.execute(select(Schedule))).scalars().all()
             for row in schedules:

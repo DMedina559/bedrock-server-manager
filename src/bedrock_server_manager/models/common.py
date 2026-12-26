@@ -20,6 +20,8 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 
 from ..events.models import DeliveryResult as DeliveryResult
+from ..permissions import UserRole as UserRole
+from ..state.revision import StateRevision as StateRevision
 
 NonEmptyStr = Annotated[str, Field(strict=True, min_length=1, pattern=r".*\S.*")]
 _MAX_UINT64 = (1 << 64) - 1
@@ -55,7 +57,6 @@ ServerName = Annotated[
     Field(strict=True, min_length=1, pattern=r"^[a-zA-Z0-9_-]+$", examples=["example"]),
 ]
 ResourceID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
-UserRole = Literal["admin", "moderator", "user"]
 ContentCategory = Literal["worlds", "addons"]
 
 
@@ -150,21 +151,6 @@ class DataContract(BaseModel):
         validate_default=True,
         allow_inf_nan=False,
     )
-
-
-class StateRevision(DataContract):
-    """Optional for legacy producers; compare revisions only within an epoch."""
-
-    epoch: str | None = None
-    revision: int | None = Field(default=None, ge=1, le=2**53 - 1)
-
-    @model_validator(mode="after")
-    def validate_revision_pair(self) -> Self:
-        if self.epoch is not None and not self.epoch.strip():
-            raise ValueError("epoch must not be blank")
-        if (self.epoch is None) != (self.revision is None):
-            raise ValueError("epoch and revision must be supplied together")
-        return self
 
 
 class FailureInfo(DataContract):

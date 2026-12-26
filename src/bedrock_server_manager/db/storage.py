@@ -21,12 +21,12 @@ from pydantic import BaseModel
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..diagnostics.models import StorageDiagnostics
 from ..error import BSMError, StorageError
 from ..state.app_state import AppState
 from ..state.changeset import ChangeSet
 from ..state.models import ServerConfigState, json_equal
 from ..state.settings import SettingsState
+from .protocols import StorageDiagnosticObserver, StorageDiagnostics
 from .repositories import (
     AuditLogRepository,
     MarketplaceRepository,
@@ -39,7 +39,6 @@ from .repositories import (
 )
 
 if TYPE_CHECKING:
-    from ..diagnostics.service import Diagnostics
     from .database import Database
 
 Record = TypeVar("Record", bound=BaseModel)
@@ -68,7 +67,7 @@ class Storage:
         self.player_repo = PlayerRepository()
         self.audit_log_repo = AuditLogRepository()
         self._flush_lock = asyncio.Lock()
-        self.diagnostics: Diagnostics | None = None
+        self.diagnostics: StorageDiagnosticObserver | None = None
         self.telemetry = StorageDiagnostics()
         self.custom_settings_validator: (
             Callable[[str, dict, dict, str | None], dict] | None

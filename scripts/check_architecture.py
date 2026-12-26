@@ -147,6 +147,43 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(f"{PACKAGE_NAME}.error",),
         check_submodules=True,
     ),
+    # --- Foundation: state & persistence ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.state.revision",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.state.primitives",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.db.protocols",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.db.database",
+        layer="foundation",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.db.protocols",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.db",
+        layer="foundation",
+        forbid_prefixes=(
+            *HOST_LAYERS,
+            f"{PACKAGE_NAME}.diagnostics",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.marketplace",
+        ),
+        check_submodules=True,
+    ),
 )
 
 
@@ -333,11 +370,16 @@ def check_refs_against_rule(
 
 def _target_files_for_rule(rule: BoundaryRule) -> list[Path]:
     resolved = path_for_module(rule.module)
-    if resolved is None:
-        return []
-    if not rule.check_submodules or resolved.name != "__init__.py":
-        return [resolved]
-    return sorted(resolved.parent.rglob("*.py"))
+    if resolved is not None:
+        if not rule.check_submodules or resolved.name != "__init__.py":
+            return [resolved]
+        return sorted(resolved.parent.rglob("*.py"))
+    if rule.check_submodules and rule.module.startswith(PACKAGE_NAME + "."):
+        rel_parts = rule.module.split(".")[1:]
+        dir_candidate = PACKAGE_ROOT.joinpath(*rel_parts)
+        if dir_candidate.is_dir():
+            return sorted(dir_candidate.rglob("*.py"))
+    return []
 
 
 def check_architecture(

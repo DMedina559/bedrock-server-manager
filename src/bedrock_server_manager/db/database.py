@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from ..error import ConfigurationError
+from .protocols import MigrationConfig
 
 logger = logging.getLogger(__name__)
 
@@ -56,17 +57,31 @@ class Database:
     :ivar _tables_created: Flag indicating if tables have been created.
     """
 
-    def __init__(self, db_url: str):
+    def __init__(
+        self,
+        db_url: str,
+        *,
+        migration_config: MigrationConfig | None = None,
+    ):
         """Initialize the Database instance.
 
         :param db_url: The database connection URL.
+        :param migration_config: Optional Alembic configuration override.
         """
         self.db_url = db_url
+        self.migration_config = migration_config or MigrationConfig(
+            removed_revisions=REMOVED_PRE_4_0_REVISIONS
+        )
         self.schema_revision: str | None = None
         self.engine: AsyncEngine | None = None
         self.SessionLocal: async_sessionmaker[AsyncSession] | None = None
         self._tables_created = False
         self._init_lock: asyncio.Lock | None = None
+
+    def _alembic_ini_path(self) -> str:
+        if self.migration_config.alembic_ini_path is not None:
+            return str(self.migration_config.alembic_ini_path)
+        return str(files("bedrock_server_manager").joinpath("db/alembic.ini"))
 
     async def check_health(self) -> bool:
         """Verify a database round trip without changing stored data."""
@@ -236,8 +251,7 @@ class Database:
         sync_url = self._get_sync_db_url()
         logging.getLogger("alembic").setLevel(logging.WARNING)
 
-        alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
-        alembic_cfg = Config(str(alembic_ini_path))
+        alembic_cfg = Config(self._alembic_ini_path())
         alembic_cfg.set_main_option("skip_logging_config", "true")
         alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
@@ -257,10 +271,7 @@ class Database:
     def _get_head_revision(self) -> str | None:
         """Return the current head revision from Alembic script directory."""
         try:
-            alembic_ini_path = files("bedrock_server_manager").joinpath(
-                "db/alembic.ini"
-            )
-            alembic_cfg = Config(str(alembic_ini_path))
+            alembic_cfg = Config(self._alembic_ini_path())
             alembic_cfg.set_main_option("skip_logging_config", "true")
             from alembic.script import ScriptDirectory
 
@@ -281,8 +292,7 @@ class Database:
         sync_url = self._get_sync_db_url()
         logging.getLogger("alembic").setLevel(logging.WARNING)
 
-        alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
-        alembic_cfg = Config(str(alembic_ini_path))
+        alembic_cfg = Config(self._alembic_ini_path())
         alembic_cfg.set_main_option("skip_logging_config", "true")
         alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
