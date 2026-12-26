@@ -327,6 +327,7 @@ ROLE_BASELINE = {
     "set_account_permissions": ["admin"],
     "set_account_server_access": ["admin"],
     "shutdown_web_runtime": ["admin"],
+    "restart_web_runtime": ["admin"],
     "verify_account_security": ["user", "moderator", "admin"],
     "verify_account_security_passkey": ["user", "moderator", "admin"],
     "upload_content_file": ["admin"],

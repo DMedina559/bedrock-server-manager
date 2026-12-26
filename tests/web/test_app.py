@@ -138,3 +138,42 @@ def test_core_openapi_routes_have_explicit_unique_ids_and_one_documented_group(
     assert (
         schema["paths"]["/api/health"]["get"]["operationId"] == "get_application_health"
     )
+
+
+def test_create_app_factory_sync_and_export(tmp_path, monkeypatch):
+    from bedrock_server_manager.config import bcm_config
+    from bedrock_server_manager.web import create_app as exported_create_app
+    from bedrock_server_manager.web.app import create_app
+
+    assert exported_create_app is create_app
+    config_dir = tmp_path / "cfg"
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr(bcm_config, "_custom_config_dir", str(config_dir))
+    monkeypatch.setattr(bcm_config, "_custom_data_dir", str(data_dir))
+    monkeypatch.setattr(
+        bcm_config, "_custom_db_url", f"sqlite:///{tmp_path / 'factory.db'}"
+    )
+
+    app = create_app(configure_logging=False)
+    assert app.title == "Bedrock Server Manager"
+    assert app.state.app_context.state_loaded is True
+    assert app.state.web_runtime is None
+    asyncio.run(app.state.app_context.db.shutdown())
+
+
+async def test_create_app_factory_inside_running_event_loop(tmp_path, monkeypatch):
+    """Uvicorn --factory invokes create_app() while an asyncio loop is already running."""
+    from bedrock_server_manager.config import bcm_config
+    from bedrock_server_manager.web.app import create_app
+
+    config_dir = tmp_path / "cfg_async"
+    data_dir = tmp_path / "data_async"
+    monkeypatch.setattr(bcm_config, "_custom_config_dir", str(config_dir))
+    monkeypatch.setattr(bcm_config, "_custom_data_dir", str(data_dir))
+    monkeypatch.setattr(
+        bcm_config, "_custom_db_url", f"sqlite:///{tmp_path / 'factory_async.db'}"
+    )
+
+    app = create_app(configure_logging=False)
+    async with app.router.lifespan_context(app):
+        assert app.state.app_context.is_ready is True

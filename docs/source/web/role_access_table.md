@@ -35,7 +35,7 @@ Administrators can leave an account's server access unrestricted (`all`) or rest
 ### Role and permission reference
 
 <!-- BEGIN GENERATED PERMISSIONS -->
-BSM defines 60 built-in permissions across 26 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
+BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
 
 | Permission | Category | `user` | `moderator` | `admin` | Server-scoped? | Delegatable to integration tokens? |
 |---|---|---|---|---|---|---|
@@ -77,6 +77,7 @@ BSM defines 60 built-in permissions across 26 categories, plus dynamic plugin pe
 | `properties:read` | properties | — | Yes | Yes | Yes | Yes |
 | `runtime:metrics` | runtime | Yes | Yes | Yes | No | Yes |
 | `runtime:read` | runtime | — | — | Yes | No | Yes |
+| `runtime:restart` | runtime | — | — | Yes | No | Yes |
 | `runtime:shutdown` | runtime | — | — | Yes | No | Yes |
 | `scheduler:manage` | scheduler | — | — | Yes | No | Yes |
 | `scheduler:read` | scheduler | — | — | Yes | No | Yes |
@@ -160,9 +161,9 @@ Your BSM role describes access to the manager; it does not grant Minecraft opera
 Inspect your own account profile and update your password.
 ```
 
-## Runtime shutdown
+## Runtime shutdown and restart
 
-Runtime status requires an administrator. Shutdown accepts administrator authentication or the private per-instance shutdown credential used by the local CLI. That credential grants shutdown only and must be protected with the configuration directory. See [runtime control](../extras/web_runtime.md).
+Runtime status requires an administrator (`runtime:read`). Shutdown (`runtime:shutdown`) and restart (`runtime:restart`) accept administrator authentication (including scoped integration tokens) or the separate private per-instance local credentials (`X-BSM-Shutdown-Token` and `X-BSM-Restart-Token`) used by the local CLI. Each local credential grants only its single route and must be protected with the configuration directory. See [runtime control](../extras/web_runtime.md).
 
 ## Grant access deliberately
 

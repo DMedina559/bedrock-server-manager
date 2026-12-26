@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,20 @@ class ControlRecord(BaseModel):
     port: int = Field(ge=1, le=65535)
     token: SecretStr
     readiness_token: SecretStr | None = None
+    restart_token: SecretStr | None = None
+
+    @property
+    def base_url(self) -> str:
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"http://{host}:{self.port}"
 
     @property
     def url(self) -> str:
-        host = f"[{self.host}]" if ":" in self.host else self.host
-        return f"http://{host}:{self.port}/api/runtime/shutdown"
+        return f"{self.base_url}/api/runtime/shutdown"
+
+    @property
+    def restart_url(self) -> str:
+        return f"{self.base_url}/api/runtime/restart"
 
 
 class ControlFiles:
@@ -98,24 +108,50 @@ class ControlFiles:
             port=port,
             token=self.runtime._token,
             readiness_token=self.runtime._readiness_token,
+            restart_token=self.runtime._restart_token,
         )
-        data = record.model_dump(mode="json", exclude={"token", "readiness_token"})
+        data = record.model_dump(
+            mode="json", exclude={"token", "readiness_token", "restart_token"}
+        )
         data["token"] = record.token.get_secret_value()
         data["readiness_token"] = self.runtime._readiness_token
+        data["restart_token"] = self.runtime._restart_token
         self._write("web_server.control.json", json.dumps(data))
         self._write("web_server.pid", str(record.pid))
+
+    def clear_record(self) -> None:
+        """Remove the published control record while retaining the OS lock and PID."""
+        if self._file is None:
+            return
+        target = self.directory / "web_server.control.json"
+        for attempt in range(5):
+            try:
+                target.unlink(missing_ok=True)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
 
     def _write(self, name: str, data: str) -> None:
         from ..credentials.storage import protect
 
         temporary = self.directory / f".{name}.{uuid4().hex}"
+        target = self.directory / name
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 protect(temporary)
                 stream.write(data)
-            os.replace(temporary, self.directory / name)
-            protect(self.directory / name)
+            for attempt in range(5):
+                try:
+                    os.replace(temporary, target)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
+            protect(target)
         finally:
             temporary.unlink(missing_ok=True)
 

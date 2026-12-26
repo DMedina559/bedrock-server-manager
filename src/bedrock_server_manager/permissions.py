@@ -63,6 +63,7 @@ class Permission(StrEnum):
     DOWNLOADS_PRUNE = "downloads:prune"
     RUNTIME_READ = "runtime:read"
     RUNTIME_SHUTDOWN = "runtime:shutdown"
+    RUNTIME_RESTART = "runtime:restart"
     BANS_READ = "bans:read"
     BANS_MANAGE = "bans:manage"
     CREDENTIALS_READ = "credentials:read"
@@ -306,6 +307,7 @@ PERMISSION_SPECS = MappingProxyType(
         Permission.RUNTIME_SHUTDOWN: PermissionSpec(
             "Shut down the hosting web runtime"
         ),
+        Permission.RUNTIME_RESTART: PermissionSpec("Restart the hosting web runtime"),
         Permission.BANS_READ: PermissionSpec(
             "Read server player bans", resource="server"
         ),

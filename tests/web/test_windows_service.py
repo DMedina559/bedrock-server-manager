@@ -83,3 +83,61 @@ def test_windows_service_reports_stopped_on_web_crash(monkeypatch):
     assert statuses[0] == win32.SERVICE_START_PENDING
     assert win32.SERVICE_RUNNING not in statuses
     assert statuses[-1] == win32.SERVICE_STOPPED
+
+
+def test_windows_service_stays_running_across_restart_and_stops_generation_two(
+    monkeypatch,
+):
+    from bedrock_server_manager.web.runtime import WebHostController, WebRuntime
+
+    gen2_ready = threading.Event()
+    gen_ids: list[str] = []
+
+    def fake_run_web_server(_ctx, *, hosting_mode, runtime, host_controller):
+        assert hosting_mode == "windows_service"
+        gen_ids.append(runtime.instance_id)
+        runtime.attach(lambda: None)
+        runtime.ready()
+        # Simulate an in-process HTTP restart into Generation 2.
+        runtime.request_restart("administrator")
+        runtime.finish()
+
+        runtime2 = WebRuntime(hosting_mode="windows_service", restart_supported=True)
+        host_controller.bind_runtime(runtime2)
+        gen_ids.append(runtime2.instance_id)
+        runtime2.attach(lambda: None)
+        runtime2.ready()
+        gen2_ready.set()
+        while not runtime2.snapshot().shutdown_requested:
+            threading.Event().wait(0.02)
+        runtime2.finish()
+
+    svc, statuses, win32, reported_running = _make_service(
+        monkeypatch, run_fn=fake_run_web_server
+    )
+    svc.host = WebHostController(
+        hosting_mode="windows_service",
+        restart_supported=True,
+        on_runtime_change=svc._on_runtime_change,
+    )
+    svc.runtime = WebRuntime(
+        hosting_mode="windows_service", restart_supported=True, host=svc.host
+    )
+    svc.host.bind_runtime(svc.runtime)
+
+    def stop_after_gen2():
+        assert reported_running.wait(5)
+        assert gen2_ready.wait(5)
+        svc.SvcStop()
+
+    stopper = threading.Thread(target=stop_after_gen2, daemon=True)
+    stopper.start()
+    svc.SvcDoRun()
+    stopper.join(timeout=5)
+
+    assert len(gen_ids) == 2
+    assert gen_ids[0] != gen_ids[1]
+    assert svc.runtime.instance_id == gen_ids[1]
+    assert svc.runtime.snapshot().shutdown_reason == "service"
+    assert win32.SERVICE_RUNNING in statuses
+    assert statuses[-1] == win32.SERVICE_STOPPED

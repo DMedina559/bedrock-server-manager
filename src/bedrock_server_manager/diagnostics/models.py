@@ -94,6 +94,12 @@ class RuntimeDiagnostics(DiagnosticModel):
     version: str
     shutdown_requested: bool | None = None
     shutdown_reason: str | None = None
+    restart_requested: bool | None = None
+    restart_reason: str | None = None
+    hosting_mode: str | None = None
+    debug: bool | None = None
+    reload_enabled: bool | None = None
+    restart_supported: bool | None = None
     python_version: str
 
 

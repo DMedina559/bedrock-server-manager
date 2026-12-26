@@ -162,8 +162,12 @@ def test_openapi_distinguishes_readiness_and_shutdown_credentials(core_openapi_s
     schema = core_openapi_schema
     schemes = schema["components"]["securitySchemes"]
     assert schemes["LocalReadiness"]["name"] == "X-BSM-Readiness-Token"
+    assert schemes["LocalRestart"]["name"] == "X-BSM-Restart-Token"
     assert schemes["APIKeyHeader"]["name"] == "X-BSM-Shutdown-Token"
     health = schema["paths"]["/api/health"]["get"]
     assert health["operationId"] == "get_application_health"
     assert {"LocalReadiness": []} in health["security"]
+    restart = schema["paths"]["/api/runtime/restart"]["post"]
+    assert restart["operationId"] == "restart_web_runtime"
+    assert {"LocalRestart": []} in restart["security"]
     assert "/api/runtime/readiness" not in schema["paths"]

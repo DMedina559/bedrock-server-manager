@@ -9,15 +9,16 @@ bedrock-server-manager --help
 bedrock-server-manager setup
 bedrock-server-manager web start
 bedrock-server-manager web health
+bedrock-server-manager web restart --timeout 180
 bedrock-server-manager web stop --timeout 180
 ```
 
-In addition to `web start`, `web health`, and `web stop`, the local `bedrock-server-manager` command provides administration and recovery tools that operate directly against your local configuration directory:
+In addition to `web start`, `web health`, `web restart`, and `web stop`, the local `bedrock-server-manager` command provides administration and recovery tools that operate directly against your local configuration directory:
 
 | Command | Purpose |
 |---|---|
 | `bedrock-server-manager setup` | Interactive initial setup for data directory, database URL, web bind host/port, and system service |
-| `bedrock-server-manager web` | Start, stop, or probe the local FastAPI web host (`start`, `stop`, `health`) |
+| `bedrock-server-manager web` | Start, restart, stop, or probe the local FastAPI web host (`start`, `restart`, `stop`, `health`) |
 | `bedrock-server-manager service` | Configure, enable, disable, remove, or check OS service status (`configure`, `enable`, `disable`, `remove`, `status`) |
 | `bedrock-server-manager database` | Inspect schema status, run migrations, or back up and restore the database (`status`, `upgrade`, `downgrade`, `backup`, `restore`) |
 | `bedrock-server-manager logs` | List, view, or follow application and server logs with verified PID status (`--app`, `--server`, `--list`, `--file`, `--lines`, `--follow`) |

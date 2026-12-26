@@ -284,3 +284,138 @@ async def test_check_local_health_validates_identity_and_status(tmp_path, monkey
     res = await check_local_health(str(tmp_path))
     assert res.healthy is False
     assert res.status_code == 307
+
+
+def test_restart_web_server_cli_success_and_error(runner, tmp_path, monkeypatch):
+    mock_restart = AsyncMock(return_value="Web server restarted gracefully.")
+    monkeypatch.setattr("bedrock_server_manager.cli.web.restart_local", mock_restart)
+
+    ok = runner.invoke(
+        web, ["restart", "--timeout", "30"], obj={"config_dir": str(tmp_path)}
+    )
+    assert ok.exit_code == 0
+    assert "restarted gracefully" in ok.output
+    mock_restart.assert_awaited_once_with(str(tmp_path), timeout=30.0)
+
+    monkeypatch.setattr(
+        "bedrock_server_manager.cli.web.restart_local",
+        AsyncMock(side_effect=BSMError("Web server is not running.")),
+    )
+    err = runner.invoke(web, ["restart"], obj={"config_dir": str(tmp_path)})
+    assert err.exit_code == 1
+    assert "Failed to restart web server: Web server is not running." in err.output
+
+
+def test_cli_web_restart_skips_logging_and_app_context(runner, tmp_path, monkeypatch):
+    """Lightweight web restart must not initialize file logging or AppContext."""
+    from bedrock_server_manager.__main__ import create_cli_app
+
+    def forbid(*args, **kwargs):
+        raise AssertionError("Should not initialize logging or AppContext")
+
+    monkeypatch.setattr("bedrock_server_manager.__main__.setup_logging", forbid)
+    monkeypatch.setattr("bedrock_server_manager.__main__.AppContext", forbid)
+
+    cli = create_cli_app()
+    res = runner.invoke(cli, ["--config-dir", str(tmp_path), "web", "restart"])
+    assert res.exit_code == 1
+    assert "Web server is not running" in res.output
+
+
+async def test_restart_local_posts_restart_token_and_awaits_new_instance(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from bedrock_server_manager.web.process import LocalHealthResult, restart_local
+
+    runtime_dir = tmp_path / "runtime"
+    runtime_dir.mkdir()
+    control_path = runtime_dir / "web_server.control.json"
+    control_path.write_text(
+        json.dumps(
+            {
+                "instance_id": "inst-1",
+                "pid": 4321,
+                "host": "127.0.0.1",
+                "port": 11325,
+                "token": "shutdown-tok",
+                "readiness_token": "ready-tok",
+                "restart_token": "restart-tok",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class _FakeResponse:
+        status_code = 202
+
+        def json(self):
+            return {
+                "status": "accepted",
+                "instance_id": "inst-1",
+                "pid": 4321,
+                "phase": "stopping",
+                "hosting_mode": "detached",
+                "debug": False,
+                "reload_enabled": False,
+                "restart_supported": True,
+                "shutdown_requested": False,
+                "shutdown_reason": None,
+                "restart_requested": True,
+                "restart_reason": "local_cli",
+            }
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False
+            assert kwargs["follow_redirects"] is False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            assert url == "http://127.0.0.1:11325/api/runtime/restart"
+            assert json == {}
+            assert headers == {"X-BSM-Restart-Token": "restart-tok"}
+            # Publish new generation control record after acceptance.
+            control_path.write_text(
+                __import__("json").dumps(
+                    {
+                        "instance_id": "inst-2",
+                        "pid": 4321,
+                        "host": "127.0.0.1",
+                        "port": 11325,
+                        "token": "shutdown-tok-2",
+                        "readiness_token": "ready-tok-2",
+                        "restart_token": "restart-tok-2",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return _FakeResponse()
+
+    monkeypatch.setattr("bedrock_server_manager.web.process.AsyncClient", _FakeClient)
+    monkeypatch.setattr(
+        "bedrock_server_manager.web.process.check_local_health",
+        AsyncMock(
+            return_value=LocalHealthResult(
+                healthy=True,
+                reason="Application is ready and healthy",
+                status_code=200,
+                payload={
+                    "instance_id": "inst-2",
+                    "pid": 4321,
+                    "ready": True,
+                    "lifecycle": "ready",
+                    "health": "healthy",
+                },
+            )
+        ),
+    )
+
+    msg = await restart_local(str(tmp_path), timeout=5.0)
+    assert "restarted gracefully" in msg

@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,13 +14,14 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..core.system import process as processes
 from ..error import (
+    BSMError,
     OperationConflictError,
     ServerProcessError,
     ServerStartError,
     ServerStopError,
 )
 from .control import ControlFiles, ControlRecord
-from .runtime import ShutdownResponse, WebRunOptions, WebRuntime
+from .runtime import RestartResponse, ShutdownResponse, WebRunOptions, WebRuntime
 
 _detached_children: set[subprocess.Popen] = set()
 
@@ -44,12 +46,23 @@ class WebProcessPaths(BaseModel):
 
 
 def read_control(paths: WebProcessPaths) -> ControlRecord | None:
-    try:
-        return ControlRecord.model_validate_json(paths.control_file.read_text())
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeError, ValueError) as error:
-        raise ServerProcessError("Invalid web runtime control file") from error
+    last_permission_error: PermissionError | None = None
+    for attempt in range(5):
+        try:
+            return ControlRecord.model_validate_json(paths.control_file.read_text())
+        except FileNotFoundError:
+            return None
+        except PermissionError as error:
+            last_permission_error = error
+            if attempt < 4:
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            break
+        except (OSError, UnicodeError, ValueError) as error:
+            raise ServerProcessError("Invalid web runtime control file") from error
+    raise ServerProcessError(
+        "Invalid web runtime control file"
+    ) from last_permission_error
 
 
 async def verify_web_owner(
@@ -146,6 +159,8 @@ async def start_detached(
         "start",
         "--mode",
         "direct",
+        "--hosting-mode",
+        "detached",
         "--instance-id",
         instance_id,
     ]
@@ -299,6 +314,94 @@ async def stop_local(
             await asyncio.to_thread(paths.control_file.unlink, missing_ok=True)
             await asyncio.to_thread(paths.pid_file.unlink, missing_ok=True)
         return "Web server stopped by forced termination."
+
+
+async def restart_local(config_dir: str, *, timeout: float = 180.0) -> str:
+    """Request a graceful restart of the local web runtime and await readiness."""
+    paths = WebProcessPaths(
+        config_dir=config_dir,
+        data_dir=config_dir,
+        db_url="sqlite:///:memory:",
+    )
+    record = await asyncio.to_thread(read_control, paths)
+    if record is None:
+        raise BSMError("Web server is not running.")
+    if record.restart_token is None or not record.restart_token.get_secret_value():
+        raise BSMError("Running web runtime does not expose local restart control.")
+    try:
+        async with AsyncClient(
+            timeout=5, trust_env=False, follow_redirects=False
+        ) as client:
+            response = await client.post(
+                record.restart_url,
+                json={},
+                headers={
+                    "X-BSM-Restart-Token": record.restart_token.get_secret_value()
+                },
+            )
+    except (TransportError, OSError, TimeoutError) as error:
+        raise BSMError(f"Could not contact local web runtime: {error}") from error
+
+    if response.status_code == 503:
+        raise BSMError("Web runtime restart is not supported by the running host.")
+    if response.status_code == 429:
+        raise BSMError("Web runtime restart rate limit exceeded; try again later.")
+    if response.status_code == 409:
+        raise BSMError("Web runtime cannot restart in its current state.")
+    if response.status_code != 202:
+        raise BSMError(f"Restart rejected (HTTP {response.status_code})")
+
+    try:
+        receipt = RestartResponse.model_validate(response.json())
+    except (ValueError, ValidationError) as error:
+        raise BSMError("Invalid restart response from web runtime.") from error
+    if (
+        receipt.instance_id != record.instance_id
+        or receipt.pid != record.pid
+        or not receipt.restart_requested
+    ):
+        raise BSMError("Restart response belongs to another runtime.")
+
+    def _pid_alive(pid: int) -> bool:
+        try:
+            proc = psutil.Process(pid)
+            return bool(proc.is_running() and proc.status() != psutil.STATUS_ZOMBIE)
+        except psutil.Error:
+            return False
+
+    try:
+        async with asyncio.timeout(timeout):
+            dead_polls = 0
+            while True:
+                current = await asyncio.to_thread(read_control, paths)
+                if current is not None and current.instance_id != record.instance_id:
+                    health = await check_local_health(config_dir, timeout=5.0)
+                    payload = health.payload or {}
+                    if (
+                        health.status_code == 200
+                        and payload.get("instance_id") == current.instance_id
+                        and payload.get("ready") is True
+                        and payload.get("lifecycle") == "ready"
+                    ):
+                        if health.healthy:
+                            return "Web server restarted gracefully."
+                        return (
+                            "Web server restarted (application ready; health degraded)."
+                        )
+                elif current is None:
+                    if not await asyncio.to_thread(_pid_alive, record.pid):
+                        dead_polls += 1
+                        if dead_polls >= 4:
+                            raise ServerStartError(
+                                "Web runtime exited during restart; inspect the application log"
+                            )
+                    else:
+                        dead_polls = 0
+                await asyncio.sleep(0.05)
+    except TimeoutError as error:
+        raise ServerStartError(
+            "Web runtime did not become ready before the restart deadline"
+        ) from error
 
 
 async def check_bsm_offline(

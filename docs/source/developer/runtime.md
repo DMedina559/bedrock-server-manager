@@ -1,18 +1,18 @@
 # Runtime ownership and cleanup
 
-Application composition owns storage, state, services, events and plugin resources. `create_web_app` assembles FastAPI; the host creates Uvicorn and `WebRuntime`. CLI direct/detached hosting and Windows SCM compose these components without public API start/stop proxies.
+Application composition owns storage, state, services, events and plugin resources. `create_web_app` assembles FastAPI from an existing context, and `create_app` provides an importable zero-argument ASGI factory that loads a fresh `AppContext` when needed. The host (`web.main.run_web_server`) creates consecutive `AppContext`, `WebRuntime`, and Uvicorn server generations under a single `WebHostController` while retaining exclusive runtime lock ownership. CLI direct/detached hosting and Windows SCM compose these components without public API start/stop proxies.
 
-## Lifespan and shutdown
+## Lifespan, shutdown, and restart
 
-Shutdown admission rejects new mutations before draining managed work. Cleanup quiesces producers, drains operations, stops Bedrock servers, unloads plugins, drains events, closes transports and disposes storage. Consult the implementation for stage ordering and configured deadlines when adding a resource.
+Shutdown and restart admission reject new mutations before draining managed work. Cleanup quiesces producers, drains operations, cancels any in-progress post-restart server restoration, snapshots running managed Bedrock servers, stops Bedrock servers, unloads plugins, drains events, closes transports and disposes storage. When a restart completes teardown without a competing external stop or shutdown, the host loads a fresh `AppContext` and `WebRuntime`, publishes rotated local credentials, records diagnostic history entries, and asynchronously restores previously running Bedrock servers once the successor generation reaches `ready`. Consult the implementation for stage ordering and configured deadlines when adding a resource.
 
 Each resource needs one cleanup owner and a startup-failure path. A timeout cannot forcibly terminate synchronous work. Cancellation should be propagated after cleanup rather than converted into ordinary success. Register resources through owned plugin tasks, loops, providers and router lifespans.
 
-The host owns the process lock, PID/control records and per-instance shutdown credential. API acceptance means stopping was requested, not that cleanup finished. Systemd, Windows SCM and container supervisors have different restart semantics; see [runtime administration](../extras/web_runtime.md).
+The host owns the process lock, PID/control records and per-instance shutdown/restart/readiness credentials. API acceptance means stopping or restarting was requested, not that cleanup or successor startup finished. Systemd, Windows SCM and container supervisors have different restart semantics; see [runtime administration](../extras/web_runtime.md).
 
 ## Embedding and tests
 
-An embedded ASGI application needs an injected runtime exit callback for shutdown control. Run one worker per configuration directory. Preserve authentication and mutation admission when adding routes or middleware; see [web composition](web_architecture.md).
+An embedded ASGI application can import `bedrock_server_manager.web.app:create_app` (or `bedrock_server_manager.web:create_app`) with `--factory`. By default, an unmanaged external ASGI host does not expose lifecycle control; embedders opt in by injecting a `WebRuntime(hosting_mode="external_asgi", ...)` and attaching an exit callback (plus an optional `request_restart` callback). Run one worker per configuration directory. Preserve authentication and mutation admission when adding routes or middleware; see [web composition](web_architecture.md).
 
 Test startup failure, duplicate shutdown, drain deadlines, cancellation and cleanup ownership. Platform-specific process/service tests should exercise their distinct behavior without broadening the Python CI matrix beyond supported minimum and maximum versions.
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
@@ -86,6 +87,9 @@ class AppContext:
         self._lifecycle_tasks: set[asyncio.Task] = set()
 
         self._servers: Dict[str, "BedrockServer"] = {}
+        self.stopped_running_servers: list[str] = []
+        self._pending_server_restores: list[str] = []
+        self._restore_servers_task: asyncio.Task[None] | None = None
         self.splash_txt: Optional[str] = None
         self._needs_setup: Optional[bool] = None
 
@@ -145,6 +149,9 @@ class AppContext:
             ):
                 setattr(self, name, None)
             self._servers.clear()
+            self.stopped_running_servers.clear()
+            self._pending_server_restores.clear()
+            self._restore_servers_task = None
             self._shutdown_task = None
             self._startup_task = None
             self._started_components = None
@@ -228,6 +235,153 @@ class AppContext:
         if self._log_streamer is not None:
             await self._log_streamer.shutdown()
             self._log_streamer.start()
+
+    def clone_for_restart(self) -> "AppContext":
+        """Create a fresh context preserving explicit bootstrap overrides for a new runtime generation."""
+        return AppContext(
+            config_dir=self._config_dir,
+            data_dir=self._data_dir,
+            db_url=self._db_url,
+            log_level=self._log_level,
+        )
+
+    async def _snapshot_running_servers(self) -> list[str]:
+        """Capture managed servers that are running or awaiting post-restart restoration."""
+        running: list[str] = []
+        if self._bedrock_process_manager is not None:
+            for server_name, server in list(
+                self._bedrock_process_manager.servers.items()
+            ):
+                if server.process.intentionally_stopped:
+                    continue
+                try:
+                    if await server.is_running():
+                        running.append(server_name)
+                except Exception:
+                    logger.warning(
+                        "Could not inspect running state of '%s' before shutdown.",
+                        server_name,
+                        exc_info=True,
+                    )
+        for server_name in list(self._pending_server_restores):
+            if server_name not in running:
+                running.append(server_name)
+        return running
+
+    def start_server_restoration(
+        self,
+        server_names: Sequence[str],
+        *,
+        restart_id: str | None = None,
+    ) -> asyncio.Task[None] | None:
+        """Schedule best-effort restoration of servers running before a web runtime restart."""
+        unique_names = list(dict.fromkeys(server_names))
+        if not unique_names:
+            return None
+        self._pending_server_restores = unique_names
+        task = asyncio.create_task(
+            self._restore_servers(unique_names, restart_id=restart_id),
+            name="runtime-restore-servers",
+        )
+        self._restore_servers_task = task
+        return task
+
+    async def _restore_servers(
+        self,
+        server_names: list[str],
+        *,
+        restart_id: str | None = None,
+    ) -> None:
+        import time
+
+        started = time.monotonic()
+        max_concurrent = max(
+            1, int(self.settings.get("scheduler.max_concurrent_servers", 4))
+        )
+        semaphore = asyncio.Semaphore(max_concurrent)
+        failures: list[str] = []
+        cancelled = False
+
+        async def _restore_one(name: str) -> None:
+            async with semaphore:
+                if self.lifecycle_phase != LifecyclePhase.READY:
+                    return
+                item_started = time.monotonic()
+                try:
+                    if self.state.servers.get(name) is None:
+                        logger.warning(
+                            "Skipping post-restart restore for unregistered server '%s'.",
+                            name,
+                        )
+                        if name in self._pending_server_restores:
+                            self._pending_server_restores.remove(name)
+                        return
+                    response = await self.api.server.start({"server_name": name})
+                    if response.outcome == "already_running":
+                        server = self.get_server(name, require_installation=False)
+                        await self.bedrock_process_manager.add_server(server)
+                    if name in self._pending_server_restores:
+                        self._pending_server_restores.remove(name)
+                    logger.info("Restored server '%s' after web runtime restart.", name)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    failures.append(name)
+                    if name in self._pending_server_restores:
+                        self._pending_server_restores.remove(name)
+                    logger.error(
+                        "Failed to restore server '%s' after web runtime restart: %s",
+                        name,
+                        error,
+                        exc_info=True,
+                    )
+                    if self._diagnostics is not None and self._diagnostics.accepting:
+                        self._diagnostics.record(
+                            "runtime",
+                            "restore_server",
+                            started=item_started,
+                            error=error,
+                            owner=name,
+                            operation_id=restart_id,
+                            code="runtime_restore_server_failed",
+                        )
+
+        try:
+            await asyncio.gather(*(_restore_one(name) for name in server_names))
+        except asyncio.CancelledError:
+            cancelled = True
+            logger.info("Post-restart server restoration cancelled during shutdown.")
+            raise
+        finally:
+            if self._diagnostics is not None and self._diagnostics.accepting:
+                if cancelled:
+                    self._diagnostics.record(
+                        "runtime",
+                        "restore_servers",
+                        started=started,
+                        error=asyncio.CancelledError(),
+                        operation_id=restart_id,
+                        code="runtime_restore_servers_cancelled",
+                    )
+                else:
+                    self._diagnostics.record(
+                        "runtime",
+                        "restore_servers",
+                        started=started,
+                        error=(
+                            RuntimeError(
+                                f"Failed to restore {len(failures)} server(s): {', '.join(failures)}"
+                            )
+                            if failures
+                            else None
+                        ),
+                        operation_id=restart_id,
+                        code=(
+                            "runtime_restore_servers_partial"
+                            if failures
+                            else "runtime_restore_servers_completed"
+                        ),
+                    )
 
     async def flush(self):
         """
@@ -430,6 +584,17 @@ class AppContext:
                 self._task_manager.shutdown,
                 self.settings.get("lifecycle.task_drain_timeout_seconds", 30.0),
             )
+        if (
+            self._restore_servers_task is not None
+            and not self._restore_servers_task.done()
+        ):
+            self._restore_servers_task.cancel()
+            restore_task = self._restore_servers_task
+            await stop(
+                "cancel server restoration",
+                lambda: asyncio.gather(restore_task, return_exceptions=True),
+            )
+        self.stopped_running_servers = await self._snapshot_running_servers()
         # Priority 2: stop managed servers and drain their process workers while
         # plugins, event listeners, and WebSocket transports are still active.
         if self._bedrock_process_manager is not None and (

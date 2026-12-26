@@ -11,6 +11,7 @@ from ..error import BSMError
 from ..web.process import (
     WebProcessPaths,
     check_local_health,
+    restart_local,
     start_detached,
     stop_local,
 )
@@ -77,10 +78,22 @@ def _config_dir(ctx: click.Context) -> str:
     show_default=True,
 )
 @click.option("--instance-id", hidden=True)
+@click.option(
+    "--hosting-mode",
+    type=click.Choice(["direct", "detached"]),
+    default="direct",
+    hidden=True,
+)
 @click.pass_context
-def start_web_server(ctx, host, port, debug, mode, instance_id):
+def start_web_server(ctx, host, port, debug, mode, instance_id, hosting_mode):
     """Start directly or detach and wait for HTTP readiness."""
-    options = WebRunOptions(host=host, port=port, debug=debug, instance_id=instance_id)
+    options = WebRunOptions(
+        host=host,
+        port=port,
+        debug=debug,
+        hosting_mode=hosting_mode if mode == "direct" else "direct",
+        instance_id=instance_id,
+    )
     click.echo(f"Attempting to start web server in '{mode}' mode...")
     try:
         if mode == "direct":
@@ -119,6 +132,24 @@ def stop_web_server(ctx, force, timeout):
         click.echo(message)
     except BSMError as error:
         raise click.ClickException(f"Failed to stop web server: {error}") from error
+
+
+@web.command("restart")
+@click.option(
+    "--timeout",
+    type=click.FloatRange(min=1, max=3600),
+    default=180,
+    show_default=True,
+    help="Maximum seconds to wait for the restarted runtime to become ready.",
+)
+@click.pass_context
+def restart_web_server(ctx, timeout):
+    """Request graceful restart of the local runtime and await readiness."""
+    try:
+        message = asyncio.run(restart_local(_config_dir(ctx), timeout=timeout))
+        click.echo(message)
+    except BSMError as error:
+        raise click.ClickException(f"Failed to restart web server: {error}") from error
 
 
 @web.command("health")
