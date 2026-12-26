@@ -31,6 +31,7 @@ from .repositories import (
     AuditLogRepository,
     PlayerRepository,
     PluginRepository,
+    PluginSourceRepository,
     ServerBanRepository,
     ServerRepository,
     SettingsRepository,
@@ -61,6 +62,7 @@ class Storage:
         self.settings_repo = SettingsRepository()
         self.server_repo = ServerRepository()
         self.plugin_repo = PluginRepository()
+        self.plugin_source_repo = PluginSourceRepository()
         self.user_repo = UserRepository()
         self.ban_repo = ServerBanRepository()
         self.player_repo = PlayerRepository()
