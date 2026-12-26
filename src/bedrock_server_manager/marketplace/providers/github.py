@@ -26,6 +26,7 @@ from ..models import (
     ItemKind,
     SourceFetchResult,
     SourceMode,
+    sanitize_preview_colors,
 )
 from ..security import (
     compute_sha256,
@@ -181,6 +182,7 @@ def _parse_github_manifest_items(
                     if raw.get("release_notes") is not None
                     else release_notes
                 ),
+                preview_colors=sanitize_preview_colors(raw.get("preview_colors")),
             )
         )
     return entries

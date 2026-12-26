@@ -160,7 +160,54 @@ class MarketplaceService:
             location, mode, allow_insecure=effective_insecure
         )
         cleaned_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
-        has_token = bool(token and token.strip())
+        cleaned_token = (
+            token.strip() if isinstance(token, str) and token.strip() else None
+        )
+        has_token = bool(cleaned_token)
+
+        async with self.app_context.storage.transaction() as session:
+            existing = (
+                await self.app_context.storage.marketplace_repo.get_source_by_name(
+                    session, cleaned_name
+                )
+            )
+        if existing is not None:
+            raise FileExistsError(
+                f"A BSM Marketplace source named '{cleaned_name}' already exists."
+            )
+
+        prefetched_catalog: list[dict[str, Any]] | None = None
+        prefetched_etag: str | None = None
+        prefetched_at: datetime | None = None
+        if sync_immediately and enabled:
+            from ..db.models import MarketplaceSource
+
+            probe_source = MarketplaceSource(
+                id="__probe__",
+                name=cleaned_name,
+                source_type=source_type,
+                mode=mode,
+                location=normalized_location,
+                ref=cleaned_ref,
+                enabled=enabled,
+                allow_insecure=effective_insecure,
+                has_credentials=has_token,
+            )
+            try:
+                fetch_result = await provider.fetch_catalog(
+                    probe_source, token=cleaned_token, etag=None
+                )
+            except UserInputError:
+                raise
+            except Exception as error:
+                raise UserInputError(
+                    f"Could not validate BSM Marketplace source '{cleaned_name}': {error}"
+                ) from error
+            prefetched_catalog = [
+                entry.model_dump(mode="json") for entry in fetch_result.entries
+            ]
+            prefetched_etag = fetch_result.etag
+            prefetched_at = datetime.now(timezone.utc)
 
         source_id: str | None = None
         async with self.app_context.storage.write_lock:
@@ -185,16 +232,25 @@ class MarketplaceService:
                         )
                     )
                     source_id = record.id
+                    if prefetched_catalog is not None:
+                        await self.app_context.storage.marketplace_repo.save_sync_state(
+                            session,
+                            source_id,
+                            etag=prefetched_etag,
+                            cached_catalog=prefetched_catalog,
+                            last_synced_at=prefetched_at,
+                            last_error=None,
+                        )
 
         if source_id is None:
             raise FileExistsError(
-                f"A plugin source named '{cleaned_name}' already exists."
+                f"A BSM Marketplace source named '{cleaned_name}' already exists."
             )
 
-        if has_token and token is not None:
+        if has_token and cleaned_token is not None:
             try:
                 await run_in_thread(
-                    save_source_token, self._config_dir, source_id, token
+                    save_source_token, self._config_dir, source_id, cleaned_token
                 )
             except BaseException:
                 # Roll back DB row if private credential write fails.
@@ -204,16 +260,6 @@ class MarketplaceService:
                             session, source_id
                         )
                 raise
-
-        if sync_immediately and enabled:
-            try:
-                await self.sync_source(source_id, force=True)
-            except Exception as error:
-                logger.warning(
-                    "Initial sync for plugin source '%s' failed: %s",
-                    cleaned_name,
-                    error,
-                )
 
         return await self.get_source(source_id)
 
@@ -615,6 +661,7 @@ class MarketplaceService:
                         "categories": entry.categories,
                         "tags": entry.tags,
                         "release_notes": entry.release_notes,
+                        "preview_colors": entry.preview_colors,
                         "installed": is_installed,
                         "installed_version": installed_version,
                         "installed_enabled": installed_enabled,

@@ -22,6 +22,8 @@ from ..models import (
     ItemKind,
     SourceFetchResult,
     SourceMode,
+    extract_theme_palette_from_css,
+    sanitize_preview_colors,
 )
 from ..security import compute_sha256, validate_local_directory, verify_sha256
 from .base import MarketplaceSourceProvider
@@ -262,6 +264,15 @@ def _parse_manifest_entry(
     cats_raw = raw.get("categories") or []
     categories = [str(c) for c in cats_raw] if isinstance(cats_raw, list) else []
 
+    preview_colors = sanitize_preview_colors(raw.get("preview_colors"))
+    if not preview_colors and kind == "theme" and resolved.is_file():
+        try:
+            preview_colors = extract_theme_palette_from_css(
+                resolved.read_text(encoding="utf-8-sig")
+            )
+        except OSError:
+            preview_colors = {}
+
     return CatalogPluginEntry(
         kind=kind,
         plugin_id=plugin_id,
@@ -292,6 +303,7 @@ def _parse_manifest_entry(
         release_notes=(
             str(raw["release_notes"]) if raw.get("release_notes") is not None else None
         ),
+        preview_colors=preview_colors,
     )
 
 

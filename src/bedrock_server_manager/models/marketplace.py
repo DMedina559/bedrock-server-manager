@@ -112,6 +112,7 @@ class MarketplaceItemInfo(APIResponse):
     categories: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     release_notes: str | None = None
+    preview_colors: dict[str, list[str]] = Field(default_factory=dict)
     installed: bool = False
     installed_version: str | None = None
     installed_enabled: bool = False

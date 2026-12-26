@@ -20,6 +20,7 @@ from ..models import (
     ItemKind,
     SourceFetchResult,
     SourceMode,
+    sanitize_preview_colors,
 )
 from ..security import compute_sha256, validate_remote_url, verify_sha256
 from .base import MarketplaceSourceProvider
@@ -190,6 +191,7 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
                         if raw.get("release_notes") is not None
                         else None
                     ),
+                    preview_colors=sanitize_preview_colors(raw.get("preview_colors")),
                 )
             )
         return SourceFetchResult(entries=entries, etag=resp_etag)

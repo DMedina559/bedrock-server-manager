@@ -688,3 +688,83 @@ async def test_theme_marketplace_install_upgrade_and_delete(
         "/api/marketplace/catalog?kind=theme"
     )
     assert market_after_del.json()["plugins"][0]["installed"] is False
+
+
+@pytest.mark.asyncio
+async def test_create_source_validates_before_saving_and_extracts_theme_palette(
+    admin_auth_client, tmp_path
+):
+    # Broken local catalog should be rejected with 400 and never saved
+    bad_dir = tmp_path / "broken-market"
+    bad_dir.mkdir()
+    (bad_dir / "catalog.json").write_text("{not valid json", encoding="utf-8")
+
+    bad_resp = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Broken Market",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(bad_dir),
+        },
+    )
+    assert bad_resp.status_code == 400
+
+    sources = await admin_auth_client.get("/api/marketplace/sources")
+    assert sources.status_code == 200
+    assert all(s["name"] != "Broken Market" for s in sources.json()["sources"])
+
+    # Valid theme CSS auto-extracts dark/light palette preview_colors
+    ok_dir = tmp_path / "palette-market"
+    themes_dir = ok_dir / "themes"
+    themes_dir.mkdir(parents=True)
+    css_body = (
+        ':root[data-theme="plum"][data-mode="dark"] {\n'
+        "  --bsm-page: #0f0b16;\n"
+        "  --bsm-surface: #181223;\n"
+        "  --bsm-surface-raised: #221a32;\n"
+        "  --bsm-accent: #c28aea;\n"
+        "}\n"
+        ':root[data-theme="plum"][data-mode="light"] {\n'
+        "  --bsm-page: #f2f0f7;\n"
+        "  --bsm-surface: #fcfcfd;\n"
+        "  --bsm-surface-raised: #e3ddee;\n"
+        "  --bsm-accent: #47136c;\n"
+        "}\n"
+    )
+    (themes_dir / "plum.css").write_text(css_body, encoding="utf-8")
+    (ok_dir / "catalog.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "kind": "theme",
+                        "id": "plum",
+                        "name": "Plum",
+                        "version": "1.0.0",
+                        "artifact": "themes/plum.css",
+                        "artifact_type": "css",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    created = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Palette Market",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(ok_dir),
+        },
+    )
+    assert created.status_code == 201, created.text
+    market = await admin_auth_client.get("/api/marketplace/catalog?kind=theme")
+    items = market.json()["plugins"]
+    assert len(items) == 1
+    assert items[0]["preview_colors"] == {
+        "dark": ["#0f0b16", "#181223", "#221a32", "#c28aea"],
+        "light": ["#f2f0f7", "#fcfcfd", "#e3ddee", "#47136c"],
+    }
