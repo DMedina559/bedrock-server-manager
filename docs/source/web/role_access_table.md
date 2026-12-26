@@ -35,7 +35,7 @@ Administrators can leave an account's server access unrestricted (`all`) or rest
 ### Role and permission reference
 
 <!-- BEGIN GENERATED PERMISSIONS -->
-BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
+BSM defines 73 built-in permissions across 28 categories, plus dynamic plugin permissions (`plugin:<plugin_name>:<perm>`). Default role grants remain an upper bound; credentials, server assignments and MFA policy can narrow effective access.
 
 | Permission | Category | `user` | `moderator` | `admin` | Server-scoped? | Delegatable to integration tokens? |
 |---|---|---|---|---|---|---|
@@ -49,6 +49,7 @@ BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin pe
 | `application:logs` | application | — | — | Yes | No | Yes |
 | `audit:read` | audit | — | — | Yes | No | Yes |
 | `backups:create` | backups | — | Yes | Yes | Yes | Yes |
+| `backups:delete` | backups | — | Yes | Yes | Yes | Yes |
 | `backups:destinations` | backups | — | — | Yes | Yes | Yes |
 | `backups:export` | backups | — | — | Yes | Yes | Yes |
 | `backups:manage` | backups | — | Yes | Yes | Yes | Yes |
@@ -57,19 +58,26 @@ BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin pe
 | `backups:restore` | backups | — | Yes | Yes | Yes | Yes |
 | `bans:manage` | bans | — | — | Yes | Yes | Yes |
 | `bans:read` | bans | — | — | Yes | Yes | Yes |
+| `content:delete` | content | — | — | Yes | Yes | Yes |
 | `content:manage` | content | — | — | Yes | Yes | Yes |
 | `content:read` | content | — | Yes | Yes | Yes | Yes |
+| `credentials:delete` | credentials | — | — | Yes | No | **No** |
 | `credentials:manage` | credentials | — | — | Yes | No | **No** |
 | `credentials:read` | credentials | — | — | Yes | No | **No** |
 | `diagnostics:read` | diagnostics | — | — | Yes | No | Yes |
+| `downloads:delete` | downloads | — | — | Yes | No | Yes |
 | `downloads:manage` | downloads | — | — | Yes | No | Yes |
 | `downloads:prune` | downloads | — | — | Yes | No | Yes |
 | `downloads:read` | downloads | — | Yes | Yes | No | Yes |
 | `health:read` | health | Yes | Yes | Yes | No | Yes |
+| `marketplace:delete` | marketplace | — | — | Yes | No | Yes |
+| `marketplace:manage` | marketplace | — | — | Yes | No | Yes |
+| `marketplace:read` | marketplace | — | — | Yes | No | Yes |
 | `permissions:manage` | permissions | — | Yes | Yes | Yes | Yes |
 | `permissions:read` | permissions | — | Yes | Yes | Yes | Yes |
 | `players:manage` | players | — | Yes | Yes | No | Yes |
 | `players:read` | players | — | Yes | Yes | No | Yes |
+| `plugins:delete` | plugins | — | — | Yes | No | Yes |
 | `plugins:manage` | plugins | — | — | Yes | No | Yes |
 | `plugins:pages` | plugins | Yes | Yes | Yes | No | Yes |
 | `plugins:read` | plugins | — | — | Yes | No | Yes |
@@ -79,6 +87,7 @@ BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin pe
 | `runtime:read` | runtime | — | — | Yes | No | Yes |
 | `runtime:restart` | runtime | — | — | Yes | No | Yes |
 | `runtime:shutdown` | runtime | — | — | Yes | No | Yes |
+| `scheduler:delete` | scheduler | — | — | Yes | No | Yes |
 | `scheduler:manage` | scheduler | — | — | Yes | No | Yes |
 | `scheduler:read` | scheduler | — | — | Yes | No | Yes |
 | `servers:command` | servers | — | Yes | Yes | Yes | Yes |
@@ -94,7 +103,10 @@ BSM defines 61 built-in permissions across 26 categories, plus dynamic plugin pe
 | `settings:manage` | settings | — | — | Yes | No | Yes |
 | `settings:read` | settings | — | — | Yes | No | Yes |
 | `tasks:read` | tasks | Yes | Yes | Yes | No | Yes |
+| `themes:delete` | themes | — | — | Yes | No | Yes |
+| `themes:manage` | themes | — | — | Yes | No | Yes |
 | `tokens:manage` | tokens | Yes | Yes | Yes | No | **No** |
+| `users:delete` | users | — | — | Yes | No | **No** |
 | `users:manage` | users | — | — | Yes | No | **No** |
 | `users:read` | users | — | Yes | Yes | No | Yes |
 | `worlds:manage` | worlds | — | — | Yes | Yes | Yes |
