@@ -56,6 +56,7 @@ from .scopes import (
     plugin_permissions,
 )
 from .settings import prune_dropped_fields
+from .web_extensions import validate_static_mounts, validate_web_routers
 
 logger = logging.getLogger(__name__)
 
@@ -1025,95 +1026,13 @@ class PluginManager:
     def _validate_static_mounts(
         self, plugin_name: str, mounts: list[Any], *, warn_invalid: bool = False
     ) -> list[tuple[str, Path, str]]:
-        from ..credentials.storage import CREDENTIALS_DIR_NAME
-        from .files import plugin_path
-
-        allowed_roots: list[Path] = []
-        for p_dir in self.plugin_dirs:
-            try:
-                p_root = p_dir.resolve()
-                pkg_dir = (p_root / plugin_name).resolve()
-                if pkg_dir.is_relative_to(p_root):
-                    allowed_roots.append(pkg_dir)
-            except ValueError:
-                continue
-
-        config_dir = getattr(self.settings, "config_dir", None)
-        credentials_root: Path | None = None
-        if config_dir:
-            credentials_root = (Path(config_dir) / CREDENTIALS_DIR_NAME).resolve()
-            for scope in ("private", "public"):
-                try:
-                    data_root = plugin_path(
-                        config_dir, plugin_name, scope=scope
-                    ).resolve()
-                    allowed_roots.append(data_root)
-                except Exception:
-                    continue
-
-        allowed_prefixes = (f"/plugins/{plugin_name}", f"/{plugin_name}")
-        valid_mounts: list[tuple[str, Path, str]] = []
-        for m in mounts:
-            if isinstance(m, tuple) and len(m) == 3:
-                route_path, static_dir, mount_name = m
-                if (
-                    not isinstance(route_path, str)
-                    or not isinstance(mount_name, str)
-                    or not mount_name.strip()
-                    or not any(
-                        route_path == pfx or route_path.startswith(pfx + "/")
-                        for pfx in allowed_prefixes
-                    )
-                    or any(c in route_path for c in "\\?#")
-                    or any(ord(c) <= 32 or ord(c) == 127 for c in route_path)
-                    or ".." in route_path.split("/")
-                ):
-                    if warn_invalid:
-                        logger.warning(
-                            "Plugin '%s' provided invalid static mount route '%s'",
-                            plugin_name,
-                            route_path,
-                        )
-                    continue
-                candidate = Path(static_dir)
-                if candidate.is_symlink():
-                    if warn_invalid:
-                        logger.warning(
-                            "Plugin '%s' provided symlink static mount path: '%s'",
-                            plugin_name,
-                            static_dir,
-                        )
-                    continue
-                resolved_dir = candidate.resolve()
-                if credentials_root is not None:
-                    try:
-                        if resolved_dir.is_relative_to(credentials_root):
-                            if warn_invalid:
-                                logger.warning(
-                                    "Plugin '%s' attempted to mount restricted credentials directory: '%s'",
-                                    plugin_name,
-                                    static_dir,
-                                )
-                            continue
-                    except ValueError:
-                        pass
-                is_safe = False
-                for allowed_root in allowed_roots:
-                    try:
-                        if resolved_dir.is_relative_to(allowed_root):
-                            is_safe = True
-                            break
-                    except ValueError:
-                        continue
-                if is_safe and resolved_dir.is_dir():
-                    valid_mounts.append((route_path, resolved_dir, mount_name))
-                elif warn_invalid:
-                    logger.warning(
-                        "Plugin '%s' provided invalid or out-of-bounds static mount path: '%s'",
-                        plugin_name,
-                        static_dir,
-                    )
-        return valid_mounts
+        return validate_static_mounts(
+            plugin_name,
+            mounts,
+            plugin_dirs=self.plugin_dirs,
+            config_dir=getattr(self.settings, "config_dir", None),
+            warn_invalid=warn_invalid,
+        )
 
     async def load_plugins(self) -> None:
         """Discovers, loads, initializes, and starts tasks for all enabled plugins."""
@@ -1378,21 +1297,14 @@ class PluginManager:
                     self._router_lifespans.pop(name, None)
 
     def _validate_web_routers(self, extra=()):
-        validator = self._route_validator
-        if validator is None:
-            from ..web.router_validation import validate_plugin_routes
-
-            validator = validate_plugin_routes
-
-        mounted = {
-            id(route) for routes in self._mounted_routes.values() for route in routes
-        }
-        base = (
-            [route for route in self._web_app.routes if id(route) not in mounted]
-            if self._web_app
-            else []
+        validate_web_routers(
+            self._web_app,
+            self._mounted_routes,
+            self.plugin_fastapi_routers,
+            self.access_policy,
+            extra=extra,
+            validator=self._route_validator,
         )
-        validator(base, [*self.plugin_fastapi_routers, *extra], self.access_policy)
 
     async def _register_plugin_extensions(
         self,
