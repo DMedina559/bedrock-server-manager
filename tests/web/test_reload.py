@@ -326,6 +326,12 @@ async def test_live_reload_supervisor_reloads_on_file_change_and_stops_cleanly(
     env.pop("HTTP_PROXY", None)
     env.pop("HTTPS_PROXY", None)
 
+    popen_kwargs: dict[str, object] = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -354,6 +360,7 @@ async def test_live_reload_supervisor_reloads_on_file_change_and_stops_cleanly(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
+        **popen_kwargs,
     )
 
     async def _wait_healthy(previous_instance_id: str | None = None) -> str:
