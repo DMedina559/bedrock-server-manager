@@ -32,6 +32,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/source/developer/development
 pre-commit run --all-files
 python scripts/generate_plugin_api.py --check
 python scripts/generate_plugin_docs.py --check
+python scripts/check_architecture.py
 python scripts/check_api_callers.py
 pytest
 python -m sphinx -W --keep-going -b html docs/source docs/_build/html

@@ -14,6 +14,16 @@ The application context composes storage, server management, plugins, events and
 
 Core publishes through the event subsystem without importing HTTP API machinery. Before-operation hooks can affect operation execution; notification observers report delivery failures without cancelling mutations. Runtime cleanup drains work and releases plugin/transport ownership before disposing storage.
 
+## Subsystem layering and dependency boundaries
+
+BSM is organized as a modular monolith with enforced one-way dependencies:
+
+1. **Pure leaf primitives**: `error.py`, `permissions.py`, `utils/threads.py`, `utils/io.py`, `utils/progress.py`, `utils/timezones.py`, `core/files.py`, `credentials/storage.py`, and `credentials/generators.py`. These modules have zero or leaf-only internal imports and must never import `AppContext`, `api/`, `web/`, `services/`, `db/`, or domain models.
+2. **Core foundations & engines**: Subsystem core modules (`events/`, `state/`, `db/`, `marketplace/`, `scheduler/`, `diagnostics/`, `plugins/`, `backups/`) depend only on leaf primitives, lower foundations, and small `protocols.py` host interfaces.
+3. **BSM adapters & application composition**: BSM-specific policies, ORM repositories, route handlers, and `AppContext` wire concrete adapters into subsystem cores.
+
+Run `python scripts/check_architecture.py` to verify declared layer boundaries locally and in CI.
+
 ## Maintain documentation
 
 Use native Sphinx/reStructuredText docstrings. Write a short purpose sentence and add `:param name:`, `:returns:`, `:yields:`, `:raises Error:` or `:ivar name:` only where they explain a meaningful contract. Keep annotated types in signatures; document units, ownership, side effects and failure semantics when relevant.

@@ -20,5 +20,6 @@ jobs:
     uses: DMedina559/.github/.github/workflows/reusable-python-lint.yml@main
     with:
       extra-commands: |
+        python scripts/check_architecture.py
         python scripts/check_api_callers.py
         python scripts/generate_plugin_api.py --check

@@ -1,0 +1,88 @@
+"""Unit and repository tests for scripts/check_architecture.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "check_architecture.py"
+_SPEC = importlib.util.spec_from_file_location("check_architecture", SCRIPT_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+arch = importlib.util.module_from_spec(_SPEC)
+sys.modules["check_architecture"] = arch
+_SPEC.loader.exec_module(arch)
+
+
+def test_repository_architecture_boundaries_pass() -> None:
+    checked_files, violations = arch.check_architecture()
+    assert checked_files > 0
+    assert violations == [], "\n".join(v.format() for v in violations)
+
+
+def test_leaf_rule_rejects_upward_runtime_and_type_checking_imports() -> None:
+    source = """
+from typing import TYPE_CHECKING
+from ..context import AppContext
+if TYPE_CHECKING:
+    from ..web.main import create_app
+"""
+    rule = arch.BoundaryRule(
+        module="bedrock_server_manager.utils.threads",
+        layer="leaf",
+        allowed_prefixes=(),
+    )
+    refs = arch.extract_internal_imports(
+        source,
+        source_file=arch.PACKAGE_ROOT / "utils" / "threads.py",
+        source_module="bedrock_server_manager.utils.threads",
+        is_package_init=False,
+    )
+    violations = arch.check_refs_against_rule(refs, rule)
+    targets = {v.ref.target_module for v in violations}
+    assert targets == {
+        "bedrock_server_manager.context",
+        "bedrock_server_manager.web.main",
+    }
+
+
+def test_type_checking_allowlist_permits_lazy_init_typing_only() -> None:
+    source = """
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from .server import validate_server
+"""
+    rule = arch.BoundaryRule(
+        module="bedrock_server_manager.utils",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=("bedrock_server_manager.utils.server",),
+    )
+    refs = arch.extract_internal_imports(
+        source,
+        source_file=arch.PACKAGE_ROOT / "utils" / "__init__.py",
+        source_module="bedrock_server_manager.utils",
+        is_package_init=True,
+    )
+    assert arch.check_refs_against_rule(refs, rule) == []
+
+
+def test_forbid_prefixes_blocks_host_layers() -> None:
+    source = """
+from ..error import UserInputError
+from ..context import AppContext
+"""
+    rule = arch.BoundaryRule(
+        module="bedrock_server_manager.marketplace.catalog",
+        layer="engine",
+        forbid_prefixes=arch.HOST_LAYERS,
+    )
+    refs = arch.extract_internal_imports(
+        source,
+        source_file=arch.PACKAGE_ROOT / "marketplace" / "catalog.py",
+        source_module="bedrock_server_manager.marketplace.catalog",
+        is_package_init=False,
+    )
+    violations = arch.check_refs_against_rule(refs, rule)
+    assert len(violations) == 1
+    assert violations[0].ref.target_module == "bedrock_server_manager.context"

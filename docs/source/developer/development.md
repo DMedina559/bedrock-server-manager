@@ -19,6 +19,7 @@ Use the backend's dependency constraints. Development packages can require beta 
 pre-commit run --all-files
 python scripts/generate_plugin_api.py --check
 python scripts/generate_plugin_docs.py --check
+python scripts/check_architecture.py
 python scripts/check_api_callers.py
 pytest tests/events tests/diagnostics tests/web/test_runtime.py
 python -m sphinx -W --keep-going -b html docs/source docs/_build/html
