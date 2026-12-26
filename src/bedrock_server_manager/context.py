@@ -940,11 +940,56 @@ class AppContext:
         Lazily loads and returns the TaskManager instance.
         """
         if self._task_manager is None:
+            from .error import APICancelledError
+            from .services.task_protocols import CapturedTaskAccess
             from .services.task_service import TaskManager
+            from .web.authorization import current_authorization, operation_permissions
+
+            async def _capture_task_access(
+                kwargs: dict[str, Any],
+            ) -> CapturedTaskAccess | None:
+                authorization = current_authorization.get()
+                resource_name = getattr(
+                    kwargs.get("request"), "server_name", None
+                ) or kwargs.get("server_name")
+                context = kwargs.get("app_context")
+                resource_id = None
+                if authorization and isinstance(resource_name, str):
+                    resource_id = authorization.servers.get(resource_name)
+                    if resource_id is None and context is not None:
+                        resource_id = await context.access_service.server_identity(
+                            resource_name
+                        )
+                captured_permissions = tuple(sorted(operation_permissions.get()))
+
+                async def _revalidate() -> None:
+                    if authorization is not None and context is not None:
+                        refreshed = (
+                            await context.access_service.task_start_authorization(
+                                authorization,
+                                list(captured_permissions),
+                                resource_name,
+                                resource_id,
+                            )
+                        )
+                        if refreshed is None:
+                            raise APICancelledError(
+                                "Authorization changed before the task started."
+                            )
+                        current_authorization.set(refreshed)
+
+                return CapturedTaskAccess(
+                    server_id=resource_id,
+                    token_id=authorization.token_id if authorization else None,
+                    owner_id=authorization.owner_id if authorization else None,
+                    permissions=captured_permissions,
+                    revalidate=_revalidate if authorization is not None else None,
+                )
 
             self._task_manager = TaskManager(
                 connection_manager=self.connection_manager,
                 diagnostics=self._diagnostics,
+                access_capture=_capture_task_access,
             )
         return self._task_manager
 

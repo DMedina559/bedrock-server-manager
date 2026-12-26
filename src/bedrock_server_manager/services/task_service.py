@@ -11,11 +11,7 @@ import time
 import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
-
-if TYPE_CHECKING:
-    from ..diagnostics.service import Diagnostics
-    from ..web.websocket_manager import ConnectionManager
+from typing import Any, Callable, Dict, Optional
 
 from pydantic import BaseModel, ValidationError
 
@@ -32,6 +28,12 @@ from ..models.tasks import TaskSnapshot, TaskState
 from ..state.revision import StateRevision, revision_clock
 from ..utils.progress import progress_scope
 from ..utils.threads import run_in_thread
+from .task_protocols import (
+    CapturedTaskAccess,
+    TaskAccessCapture,
+    TaskDiagnosticRecorder,
+    TaskNotifier,
+)
 
 logger = logging.getLogger(__name__)
 _current_task_id: ContextVar[str | None] = ContextVar("managed_task_id", default=None)
@@ -68,10 +70,11 @@ class TaskManager:
 
     def __init__(
         self,
-        connection_manager: ConnectionManager | None,
+        connection_manager: TaskNotifier | None,
         max_workers: Optional[int] = None,
         *,
-        diagnostics: "Diagnostics | None" = None,
+        diagnostics: TaskDiagnosticRecorder | None = None,
+        access_capture: TaskAccessCapture | None = None,
     ):
         """Initialize the TaskManager with explicit dependencies."""
         if max_workers is not None and max_workers < 1:
@@ -81,6 +84,7 @@ class TaskManager:
             asyncio.Semaphore(max_workers) if max_workers is not None else None
         )
         self.diagnostics = diagnostics
+        self._access_capture = access_capture
         self._metadata: dict[str, dict[str, Any]] = {}
         self._timing: dict[str, tuple[float, float | None]] = {}
         self.connection_manager = connection_manager
@@ -325,28 +329,17 @@ class TaskManager:
         if _plugin_owner in self._blocked_plugins:
             raise RuntimeError("Cannot submit work for an unloading plugin.")
 
-        from ..web.authorization import current_authorization, operation_permissions
-
-        authorization = current_authorization.get()
-        resource_name = getattr(
-            kwargs.get("request"), "server_name", None
-        ) or kwargs.get("server_name")
-        context = kwargs.get("app_context")
-        resource_id = None
-        if authorization and isinstance(resource_name, str):
-            resource_id = authorization.servers.get(resource_name)
-            if resource_id is None and context is not None:
-                resource_id = await context.access_service.server_identity(
-                    resource_name
-                )
+        captured: CapturedTaskAccess | None = None
+        if self._access_capture is not None:
+            captured = await self._access_capture(kwargs)
         candidate = TaskRecord(
             status="queued",
             message="Task is queued.",
             username=username,
-            access_server_id=resource_id,
-            access_token_id=authorization.token_id if authorization else None,
-            access_owner_id=authorization.owner_id if authorization else None,
-            access_permissions=sorted(operation_permissions.get()),
+            access_server_id=captured.server_id if captured else None,
+            access_token_id=captured.token_id if captured else None,
+            access_owner_id=captured.owner_id if captured else None,
+            access_permissions=list(captured.permissions) if captured else [],
             **revision_clock.capture(),
         )
         task_id = str(uuid.uuid4())
@@ -407,20 +400,8 @@ class TaskManager:
                 ):
 
                     async def execute():
-                        if authorization is not None and context is not None:
-                            refreshed = (
-                                await context.access_service.task_start_authorization(
-                                    authorization,
-                                    candidate.access_permissions,
-                                    resource_name,
-                                    resource_id,
-                                )
-                            )
-                            if refreshed is None:
-                                raise APICancelledError(
-                                    "Authorization changed before the task started."
-                                )
-                            current_authorization.set(refreshed)
+                        if captured is not None and captured.revalidate is not None:
+                            await captured.revalidate()
                         await self._update_task(task_id, "running", "Task is running.")
                         if inspect.iscoroutinefunction(target_function):
                             return await target_function(*args, **call_kwargs)

@@ -21,7 +21,6 @@ from .activity import (
     bound_subscriptions,
 )
 from .health import summarize_health
-from .history import DiagnosticHistoryStore
 from .models import (
     CollectionDiagnostics,
     DiagnosticActivity,
@@ -42,13 +41,21 @@ from .models import (
     RegistryDiagnostics,
     TasksDiagnostics,
 )
+from .protocols import DiagnosticHistoryProtocol
 from .sampling import HealthSampler
 
 Provider = Callable[[], Coroutine[Any, Any, DiagnosticData]]
 
 
 class Diagnostics:
-    def __init__(self, history: DiagnosticHistoryStore, options: DiagnosticOptions):
+    def __init__(
+        self,
+        history: DiagnosticHistoryProtocol,
+        options: DiagnosticOptions,
+        *,
+        app_version: str | None = None,
+        frontend_version: str | None = None,
+    ):
         self.instance_id = uuid4().hex
         self.started_at = time.time()
         self.history = history
@@ -57,17 +64,25 @@ class Diagnostics:
         self.stage_started_at: float | None = None
         self.stage_started_monotonic: float | None = None
         self.stage_timeout_seconds: float | None = None
-        from .. import __version__
+        if app_version is None:
+            from .. import __version__
+
+            resolved_app_version = __version__
+        else:
+            resolved_app_version = app_version
 
         self.environment = DiagnosticEnvironment(
-            backend_version=__version__,
+            backend_version=resolved_app_version,
             python_version=platform.python_version(),
             operating_system=platform.system(),
         )
-        try:
-            self.environment.frontend_version = version("bsm-frontend")
-        except PackageNotFoundError:
-            pass
+        if frontend_version is not None:
+            self.environment.frontend_version = frontend_version
+        else:
+            try:
+                self.environment.frontend_version = version("bsm-frontend")
+            except PackageNotFoundError:
+                pass
         self.event_activity_provider: Callable[
             [EventActivityQuery], EventDiagnostics | None
         ] = lambda query: None
