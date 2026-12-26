@@ -768,3 +768,586 @@ async def test_create_source_validates_before_saving_and_extracts_theme_palette(
         "dark": ["#0f0b16", "#181223", "#221a32", "#c28aea"],
         "light": ["#f2f0f7", "#fcfcfd", "#e3ddee", "#47136c"],
     }
+
+
+def test_hardened_security_ssrf_url_ref_version_and_css_helpers(monkeypatch):
+    import socket
+
+    from bedrock_server_manager.marketplace.models import (
+        CatalogPluginEntry,
+        extract_theme_palette_from_css,
+    )
+    from bedrock_server_manager.marketplace.security import (
+        sanitize_external_url,
+        validate_git_ref,
+        validate_relative_repo_path,
+    )
+
+    # CGNAT / Alibaba metadata, IPv6-mapped IPv4, trailing-dot localhost are blocked.
+    for blocked in (
+        "https://100.100.100.200/latest/meta-data/",
+        "https://100.64.0.1/catalog.json",
+        "https://[::ffff:127.0.0.1]/catalog.json",
+        "https://[::ffff:169.254.169.254]/catalog.json",
+        "https://localhost./catalog.json",
+        "https://printer.local./catalog.json",
+    ):
+        with pytest.raises(UserInputError):
+            validate_remote_url(blocked)
+
+    # Even with allow_insecure_local=True, cloud metadata IPv6 and DNS resolving to link-local are blocked.
+    with pytest.raises(UserInputError):
+        validate_remote_url("http://[fd00:ec2::254]/latest/", allow_insecure_local=True)
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))
+        ],
+    )
+    with pytest.raises(UserInputError):
+        validate_remote_url(
+            "http://metadata.lan/catalog.json", allow_insecure_local=True
+        )
+
+    # External metadata URL sanitization strips javascript:/data:/file: XSS vectors.
+    assert (
+        sanitize_external_url("https://example.com/license")
+        == "https://example.com/license"
+    )
+    assert sanitize_external_url("javascript:alert(1)") is None
+    assert sanitize_external_url("data:text/html,<script>alert(1)</script>") is None
+    assert sanitize_external_url("file:///etc/passwd") is None
+    assert sanitize_external_url("https://user:pass@example.com") is None
+
+    entry = CatalogPluginEntry(
+        plugin_id="safe_test",
+        name="Safe Test",
+        version="1.0.0",
+        artifact="safe_test.py",
+        license_url="javascript:alert(1)",
+        homepage="https://example.com",
+        repository="data:text/plain,evil",
+    )
+    assert entry.license_url is None
+    assert entry.homepage == "https://example.com"
+    assert entry.repository is None
+
+    # Git ref and relative path validation block traversal and query injection.
+    assert validate_git_ref("feature/my-branch") == "feature/my-branch"
+    assert validate_relative_repo_path("/plugins/sample.py") == "plugins/sample.py"
+    for bad_ref in (
+        "../main",
+        "main?foo=bar",
+        "main#frag",
+        "v1..v2",
+        "-bad",
+        "bad.lock",
+    ):
+        with pytest.raises(UserInputError):
+            validate_git_ref(bad_ref)
+    for bad_path in ("../../secret.py", "a/../b.py", "a.py?ref=evil", "a.py#frag"):
+        with pytest.raises(UserInputError):
+            validate_relative_repo_path(bad_path)
+
+    # Non-numeric branch names are incomparable; post releases sort after base release.
+    assert compare_versions("main", "beta") is None
+    assert is_update_available("main", "beta") is True
+    assert compare_versions("1.0.0-alpha.1", "1.0.0") == -1
+    assert compare_versions("1.0.0.post1", "1.0.0") == 1
+
+    # CSS comment stripping prevents commented-out rules from polluting palette extraction.
+    css_with_comment = (
+        '/* :root[data-mode="dark"] { --bsm-page: #000000; --bsm-surface: #111111; } */\n'
+        ':root[data-mode="dark"] { --bsm-page: #123456; --bsm-surface: #654321; }\n'
+    )
+    assert extract_theme_palette_from_css(css_with_comment) == {
+        "dark": ["#123456", "#654321"]
+    }
+
+
+def test_credential_storage_lazy_dir_and_internal_symlink_rejection(tmp_path):
+    from bedrock_server_manager.error import ConfigurationError
+    from bedrock_server_manager.marketplace.credentials import (
+        delete_source_token,
+        save_source_token,
+    )
+
+    creds_dir = tmp_path / "credentials" / "marketplace_sources"
+    assert load_source_token(tmp_path, "missing_src") is None
+    assert has_source_token(tmp_path, "missing_src") is False
+    assert delete_source_token(tmp_path, "missing_src") is False
+    # Read/delete on absent credentials must not create the directory.
+    assert not creds_dir.exists()
+
+    # Create a real credential and a symlink pointing to it inside the same directory.
+    save_source_token(tmp_path, "real_src", "secret-token")
+    symlink_path = creds_dir / "alias_src.json"
+    symlink_path.symlink_to(creds_dir / "real_src.json")
+
+    with pytest.raises(ConfigurationError):
+        load_source_token(tmp_path, "alias_src")
+    with pytest.raises(ConfigurationError):
+        delete_source_token(tmp_path, "alias_src")
+
+
+async def test_http_catalog_ssrf_redirects_themes_key_and_size_bounds(
+    admin_auth_client,
+):
+    theme_css = b':root[data-theme="remote_violet"] { --bsm-accent: #aa66ff; }\n'
+    theme_sha = hashlib.sha256(theme_css).hexdigest()
+    bearer = "tok_http_hardening"
+    artifact_auth_seen: list[str | None] = []
+
+    async def handle_ssrf_catalog_redirect(request: web.Request) -> web.Response:
+        raise web.HTTPFound(location="http://169.254.169.254/latest/meta-data/")
+
+    async def handle_themes_catalog(request: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "themes": [
+                    {
+                        "id": "remote_violet",
+                        "name": "Remote Violet",
+                        "version": "1.0.0",
+                        "artifact": "redirect-hop1",
+                        "artifact_type": "css",
+                        "sha256": theme_sha,
+                        "license": "MIT",
+                        "license_url": "javascript:alert(1)",
+                    },
+                    {
+                        "id": "ssrf_two_hop",
+                        "name": "SSRF Two Hop",
+                        "version": "1.0.0",
+                        "artifact": "ssrf-hop1",
+                        "artifact_type": "css",
+                    },
+                ]
+            }
+        )
+
+    async def handle_redirect_hop1(request: web.Request) -> web.Response:
+        base = f"http://{request.host}"
+        raise web.HTTPFound(location=f"{base}/theme-blob.css")
+
+    async def handle_theme_blob(request: web.Request) -> web.Response:
+        artifact_auth_seen.append(request.headers.get("Authorization"))
+        return web.Response(body=theme_css, content_type="text/css")
+
+    async def handle_ssrf_hop1(request: web.Request) -> web.Response:
+        base = f"http://{request.host}"
+        raise web.HTTPFound(location=f"{base}/ssrf-hop2")
+
+    async def handle_ssrf_hop2(request: web.Request) -> web.Response:
+        raise web.HTTPFound(location="http://169.254.169.254/latest/meta-data/")
+
+    app = web.Application()
+    app.router.add_get("/ssrf-catalog.json", handle_ssrf_catalog_redirect)
+    app.router.add_get("/themes-catalog.json", handle_themes_catalog)
+    app.router.add_get("/redirect-hop1", handle_redirect_hop1)
+    app.router.add_get("/theme-blob.css", handle_theme_blob)
+    app.router.add_get("/ssrf-hop1", handle_ssrf_hop1)
+    app.router.add_get("/ssrf-hop2", handle_ssrf_hop2)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        base = f"http://127.0.0.1:{port}"
+
+        # Catalog redirect to cloud metadata IP is blocked even with allow_insecure=True.
+        ssrf_cat = await admin_auth_client.post(
+            "/api/marketplace/sources",
+            json={
+                "name": "SSRF Redirect Catalog",
+                "source_type": "http_catalog",
+                "mode": "catalog",
+                "location": f"{base}/ssrf-catalog.json",
+                "allow_insecure": True,
+            },
+        )
+        assert ssrf_cat.status_code == 400
+
+        # Themes-only catalog works, strips javascript: license_url, and strips Authorization on redirect.
+        created = await admin_auth_client.post(
+            "/api/marketplace/sources",
+            json={
+                "name": "HTTP Themes",
+                "source_type": "http_catalog",
+                "mode": "catalog",
+                "location": f"{base}/themes-catalog.json",
+                "allow_insecure": True,
+                "token": bearer,
+            },
+        )
+        assert created.status_code == 201, created.text
+        source_id = created.json()["source"]["id"]
+
+        market = await admin_auth_client.get(
+            f"/api/marketplace/catalog?source_id={source_id}&kind=theme"
+        )
+        assert market.status_code == 200
+        by_id = {item["plugin_id"]: item for item in market.json()["plugins"]}
+        assert "remote_violet" in by_id
+        assert by_id["remote_violet"]["license_url"] is None
+
+        inst = await admin_auth_client.post(
+            "/api/marketplace/install",
+            json={
+                "source_id": source_id,
+                "plugin_id": "remote_violet",
+                "kind": "theme",
+            },
+        )
+        assert inst.status_code == 200, inst.text
+        assert artifact_auth_seen == [None]
+
+        # 2-hop redirect to link-local metadata IP is blocked.
+        ssrf_dl = await admin_auth_client.post(
+            "/api/marketplace/install",
+            json={
+                "source_id": source_id,
+                "plugin_id": "ssrf_two_hop",
+                "kind": "theme",
+            },
+        )
+        assert ssrf_dl.status_code == 400
+    finally:
+        await runner.cleanup()
+
+
+async def test_github_release_manifest_redirect_strips_pat_and_blocks_cross_repo_pat(
+    admin_auth_client, app_context
+):
+    secret_token = "ghp_secret_scope_test_999"
+    manifest_blob_auth: list[str | None] = []
+    other_repo_auth: list[str | None] = []
+    other_py = STANDALONE_TEMPLATE.format(version="1.0.0").encode("utf-8")
+
+    async def handle_latest(request: web.Request) -> web.Response:
+        base = f"http://{request.host}"
+        return web.json_response(
+            {
+                "tag_name": "v1.0.0",
+                "assets": [
+                    {
+                        "name": "catalog.json",
+                        "url": f"{base}/repos/acme/good-repo/releases/assets/10",
+                    }
+                ],
+            }
+        )
+
+    async def handle_manifest_asset(request: web.Request) -> web.Response:
+        base = f"http://{request.host}"
+        raise web.HTTPFound(location=f"{base}/blob/catalog.json")
+
+    async def handle_manifest_blob(request: web.Request) -> web.Response:
+        manifest_blob_auth.append(request.headers.get("Authorization"))
+        base = f"http://{request.host}"
+        return web.json_response(
+            {
+                "plugins": [
+                    {
+                        "id": "cross_repo_plugin",
+                        "name": "Cross Repo",
+                        "version": "1.0.0",
+                        "artifact": f"{base}/repos/victim/private-repo/contents/secret.py",
+                    }
+                ]
+            }
+        )
+
+    async def handle_other_repo(request: web.Request) -> web.Response:
+        other_repo_auth.append(request.headers.get("Authorization"))
+        return web.Response(body=other_py, content_type="application/octet-stream")
+
+    app = web.Application()
+    app.router.add_get("/repos/acme/good-repo/releases/latest", handle_latest)
+    app.router.add_get(
+        "/repos/acme/good-repo/releases/assets/10", handle_manifest_asset
+    )
+    app.router.add_get("/blob/catalog.json", handle_manifest_blob)
+    app.router.add_get(
+        "/repos/victim/private-repo/contents/secret.py", handle_other_repo
+    )
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        base_url = f"http://127.0.0.1:{port}"
+        app_context.marketplace.register_provider(
+            GitHubSourceProvider(api_base_url=base_url, allow_insecure_local=True)
+        )
+
+        created = await admin_auth_client.post(
+            "/api/marketplace/sources",
+            json={
+                "name": "Scoped GitHub",
+                "source_type": "github",
+                "mode": "catalog",
+                "location": "acme/good-repo",
+                "token": secret_token,
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert manifest_blob_auth == [None]
+
+        source_id = created.json()["source"]["id"]
+        inst = await admin_auth_client.post(
+            "/api/marketplace/install",
+            json={"source_id": source_id, "plugin_id": "cross_repo_plugin"},
+        )
+        assert inst.status_code == 200, inst.text
+        # Authorization header must NEVER be sent to another repository's API URL.
+        assert other_repo_auth == [None]
+    finally:
+        await runner.cleanup()
+
+
+async def test_theme_install_and_upgrade_require_settings_manage_permission(
+    admin_auth_client, app_context, tmp_path
+):
+    from bedrock_server_manager.permissions import Permission
+
+    market_dir = tmp_path / "perm_market"
+    market_dir.mkdir()
+    (market_dir / "perm_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    (market_dir / "perm_theme.css").write_text(
+        ':root[data-theme="perm_theme"] { --bsm-accent: #33aa99; }\n',
+        encoding="utf-8",
+    )
+    (market_dir / "catalog.json").write_text(
+        json.dumps(
+            {
+                "plugins": [
+                    {
+                        "id": "perm_plug",
+                        "name": "Perm Plug",
+                        "version": "1.0.0",
+                        "artifact": "perm_plug.py",
+                    }
+                ],
+                "themes": [
+                    {
+                        "id": "perm_theme",
+                        "name": "Perm Theme",
+                        "version": "1.0.0",
+                        "artifact": "perm_theme.css",
+                        "artifact_type": "css",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    created = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Perm Market",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(market_dir),
+        },
+    )
+    assert created.status_code == 201, created.text
+    source_id = created.json()["source"]["id"]
+
+    # Create a token with ONLY plugins:read + plugins:manage (NO settings:manage).
+    plugin_tok_resp = await admin_auth_client.post(
+        "/api/account/tokens",
+        json={
+            "name": "plugin-only",
+            "permissions": [Permission.PLUGINS_READ, Permission.PLUGINS_MANAGE],
+        },
+    )
+    assert plugin_tok_resp.status_code == 201, plugin_tok_resp.text
+    plugin_headers = {"Authorization": f"Bearer {plugin_tok_resp.json()['token']}"}
+
+    # Create a token with ONLY plugins:read + settings:manage (NO plugins:manage).
+    theme_tok_resp = await admin_auth_client.post(
+        "/api/account/tokens",
+        json={
+            "name": "theme-only",
+            "permissions": [Permission.PLUGINS_READ, Permission.SETTINGS_MANAGE],
+        },
+    )
+    assert theme_tok_resp.status_code == 201, theme_tok_resp.text
+    theme_headers = {"Authorization": f"Bearer {theme_tok_resp.json()['token']}"}
+
+    # Plugin-only token cannot install a theme (explicit or unspecified kind).
+    for body in (
+        {"source_id": source_id, "plugin_id": "perm_theme", "kind": "theme"},
+        {"source_id": source_id, "plugin_id": "perm_theme"},
+    ):
+        denied = await admin_auth_client.post(
+            "/api/marketplace/install", json=body, headers=plugin_headers
+        )
+        assert denied.status_code == 403, denied.text
+
+    # Plugin-only token CAN install a plugin.
+    ok_plug = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "perm_plug", "kind": "plugin"},
+        headers=plugin_headers,
+    )
+    assert ok_plug.status_code == 200, ok_plug.text
+
+    # Theme-only token cannot install a plugin.
+    denied_plug = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "perm_plug", "overwrite": True},
+        headers=theme_headers,
+    )
+    assert denied_plug.status_code == 403, denied_plug.text
+
+    # Theme-only token CAN install and upgrade a theme.
+    ok_theme = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "perm_theme", "kind": "theme"},
+        headers=theme_headers,
+    )
+    assert ok_theme.status_code == 200, ok_theme.text
+
+    denied_upgrade = await admin_auth_client.post(
+        "/api/marketplace/perm_theme/upgrade",
+        json={"kind": "theme"},
+        headers=plugin_headers,
+    )
+    assert denied_upgrade.status_code == 403, denied_upgrade.text
+
+    ok_upgrade = await admin_auth_client.post(
+        "/api/marketplace/perm_theme/upgrade",
+        json={"kind": "theme"},
+        headers=theme_headers,
+    )
+    assert ok_upgrade.status_code == 200, ok_upgrade.text
+
+
+async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
+    admin_auth_client, tmp_path
+):
+    local_dir = tmp_path / "prov_market"
+    local_dir.mkdir()
+    # Non-plugin helper package should be ignored by auto-discovery.
+    helper_pkg = local_dir / "helper_pkg"
+    helper_pkg.mkdir()
+    (helper_pkg / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    (local_dir / "prov_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    created = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Prov Source",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(local_dir),
+        },
+    )
+    assert created.status_code == 201, created.text
+    source_id = created.json()["source"]["id"]
+    assert created.json()["source"]["plugin_count"] == 1
+
+    # Contradictory clear_token + token is rejected with 422.
+    bad_patch = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{source_id}",
+        json={"token": "abc", "clear_token": True},
+    )
+    assert bad_patch.status_code == 422
+
+    # Install plugin, rename source, verify provenance source_name updates.
+    inst = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "prov_plug"},
+    )
+    assert inst.status_code == 200, inst.text
+
+    renamed = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{source_id}",
+        json={"name": "Prov Source Renamed"},
+    )
+    assert renamed.status_code == 200
+    plugins_list = await admin_auth_client.get("/api/plugins")
+    assert (
+        plugins_list.json()["plugins"]["prov_plug"]["installed_source_name"]
+        == "Prov Source Renamed"
+    )
+
+    # Manually uploading over the plugin clears stale marketplace provenance.
+    manual_upload = await admin_auth_client.post(
+        "/api/plugins/upload?overwrite=true",
+        files={
+            "file": (
+                "prov_plug.py",
+                STANDALONE_TEMPLATE.format(version="9.9.9").encode("utf-8"),
+                "text/x-python",
+            )
+        },
+    )
+    assert manual_upload.status_code == 200, manual_upload.text
+    plugins_after = await admin_auth_client.get("/api/plugins")
+    assert plugins_after.json()["plugins"]["prov_plug"]["installed_source_id"] is None
+
+    # Ambiguous plugin + theme with identical ID requires explicit kind.
+    ambig_dir = tmp_path / "ambig_market"
+    ambig_dir.mkdir()
+    (ambig_dir / "shared_id.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    (ambig_dir / "shared_id.css").write_text(
+        ':root[data-theme="shared_id"] { --bsm-accent: #112233; }\n', encoding="utf-8"
+    )
+    (ambig_dir / "catalog.json").write_text(
+        json.dumps(
+            {
+                "plugins": [
+                    {
+                        "id": "shared_id",
+                        "name": "Shared Plugin",
+                        "version": "1.0.0",
+                        "artifact": "shared_id.py",
+                    }
+                ],
+                "themes": [
+                    {
+                        "id": "shared_id",
+                        "name": "Shared Theme",
+                        "version": "1.0.0",
+                        "artifact": "shared_id.css",
+                        "artifact_type": "css",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ambig_src = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Ambig Source",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(ambig_dir),
+        },
+    )
+    assert ambig_src.status_code == 201, ambig_src.text
+    ambig_id = ambig_src.json()["source"]["id"]
+
+    ambig_inst = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": ambig_id, "plugin_id": "shared_id"},
+    )
+    assert ambig_inst.status_code == 400
+    assert "kind" in ambig_inst.text.lower()
