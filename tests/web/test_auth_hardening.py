@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import select
 
 from bedrock_server_manager.db.models import AuthThrottle, LoginSession, User
-from bedrock_server_manager.web.auth import authenticate_user
 from bedrock_server_manager.web.schemas import UserResponse
+from bedrock_server_manager.web.security.auth import authenticate_user
 
 
 async def test_legacy_bcrypt_login_upgrades_hash_without_revoking_existing_sessions(
@@ -39,7 +39,9 @@ async def test_unknown_accounts_do_not_skip_password_verification(
     app_context, test_user, monkeypatch
 ):
     verify = AsyncMock(return_value=False)
-    monkeypatch.setattr("bedrock_server_manager.web.auth.verify_password_async", verify)
+    monkeypatch.setattr(
+        "bedrock_server_manager.web.security.auth.verify_password_async", verify
+    )
     assert (
         await authenticate_user(app_context, "unknown-account", "any password") is None
     )

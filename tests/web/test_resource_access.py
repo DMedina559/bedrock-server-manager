@@ -9,9 +9,9 @@ from sqlalchemy import delete, select
 
 from bedrock_server_manager.db.models import IntegrationToken, Server, User
 from bedrock_server_manager.state.updates import AccountPatch
-from bedrock_server_manager.web.access_policy import Permission
 from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
+from bedrock_server_manager.web.security.access_policy import Permission
 from tests.web.helpers import issue_token
 
 
@@ -226,7 +226,7 @@ async def test_task_reads_do_not_cross_integration_credentials(
 ):
     first = await issue(admin_auth_client)
     second = await issue(admin_auth_client)
-    from bedrock_server_manager.web.authorization import current_authorization
+    from bedrock_server_manager.web.security.authorization import current_authorization
 
     user = UserResponse(id=1, username="adminuser", role="admin", is_active=True)
     # Use the authenticated owner returned by the API, independent of fixture IDs.
@@ -368,7 +368,7 @@ async def test_server_limited_token_cannot_read_global_credentials(
 async def test_task_results_follow_current_server_grants(
     admin_auth_client, auth_client, test_user, app_context, access_servers
 ):
-    from bedrock_server_manager.web.authorization import (
+    from bedrock_server_manager.web.security.authorization import (
         current_authorization,
         operation_permissions,
     )

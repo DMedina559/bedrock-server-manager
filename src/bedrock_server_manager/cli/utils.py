@@ -44,7 +44,7 @@ def assert_bsm_offline_cli(
 ) -> None:
     """Ensure BSM is offline before performing destructive maintenance operations."""
     from ..utils.general import run_async
-    from ..web.process import check_bsm_offline
+    from ..web.hosting.process import check_bsm_offline
 
     c_dir = (
         config_dir

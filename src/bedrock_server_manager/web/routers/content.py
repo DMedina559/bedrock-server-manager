@@ -27,10 +27,10 @@ from ...models import (
     ListAvailableWorldsRequest,
 )
 from ...utils.threads import run_in_thread
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import BaseApiResponse, ContentUploadResponse, UserResponse
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 

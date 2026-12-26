@@ -7,7 +7,7 @@ import pytest_asyncio
 from bedrock_server_manager.error import OperationConflictError, ServerStartError
 from bedrock_server_manager.models import StartServerResponse
 from bedrock_server_manager.services.tasks.task_service import TaskManager
-from bedrock_server_manager.web.websocket_manager import ConnectionManager
+from bedrock_server_manager.web.realtime.websocket_manager import ConnectionManager
 
 
 @pytest_asyncio.fixture

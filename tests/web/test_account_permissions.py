@@ -4,8 +4,8 @@ import pytest
 from sqlalchemy import select
 
 from bedrock_server_manager.db.models import Server, User
-from bedrock_server_manager.web.access_policy import Permission
-from bedrock_server_manager.web.auth import get_password_hash
+from bedrock_server_manager.web.security.access_policy import Permission
+from bedrock_server_manager.web.security.auth import get_password_hash
 
 
 async def _login(client, username: str, password: str) -> dict[str, str]:
@@ -328,12 +328,12 @@ async def test_role_mode_delegation_ceiling_and_credential_cap(
 
     from fastapi import HTTPException
 
-    from bedrock_server_manager.web.authorization import (
+    from bedrock_server_manager.web.schemas.access import SetAccountPermissions
+    from bedrock_server_manager.web.security.authorization import (
         PERSONAL_PERMISSIONS,
         Authorization,
         current_authorization,
     )
-    from bedrock_server_manager.web.schemas.access import SetAccountPermissions
 
     # Give test_user access:manage + servers:read (NOT full admin)
     grant = await admin_auth_client.put(

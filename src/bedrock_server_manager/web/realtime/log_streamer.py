@@ -8,13 +8,13 @@ import aiofiles
 import aiofiles.ospath
 from pydantic import BaseModel
 
-from ..core.system import find_files
-from ..logging import RepeatedFailureReporter, get_application_log_path
-from ..logs.reader import compute_file_id, read_byte_page
+from ...core.system import find_files
+from ...logging import RepeatedFailureReporter, get_application_log_path
+from ...logs.reader import compute_file_id, read_byte_page
 from .websocket_manager import ConnectionManager
 
 if TYPE_CHECKING:
-    from ..core.bedrock_server import BedrockServer
+    from ...core.bedrock_server import BedrockServer
 
 logger = logging.getLogger(__name__)
 

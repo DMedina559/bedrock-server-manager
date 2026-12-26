@@ -22,10 +22,10 @@ from ...models import (
     ResetWorldRequest,
     TaskAcceptedResponse,
 )
-from ..access_policy import Permission
 from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions
 from ..schemas import UserResponse
+from ..security.access_policy import Permission
 from .content import resolve_content_file
 
 logger = logging.getLogger(__name__)

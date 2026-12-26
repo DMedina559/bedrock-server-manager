@@ -15,10 +15,10 @@ from ...models import (
     SetServerSettingRequest,
     SetServerSettingResponse,
 )
-from ..access_policy import Permission
 from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions
 from ..schemas import UserResponse
+from ..security.access_policy import Permission
 
 # bedrock_server_manager/web/routers/server_settings.py
 

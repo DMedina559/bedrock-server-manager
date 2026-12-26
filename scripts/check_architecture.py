@@ -491,7 +491,7 @@ RULES: tuple[BoundaryRule, ...] = (
     ),
     # --- WebSocket transport & web runtime primitives ---
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.web.websocket_manager",
+        module=f"{PACKAGE_NAME}.web.realtime.websocket_manager",
         layer="engine",
         forbid_prefixes=(
             f"{PACKAGE_NAME}.context",
@@ -507,7 +507,7 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.web.runtime",
+        module=f"{PACKAGE_NAME}.web.hosting.runtime",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.error",

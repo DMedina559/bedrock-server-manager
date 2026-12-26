@@ -318,7 +318,7 @@ async def test_session_revocation_closes_its_live_socket(auth_client, websocket_
 async def test_legacy_untracked_jwts_require_a_fresh_login(
     auth_client, app_context, test_user
 ):
-    from bedrock_server_manager.web.auth import get_jwt_secret_key
+    from bedrock_server_manager.web.security.auth import get_jwt_secret_key
 
     legacy = jwt.encode(
         {

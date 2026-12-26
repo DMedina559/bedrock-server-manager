@@ -63,7 +63,10 @@ def test_malformed_declarations_are_rejected(value):
 
 def test_permission_catalog_mapping_is_consistent():
     from bedrock_server_manager.plugins.sdk.scopes import PluginScope
-    from bedrock_server_manager.web.access_policy import CORE_DESCRIPTIONS, Permission
+    from bedrock_server_manager.web.security.access_policy import (
+        CORE_DESCRIPTIONS,
+        Permission,
+    )
 
     create_app_api("catalog", None)
     assert "downloads:prune" in VALID_PERMISSION_SCOPES

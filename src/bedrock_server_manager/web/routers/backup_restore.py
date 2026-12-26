@@ -43,12 +43,12 @@ from ...models import (
     SnapshotRestorePayload,
     TaskAcceptedResponse,
 )
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions, require_recent_interactive
 from ..deps.server import validate_server_registered
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 
 # bedrock_server_manager/web/routers/backup_restore.py
 

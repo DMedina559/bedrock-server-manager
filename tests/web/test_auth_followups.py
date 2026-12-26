@@ -7,12 +7,15 @@ import pytest
 from sqlalchemy import select, update
 
 from bedrock_server_manager.db.models import LoginSession
-from bedrock_server_manager.web.access_metadata import api_routes, dependency_tree
 from bedrock_server_manager.web.deps.server import (
     validate_server_exists,
     validate_server_registered,
 )
 from bedrock_server_manager.web.schemas import UserResponse
+from bedrock_server_manager.web.security.access_metadata import (
+    api_routes,
+    dependency_tree,
+)
 
 
 @pytest.mark.parametrize("assigned", [False, True])
@@ -21,7 +24,7 @@ async def test_server_probes_never_run_for_anonymous_or_unprivileged_tokens(
 ):
     from bedrock_server_manager.db.models import Server
     from bedrock_server_manager.utils import server as server_utils
-    from bedrock_server_manager.web.authorization import SERVER_PERMISSIONS
+    from bedrock_server_manager.web.security.authorization import SERVER_PERMISSIONS
 
     await app_context.server_service.register_or_update_server(
         "allowed", status="STOPPED"

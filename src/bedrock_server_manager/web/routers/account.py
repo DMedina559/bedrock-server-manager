@@ -13,9 +13,6 @@ from fastapi.responses import JSONResponse
 
 from ...context import AppContext
 from ...state.updates import AccountPatch
-from ..access_metadata import describe_access
-from ..access_policy import Permission, policy_for
-from ..authorization import current_authorization
 from ..deps import get_app_context
 from ..deps.auth import no_store, require_permissions, require_recent_session
 from ..schemas import (
@@ -26,6 +23,9 @@ from ..schemas import (
     UserResponse,
 )
 from ..schemas.users import CurrentAccountResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission, policy_for
+from ..security.authorization import current_authorization
 
 # bedrock_server_manager/web/routers/account_router.py
 

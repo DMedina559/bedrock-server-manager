@@ -19,16 +19,16 @@ from bedrock_server_manager.cli import web as web_cli
 from bedrock_server_manager.context import AppContext
 from bedrock_server_manager.error import BSMError, OperationConflictError
 from bedrock_server_manager.web import app as web_app_module
-from bedrock_server_manager.web import reload as web_reload
-from bedrock_server_manager.web.control import ControlFiles
-from bedrock_server_manager.web.process import (
+from bedrock_server_manager.web.hosting import reload as web_reload
+from bedrock_server_manager.web.hosting.control import ControlFiles
+from bedrock_server_manager.web.hosting.process import (
     WebProcessPaths,
     check_local_health,
     read_control,
     restart_local,
     stop_local,
 )
-from bedrock_server_manager.web.runtime import WebRuntime
+from bedrock_server_manager.web.hosting.runtime import WebRuntime
 
 
 def _free_port() -> int:

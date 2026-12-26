@@ -4,7 +4,7 @@ import threading
 from types import SimpleNamespace
 
 from bedrock_server_manager.services.lifecycle import LifecyclePhase
-from bedrock_server_manager.web import windows_service as ws_mod
+from bedrock_server_manager.web.hosting import windows_service as ws_mod
 
 
 def _make_service(monkeypatch, *, run_fn):
@@ -28,7 +28,7 @@ def _make_service(monkeypatch, *, run_fn):
     svc._svc_name_ = "BSMTestService"
     svc.app_context = None
     svc.shutdown_event = threading.Event()
-    from bedrock_server_manager.web.runtime import WebRuntime
+    from bedrock_server_manager.web.hosting.runtime import WebRuntime
 
     svc.runtime = WebRuntime()
     svc.logger = ws_mod.logger
@@ -88,7 +88,7 @@ def test_windows_service_reports_stopped_on_web_crash(monkeypatch):
 def test_windows_service_stays_running_across_restart_and_stops_generation_two(
     monkeypatch,
 ):
-    from bedrock_server_manager.web.runtime import WebHostController, WebRuntime
+    from bedrock_server_manager.web.hosting.runtime import WebHostController, WebRuntime
 
     gen2_ready = threading.Event()
     gen_ids: list[str] = []

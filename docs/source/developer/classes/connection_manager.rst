@@ -3,7 +3,7 @@
 Connection Manager
 ==================
 
-.. autoclass:: bedrock_server_manager.web.websocket_manager.ConnectionManager
+.. autoclass:: bedrock_server_manager.web.realtime.websocket_manager.ConnectionManager
    :members:
    :undoc-members:
    :show-inheritance:

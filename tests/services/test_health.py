@@ -110,7 +110,7 @@ async def test_database_failure_is_sanitized(auth_client, app_context, monkeypat
 
 async def test_health_and_diagnostics_share_web_readiness(auth_client, app_context):
     from bedrock_server_manager.services.lifecycle import LifecyclePhase
-    from bedrock_server_manager.web.runtime import WebRuntime
+    from bedrock_server_manager.web.hosting.runtime import WebRuntime
 
     original = app_context._web_runtime
     runtime = WebRuntime()

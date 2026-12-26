@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..logging import log_operation_error
+from ...logging import log_operation_error
 
 try:
     import servicemanager
@@ -87,7 +87,7 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
 
         failed = False
         try:
-            from .main import run_web_server
+            from ..main import run_web_server
 
             if getattr(sys, "frozen", False):
                 # If running as a frozen exe (e.g., PyInstaller)
@@ -126,7 +126,7 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
             )
             web_thread.start()
 
-            from ..services.lifecycle import LifecyclePhase
+            from ...services.lifecycle import LifecyclePhase
 
             timeout = (
                 self.app_context.settings.get("lifecycle.startup_timeout_seconds", 30)

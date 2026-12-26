@@ -9,7 +9,7 @@ from jose import jwt
 from sqlalchemy import select, update
 
 from bedrock_server_manager.db.models import LoginSession, TrustedDevice, User
-from bedrock_server_manager.web.trusted_devices import cookie_name
+from bedrock_server_manager.web.security.trusted_devices import cookie_name
 from tests.web.helpers import login as login_request
 
 

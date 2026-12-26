@@ -45,9 +45,9 @@ if TYPE_CHECKING:
     from .services.settings_service import SettingsService
     from .services.tasks.task_service import TaskManager
     from .state.app_state import AppState
-    from .web.log_streamer import LogStreamer
-    from .web.runtime import WebRuntime
-    from .web.websocket_manager import ConnectionManager
+    from .web.hosting.runtime import WebRuntime
+    from .web.realtime.log_streamer import LogStreamer
+    from .web.realtime.websocket_manager import ConnectionManager
 
 
 class AppContext:
@@ -952,7 +952,7 @@ class AppContext:
         """
         if self._task_manager is None:
             from .services.tasks.task_service import TaskManager
-            from .web.authorization import capture_http_task_access
+            from .web.security.authorization import capture_http_task_access
 
             self._task_manager = TaskManager(
                 connection_manager=self.connection_manager,
@@ -967,7 +967,7 @@ class AppContext:
         Lazily loads and returns the ConnectionManager instance.
         """
         if self._connection_manager is None:
-            from .web.websocket_manager import ConnectionManager
+            from .web.realtime.websocket_manager import ConnectionManager
 
             self._connection_manager = ConnectionManager(
                 user_provider=self.state.users.get,
@@ -1018,7 +1018,7 @@ class AppContext:
         Lazily loads and returns the LogStreamer instance.
         """
         if self._log_streamer is None:
-            from .web.log_streamer import LogStreamer
+            from .web.realtime.log_streamer import LogStreamer
 
             self._log_streamer = LogStreamer(
                 connection_manager=self.connection_manager,

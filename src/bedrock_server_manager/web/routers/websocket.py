@@ -11,14 +11,14 @@ from ...context import AppContext
 from ...failures import error_response
 from ...logging import log_operation_error
 from ...utils.threads import run_in_thread
-from ..auth import resolve_session_token
-from ..origin import browser_origin
 from ..schemas.websocket import (
     AuthenticationFrame,
     ClientFrame,
     SocketReply,
     json_payload,
 )
+from ..security.auth import resolve_session_token
+from ..security.origin import browser_origin
 
 router = APIRouter(prefix="/ws", tags=["WebSocket"])
 logger = logging.getLogger(__name__)

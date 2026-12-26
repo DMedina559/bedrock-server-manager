@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from bedrock_server_manager.services.lifecycle import LifecyclePhase
-from bedrock_server_manager.web.runtime import WebRuntime
-from bedrock_server_manager.web.websocket_manager import ConnectionManager
+from bedrock_server_manager.web.hosting.runtime import WebRuntime
+from bedrock_server_manager.web.realtime.websocket_manager import ConnectionManager
 
 
 @dataclass

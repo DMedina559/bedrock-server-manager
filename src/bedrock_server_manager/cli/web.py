@@ -8,14 +8,14 @@ import click
 from ..config import bcm_config
 from ..context import AppContext
 from ..error import BSMError
-from ..web.process import (
+from ..web.hosting.process import (
     WebProcessPaths,
     check_local_health,
     restart_local,
     start_detached,
     stop_local,
 )
-from ..web.runtime import WebRunOptions
+from ..web.hosting.runtime import WebRunOptions
 
 
 def run_web_server(*args, **kwargs):

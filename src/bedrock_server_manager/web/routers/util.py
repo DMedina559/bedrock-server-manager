@@ -17,8 +17,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
 from ...context import AppContext
-from ..access_metadata import describe_access
 from ..deps import get_app_context
+from ..security.access_metadata import describe_access
 
 # bedrock_server_manager/web/routers/util.py
 

@@ -459,7 +459,7 @@ async def assertion(client, device, *, uv=True, step_up=False):
 async def test_passkey_only_admin_cannot_use_password_alone(
     admin_auth_client, unauth_client, app_context
 ):
-    from bedrock_server_manager.web.auth import get_password_hash_async
+    from bedrock_server_manager.web.security.auth import get_password_hash_async
 
     await app_context.settings.set("security.require_admin_mfa", True)
     await enroll(admin_auth_client)
@@ -649,7 +649,7 @@ async def test_enrollment_revokes_other_password_sessions(
 ):
     from jose import jwt
 
-    from bedrock_server_manager.web.auth import create_access_token
+    from bedrock_server_manager.web.security.auth import create_access_token
 
     other = await create_access_token(app_context, {"sub": test_user.username})
     other_session = jwt.get_unverified_claims(other)["sid"]

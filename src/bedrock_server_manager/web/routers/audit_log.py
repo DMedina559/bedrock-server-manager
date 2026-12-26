@@ -7,10 +7,10 @@ from typing import Annotated, List
 from fastapi import APIRouter, Depends, Query, Security
 
 from ...context import AppContext
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import AuditLogResponse, UserResponse
+from ..security.access_policy import Permission
 
 router = APIRouter(prefix="/audit-log", tags=["Audit Logs"])
 

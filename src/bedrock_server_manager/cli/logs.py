@@ -17,7 +17,7 @@ from ..core.system import process as system_process
 from ..logging import get_application_log_path
 from ..logs.inventory import list_app_log_files, list_server_log_files
 from ..logs.parser import query_application_log, query_server_log
-from ..web.process import WebProcessPaths, read_control, verify_web_owner
+from ..web.hosting.process import WebProcessPaths, read_control, verify_web_owner
 
 if TYPE_CHECKING:
     import psutil

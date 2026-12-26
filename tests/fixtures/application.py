@@ -25,7 +25,7 @@ from bedrock_server_manager.db.storage import Storage
 from bedrock_server_manager.state.app_state import AppState
 from bedrock_server_manager.utils.general import startup_checks
 from bedrock_server_manager.web.app import create_web_app
-from bedrock_server_manager.web.auth import (
+from bedrock_server_manager.web.security.auth import (
     create_access_token,
     get_jwt_secret_key,
     get_password_hash,

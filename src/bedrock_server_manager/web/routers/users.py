@@ -15,11 +15,11 @@ from fastapi import APIRouter, Depends, HTTPException, Security
 
 from ...context import AppContext
 from ...state.updates import AccountPatch
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import no_store, require_permissions
 from ..schemas import BaseApiResponse, UpdateUserRolePayload
 from ..schemas import UserResponse as UserSchema
+from ..security.access_policy import Permission
 
 router = APIRouter(
     prefix="/api/users",

@@ -4,11 +4,11 @@ import pytest
 from fastapi import APIRouter, FastAPI, Security
 from httpx2 import ASGITransport, AsyncClient
 
-from bedrock_server_manager.web.access_metadata import configure_access_schema
-from bedrock_server_manager.web.access_policy import AccessPolicy, Permission
-from bedrock_server_manager.web.auth import create_access_token
 from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
 from bedrock_server_manager.web.schemas import UserResponse
+from bedrock_server_manager.web.security.access_metadata import configure_access_schema
+from bedrock_server_manager.web.security.access_policy import AccessPolicy, Permission
+from bedrock_server_manager.web.security.auth import create_access_token
 
 
 def test_core_schema_is_classified_and_scopes_match(core_openapi_schema):

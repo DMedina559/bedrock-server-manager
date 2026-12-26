@@ -6,10 +6,10 @@ from fastapi.responses import JSONResponse
 
 from ...error import BSMError
 from ...failures import classify_failure
-from ..auth import get_jwt_secret_key
-from ..cookies import clear_session_cookie
 from ..deps.auth import get_current_user_optional
-from ..origin import browser_origin
+from ..security.auth import get_jwt_secret_key
+from ..security.cookies import clear_session_cookie
+from ..security.origin import browser_origin
 from .ingress import route_path
 
 
@@ -44,7 +44,10 @@ async def add_user_to_request(request: Request, call_next):
         user = await get_current_user_optional(request)
         request.state.current_user = user
         request.state.authentication_resolved = True
-        from ..authorization import current_authorization, operation_permissions
+        from ..security.authorization import (
+            current_authorization,
+            operation_permissions,
+        )
 
         authorization = getattr(request.state, "authorization", None)
         csrf = None

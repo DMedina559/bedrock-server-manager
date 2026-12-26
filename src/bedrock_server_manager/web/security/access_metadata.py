@@ -4,12 +4,12 @@ from fastapi import FastAPI, routing
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 
-from .access_policy import ROLE_GRANTS, AccessPolicy
-from .authorization import NON_DELEGATABLE, STEP_UP_PERMISSIONS
-from .deps.auth import (
+from ..deps.auth import (
     get_current_user,
     require_permissions,
 )
+from .access_policy import ROLE_GRANTS, AccessPolicy
+from .authorization import NON_DELEGATABLE, STEP_UP_PERMISSIONS
 
 
 def describe_access(
@@ -185,8 +185,8 @@ def configure_access_schema(app: FastAPI, policy: AccessPolicy) -> None:
 
 def validate_core_access(app: FastAPI, policy: AccessPolicy) -> None:
     """Reject unknown core scopes and missing classifications during construction."""
-    from .openapi_tags import OPENAPI_TAGS
-    from .router_validation import validate_route_contract
+    from ..openapi_tags import OPENAPI_TAGS
+    from ..router_validation import validate_route_contract
 
     validate_route_contract(app)
     tags = {item["name"] for item in OPENAPI_TAGS}

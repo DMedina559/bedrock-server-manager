@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 import pytest
 from websockets.exceptions import ConnectionClosed
 
-from bedrock_server_manager.web.auth import create_access_token
+from bedrock_server_manager.web.security.auth import create_access_token
 
 
 @asynccontextmanager
@@ -325,7 +325,7 @@ async def test_websocket_bearer_jwt_and_rejected_header_and_cookie_integration_t
 ):
     from websockets.exceptions import ConnectionClosed
 
-    from bedrock_server_manager.web.auth import create_access_token
+    from bedrock_server_manager.web.security.auth import create_access_token
 
     # 1. Standard user JWT in Authorization: Bearer header succeeds without frame token
     jwt_token = await create_access_token(app_context, {"sub": test_user.username})

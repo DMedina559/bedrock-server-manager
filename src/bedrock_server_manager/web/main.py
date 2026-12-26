@@ -15,8 +15,8 @@ from ..logging import apply_logging_config, configure_web_logging
 from ..services.lifecycle import LifecyclePhase
 from ..utils.general import startup_checks
 from .app import create_app
-from .control import ControlFiles
-from .runtime import HostingMode, WebHostController, WebRunOptions, WebRuntime
+from .hosting.control import ControlFiles
+from .hosting.runtime import HostingMode, WebHostController, WebRunOptions, WebRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ def run_web_server(
     control.acquire()
     try:
         if options.reload:
-            from .reload import run_reload_supervisor
+            from .hosting.reload import run_reload_supervisor
 
             run_reload_supervisor(current_context, options, control)
             return

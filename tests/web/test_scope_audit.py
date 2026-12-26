@@ -20,12 +20,12 @@ from bedrock_server_manager.db.models import (
     TrustedDevice,
 )
 from bedrock_server_manager.services.tasks.task_service import TaskManager
-from bedrock_server_manager.web.authorization import (
+from bedrock_server_manager.web.realtime.log_streamer import LogHistoryPage
+from bedrock_server_manager.web.realtime.websocket_manager import ConnectionManager
+from bedrock_server_manager.web.security.authorization import (
     current_authorization,
     operation_permissions,
 )
-from bedrock_server_manager.web.log_streamer import LogHistoryPage
-from bedrock_server_manager.web.websocket_manager import ConnectionManager
 from tests.web.helpers import issue_token
 
 
@@ -339,7 +339,7 @@ async def test_access_previews_explain_role_and_resource_ceilings(
 async def test_outbound_delivery_authorizes_once_under_lock_and_encodes_filtered_data(
     test_user,
 ):
-    from bedrock_server_manager.web.authorization import Authorization
+    from bedrock_server_manager.web.security.authorization import Authorization
 
     authorization = Authorization(
         user_id=test_user.id,

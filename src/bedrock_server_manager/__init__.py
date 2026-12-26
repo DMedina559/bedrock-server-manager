@@ -37,12 +37,12 @@ if TYPE_CHECKING:
     from .plugins.sdk.scopes import PluginScope as PluginScope
     from .plugins.sdk.settings import ExistingServerName as ExistingServerName
     from .plugins.sdk.task_loop import task_loop as task_loop
-    from .web.access_policy import Permission as Permission
     from .web.deps.auth import get_current_user as get_current_user
     from .web.deps.auth import get_current_user_optional as get_current_user_optional
     from .web.deps.auth import require_permissions as require_permissions
     from .web.schemas import BaseApiResponse as BaseApiResponse
     from .web.schemas import UserResponse as UserResponse
+    from .web.security.access_policy import Permission as Permission
 
 __version__ = get_installed_version()
 _EXPORTS = {

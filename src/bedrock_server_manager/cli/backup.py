@@ -30,7 +30,7 @@ from ..backups.kernel.models import (
 )
 from ..context import AppContext
 from ..error import BSMError
-from ..web import process as _web_process  # noqa: F401
+from ..web.hosting import process as _web_process  # noqa: F401
 
 
 def _resolve_context_paths(ctx: click.Context) -> tuple[str, str, str]:

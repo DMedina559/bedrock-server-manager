@@ -21,7 +21,7 @@ from ..utils.threads import run_in_thread
 if TYPE_CHECKING:
     from ..context import AppContext
     from ..core.bedrock_server import BedrockServer
-    from ..web.websocket_manager import ConnectionManager
+    from ..web.realtime.websocket_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
 _UNSET = object()

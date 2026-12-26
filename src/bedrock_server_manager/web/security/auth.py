@@ -16,16 +16,16 @@ from jose import JWTError, jwt
 from pydantic import TypeAdapter
 from sqlalchemy import update
 
-from ..config import Settings
-from ..db.models import User
-from ..error import DependencyUnavailableError
-from ..models.common import Password
-from ..utils.threads import run_in_thread
+from ...config import Settings
+from ...db.models import User
+from ...error import DependencyUnavailableError
+from ...models.common import Password
+from ...utils.threads import run_in_thread
+from ..schemas import UserResponse
 from .authorization import Authorization
-from .schemas import UserResponse
 
 if TYPE_CHECKING:
-    from ..context import AppContext
+    from ...context import AppContext
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ ALGORITHM = "HS256"
 
 async def get_jwt_secret_key(settings: Settings) -> str:
     """Return the protected signing credential, migrating legacy storage once."""
-    from ..credentials.jwt import signing_key
+    from ...credentials.jwt import signing_key
 
     key = await signing_key(settings)
     if key is None:

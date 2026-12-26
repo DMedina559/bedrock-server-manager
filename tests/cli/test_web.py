@@ -2,8 +2,8 @@ from unittest.mock import AsyncMock
 
 from bedrock_server_manager.cli.web import web
 from bedrock_server_manager.error import BSMError
-from bedrock_server_manager.web.process import WebProcessPaths
-from bedrock_server_manager.web.runtime import WebRunOptions
+from bedrock_server_manager.web.hosting.process import WebProcessPaths
+from bedrock_server_manager.web.hosting.runtime import WebRunOptions
 
 
 def test_start_web_server_direct_success(runner, app_context, monkeypatch):
@@ -103,7 +103,7 @@ def test_stop_web_server_error(runner, app_context, monkeypatch):
 def test_web_health_healthy_and_json_and_quiet(runner, tmp_path, monkeypatch):
     import json
 
-    from bedrock_server_manager.web.process import LocalHealthResult
+    from bedrock_server_manager.web.hosting.process import LocalHealthResult
 
     healthy = LocalHealthResult(
         healthy=True,
@@ -142,7 +142,7 @@ def test_web_health_healthy_and_json_and_quiet(runner, tmp_path, monkeypatch):
 
 
 def test_web_health_unhealthy_exits_nonzero(runner, tmp_path, monkeypatch):
-    from bedrock_server_manager.web.process import LocalHealthResult
+    from bedrock_server_manager.web.hosting.process import LocalHealthResult
 
     unhealthy = LocalHealthResult(
         healthy=False,
@@ -187,7 +187,7 @@ def test_cli_web_health_and_stop_skip_logging_and_app_context(
 async def test_check_local_health_validates_identity_and_status(tmp_path, monkeypatch):
     import json
 
-    from bedrock_server_manager.web.process import check_local_health
+    from bedrock_server_manager.web.hosting.process import check_local_health
 
     runtime_dir = tmp_path / "runtime"
     runtime_dir.mkdir()
@@ -229,7 +229,9 @@ async def test_check_local_health_validates_identity_and_status(tmp_path, monkey
             assert headers == {"X-BSM-Readiness-Token": "ready-tok"}
             return responses.pop(0)
 
-    monkeypatch.setattr("bedrock_server_manager.web.process.AsyncClient", _FakeClient)
+    monkeypatch.setattr(
+        "bedrock_server_manager.web.hosting.process.AsyncClient", _FakeClient
+    )
 
     # 1. Healthy & matching identity
     responses.append(
@@ -327,7 +329,10 @@ async def test_restart_local_posts_restart_token_and_awaits_new_instance(
 ):
     import json
 
-    from bedrock_server_manager.web.process import LocalHealthResult, restart_local
+    from bedrock_server_manager.web.hosting.process import (
+        LocalHealthResult,
+        restart_local,
+    )
 
     runtime_dir = tmp_path / "runtime"
     runtime_dir.mkdir()
@@ -398,9 +403,11 @@ async def test_restart_local_posts_restart_token_and_awaits_new_instance(
             )
             return _FakeResponse()
 
-    monkeypatch.setattr("bedrock_server_manager.web.process.AsyncClient", _FakeClient)
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.check_local_health",
+        "bedrock_server_manager.web.hosting.process.AsyncClient", _FakeClient
+    )
+    monkeypatch.setattr(
+        "bedrock_server_manager.web.hosting.process.check_local_health",
         AsyncMock(
             return_value=LocalHealthResult(
                 healthy=True,

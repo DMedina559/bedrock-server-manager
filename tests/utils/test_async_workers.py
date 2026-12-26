@@ -95,7 +95,7 @@ def test_copy_checks_cancellation_before_writing_next_chunk():
 
 @pytest.mark.parametrize("helper", ["verify", "hash"])
 async def test_password_work_is_bounded_and_does_not_block_loop(monkeypatch, helper):
-    from bedrock_server_manager.web import auth
+    from bedrock_server_manager.web.security import auth
 
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()

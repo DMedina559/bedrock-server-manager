@@ -10,13 +10,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from ..diagnostics.models import TransportDiagnostics
-from ..events.models import DeliveryResult
-from ..logging import log_operation_error
-from ..state.models import UserInfoState
-from .authorization import Authorization
-from .schemas import UserResponse
-from .schemas.websocket import json_payload
+from ...diagnostics.models import TransportDiagnostics
+from ...events.models import DeliveryResult
+from ...logging import log_operation_error
+from ...state.models import UserInfoState
+from ..schemas import UserResponse
+from ..schemas.websocket import json_payload
+from ..security.authorization import Authorization
 
 logger = logging.getLogger(__name__)
 

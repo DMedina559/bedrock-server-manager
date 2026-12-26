@@ -19,11 +19,11 @@ from ...models import (
     MarketplaceSourceUpdatePayload,
     MarketplaceUpgradePayload,
 )
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_context_permission, require_permissions
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 

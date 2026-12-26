@@ -11,8 +11,8 @@ from uuid import uuid4
 import psutil
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from ..credentials.storage import protect
-from ..error import OperationConflictError
+from ...credentials.storage import protect
+from ...error import OperationConflictError
 from .runtime import WebRuntime
 
 

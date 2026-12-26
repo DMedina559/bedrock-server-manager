@@ -77,7 +77,7 @@ class UserService:
         keep_session_id: str | None = None,
     ) -> None:
 
-        from ...web.auth import get_password_hash_async
+        from ...web.security.auth import get_password_hash_async
         from .session_service import SessionService
 
         hashed_pwd = await get_password_hash_async(new_password)
@@ -120,7 +120,7 @@ class UserService:
     ) -> bool:
         """Verify current password and update hashed password for a user."""
         new_password = self._validate_new_password(new_password)
-        from ...web.auth import verify_password_async
+        from ...web.security.auth import verify_password_async
 
         async with self.storage.transaction() as session:
             db_user = await self.storage.user_repo.get_user_by_username(

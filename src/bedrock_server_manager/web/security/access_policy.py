@@ -6,9 +6,9 @@ from typing import Callable, cast
 from uuid import uuid4
 from weakref import WeakSet
 
-from ..permissions import CORE_DESCRIPTIONS as CORE_DESCRIPTIONS
-from ..permissions import ROLE_GRANTS as ROLE_GRANTS
-from ..permissions import Permission as Permission
+from ...permissions import CORE_DESCRIPTIONS as CORE_DESCRIPTIONS
+from ...permissions import ROLE_GRANTS as ROLE_GRANTS
+from ...permissions import Permission as Permission
 
 __all__ = [
     "Permission",

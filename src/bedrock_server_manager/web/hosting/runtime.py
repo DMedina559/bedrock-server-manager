@@ -12,8 +12,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..error import DependencyUnavailableError, OperationConflictError
-from ..services.lifecycle import LifecyclePhase
+from ...error import DependencyUnavailableError, OperationConflictError
+from ...services.lifecycle import LifecyclePhase
 
 RuntimeActionReason = Literal["administrator", "local_cli", "service", "signal"]
 HostingMode = Literal["direct", "detached", "windows_service", "external_asgi"]

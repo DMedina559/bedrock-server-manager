@@ -6,7 +6,7 @@ from fastapi import FastAPI
 
 
 def validate_route_contract(app):
-    from .access_metadata import api_routes
+    from .security.access_metadata import api_routes
 
     identifiers, bindings = set(), set()
     for route in api_routes(app):
@@ -24,7 +24,7 @@ def validate_route_contract(app):
 
 
 def validate_plugin_routes(base_routes, routers, policy=None):
-    from .access_metadata import access_for, api_routes
+    from .security.access_metadata import access_for, api_routes
 
     candidate = FastAPI()
     candidate.router.routes[:] = list(base_routes)

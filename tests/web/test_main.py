@@ -3,8 +3,8 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
+from bedrock_server_manager.web.hosting.runtime import WebRunOptions, WebRuntime
 from bedrock_server_manager.web.main import create_server, run_web_server
-from bedrock_server_manager.web.runtime import WebRunOptions, WebRuntime
 
 
 def test_run_web_server_default_config(app_context, monkeypatch):
@@ -123,9 +123,9 @@ async def test_run_web_server_restarts_into_fresh_generation_and_rotates_control
     from httpx2 import AsyncClient, TransportError
 
     from bedrock_server_manager.error import OperationConflictError
-    from bedrock_server_manager.web.control import ControlFiles
-    from bedrock_server_manager.web.process import WebProcessPaths, read_control
-    from bedrock_server_manager.web.runtime import WebHostController
+    from bedrock_server_manager.web.hosting.control import ControlFiles
+    from bedrock_server_manager.web.hosting.process import WebProcessPaths, read_control
+    from bedrock_server_manager.web.hosting.runtime import WebHostController
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -278,7 +278,7 @@ async def test_restart_snapshots_and_restores_running_bedrock_servers(
     import asyncio
 
     from bedrock_server_manager.web.app import create_web_app
-    from bedrock_server_manager.web.runtime import RestartMetadata
+    from bedrock_server_manager.web.hosting.runtime import RestartMetadata
 
     server_name = real_bedrock_server.server_name
     # Register a second server that stays intentionally stopped.
@@ -320,7 +320,7 @@ async def test_restart_snapshots_and_restores_running_bedrock_servers(
 
 
 def test_run_web_server_external_stop_cancels_pending_restart(app_context, monkeypatch):
-    from bedrock_server_manager.web.runtime import WebHostController
+    from bedrock_server_manager.web.hosting.runtime import WebHostController
 
     generations = 0
     host = WebHostController(hosting_mode="direct", restart_supported=True)
@@ -341,7 +341,7 @@ def test_run_web_server_external_stop_cancels_pending_restart(app_context, monke
 
 
 def test_run_web_server_gen2_startup_failure_does_not_loop(app_context, monkeypatch):
-    from bedrock_server_manager.web.process import WebProcessPaths
+    from bedrock_server_manager.web.hosting.process import WebProcessPaths
 
     generations = 0
 

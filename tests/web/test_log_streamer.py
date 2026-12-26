@@ -193,7 +193,7 @@ async def test_history_and_live_stream_join_without_gaps(
 async def test_completed_run_keeps_final_output_available(real_bedrock_server):
     from unittest.mock import AsyncMock, Mock
 
-    from bedrock_server_manager.web.log_streamer import LogStreamer
+    from bedrock_server_manager.web.realtime.log_streamer import LogStreamer
 
     server = real_bedrock_server
     await server.start()
@@ -222,7 +222,7 @@ async def test_quick_restart_delivers_old_final_journal_before_new_run(
 ):
     from unittest.mock import AsyncMock, Mock
 
-    from bedrock_server_manager.web.log_streamer import LogStreamer
+    from bedrock_server_manager.web.realtime.log_streamer import LogStreamer
 
     server = real_bedrock_server
     await server.start()

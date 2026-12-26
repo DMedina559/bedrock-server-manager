@@ -10,19 +10,19 @@ from jose import jwt
 from pydantic import SecretStr
 
 from ...context import AppContext
-from ..access_metadata import describe_access
-from ..auth import (
-    authenticate_user,
-    create_access_token,
-    token_lifetime,
-)
-from ..authorization import assigned_session, current_authorization
-from ..cookies import clear_session_cookie, deliver_session, is_cookie_mode
 from ..deps import get_app_context, get_current_user
 from ..schemas import BaseApiResponse, TokenResponse, UserResponse
 from ..schemas.auth import PasskeyLoginOptionsRequest, PasskeyLoginVerifyRequest
 from ..schemas.security import PasskeyOptionsResponse
-from ..trusted_devices import deliver_device, device_token
+from ..security.access_metadata import describe_access
+from ..security.auth import (
+    authenticate_user,
+    create_access_token,
+    token_lifetime,
+)
+from ..security.authorization import assigned_session, current_authorization
+from ..security.cookies import clear_session_cookie, deliver_session, is_cookie_mode
+from ..security.trusted_devices import deliver_device, device_token
 
 # bedrock_server_manager/web/routers/auth.py
 

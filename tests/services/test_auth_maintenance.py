@@ -12,7 +12,7 @@ from bedrock_server_manager.db.models import (
     AuthThrottle,
     LoginSession,
 )
-from bedrock_server_manager.web.auth import token_lifetime
+from bedrock_server_manager.web.security.auth import token_lifetime
 
 
 @pytest.mark.parametrize(

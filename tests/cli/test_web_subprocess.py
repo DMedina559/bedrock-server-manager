@@ -171,7 +171,7 @@ async def test_detached_web_cli_serves_requested_port_and_cleans_pid(
 
 
 async def test_foreground_runtime_shutdown_exits_cleanly(web_process_config, tmp_path):
-    from bedrock_server_manager.web.control import ControlRecord
+    from bedrock_server_manager.web.hosting.control import ControlRecord
 
     config, command, environment, port = web_process_config
     log = tmp_path / "graceful-web.log"
@@ -215,7 +215,7 @@ async def test_foreground_runtime_shutdown_exits_cleanly(web_process_config, tmp
 async def test_foreground_web_cli_restart_rotates_generation_same_pid(
     web_process_config, tmp_path
 ):
-    from bedrock_server_manager.web.control import ControlRecord
+    from bedrock_server_manager.web.hosting.control import ControlRecord
 
     config, command, environment, port = web_process_config
     log = tmp_path / "restart-web.log"

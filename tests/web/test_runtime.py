@@ -6,10 +6,10 @@ import pytest
 
 from bedrock_server_manager.error import OperationConflictError
 from bedrock_server_manager.services.lifecycle import LifecyclePhase
-from bedrock_server_manager.web.control import ControlFiles
+from bedrock_server_manager.web.hosting.control import ControlFiles
+from bedrock_server_manager.web.hosting.process import WebProcessPaths, read_control
+from bedrock_server_manager.web.hosting.runtime import WebRunOptions, WebRuntime
 from bedrock_server_manager.web.main import create_server
-from bedrock_server_manager.web.process import WebProcessPaths, read_control
-from bedrock_server_manager.web.runtime import WebRunOptions, WebRuntime
 from tests.web.helpers import attach_runtime
 
 
@@ -138,7 +138,7 @@ def test_runtime_token_comparison_rejects_non_ascii():
 
 async def test_force_stop_requires_verified_legacy_identity(tmp_path):
     from bedrock_server_manager.error import ServerStopError
-    from bedrock_server_manager.web.process import stop_local
+    from bedrock_server_manager.web.hosting.process import stop_local
 
     paths = WebProcessPaths(
         config_dir=str(tmp_path), data_dir=str(tmp_path), db_url="sqlite:///test"
@@ -222,8 +222,8 @@ async def test_force_identity_rejects_reused_pid_and_other_configuration(
     tmp_path, monkeypatch
 ):
     from bedrock_server_manager.error import ServerProcessError
-    from bedrock_server_manager.web.control import ControlRecord
-    from bedrock_server_manager.web.process import verify_web_owner
+    from bedrock_server_manager.web.hosting.control import ControlRecord
+    from bedrock_server_manager.web.hosting.process import verify_web_owner
 
     paths = WebProcessPaths(
         config_dir=str(tmp_path), data_dir=str(tmp_path), db_url="sqlite://"
@@ -237,7 +237,7 @@ async def test_force_identity_rejects_reused_pid_and_other_configuration(
             return 100.0
 
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.psutil.Process", lambda _: Process()
+        "bedrock_server_manager.web.hosting.process.psutil.Process", lambda _: Process()
     )
     record = ControlRecord(
         instance_id="test",
@@ -262,7 +262,8 @@ async def test_force_identity_rejects_reused_pid_and_other_configuration(
             return ["python", "unrelated.py", "web", "start"]
 
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.psutil.Process", lambda _: Unrelated()
+        "bedrock_server_manager.web.hosting.process.psutil.Process",
+        lambda _: Unrelated(),
     )
     with pytest.raises(ServerProcessError):
         await verify_web_owner(paths, record.pid, record)
@@ -272,8 +273,8 @@ async def test_invalid_shutdown_receipt_preserves_control_record(tmp_path, monke
     from httpx2 import AsyncClient, MockTransport, Response
 
     from bedrock_server_manager.error import ServerStopError
-    from bedrock_server_manager.web.control import ControlRecord
-    from bedrock_server_manager.web.process import stop_local
+    from bedrock_server_manager.web.hosting.control import ControlRecord
+    from bedrock_server_manager.web.hosting.process import stop_local
 
     paths = WebProcessPaths(
         config_dir=str(tmp_path), data_dir=str(tmp_path), db_url="sqlite://"
@@ -292,7 +293,7 @@ async def test_invalid_shutdown_receipt_preserves_control_record(tmp_path, monke
         lambda request: Response(202, json={"unexpected": "response"})
     )
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.AsyncClient",
+        "bedrock_server_manager.web.hosting.process.AsyncClient",
         lambda **kwargs: AsyncClient(transport=transport, **kwargs),
     )
     with pytest.raises(ServerStopError, match="Invalid shutdown response"):
@@ -465,7 +466,7 @@ async def test_competing_shutdown_and_restart_requests(
 async def test_restart_loop_rate_limit_returns_429(
     app_context, test_app, admin_auth_client
 ):
-    from bedrock_server_manager.web.runtime import WebHostController
+    from bedrock_server_manager.web.hosting.runtime import WebHostController
 
     now = [100.0]
     host = WebHostController(

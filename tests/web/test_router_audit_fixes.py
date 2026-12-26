@@ -13,8 +13,8 @@ from jose import jwt
 
 from bedrock_server_manager.credentials import jwt as jwt_credentials
 from bedrock_server_manager.error import ConfigurationError
-from bedrock_server_manager.web.auth import get_jwt_secret_key
 from bedrock_server_manager.web.deps.auth import require_permissions
+from bedrock_server_manager.web.security.auth import get_jwt_secret_key
 
 
 def key_path(context):

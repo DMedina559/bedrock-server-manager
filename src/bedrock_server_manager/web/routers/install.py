@@ -37,7 +37,6 @@ from ...models import (
     PruneDownloadsPayload,
 )
 from ...utils.threads import run_in_thread
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import (
     require_context_permission,
@@ -55,6 +54,7 @@ from ..schemas import (
     InstallServerResponse,
     UserResponse,
 )
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 

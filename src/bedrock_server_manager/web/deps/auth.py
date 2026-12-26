@@ -9,9 +9,9 @@ from fastapi.security import (
     SecurityScopes,
 )
 
-from .. import auth as auth_utils
-from ..access_policy import CORE_DESCRIPTIONS, policy_for
 from ..schemas import UserResponse
+from ..security import auth as auth_utils
+from ..security.access_policy import CORE_DESCRIPTIONS, policy_for
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ async def get_current_user(
         )
     authorization = getattr(request.state, "authorization", None)
     if authorization is not None and authorization.restricted:
-        from ..access_metadata import dependency_tree
+        from ..security.access_metadata import dependency_tree
 
         route = request.scope.get("route")
         permission_aware = route is not None and any(
@@ -159,7 +159,7 @@ async def require_permissions(
             detail="You do not have permission to access this resource.",
             headers=headers,
         )
-    from ..authorization import STEP_UP_PERMISSIONS, operation_permissions
+    from ..security.authorization import STEP_UP_PERMISSIONS, operation_permissions
 
     if (
         authorization is not None
@@ -198,7 +198,7 @@ async def require_recent_interactive(
     request: Request, user: UserResponse, app_context=None
 ) -> None:
     """Require recent interactive authentication unless using an explicit integration token."""
-    from ..authorization import current_authorization
+    from ..security.authorization import current_authorization
 
     authorization = current_authorization.get() or getattr(
         request.state, "authorization", None
@@ -209,7 +209,7 @@ async def require_recent_interactive(
 
 async def require_context_permission(request, user, permission, server_name=None):
     """Authorize a capability selected from validated query/body context."""
-    from ..authorization import current_authorization
+    from ..security.authorization import current_authorization
 
     await require_permissions(request, SecurityScopes(scopes=[permission]), user)
     authorization = current_authorization.get() or getattr(

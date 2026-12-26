@@ -23,14 +23,6 @@ from ...db.models import (
     ServerAccessGrant,
     User,
 )
-from ...web.access_policy import ROLE_GRANTS, Permission
-from ...web.authorization import (
-    NON_DELEGATABLE,
-    PERSONAL_PERMISSIONS,
-    SERVER_EVENTS,
-    Authorization,
-    current_authorization,
-)
 from ...web.schemas import UserResponse
 from ...web.schemas.access import (
     AccessPreview,
@@ -40,6 +32,14 @@ from ...web.schemas.access import (
     IntegrationTokenInfo,
     ServerGrant,
     SetAccountPermissions,
+)
+from ...web.security.access_policy import ROLE_GRANTS, Permission
+from ...web.security.authorization import (
+    NON_DELEGATABLE,
+    PERSONAL_PERMISSIONS,
+    SERVER_EVENTS,
+    Authorization,
+    current_authorization,
 )
 
 logger = logging.getLogger(__name__)

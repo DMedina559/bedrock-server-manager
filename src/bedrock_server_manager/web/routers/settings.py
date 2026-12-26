@@ -15,11 +15,11 @@ from ...models import (
     SetGlobalSettingResponse,
     SettingItemPayload,
 )
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import no_store, require_permissions, require_recent_interactive
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 
 # bedrock_server_manager/web/routers/settings.py
 

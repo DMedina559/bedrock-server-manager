@@ -9,14 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from jose import jwt
 
 from ...context import AppContext
-from ..access_metadata import describe_access
-from ..auth import (
+from ..deps import get_app_context
+from ..schemas import SetupStatusResponse, TokenResponse, UserLoginPayload
+from ..security.access_metadata import describe_access
+from ..security.auth import (
     create_access_token,
     get_password_hash_async,
 )
-from ..cookies import deliver_session
-from ..deps import get_app_context
-from ..schemas import SetupStatusResponse, TokenResponse, UserLoginPayload
+from ..security.cookies import deliver_session
 
 router = APIRouter(prefix="/api/setup", tags=["Application Setup"])
 

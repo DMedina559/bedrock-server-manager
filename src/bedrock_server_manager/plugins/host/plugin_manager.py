@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from ...db.storage import Storage
     from ...services.tasks.task_service import TaskManager
     from ...state.app_state import AppState
-    from ...web.websocket_manager import ConnectionManager
+    from ...web.realtime.websocket_manager import ConnectionManager
     from ..bridge.api_bridge import AppAPI
 
 from ...config.const import DEFAULT_ENABLED_PLUGINS
@@ -133,7 +133,7 @@ class PluginManager:
     ):
         """Initialize the PluginManager with explicit required dependencies."""
         if access_policy is None:
-            from ...web.access_policy import AccessPolicy
+            from ...web.security.access_policy import AccessPolicy
 
             self.access_policy = AccessPolicy()
         else:

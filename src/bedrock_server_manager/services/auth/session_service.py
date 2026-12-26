@@ -586,7 +586,7 @@ class SessionService:
     async def verify_recent(
         self, user, identifier, password, otp, peer, trusted_device_token=None
     ):
-        from ...web.auth import authenticate_user
+        from ...web.security.auth import authenticate_user
 
         await self.throttle(user.username, peer, "verify")
         async with self.context.storage.transaction() as session:

@@ -21,10 +21,10 @@ from ...models import (
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import UserResponse
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 
