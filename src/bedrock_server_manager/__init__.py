@@ -47,15 +47,15 @@ if TYPE_CHECKING:
 __version__ = get_installed_version()
 _EXPORTS = {
     "PluginBase": ("plugins", "PluginBase"),
-    "PluginFileStat": ("plugins.files", "PluginFileStat"),
-    "PluginScope": ("plugins.scopes", "PluginScope"),
-    "Permission": ("web.access_policy", "Permission"),
+    "PluginFileStat": ("plugins.host.files", "PluginFileStat"),
+    "PluginScope": ("plugins.sdk.scopes", "PluginScope"),
+    "Permission": ("web.security.access_policy", "Permission"),
     "app_event": ("plugins", "app_event"),
     "scheduled_task": ("plugins", "scheduled_task"),
     "diagnostic_provider": ("plugins", "diagnostic_provider"),
     "data_provider": ("plugins", "data_provider"),
     "task_loop": ("plugins", "task_loop"),
-    "ExistingServerName": ("plugins.settings", "ExistingServerName"),
+    "ExistingServerName": ("plugins.sdk.settings", "ExistingServerName"),
     # Event & Operation types for plugins
     "CancellableEvent": ("events", "CancellableEvent"),
     "EventActivityQuery": ("events", "EventActivityQuery"),
@@ -69,11 +69,11 @@ _EXPORTS = {
     "OperationSequence": ("events.operations", "OperationSequence"),
     "OperationSnapshot": ("events.operations", "OperationSnapshot"),
     # Backup content selection types for plugin settings
-    "BackupComponents": ("backups.contents", "BackupComponents"),
-    "BackupContentSelection": ("backups.contents", "BackupContentSelection"),
-    "BackupMode": ("backups.contents", "BackupMode"),
-    "DEFAULT_COMPONENTS": ("backups.contents", "DEFAULT_COMPONENTS"),
-    "SelectableComponent": ("backups.contents", "SelectableComponent"),
+    "BackupComponents": ("backups.kernel.contents", "BackupComponents"),
+    "BackupContentSelection": ("backups.kernel.contents", "BackupContentSelection"),
+    "BackupMode": ("backups.kernel.contents", "BackupMode"),
+    "DEFAULT_COMPONENTS": ("backups.kernel.contents", "DEFAULT_COMPONENTS"),
+    "SelectableComponent": ("backups.kernel.contents", "SelectableComponent"),
     # Web auth dependencies & schemas for plugin FastAPI routers
     "get_current_user": ("web.deps.auth", "get_current_user"),
     "get_current_user_optional": ("web.deps.auth", "get_current_user_optional"),
