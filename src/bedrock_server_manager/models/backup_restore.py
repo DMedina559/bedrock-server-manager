@@ -4,8 +4,8 @@ from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 
-from ..backups.contents import BackupComponents
-from ..backups.models import (
+from ..backups.kernel.contents import BackupComponents
+from ..backups.kernel.models import (
     BackupCreated,
     BackupHealth,
     BackupKeyInfo,

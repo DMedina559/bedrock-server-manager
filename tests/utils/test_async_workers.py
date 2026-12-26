@@ -151,7 +151,7 @@ async def test_positional_only_worker_parameter_remains_supported():
 
 
 async def test_cancelled_spool_entry_closes_file_handle(tmp_path):
-    from bedrock_server_manager.backups.spool import CaptureSpool
+    from bedrock_server_manager.backups.kernel.spool import CaptureSpool
 
     loop = asyncio.get_running_loop()
     opened = asyncio.Event()
@@ -183,7 +183,7 @@ async def test_cancelled_spool_entry_closes_file_handle(tmp_path):
 async def test_backup_other_components_forwards_cancellation_event(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()

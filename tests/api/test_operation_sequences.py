@@ -177,7 +177,8 @@ async def test_ineligible_backup_does_not_suppress_start_backup(
 
                 with monkeypatch.context() as fault:
                     fault.setattr(
-                        "bedrock_server_manager.backups.server.copy_source", fail_copy
+                        "bedrock_server_manager.backups.server.unified.copy_source",
+                        fail_copy,
                     )
                     with pytest.raises(OSError):
                         await server.backups.create_snapshot()
@@ -200,7 +201,7 @@ async def test_failed_backup_and_listener_failure_have_distinct_outcomes(
     with service.scope("example"):
         with monkeypatch.context() as fault:
             fault.setattr(
-                "bedrock_server_manager.backups.server.copy_source", fail_world
+                "bedrock_server_manager.backups.server.unified.copy_source", fail_world
             )
             with pytest.raises(OSError):
                 await server.backups.create_snapshot()

@@ -9,11 +9,13 @@ from .config.const import get_installed_version
 if TYPE_CHECKING:
     from . import api as api
     from . import models as models
-    from .backups.contents import DEFAULT_COMPONENTS as DEFAULT_COMPONENTS
-    from .backups.contents import BackupComponents as BackupComponents
-    from .backups.contents import BackupContentSelection as BackupContentSelection
-    from .backups.contents import BackupMode as BackupMode
-    from .backups.contents import SelectableComponent as SelectableComponent
+    from .backups.kernel.contents import DEFAULT_COMPONENTS as DEFAULT_COMPONENTS
+    from .backups.kernel.contents import BackupComponents as BackupComponents
+    from .backups.kernel.contents import (
+        BackupContentSelection as BackupContentSelection,
+    )
+    from .backups.kernel.contents import BackupMode as BackupMode
+    from .backups.kernel.contents import SelectableComponent as SelectableComponent
     from .events import CancellableEvent as CancellableEvent
     from .events import EventActivityQuery as EventActivityQuery
     from .events import EventFilter as EventFilter

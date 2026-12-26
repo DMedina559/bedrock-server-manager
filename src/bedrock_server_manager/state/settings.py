@@ -22,7 +22,7 @@ from pydantic import (
     field_validator,
 )
 
-from ..backups.contents import (
+from ..backups.kernel.contents import (
     DEFAULT_COMPONENTS,
     BackupComponents,
     BackupMode,

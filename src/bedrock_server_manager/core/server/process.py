@@ -222,7 +222,7 @@ class ServerProcess:
     async def start(self) -> None:
         """Start the Bedrock server process asynchronously."""
         async with self.server.operation_lock:
-            from ...backups.recovery import RestoreJournal
+            from ...backups.server.recovery import RestoreJournal
 
             await run_in_thread(RestoreJournal(self.server).ensure_clear)
             is_inst = await self.server.is_installed()

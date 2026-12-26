@@ -18,10 +18,10 @@ from typing import Any
 
 from securetar import SecureTarArchive, SecureTarHeader
 
-from ..credentials import fsync_directory, private_directory
-from ..error import BackupRestoreError
-from ..utils.io import resolve_io_workers
-from ..utils.threads import check_cancellation
+from ...credentials import fsync_directory, private_directory
+from ...error import BackupRestoreError
+from ...utils.io import resolve_io_workers
+from ...utils.threads import check_cancellation
 from .models import (
     BASE_COMPONENTS,
     COMPONENTS,
@@ -701,7 +701,7 @@ def unpack(
             (time.monotonic() - extraction_started) * 1000,
         )
         if durable:
-            from .recovery import sync_tree
+            from .staging import sync_tree
 
             sync_tree(
                 destination,

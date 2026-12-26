@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ..backups.archive import safe_name
+from ..backups.kernel.archive import safe_name
 from ..credentials.protocols import PluginFileStorage, register_plugin_file_storage
 from ..credentials.storage import (
     CREDENTIALS_DIR_NAME,

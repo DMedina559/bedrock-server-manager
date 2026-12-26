@@ -223,7 +223,7 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.utils.timezones",
-            f"{PACKAGE_NAME}.backups.protocols",
+            f"{PACKAGE_NAME}.backups.kernel.protocols",
         ),
     ),
     BoundaryRule(
@@ -416,9 +416,30 @@ RULES: tuple[BoundaryRule, ...] = (
     ),
     # --- Backups archive/spool kernel ---
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.protocols",
+        module=f"{PACKAGE_NAME}.backups.kernel.protocols",
         layer="leaf",
         allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.kernel.contents",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.kernel.models",
+        layer="leaf",
+        allowed_prefixes=(f"{PACKAGE_NAME}.backups.kernel.contents",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.kernel",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.credentials",
+            f"{PACKAGE_NAME}.backups.kernel",
+        ),
+        check_submodules=True,
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.backups",
@@ -432,74 +453,10 @@ RULES: tuple[BoundaryRule, ...] = (
         check_submodules=True,
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.contents",
-        layer="leaf",
-        allowed_prefixes=(),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.models",
-        layer="leaf",
-        allowed_prefixes=(f"{PACKAGE_NAME}.backups.contents",),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.selection",
-        layer="engine",
-        allowed_prefixes=(
-            f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.backups",
-        ),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.space",
-        layer="engine",
-        allowed_prefixes=(
-            f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils",
-            f"{PACKAGE_NAME}.backups",
-        ),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.spool",
-        layer="engine",
-        allowed_prefixes=(
-            f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils",
-            f"{PACKAGE_NAME}.backups",
-        ),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.reports",
+        module=f"{PACKAGE_NAME}.backups.server.reports",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.utils",
-            f"{PACKAGE_NAME}.backups",
-        ),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.work",
-        layer="engine",
-        allowed_prefixes=(
-            f"{PACKAGE_NAME}.utils",
-            f"{PACKAGE_NAME}.backups",
-        ),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.staging",
-        layer="engine",
-        allowed_prefixes=(
-            f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils",
-            f"{PACKAGE_NAME}.credentials",
-            f"{PACKAGE_NAME}.backups",
-        ),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.backups.archive",
-        layer="engine",
-        allowed_prefixes=(
-            f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils",
-            f"{PACKAGE_NAME}.credentials",
             f"{PACKAGE_NAME}.backups",
         ),
     ),

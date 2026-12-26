@@ -6,8 +6,8 @@ import logging
 
 import aiofiles.ospath
 
-from ..backups.assurance import cleanup_destination, recovery_drill
-from ..backups.models import BackupCreated
+from ..backups.kernel.models import BackupCreated
+from ..backups.server.assurance import cleanup_destination, recovery_drill
 from ..context import AppContext
 from ..error import (
     BackupRestoreError,
@@ -189,8 +189,8 @@ async def restore_server_snapshot(
     request: RestoreSnapshotRequest, *, app_context: AppContext
 ) -> RestoreSnapshotResponse:
     """Apply a reviewed restore and keep restart failures separate from data recovery."""
-    from ..api.server import start_server, stop_server
     from ..models import StartServerRequest, StopServerRequest
+    from .server import start_server, stop_server
 
     server = app_context.get_server(request.server_name, require_installation=False)
 
@@ -328,7 +328,7 @@ async def prepare_backup_copy(
     request: PrepareBackupCopyRequest, *, app_context: AppContext
 ) -> PrepareBackupCopyResponse:
     """Install a stopped destination and publish a port-remapped archive for review."""
-    from ..backups.clone import prepare_copy
+    from ..backups.server.clone import prepare_copy
     from .install import install_new_server
 
     return await prepare_copy(request, app_context, server_installer=install_new_server)
@@ -382,7 +382,7 @@ async def download_backup_recovery_report(
     request: ListSnapshotsRequest, *, app_context: AppContext
 ) -> RecoveryReportResponse:
     """Export allowlisted recovery evidence without file paths or secret values."""
-    from ..backups.reports import recovery_report
+    from ..backups.server.reports import recovery_report
 
     server = app_context.get_server(request.server_name, require_installation=False)
     return RecoveryReportResponse(report=await recovery_report(server.backups))

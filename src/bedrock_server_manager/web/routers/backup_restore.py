@@ -16,7 +16,7 @@ from fastapi import (
 from fastapi.responses import Response, StreamingResponse
 
 from ...api import backup_restore as backup_restore_api
-from ...backups import transfer as backup_transfer
+from ...backups.server import transfer as backup_transfer
 from ...context import AppContext
 from ...models import (
     BackupHealthResponse,

@@ -2,7 +2,7 @@
 
 from pydantic import ValidationError
 
-from ..error import BackupRestoreError
+from ...error import BackupRestoreError
 from .contents import BackupContentSelection
 from .models import BASE_COMPONENTS, BackupMode, Component
 

@@ -190,8 +190,8 @@ class ServerWorlds:
                 cancellation_event: threading.Event | None = None,
             ) -> None:
 
-                from ...backups.archive import safe_name
-                from ...backups.server import copy_source
+                from ...backups.kernel.archive import safe_name
+                from ...backups.server.unified import copy_source
 
                 effective_workers = (
                     resolve_io_workers(max_workers)

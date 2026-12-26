@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
-from ..backups.server import UnifiedServerBackups
+from ..backups.server.unified import UnifiedServerBackups
 from ..error import ConfigParseError, UserInputError
 from .data import PlayerRecord, SummaryRecord
 from .server.addon import ServerAddons

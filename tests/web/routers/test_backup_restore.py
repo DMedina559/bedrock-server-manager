@@ -121,7 +121,7 @@ async def test_recovery_key_is_not_in_tasks_or_diagnostics(
 async def test_http_recovery_inspection_and_retry(
     admin_auth_client, app_context, populated_server, wait_for_task, tmp_path
 ):
-    from bedrock_server_manager.backups.recovery import RestoreJournal
+    from bedrock_server_manager.backups.server.recovery import RestoreJournal
 
     server = populated_server
     original = Path(server.paths.allowlist_json_path).read_bytes()
@@ -192,7 +192,7 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
     import asyncio
     import threading
 
-    from bedrock_server_manager.backups import server as implementation
+    from bedrock_server_manager.backups.server import unified as implementation
 
     server = populated_server
     snapshot = await server.backups.create_snapshot(mode="world")

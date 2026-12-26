@@ -10,19 +10,19 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import BinaryIO
 
-from ..credentials import protect
-from ..error import BackupRestoreError
-from ..utils.io import (
+from ...credentials import protect
+from ...error import BackupRestoreError
+from ...utils.io import (
     DEFAULT_IO_WORKERS,
     MAX_IO_WORKERS,
     resolve_io_workers,
     run_concurrent_tasks,
 )
-from ..utils.threads import check_cancellation
+from ...utils.threads import check_cancellation
 from .archive import digest, safe_name
 from .models import PREFIXES, BackupFile, Component
 from .spool import CaptureSpool
-from .work import FileWork
+from .work import FileWork, tree_paths
 
 DEFAULT_COPY_WORKERS = DEFAULT_IO_WORKERS
 MAX_COPY_WORKERS = MAX_IO_WORKERS
@@ -646,5 +646,82 @@ def verify_staging(
         work.progress(force=True)
         status = "completed"
         return work.files
+    finally:
+        work.finish(status)
+
+
+def sync_tree(
+    path: Path,
+    cancellation_event: threading.Event | None = None,
+    *,
+    stage_callback=None,
+    include_files: bool = True,
+    max_workers: int | None = None,
+) -> None:
+    """Flush replacement files, or only directories after durable writes."""
+    workers = resolve_io_workers(max_workers) if include_files else 1
+    work = FileWork(
+        "Flushing restore files" if include_files else "Flushing restore directories",
+        stage_callback,
+        workers=workers,
+    )
+    status = "failed"
+    try:
+        work.progress(force=True)
+        with work.phase("metadata"):
+            paths = list(tree_paths(path, cancellation_event))
+        if include_files:
+            file_items: list[tuple[Path, int]] = []
+            for item in paths:
+                check_cancellation(cancellation_event)
+                with work.phase("metadata"):
+                    if item.is_file():
+                        file_items.append((item, item.stat().st_size))
+
+            def _sync_file(
+                entry: tuple[Path, int], abort_event: threading.Event
+            ) -> None:
+                item, size = entry
+                check_cancellation(cancellation_event)
+                if abort_event.is_set():
+                    raise InterruptedError("File sync aborted.")
+                timings: dict[str, float] = {}
+                t_open = time.perf_counter()
+                stream = item.open("r+b")
+                timings["open"] = time.perf_counter() - t_open
+                try:
+                    t_sync = time.perf_counter()
+                    os.fsync(stream.fileno())
+                    timings["fsync"] = time.perf_counter() - t_sync
+                finally:
+                    t_close = time.perf_counter()
+                    stream.close()
+                    timings["close"] = time.perf_counter() - t_close
+                work.record_file(bytes_count=size, timings=timings)
+
+            run_concurrent_tasks(
+                file_items,
+                _sync_file,
+                max_workers=workers,
+                cancellation_event=cancellation_event,
+                thread_name_prefix="bsm-sync-tree",
+            )
+        if os.name != "nt":
+            for item in reversed(paths):
+                check_cancellation(cancellation_event)
+                with work.phase("metadata"):
+                    directory = item.is_dir()
+                if directory:
+                    with work.phase("directory_open"):
+                        descriptor = os.open(item, os.O_RDONLY)
+                    try:
+                        with work.phase("directory_fsync"):
+                            os.fsync(descriptor)
+                    finally:
+                        with work.phase("directory_close"):
+                            os.close(descriptor)
+                work.progress()
+        work.progress(force=True)
+        status = "completed"
     finally:
         work.finish(status)

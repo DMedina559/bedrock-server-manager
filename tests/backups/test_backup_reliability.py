@@ -11,8 +11,11 @@ from unittest.mock import AsyncMock
 import pytest
 from bsm_test_utils import assert_trees_equal, build_tree_inventory
 
-from bedrock_server_manager.backups.models import BASE_COMPONENTS, PACK_COMPONENTS
-from bedrock_server_manager.backups.recovery import RestoreJournal
+from bedrock_server_manager.backups.kernel.models import (
+    BASE_COMPONENTS,
+    PACK_COMPONENTS,
+)
+from bedrock_server_manager.backups.server.recovery import RestoreJournal
 from bedrock_server_manager.scheduler.runner import activation, run_schedule
 from bedrock_server_manager.state.settings import ScheduledTask
 
@@ -130,8 +133,8 @@ async def test_pack_capture_dry_run_and_restore(populated_server):
 
 
 async def test_old_manifests_remain_readable(populated_server, tmp_path):
-    from bedrock_server_manager.backups.archive import unpack, write_archive
-    from bedrock_server_manager.backups.models import BASE_COMPONENTS, PREFIXES
+    from bedrock_server_manager.backups.kernel.archive import unpack, write_archive
+    from bedrock_server_manager.backups.kernel.models import BASE_COMPONENTS, PREFIXES
 
     server = populated_server
     snapshot = await server.backups.create_snapshot()
@@ -239,7 +242,7 @@ async def test_schedules_catch_up_once_and_survive_restart(
 
 
 async def test_metadata_edits_do_not_rewrite_archive(populated_server):
-    from bedrock_server_manager.backups.archive import digest
+    from bedrock_server_manager.backups.kernel.archive import digest
 
     backups = populated_server.backups
     snapshot = await backups.create_snapshot()
@@ -255,7 +258,7 @@ async def test_metadata_edits_do_not_rewrite_archive(populated_server):
 async def test_capacity_reports_both_filesystems_and_blocks_before_stop(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups import space
+    from bedrock_server_manager.backups.kernel import space
     from bedrock_server_manager.error import BackupRestoreError
 
     server = populated_server
@@ -469,7 +472,7 @@ async def test_prune_skips_encrypted_snapshot_with_missing_key(
 def test_restore_journal_rollback_handles_missing_parent_dir(populated_server):
     import json
 
-    from bedrock_server_manager.backups.recovery import RestoreJournal
+    from bedrock_server_manager.backups.server.recovery import RestoreJournal
 
     journal = RestoreJournal(populated_server)
     journal.begin(["nonexistent_subdir/file.txt"], restore_settings=False)

@@ -208,7 +208,7 @@ Use the shared validated `BackupComponents` type instead of copying component na
 
 ```python
 from pydantic import BaseModel, Field
-from bedrock_server_manager.backups.contents import BackupComponents, DEFAULT_COMPONENTS
+from bedrock_server_manager.backups.kernel.contents import BackupComponents, DEFAULT_COMPONENTS
 
 class PluginSettings(BaseModel):
     components: BackupComponents = Field(default_factory=lambda: list(DEFAULT_COMPONENTS))

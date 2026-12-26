@@ -17,30 +17,30 @@ from uuid import uuid4
 
 from pydantic import SecretStr
 
-from ..config.const import get_installed_version
-from ..credentials import (
+from ...config.const import get_installed_version
+from ...credentials import (
     BackupCredentials,
     KeyRecord,
     key_id,
     private_directory,
 )
-from ..error import BackupRestoreError, ConfigurationError
-from ..events.operations import (
+from ...error import BackupRestoreError, ConfigurationError
+from ...events.operations import (
     OperationName,
     OperationResultQuery,
     report_operation_stage,
 )
-from ..failures import classify_failure
-from ..logging import log_operation_error
-from ..models.common import CleanupResult
-from ..utils.io import (
+from ...failures import classify_failure
+from ...logging import log_operation_error
+from ...models.common import CleanupResult
+from ...utils.io import (
     get_io_workers,
     run_concurrent_tasks,
     temporary_directory,
 )
-from ..utils.progress import report_stage
-from ..utils.threads import check_cancellation, run_in_thread
-from .archive import (
+from ...utils.progress import report_stage
+from ...utils.threads import check_cancellation, run_in_thread
+from ..kernel.archive import (
     build_payload,
     check_manifest_limits,
     digest,
@@ -50,9 +50,8 @@ from .archive import (
     unpack,
     write_archive,
 )
-from .catalog import ManagedBackups, now
-from .contents import SelectableComponent
-from .models import (
+from ..kernel.contents import SelectableComponent
+from ..kernel.models import (
     COMPONENTS,
     PACK_COMPONENTS,
     PREFIXES,
@@ -65,11 +64,10 @@ from .models import (
     RestoreResult,
     ServerSettingsExport,
 )
-from .recovery import RestoreJournal, apply_settings, settings_export
-from .selection import selection, server_entries
-from .space import capture_preflight, existing_parent, restore_capacity
-from .spool import CaptureSpool
-from .staging import (  # noqa: F401
+from ..kernel.selection import selection, server_entries
+from ..kernel.space import capture_preflight, existing_parent, restore_capacity
+from ..kernel.spool import CaptureSpool
+from ..kernel.staging import (  # noqa: F401
     DEFAULT_COPY_WORKERS,
     MAX_COPY_WORKERS,
     SMALL_FILE_BUFFER_LIMIT,
@@ -83,10 +81,12 @@ from .staging import (  # noqa: F401
     resolve_copy_workers,
     verify_staging,
 )
-from .work import backup_worker, tree_paths
+from ..kernel.work import backup_worker, tree_paths
+from .catalog import ManagedBackups, now
+from .recovery import RestoreJournal, apply_settings, settings_export
 
 if TYPE_CHECKING:
-    from ..core.bedrock_server import BedrockServer
+    from ...core.bedrock_server import BedrockServer
 
 
 class UnifiedServerBackups(ManagedBackups):

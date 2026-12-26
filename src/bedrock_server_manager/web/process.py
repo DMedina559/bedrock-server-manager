@@ -12,7 +12,7 @@ import psutil
 from httpx2 import AsyncClient, TransportError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..backups.protocols import register_default_offline_checker
+from ..backups.kernel.protocols import register_default_offline_checker
 from ..core.system import process as processes
 from ..error import (
     BSMError,

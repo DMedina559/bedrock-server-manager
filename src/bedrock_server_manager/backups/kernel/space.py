@@ -5,8 +5,8 @@ import shutil
 import stat
 from pathlib import Path
 
-from ..error import BackupRestoreError
-from ..utils.threads import check_cancellation
+from ...error import BackupRestoreError
+from ...utils.threads import check_cancellation
 from .archive import safe_name
 from .models import PACK_COMPONENTS, RestoreVolume
 from .selection import server_entries
@@ -79,7 +79,7 @@ def scan_source_tree(
 
 
 def capture_preflight(backups, chosen, world, cancellation_event=None):
-    from .server import is_link
+    from .staging import is_link
 
     root = Path(backups.server.paths.server_dir)
     names = {
@@ -123,7 +123,7 @@ def existing_parent(path: Path) -> Path:
 def capture_size(
     backups, world: str | None, cancellation_event=None
 ) -> tuple[int, int]:
-    from .server import is_link
+    from .staging import is_link
 
     names = [
         f"worlds/{world}" if world else "worlds",

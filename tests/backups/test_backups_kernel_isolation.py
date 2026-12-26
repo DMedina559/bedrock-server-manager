@@ -7,13 +7,13 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from bedrock_server_manager.backups.contents import (
+from bedrock_server_manager.backups.kernel.contents import (
     DEFAULT_COMPONENTS,
     BackupComponents,
     BackupMode,
 )
-from bedrock_server_manager.backups.models import Component
-from bedrock_server_manager.backups.spool import CaptureSpool
+from bedrock_server_manager.backups.kernel.models import Component
+from bedrock_server_manager.backups.kernel.spool import CaptureSpool
 
 
 def test_backup_components_and_models_validate_independently() -> None:

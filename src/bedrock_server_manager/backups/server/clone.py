@@ -4,17 +4,17 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from ..credentials import key_id, private_directory
-from ..error import BackupRestoreError
-from ..models.backup_restore import PrepareBackupCopyResponse
-from ..models.install import InstallNewServerRequest
-from ..utils.io import temporary_directory
-from ..utils.server import core_validate_server_name_format
-from ..utils.threads import run_in_thread
-from .archive import publish_archive, write_archive
-from .models import PREFIXES
-from .protocols import ServerInstaller
-from .server import inventory
+from ...credentials import key_id, private_directory
+from ...error import BackupRestoreError
+from ...models.backup_restore import PrepareBackupCopyResponse
+from ...models.install import InstallNewServerRequest
+from ...utils.io import temporary_directory
+from ...utils.server import core_validate_server_name_format
+from ...utils.threads import run_in_thread
+from ..kernel.archive import publish_archive, write_archive
+from ..kernel.models import PREFIXES
+from ..kernel.protocols import ServerInstaller
+from .unified import inventory
 
 
 async def prepare_copy(

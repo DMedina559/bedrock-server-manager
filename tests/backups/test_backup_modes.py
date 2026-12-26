@@ -8,9 +8,9 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.backup_restore import create_server_backup
-from bedrock_server_manager.backups.models import BASE_COMPONENTS
-from bedrock_server_manager.backups.recovery import RestoreJournal
-from bedrock_server_manager.backups.selection import selection
+from bedrock_server_manager.backups.kernel.models import BASE_COMPONENTS
+from bedrock_server_manager.backups.kernel.selection import selection
+from bedrock_server_manager.backups.server.recovery import RestoreJournal
 from bedrock_server_manager.error import BackupRestoreError
 from bedrock_server_manager.events.operations import OperationName
 from bedrock_server_manager.web.schemas.backup import SnapshotCreatePayload

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from ..backups.contents import BackupComponents, BackupMode
+from ..backups.kernel.contents import BackupComponents, BackupMode
 from .runner import DeferredRun
 
 if TYPE_CHECKING:

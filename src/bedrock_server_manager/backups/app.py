@@ -42,7 +42,7 @@ from ..db.backup import (
 from ..db.database import Database
 from ..error import BSMError, ConfigurationError
 from ..utils.threads import run_async
-from .archive import (
+from .kernel.archive import (
     ARCHIVE_BUFFER_SIZE,
     COMPRESSION_LEVELS,
     MAX_BYTES,
@@ -56,7 +56,7 @@ from .archive import (
     publish_archive,
     safe_name,
 )
-from .models import (
+from .kernel.models import (
     APP_COMPONENTS,
     APP_PREFIXES,
     AppBackupFile,
@@ -66,8 +66,8 @@ from .models import (
     AppDrillResult,
     BackupHeader,
 )
-from .protocols import OfflineChecker, get_default_offline_checker
-from .space import ensure_free_space
+from .kernel.protocols import OfflineChecker, get_default_offline_checker
+from .kernel.space import ensure_free_space
 
 logger = logging.getLogger(__name__)
 

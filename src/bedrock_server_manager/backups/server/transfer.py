@@ -6,17 +6,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncIterator
 from uuid import uuid4
 
-from ..credentials import private_directory
-from ..models.backup_restore import ListSnapshotsResponse
-from ..utils.io import temporary_directory
-from ..utils.progress import report_stage
-from ..utils.threads import run_in_thread
-from .archive import MAX_BYTES, publish_archive, write_archive
+from ...credentials import private_directory
+from ...models.backup_restore import ListSnapshotsResponse
+from ...utils.io import temporary_directory
+from ...utils.progress import report_stage
+from ...utils.threads import run_in_thread
+from ..kernel.archive import MAX_BYTES, publish_archive, write_archive
+from ..kernel.work import backup_worker
 from .recovery import sync_tree
-from .work import backup_worker
 
 if TYPE_CHECKING:
-    from ..context import AppContext
+    from ...context import AppContext
 
 
 class BackupUploadTooLargeError(ValueError):

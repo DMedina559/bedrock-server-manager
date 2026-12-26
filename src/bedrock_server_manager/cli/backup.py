@@ -22,7 +22,12 @@ from ..backups.app import (
     list_app_backups,
     restore_app_backup,
 )
-from ..backups.models import APP_COMPONENTS, AppComponent, AppDrillResult, BackupHeader
+from ..backups.kernel.models import (
+    APP_COMPONENTS,
+    AppComponent,
+    AppDrillResult,
+    BackupHeader,
+)
 from ..context import AppContext
 from ..error import BSMError
 from ..web import process as _web_process  # noqa: F401
@@ -787,7 +792,7 @@ def _recovery_password_prompt(enabled: bool) -> str | None:
 def extract_backup_cmd(archive: Path, destination: Path, recovery_key: bool):
     """Validate and extract a backup archive directly into a new DESTINATION directory."""
 
-    from ..backups.archive import unpack
+    from ..backups.kernel.archive import unpack
     from ..credentials import private_directory
 
     if destination.exists():

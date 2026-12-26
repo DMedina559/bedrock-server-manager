@@ -10,8 +10,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from ..failures import classify_failure
-from ..utils.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
+from ...failures import classify_failure
+from ...utils.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
+from ..kernel.models import PREFIXES, ServerSettingsExport
+from ..kernel.protocols import get_default_schedule_status_provider
+from ..kernel.selection import server_entries
 from .assurance import (
     copy_current,
     maintain_assurance,
@@ -19,30 +22,27 @@ from .assurance import (
     readiness,
     remember_copy,
 )
-from .models import PREFIXES, ServerSettingsExport
-from .protocols import get_default_schedule_status_provider
-from .selection import server_entries
 
 if TYPE_CHECKING:
-    from ..credentials import BackupCredentials
-    from .spool import CaptureSpool
+    from ...credentials import BackupCredentials
+    from ..kernel.spool import CaptureSpool
 
-from ..credentials import atomic_json, private_directory
-from ..error import BackupRestoreError
-from ..events.builtin.backup import BackupActivity
-from ..models.common import CleanupResult
-from ..utils.io import temporary_directory
-from ..utils.progress import report_stage
-from ..utils.threads import check_cancellation, run_in_thread
-from .archive import digest, safe_name
-from .models import (
+from ...credentials import atomic_json, private_directory
+from ...error import BackupRestoreError
+from ...events.builtin.backup import BackupActivity
+from ...models.common import CleanupResult
+from ...utils.io import temporary_directory
+from ...utils.progress import report_stage
+from ...utils.threads import check_cancellation, run_in_thread
+from ..kernel.archive import digest, safe_name
+from ..kernel.models import (
     BackupHealth,
     BackupSummary,
     BackupVerification,
     RestoreFileChange,
     RestoreValueChange,
 )
-from .work import tree_paths
+from ..kernel.work import tree_paths
 
 
 def now() -> str:
@@ -92,7 +92,7 @@ class DirectoryDestination:
                 raise BackupRestoreError("Destination copy verification failed.")
             check_cancellation(cancellation_event)
             os.replace(temporary, target)
-            from ..credentials import fsync_directory
+            from ...credentials import fsync_directory
 
             fsync_directory(root)
         finally:
@@ -262,7 +262,7 @@ class ManagedBackups:
         verified=True,
         payload_bytes=None,
     ) -> None:
-        from .archive import manifest_requirements
+        from ..kernel.archive import manifest_requirements
 
         requirements = manifest_requirements(manifest)
         if payload_bytes is None:
@@ -317,7 +317,7 @@ class ManagedBackups:
                     prefix=".bsm-verify-", parent=path.parent
                 ) as directory:
                     staging = Path(directory)
-                    from .work import backup_worker
+                    from ..kernel.work import backup_worker
 
                     read_stats: dict[str, int] = {}
                     manifest = await backup_worker(
@@ -387,7 +387,7 @@ class ManagedBackups:
         ):
             raise BackupRestoreError("Backup world metadata is missing.")
         if manifest.components["server.properties"] == "included":
-            from .server import UnifiedServerBackups
+            from .unified import UnifiedServerBackups
 
             UnifiedServerBackups._read_world_text(
                 _read_staged_bytes(PREFIXES["server.properties"]).decode("utf-8-sig")

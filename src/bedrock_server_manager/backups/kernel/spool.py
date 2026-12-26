@@ -6,8 +6,8 @@ import time
 from pathlib import Path
 from typing import BinaryIO
 
-from ..error import BackupRestoreError
-from ..utils.threads import check_cancellation, run_in_thread
+from ...error import BackupRestoreError
+from ...utils.threads import check_cancellation, run_in_thread
 
 
 class CaptureSpool:

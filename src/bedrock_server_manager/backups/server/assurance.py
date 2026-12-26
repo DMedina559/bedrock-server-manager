@@ -7,12 +7,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from ..error import BackupRestoreError
-from ..utils.progress import report_stage
-from ..utils.threads import run_in_thread
-from .archive import digest, safe_name
-from .models import DestinationCleanupPlan
-from .protocols import get_default_schedule_status_provider
+from ...error import BackupRestoreError
+from ...utils.progress import report_stage
+from ...utils.threads import run_in_thread
+from ..kernel.archive import digest, safe_name
+from ..kernel.models import DestinationCleanupPlan
+from ..kernel.protocols import get_default_schedule_status_provider
 
 
 def utcnow():
@@ -276,7 +276,7 @@ async def _maintain_assurance(backups: Any):
         await run_in_thread(backups.catalog.save, value)
         for alert in health.alerts:
             if alert["id"] not in old:
-                from ..events.builtin.backup import BackupAttention
+                from ...events.builtin.backup import BackupAttention
 
                 if backups.server.events is not None:
                     await backups.server.events.emit(

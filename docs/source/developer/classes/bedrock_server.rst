@@ -32,7 +32,7 @@ portable ``.bsmbackup`` snapshots with selective restore, verification,
 retention pruning, and persistent recovery journals. Restores require a stopped
 server; API lifecycle handling stops and restarts it when requested.
 
-.. autoclass:: bedrock_server_manager.backups.server.UnifiedServerBackups
+.. autoclass:: bedrock_server_manager.backups.server.unified.UnifiedServerBackups
    :members:
 
 Software operations
