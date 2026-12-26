@@ -320,6 +320,11 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.plugins.discovery",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.plugins.decorators",
         layer="leaf",
         allowed_prefixes=(),
@@ -461,6 +466,16 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.staging",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.credentials",
             f"{PACKAGE_NAME}.backups",
         ),
     ),
