@@ -10,18 +10,21 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from .. import __version__ as BSM_VERSION
 from ..core.files import (
     DEFAULT_PLUGIN_UPLOAD_BYTES,
     DEFAULT_THEME_UPLOAD_BYTES,
 )
+from ..core.system import base as system_base
 from ..core.themes import (
     get_themes_dir,
     install_theme_stream,
     list_installed_custom_themes,
 )
 from ..error import (
+    InternetConnectivityError,
     OperationConflictError,
     ResourceNotFoundError,
     UserInputError,
@@ -56,6 +59,28 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CATALOG_CACHE_TTL_SECONDS = 900  # 15 minutes
 MAX_CONCURRENT_SOURCE_SYNCS = 4
+DEFAULT_MARKETPLACE_SOURCE_NAME = "BSM Marketplace"
+DEFAULT_MARKETPLACE_SOURCE_REPO = "DMedina559/bsm-market"
+
+
+def _is_default_source(source: "MarketplaceSource | SourceSnapshot") -> bool:
+    """Return True when ``source`` is the built-in official BSM Marketplace catalog."""
+    return (
+        source.source_type == "github"
+        and source.location.strip().lower() == DEFAULT_MARKETPLACE_SOURCE_REPO.lower()
+    )
+
+
+def _source_matches_snapshot(
+    current: "MarketplaceSource | None", snapshot: SourceSnapshot
+) -> bool:
+    """Return True when ``current`` still refers to the same source target as ``snapshot``."""
+    return (
+        current is not None
+        and current.source_type == snapshot.source_type
+        and current.mode == snapshot.mode
+        and current.location == snapshot.location
+    )
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -64,6 +89,21 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _credential_scope_key(
+    source_type: str, location: str
+) -> str | tuple[str, str, int] | None:
+    """Return the security boundary key to which a source's auth token is bound."""
+    if source_type == "github":
+        return location.strip().lower()
+    if source_type == "http_catalog":
+        parsed = urlparse(location.strip())
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port or (443 if scheme == "https" else 80)
+        return (scheme, host, port)
+    return None
 
 
 def _source_to_dict(source: "MarketplaceSource") -> dict[str, Any]:
@@ -77,6 +117,7 @@ def _source_to_dict(source: "MarketplaceSource") -> dict[str, Any]:
         "location": source.location,
         "ref": source.ref,
         "enabled": bool(source.enabled),
+        "is_default": _is_default_source(source),
         "allow_insecure": bool(getattr(source, "allow_insecure", False)),
         "has_credentials": bool(source.has_credentials),
         "plugin_count": len(cached),
@@ -116,6 +157,9 @@ class MarketplaceService:
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
+        self._plugin_install_lock = asyncio.Lock()
+        self._seed_lock = asyncio.Lock()
+        self._default_source_checked = False
         if providers is not None:
             for provider in providers.values():
                 self.register_provider(provider)
@@ -123,6 +167,16 @@ class MarketplaceService:
             self.register_provider(LocalSourceProvider())
             self.register_provider(GitHubSourceProvider())
             self.register_provider(HttpCatalogSourceProvider())
+
+    @property
+    def theme_lock(self) -> asyncio.Lock:
+        """Shared lock serializing theme file writes, deletes, and provenance updates."""
+        return self._theme_install_lock
+
+    @property
+    def plugin_lock(self) -> asyncio.Lock:
+        """Shared lock serializing plugin installs, uploads, deletes, and provenance updates."""
+        return self._plugin_install_lock
 
     def _source_lock(self, source_id: str) -> asyncio.Lock:
         lock = self._source_locks.get(source_id)
@@ -148,8 +202,70 @@ class MarketplaceService:
     def _config_dir(self) -> str:
         return self.app_context.settings.config_dir
 
+    def _requires_internet(
+        self, source_type: str, *, allow_insecure: bool = False
+    ) -> bool:
+        """Return True when contacting ``source_type`` requires public internet access."""
+        if source_type == "local":
+            return False
+        if source_type == "http_catalog" and allow_insecure:
+            return False
+        provider = self._providers.get(source_type)
+        if provider is not None and getattr(provider, "allow_insecure_local", False):
+            return False
+        return True
+
+    async def _ensure_internet_connectivity(
+        self, source_type: str, *, allow_insecure: bool = False
+    ) -> None:
+        """Probe internet connectivity before remote marketplace operations."""
+        if not self._requires_internet(source_type, allow_insecure=allow_insecure):
+            return
+        await system_base.check_internet_connectivity()
+
+    async def ensure_default_source(self) -> bool:
+        """Ensure the built-in ``DMedina559/bsm-market`` source exists unless disabled in settings."""
+        if self._default_source_checked:
+            return False
+        async with self._seed_lock:
+            if self._default_source_checked:
+                return False
+            if not self.app_context.settings.get(
+                "marketplace.seed_default_source", True
+            ):
+                self._default_source_checked = True
+                return False
+
+            created = False
+            async with self.app_context.storage.write_lock:
+                async with self.app_context.storage.transaction() as session:
+                    repo = self.app_context.storage.marketplace_repo
+                    existing = await repo.list_sources(session)
+                    already_present = any(
+                        src.name == DEFAULT_MARKETPLACE_SOURCE_NAME
+                        or _is_default_source(src)
+                        for src in existing
+                    )
+                    if not already_present:
+                        await repo.create_source(
+                            session,
+                            name=DEFAULT_MARKETPLACE_SOURCE_NAME,
+                            source_type="github",
+                            mode="catalog",
+                            location=DEFAULT_MARKETPLACE_SOURCE_REPO,
+                            ref=None,
+                            enabled=True,
+                            allow_insecure=False,
+                            has_credentials=False,
+                        )
+                        created = True
+
+            self._default_source_checked = True
+            return created
+
     async def list_sources(self) -> list[dict[str, Any]]:
         """Return all configured marketplace sources without exposing secrets."""
+        await self.ensure_default_source()
         async with self.app_context.storage.transaction() as session:
             sources = await self.app_context.storage.marketplace_repo.list_sources(
                 session
@@ -217,6 +333,9 @@ class MarketplaceService:
         prefetched_etag: str | None = None
         prefetched_at: datetime | None = None
         if sync_immediately and enabled:
+            await self._ensure_internet_connectivity(
+                source_type, allow_insecure=effective_insecure
+            )
             probe_snapshot = SourceSnapshot(
                 id="__probe__",
                 name=cleaned_name,
@@ -353,6 +472,20 @@ class MarketplaceService:
                     allow_insecure=effective_insecure,
                 )
 
+            if _is_default_source(snapshot):
+                if (
+                    normalized_location is not None
+                    and normalized_location.lower() != snapshot.location.lower()
+                ):
+                    raise UserInputError(
+                        "The default BSM Marketplace repository cannot be changed. "
+                        "Disable it or add a new source instead."
+                    )
+                if mode is not None and mode != snapshot.mode:
+                    raise UserInputError(
+                        "The default BSM Marketplace source mode cannot be changed."
+                    )
+
             cleaned_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
             if ref is not None and not cleaned_ref:
                 clear_ref = True
@@ -363,6 +496,23 @@ class MarketplaceService:
             cleaned_token = (
                 token.strip() if isinstance(token, str) and token.strip() else None
             )
+            if (
+                normalized_location is not None
+                and snapshot.has_credentials
+                and not clear_token
+                and cleaned_token is None
+            ):
+                old_scope = _credential_scope_key(
+                    snapshot.source_type, snapshot.location
+                )
+                new_scope = _credential_scope_key(
+                    snapshot.source_type, normalized_location
+                )
+                if old_scope is not None and new_scope != old_scope:
+                    raise UserInputError(
+                        "Changing an authenticated source's repository or origin requires "
+                        "clearing ('clear_token=true') or replacing the stored token."
+                    )
             if clear_token:
                 has_creds = False
             elif cleaned_token is not None:
@@ -489,11 +639,17 @@ class MarketplaceService:
         async with self._source_lock(source_id):
             async with self.app_context.storage.write_lock:
                 async with self.app_context.storage.transaction() as session:
-                    deleted = (
-                        await self.app_context.storage.marketplace_repo.delete_source(
-                            session, source_id
+                    repo = self.app_context.storage.marketplace_repo
+                    existing = await repo.get_source(session, source_id)
+                    if existing is None:
+                        deleted = False
+                    elif _is_default_source(existing):
+                        raise UserInputError(
+                            "The default BSM Marketplace source cannot be deleted. "
+                            "Disable it instead."
                         )
-                    )
+                    else:
+                        deleted = await repo.delete_source(session, source_id)
             if not deleted:
                 raise ResourceNotFoundError(
                     f"Marketplace source '{source_id}' not found."
@@ -516,7 +672,11 @@ class MarketplaceService:
         return age < timedelta(seconds=self.cache_ttl_seconds)
 
     async def sync_source(
-        self, source_id: str, *, force: bool = False
+        self,
+        source_id: str,
+        *,
+        force: bool = False,
+        _skip_connectivity_check: bool = False,
     ) -> dict[str, Any]:
         """Refresh a source's cached catalog metadata."""
         async with self._source_lock(source_id):
@@ -544,6 +704,11 @@ class MarketplaceService:
             token = await run_in_thread(load_source_token, self._config_dir, source_id)
             now = datetime.now(timezone.utc)
             try:
+                if not _skip_connectivity_check:
+                    await self._ensure_internet_connectivity(
+                        source_snapshot.source_type,
+                        allow_insecure=source_snapshot.allow_insecure,
+                    )
                 result = await provider.fetch_catalog(
                     source_snapshot, token=token, etag=request_etag
                 )
@@ -591,14 +756,55 @@ class MarketplaceService:
     async def sync_all_sources(self, *, force: bool = False) -> list[dict[str, Any]]:
         """Sync all enabled marketplace sources concurrently, isolating per-source failures."""
         sources = await self.list_sources()
+        enabled_remote = [
+            src
+            for src in sources
+            if src["enabled"]
+            and self._requires_internet(
+                src["source_type"],
+                allow_insecure=bool(src.get("allow_insecure", False)),
+            )
+        ]
+        internet_error: str | None = None
+        if enabled_remote:
+            try:
+                await system_base.check_internet_connectivity()
+            except InternetConnectivityError as error:
+                internet_error = str(error) or "No internet connectivity."
+                logger.warning(
+                    "Skipping remote marketplace sync; internet connectivity check failed: %s",
+                    internet_error,
+                )
+
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_SOURCE_SYNCS)
 
         async def _sync_one(source: dict[str, Any]) -> dict[str, Any] | None:
             if not source["enabled"]:
                 return source
+            if internet_error is not None and self._requires_internet(
+                source["source_type"],
+                allow_insecure=bool(source.get("allow_insecure", False)),
+            ):
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        await self.app_context.storage.marketplace_repo.save_sync_state(
+                            session,
+                            source["id"],
+                            etag=None,
+                            cached_catalog=None,
+                            last_synced_at=None,
+                            last_error=internet_error,
+                            update_etag=False,
+                        )
+                try:
+                    return await self.get_source(source["id"])
+                except ResourceNotFoundError:
+                    return None
             async with semaphore:
                 try:
-                    return await self.sync_source(source["id"], force=force)
+                    return await self.sync_source(
+                        source["id"], force=force, _skip_connectivity_check=True
+                    )
                 except Exception as error:
                     logger.warning(
                         "Failed to sync marketplace source '%s': %s",
@@ -630,6 +836,7 @@ class MarketplaceService:
         refresh: bool = False,
     ) -> dict[str, Any]:
         """Return aggregated marketplace items enriched with install/update state."""
+        await self.ensure_default_source()
         sources: list["MarketplaceSource"] | None = None
         installations_list: list["MarketplaceInstallation"] | None = None
 
@@ -655,12 +862,51 @@ class MarketplaceService:
                     installations_list = await repo.list_installations(session)
 
             if stale:
+                stale_remote = [
+                    src
+                    for src in stale
+                    if self._requires_internet(
+                        src.source_type,
+                        allow_insecure=bool(getattr(src, "allow_insecure", False)),
+                    )
+                ]
+                internet_error: str | None = None
+                if stale_remote:
+                    try:
+                        await system_base.check_internet_connectivity()
+                    except InternetConnectivityError as error:
+                        internet_error = str(error) or "No internet connectivity."
+                        logger.warning(
+                            "Skipping lazy remote marketplace sync; internet connectivity check failed: %s",
+                            internet_error,
+                        )
+
                 semaphore = asyncio.Semaphore(MAX_CONCURRENT_SOURCE_SYNCS)
 
                 async def _lazy_sync(src: "MarketplaceSource") -> None:
+                    if internet_error is not None and self._requires_internet(
+                        src.source_type,
+                        allow_insecure=bool(getattr(src, "allow_insecure", False)),
+                    ):
+                        async with self.app_context.storage.write_lock:
+                            async with (
+                                self.app_context.storage.transaction() as session
+                            ):
+                                await self.app_context.storage.marketplace_repo.save_sync_state(
+                                    session,
+                                    src.id,
+                                    etag=None,
+                                    cached_catalog=None,
+                                    last_synced_at=None,
+                                    last_error=internet_error,
+                                    update_etag=False,
+                                )
+                        return
                     async with semaphore:
                         try:
-                            await self.sync_source(src.id, force=False)
+                            await self.sync_source(
+                                src.id, force=False, _skip_connectivity_check=True
+                            )
                         except Exception as error:
                             logger.warning(
                                 "Lazy sync failed for marketplace source '%s': %s",
@@ -877,26 +1123,36 @@ class MarketplaceService:
 
         matches: list[CatalogPluginEntry] = []
         source_snapshot: SourceSnapshot | None = None
-        async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.marketplace_repo.get_source(
-                session, source_id
-            )
-            if source is not None:
-                raw_entries = (
-                    source.cached_catalog
-                    if isinstance(source.cached_catalog, list)
-                    else []
+        token: str | None = None
+        async with self._source_lock(source_id):
+            async with self.app_context.storage.transaction() as session:
+                source = await self.app_context.storage.marketplace_repo.get_source(
+                    session, source_id
                 )
-                for raw in raw_entries:
-                    try:
-                        candidate = CatalogPluginEntry.model_validate(raw)
-                    except Exception:
-                        continue
-                    if candidate.plugin_id == plugin_id and (
-                        kind is None or candidate.kind == kind
-                    ):
-                        matches.append(candidate)
-                source_snapshot = SourceSnapshot.from_orm(source)
+                if source is not None:
+                    if not source.enabled:
+                        raise UserInputError(
+                            f"Marketplace source '{source.name}' is disabled. Enable it before installing."
+                        )
+                    raw_entries = (
+                        source.cached_catalog
+                        if isinstance(source.cached_catalog, list)
+                        else []
+                    )
+                    for raw in raw_entries:
+                        try:
+                            candidate = CatalogPluginEntry.model_validate(raw)
+                        except Exception:
+                            continue
+                        if candidate.plugin_id == plugin_id and (
+                            kind is None or candidate.kind == kind
+                        ):
+                            matches.append(candidate)
+                    source_snapshot = SourceSnapshot.from_orm(source)
+            if source_snapshot is not None:
+                token = await run_in_thread(
+                    load_source_token, self._config_dir, source_id
+                )
         if source_snapshot is None:
             raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")
         if not matches:
@@ -922,7 +1178,10 @@ class MarketplaceService:
             )
 
         provider = self.get_provider(source_snapshot.source_type)
-        token = await run_in_thread(load_source_token, self._config_dir, source_id)
+        await self._ensure_internet_connectivity(
+            source_snapshot.source_type,
+            allow_insecure=source_snapshot.allow_insecure,
+        )
         if target_entry.kind == "theme":
             max_bytes = int(
                 self.app_context.settings.get(
@@ -964,18 +1223,32 @@ class MarketplaceService:
                         theme_name = await run_in_thread(_install_theme)
                     except FileExistsError as error:
                         raise OperationConflictError(str(error)) from error
+                    recorded_source_name = source_snapshot.name
                     async with self.app_context.storage.write_lock:
                         async with self.app_context.storage.transaction() as session:
-                            await self.app_context.storage.marketplace_repo.upsert_installation(
-                                session,
-                                plugin_name=f"theme:{theme_name}",
-                                source_id=source_snapshot.id,
-                                source_name=source_snapshot.name,
-                                source_plugin_id=target_entry.plugin_id,
-                                installed_version=target_entry.version,
-                                installed_ref=artifact.resolved_ref,
-                                sha256=artifact.sha256,
+                            repo = self.app_context.storage.marketplace_repo
+                            current_source = await repo.get_source(
+                                session, source_snapshot.id
                             )
+                            if _source_matches_snapshot(
+                                current_source, source_snapshot
+                            ):
+                                assert current_source is not None
+                                recorded_source_name = current_source.name
+                                await repo.upsert_installation(
+                                    session,
+                                    plugin_name=f"theme:{theme_name}",
+                                    source_id=source_snapshot.id,
+                                    source_name=recorded_source_name,
+                                    source_plugin_id=target_entry.plugin_id,
+                                    installed_version=target_entry.version,
+                                    installed_ref=artifact.resolved_ref,
+                                    sha256=artifact.sha256,
+                                )
+                            else:
+                                await repo.delete_installation(
+                                    session, f"theme:{theme_name}"
+                                )
                 return {
                     "status": "success",
                     "kind": "theme",
@@ -990,37 +1263,51 @@ class MarketplaceService:
                     "enabled": True,
                     "message": f"Installed theme '{theme_name}' v{target_entry.version}.",
                     "source_id": source_snapshot.id,
-                    "source_name": source_snapshot.name,
+                    "source_name": recorded_source_name,
                     "source_plugin_id": target_entry.plugin_id,
                     "sha256": artifact.sha256,
                 }
 
-            try:
-                with artifact.path.open("rb") as fh:
-                    upload_result = await install_uploaded_plugin(
-                        self.app_context.plugin_manager,
-                        fh,
-                        artifact.filename,
-                        overwrite=overwrite,
-                        max_bytes=max_bytes,
-                    )
-            except FileExistsError as error:
-                raise OperationConflictError(str(error)) from error
+            recorded_source_name = source_snapshot.name
+            async with self._plugin_install_lock:
+                try:
+                    with artifact.path.open("rb") as fh:
+                        upload_result = await install_uploaded_plugin(
+                            self.app_context.plugin_manager,
+                            fh,
+                            artifact.filename,
+                            overwrite=overwrite,
+                            max_bytes=max_bytes,
+                        )
+                except FileExistsError as error:
+                    raise OperationConflictError(str(error)) from error
+
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        repo = self.app_context.storage.marketplace_repo
+                        current_source = await repo.get_source(
+                            session, source_snapshot.id
+                        )
+                        if _source_matches_snapshot(current_source, source_snapshot):
+                            assert current_source is not None
+                            recorded_source_name = current_source.name
+                            await repo.upsert_installation(
+                                session,
+                                plugin_name=upload_result.plugin_name,
+                                source_id=source_snapshot.id,
+                                source_name=recorded_source_name,
+                                source_plugin_id=target_entry.plugin_id,
+                                installed_version=upload_result.version
+                                or target_entry.version,
+                                installed_ref=artifact.resolved_ref,
+                                sha256=artifact.sha256,
+                            )
+                        else:
+                            await repo.delete_installation(
+                                session, upload_result.plugin_name
+                            )
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
-
-        async with self.app_context.storage.write_lock:
-            async with self.app_context.storage.transaction() as session:
-                await self.app_context.storage.marketplace_repo.upsert_installation(
-                    session,
-                    plugin_name=upload_result.plugin_name,
-                    source_id=source_snapshot.id,
-                    source_name=source_snapshot.name,
-                    source_plugin_id=target_entry.plugin_id,
-                    installed_version=upload_result.version or target_entry.version,
-                    installed_ref=artifact.resolved_ref,
-                    sha256=artifact.sha256,
-                )
 
         enabled_state = bool(upload_result.enabled)
         if enable and not enabled_state:
@@ -1040,7 +1327,7 @@ class MarketplaceService:
             "kind": "plugin",
             "enabled": enabled_state,
             "source_id": source_snapshot.id,
-            "source_name": source_snapshot.name,
+            "source_name": recorded_source_name,
             "source_plugin_id": target_entry.plugin_id,
             "sha256": artifact.sha256,
         }

@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
 
+from packaging.version import InvalidVersion, Version
+
 from ..error import UserInputError
 from ..utils.threads import run_in_thread
 
@@ -144,7 +146,8 @@ def sanitize_external_url(raw: Any) -> str | None:
     return cleaned
 
 
-def _is_disallowed_ip(ip_str: str, *, allow_private_lan: bool = False) -> bool:
+def is_disallowed_ip(ip_str: str, *, allow_private_lan: bool = False) -> bool:
+    """Return True when ``ip_str`` falls in a disallowed network range."""
     try:
         ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(ip_str)
     except ValueError:
@@ -165,6 +168,10 @@ def _is_disallowed_ip(ip_str: str, *, allow_private_lan: bool = False) -> bool:
             return True
         return False
     return bool(not ip.is_global or ip.is_private or ip.is_loopback or ip.is_reserved)
+
+
+def _is_disallowed_ip(ip_str: str, *, allow_private_lan: bool = False) -> bool:
+    return is_disallowed_ip(ip_str, allow_private_lan=allow_private_lan)
 
 
 def validate_remote_url(
@@ -278,6 +285,22 @@ def verify_sha256(path: Path, expected: str) -> str:
     return actual
 
 
+_STAGE_RANK: dict[str, tuple[int, str]] = {
+    "dev": (0, "dev"),
+    "a": (1, "a"),
+    "alpha": (1, "a"),
+    "b": (2, "b"),
+    "beta": (2, "b"),
+    "c": (3, "rc"),
+    "rc": (3, "rc"),
+    "pre": (3, "rc"),
+    "preview": (3, "rc"),
+    "post": (6, "post"),
+    "r": (6, "post"),
+    "rev": (6, "post"),
+}
+
+
 def _parse_version_key(raw: str) -> tuple[tuple[int, int, str], ...] | None:
     cleaned = (raw or "").strip().lstrip("vV")
     if not cleaned or cleaned.upper() == "N/A":
@@ -292,30 +315,59 @@ def _parse_version_key(raw: str) -> tuple[tuple[int, int, str], ...] | None:
     key: list[tuple[int, int, str]] = []
     for token in tokens:
         if token.isdigit():
-            key.append((1, int(token), ""))
+            key.append((5, int(token), ""))
         else:
             lower = token.lower()
-            if lower == "post":
-                # Post-release tags sort after the base release.
-                key.append((2, 0, lower))
+            if lower in _STAGE_RANK:
+                rank, canonical = _STAGE_RANK[lower]
+                key.append((rank, 0, canonical))
             else:
-                # Pre-release tags sort before numeric segments of equal prefix.
-                key.append((0, 0, lower))
+                # Unknown pre-release tags sort after rc and before final release.
+                key.append((4, 0, lower))
     return tuple(key)
 
 
+def _parse_pep440(raw: str) -> Version | None:
+    """Parse ``raw`` as a PEP 440 :class:`Version`, ignoring ``+`` build metadata."""
+    cleaned = (raw or "").strip()
+    if not cleaned or cleaned.upper() == "N/A":
+        return None
+    # Ignore SemVer/PEP 440 build/local metadata (+...) for precedence comparisons.
+    cleaned = cleaned.split("+", 1)[0].strip()
+    if not cleaned:
+        return None
+    try:
+        return Version(cleaned)
+    except InvalidVersion:
+        return None
+
+
 def compare_versions(left: str | None, right: str | None) -> int | None:
-    """Compare two version strings; returns -1, 0, 1, or None if incomparable."""
+    """Compare two version strings; returns -1, 0, 1, or None if incomparable.
+
+    Uses :class:`packaging.version.Version` (PEP 440) when both inputs parse
+    cleanly, ignoring ``+`` build/local metadata so SemVer build suffixes do not
+    trigger spurious upgrades. Falls back to a tokenized numeric/stage comparator
+    for non-PEP-440 third-party versions; non-numeric Git refs return ``None``.
+    """
     if not left or not right:
         return None
+    left_ver = _parse_pep440(left)
+    right_ver = _parse_pep440(right)
+    if left_ver is not None and right_ver is not None:
+        if left_ver < right_ver:
+            return -1
+        if left_ver > right_ver:
+            return 1
+        return 0
     left_key = _parse_version_key(left)
     right_key = _parse_version_key(right)
     if left_key is None or right_key is None:
         return None
-    # Pad trailing numeric zeros so 1.2 == 1.2.0
+    # Pad trailing numeric zeros so 1.2 == 1.2.0 and final releases sort after prereleases.
     max_len = max(len(left_key), len(right_key))
-    padded_left = list(left_key) + [(1, 0, "")] * (max_len - len(left_key))
-    padded_right = list(right_key) + [(1, 0, "")] * (max_len - len(right_key))
+    padded_left = list(left_key) + [(5, 0, "")] * (max_len - len(left_key))
+    padded_right = list(right_key) + [(5, 0, "")] * (max_len - len(right_key))
     if padded_left < padded_right:
         return -1
     if padded_left > padded_right:

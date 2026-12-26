@@ -19,6 +19,7 @@ class MarketplaceSourceInfo(APIResponse):
     location: str
     ref: str | None = None
     enabled: bool = True
+    is_default: bool = False
     allow_insecure: bool = False
     has_credentials: bool = False
     plugin_count: int = 0

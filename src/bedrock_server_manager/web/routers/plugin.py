@@ -166,30 +166,31 @@ async def post_upload_plugin(
                 "web.max_plugin_upload_bytes", DEFAULT_PLUGIN_UPLOAD_BYTES
             )
         )
-        try:
-            result = await install_uploaded_plugin(
-                app_context.plugin_manager,
-                file.file,
-                file.filename,
-                overwrite=overwrite,
-                max_bytes=max_upload_bytes,
-            )
-        except FileSizeLimitError as error:
-            raise HTTPException(
-                status_code=413,
-                detail="Uploaded plugin file exceeds the maximum allowed size.",
-            ) from error
-        except FileExistsError as error:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=str(error),
-            ) from error
-        # Manual uploads supersede any previous marketplace provenance for this plugin.
-        async with app_context.storage.write_lock:
-            async with app_context.storage.transaction() as session:
-                await app_context.storage.marketplace_repo.delete_installation(
-                    session, result.plugin_name
+        async with app_context.marketplace.plugin_lock:
+            try:
+                result = await install_uploaded_plugin(
+                    app_context.plugin_manager,
+                    file.file,
+                    file.filename,
+                    overwrite=overwrite,
+                    max_bytes=max_upload_bytes,
                 )
+            except FileSizeLimitError as error:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Uploaded plugin file exceeds the maximum allowed size.",
+                ) from error
+            except FileExistsError as error:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=str(error),
+                ) from error
+            # Manual uploads supersede any previous marketplace provenance for this plugin.
+            async with app_context.storage.write_lock:
+                async with app_context.storage.transaction() as session:
+                    await app_context.storage.marketplace_repo.delete_installation(
+                        session, result.plugin_name
+                    )
         logger.info(
             "User '%s' uploaded %s plugin '%s' v%s (overrides_builtin=%s).",
             current_user.username,
@@ -239,17 +240,18 @@ async def delete_plugin(
         await require_context_permission(
             request, current_user, Permission.CREDENTIALS_DELETE
         )
-    try:
-        result = await delete_user_plugin(
-            app_context.plugin_manager,
-            plugin_name,
-            purge_credentials=purge_credentials,
-        )
-    except FileNotFoundError as error:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(error),
-        ) from error
+    async with app_context.marketplace.plugin_lock:
+        try:
+            result = await delete_user_plugin(
+                app_context.plugin_manager,
+                plugin_name,
+                purge_credentials=purge_credentials,
+            )
+        except FileNotFoundError as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(error),
+            ) from error
     logger.info(
         "User '%s' deleted user plugin '%s' (reverted_to_builtin=%s, credentials_purged=%s).",
         current_user.username,

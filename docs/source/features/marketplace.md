@@ -7,7 +7,8 @@ The BSM Marketplace lets administrators connect plugin and theme catalogs (local
 ## Quick Start (Web UI)
 
 1. Open **Global → BSM Marketplace** in the navigation sidebar.
-2. Click **Manage Sources → Add Source**.
+   - On first use, BSM automatically registers the built-in **BSM Marketplace** catalog (`DMedina559/bsm-market`) so you can browse and install plugins and themes right away. The default source cannot be deleted or retargeted, but can be disabled and re-enabled at any time from **Manage Sources** (or via `PATCH /api/marketplace/sources/{source_id}`). To disable automatic seeding on fresh installs, set `marketplace.seed_default_source` to `false`.
+2. (Optional) Click **Manage Sources → Add Source** to connect additional catalogs.
 3. Pick a source type (`Local Directory`, `GitHub Repository`, or `HTTP/HTTPS Catalog`), enter its location, and save.
    - BSM validates and fetches the catalog before persisting the source (unless `sync_immediately` is disabled).
 4. Browse the **Plugins**, **Themes**, **Installed**, and **Updates** tabs.
@@ -160,6 +161,7 @@ Related destructive endpoints outside `/api/marketplace/*`:
 ## Provenance, Upgrades & Caching
 
 - **Catalog cache**: Cached in SQLite (`marketplace_sources.cached_catalog`) with a default 15-minute TTL. Browsing `/api/marketplace/catalog` lazily refreshes stale enabled sources concurrently (up to 4 in flight) with per-source locking to coalesce duplicate refreshes.
+- **Internet connectivity pre-check**: Before contacting remote `github` or public `http_catalog` sources, BSM runs the same internet connectivity check used for Bedrock downloads (`check_internet_connectivity`). Explicit remote source creation (with `sync_immediately`), single-source sync, and remote installs fail fast with HTTP `503` when offline. Batch syncs (`POST /api/marketplace/sources/sync`) and lazy catalog refreshes check connectivity once, record `last_error` on remote sources, and continue serving cached catalogs as well as `local` and LAN (`allow_insecure: true`) sources without failing.
 - **Installation provenance**: Successful installs and upgrades record `source_id`, `source_name`, `source_plugin_id`, `installed_version`, `installed_ref`, and `sha256` in `marketplace_installations` (themes are keyed as `theme:<name>`).
 - **Lifecycle sync**:
   - Renaming a source automatically propagates the new `source_name` to tracked installations.
@@ -171,8 +173,8 @@ Related destructive endpoints outside `/api/marketplace/*`:
 
 ## Security & Integrity Model
 
-- **SSRF protection**: Every remote catalog request, artifact download, and redirect hop (up to 5 hops) is validated off the event loop via `validate_remote_url_async`. Private, loopback, CGNAT (`100.64.0.0/10`), multicast, reserved, unspecified, IPv6-mapped IPv4, and link-local cloud-metadata IPs (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) are blocked both as literals and via DNS resolution. HTTPS-to-HTTP downgrades are rejected unless `allow_insecure` is set.
-- **Credential isolation**: Source tokens are stored outside SQLite in private `0600` files under `<config_dir>/credentials/marketplace_sources/<source_id>.json` (symlinks rejected prior to path resolution, directory created lazily on write) and are never returned by any API endpoint. `Authorization` headers are stripped on every HTTP redirect and scoped strictly to the configured GitHub repository API prefix or exact HTTP catalog origin.
+- **SSRF protection**: Every remote catalog request, artifact download, and redirect hop (up to 5 hops) is validated off the event loop via `validate_remote_url_async` and enforced at connection time through `ValidatedResolver` (with DNS caching disabled) to prevent DNS rebinding. Private, loopback, CGNAT (`100.64.0.0/10`), multicast, reserved, unspecified, IPv6-mapped IPv4, and link-local cloud-metadata IPs (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) are blocked both as literals and via DNS resolution. HTTPS-to-HTTP downgrades are rejected unless `allow_insecure` is set.
+- **Credential isolation & origin binding**: Source tokens are stored outside SQLite in private `0600` files under `<config_dir>/credentials/marketplace_sources/<source_id>.json` (symlinks rejected prior to path resolution, directory created lazily on write) and are never returned by any API endpoint. `Authorization` headers are stripped on every HTTP redirect and scoped strictly to the configured GitHub repository API prefix or exact HTTP catalog origin. Retargeting an authenticated source to a different GitHub repository or HTTP origin requires explicitly clearing (`clear_token: true`) or replacing the stored token.
 - **Resource & archive bounds**: Remote catalog responses are capped at 5 MiB; plugin downloads default to `web.max_plugin_upload_bytes` (50 MiB) and theme downloads default to `web.max_theme_upload_bytes` (2 MiB). ZIP archives and GitHub zipball repacks enforce entry-count and streamed actual uncompressed-byte ceilings.
 - **Metadata sanitization**: `homepage`, `repository`, and `license_url` are restricted to `http://`/`https://` URLs without embedded credentials; `preview_colors` only accepts valid hex colors; theme CSS is validated against binary NULs, unbalanced braces, and HTML/script markup.
 
@@ -180,6 +182,7 @@ Related destructive endpoints outside `/api/marketplace/*`:
 
 ## Troubleshooting
 
+- **No internet connectivity (`503`)**: Remote `github` and public `http_catalog` operations require outbound internet access. Offline hosts can still browse cached catalogs and sync `local` or LAN (`allow_insecure: true`) sources.
 - **Source creation fails with `400`**: Verify the directory path, `owner/repo` slug, or HTTPS URL. For LAN/HTTP catalogs, enable **Allow insecure HTTP / LAN** (`allow_insecure: true`).
 - **GitHub rate limits (`403`)**: Add a read-only GitHub Personal Access Token to the source to raise the API rate limit from 60 to 5,000 requests/hour.
 - **SHA-256 mismatch (`400`)**: The artifact changed after `catalog.json` was generated. Regenerate hashes in the catalog (e.g. `python3 scripts/sync_catalog.py` in `bsm-market`) and re-sync the source.

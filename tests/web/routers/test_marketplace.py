@@ -10,11 +10,13 @@ from zipfile import ZipFile
 import pytest
 from aiohttp import web
 
-from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.core.system import base as system_base
+from bedrock_server_manager.error import InternetConnectivityError, UserInputError
 from bedrock_server_manager.marketplace.credentials import (
     has_source_token,
     load_source_token,
 )
+from bedrock_server_manager.marketplace.http import ValidatedResolver
 from bedrock_server_manager.marketplace.providers.github import (
     GitHubSourceProvider,
 )
@@ -24,6 +26,10 @@ from bedrock_server_manager.marketplace.security import (
     is_version_compatible,
     validate_github_repo,
     validate_remote_url,
+)
+from bedrock_server_manager.marketplace.service import (
+    DEFAULT_MARKETPLACE_SOURCE_NAME,
+    DEFAULT_MARKETPLACE_SOURCE_REPO,
 )
 
 STANDALONE_TEMPLATE = '''"""Sample marketplace plugin."""
@@ -67,6 +73,27 @@ def _make_zip_bytes(entries: dict[str, bytes | str]) -> bytes:
     return buf.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def _disable_default_marketplace_seed(request, monkeypatch):
+    """Disable automatic default-source seeding unless a test explicitly tests it."""
+    if (
+        request.node.name
+        == "test_default_marketplace_source_seeded_once_and_respects_deletion"
+    ):
+        return
+    if "app_context" not in request.fixturenames:
+        return
+    app_context = request.getfixturevalue("app_context")
+    orig_get = app_context.settings.get
+
+    def _patched_get(key, default=None):
+        if key == "marketplace.seed_default_source":
+            return False
+        return orig_get(key, default)
+
+    monkeypatch.setattr(app_context.settings, "get", _patched_get)
+
+
 def test_security_url_repo_and_version_helpers():
     assert validate_github_repo("DMedina559/bsm-plugins") == "DMedina559/bsm-plugins"
     assert (
@@ -94,6 +121,21 @@ def test_security_url_repo_and_version_helpers():
     assert compare_versions("1.2.0", "1.2") == 0
     assert compare_versions("1.2.0", "1.3.0") == -1
     assert compare_versions("2.0.0", "1.9.9") == 1
+    assert compare_versions("4.1.2.dev22", "4.1.2a1") == -1
+    assert compare_versions("4.1.2.dev22", "4.1.2b1") == -1
+    assert compare_versions("4.1.2a1", "4.1.2b1") == -1
+    assert compare_versions("4.1.2b1", "4.1.2rc1") == -1
+    assert compare_versions("4.1.2rc1", "4.1.2") == -1
+    assert compare_versions("4.1.2", "4.1.2.post1") == -1
+    assert compare_versions("1.2.0alpha1", "1.2.0a1") == 0
+    assert compare_versions("1.2.0a1.dev1", "1.2.0a1") == -1
+    assert compare_versions("1.2a1", "1.2.0a1") == 0
+    assert compare_versions("1.2.post1", "1.2.1") == -1
+    assert compare_versions("1.0-1", "1.0.1") == -1
+    assert compare_versions("1!1.0", "2.0") == 1
+    assert compare_versions("1.0.0+build1", "1.0.0+build2") == 0
+    assert compare_versions("2026.04-hotfix1", "2026.04-hotfix2") == -1
+    assert compare_versions("main", "1.0.0") is None
     assert is_version_compatible("4.2.0", "4.1.0") is True
     assert is_version_compatible("4.2.0", "99.0.0") is False
     assert is_update_available("1.0.0", "1.1.0") is True
@@ -1409,3 +1451,366 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
     )
     assert ambig_inst.status_code == 400
     assert "kind" in ambig_inst.text.lower()
+
+
+async def test_default_marketplace_source_seeded_once_and_respects_deletion(
+    admin_auth_client, app_context
+):
+    """First access seeds DMedina559/bsm-market; it cannot be deleted or retargeted, only disabled/enabled."""
+    del app_context
+    list_resp = await admin_auth_client.get("/api/marketplace/sources")
+    assert list_resp.status_code == 200, list_resp.text
+    sources = list_resp.json()["sources"]
+    assert len(sources) == 1
+    default_src = sources[0]
+    assert default_src["name"] == DEFAULT_MARKETPLACE_SOURCE_NAME
+    assert default_src["source_type"] == "github"
+    assert default_src["mode"] == "catalog"
+    assert default_src["location"] == DEFAULT_MARKETPLACE_SOURCE_REPO
+    assert default_src["enabled"] is True
+    assert default_src["is_default"] is True
+
+    # Deleting the default source is rejected; users disable it instead.
+    del_resp = await admin_auth_client.delete(
+        f"/api/marketplace/sources/{default_src['id']}"
+    )
+    assert del_resp.status_code == 400, del_resp.text
+    assert "disable" in del_resp.text.lower()
+
+    # Retargeting the default source repository is also rejected.
+    retarget_resp = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{default_src['id']}",
+        json={"location": "other/repo"},
+    )
+    assert retarget_resp.status_code == 400, retarget_resp.text
+
+    # Disabling and re-enabling the default source works cleanly.
+    disable_resp = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{default_src['id']}",
+        json={"enabled": False},
+    )
+    assert disable_resp.status_code == 200, disable_resp.text
+    assert disable_resp.json()["source"]["enabled"] is False
+    assert disable_resp.json()["source"]["is_default"] is True
+
+    enable_resp = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{default_src['id']}",
+        json={"enabled": True},
+    )
+    assert enable_resp.status_code == 200, enable_resp.text
+    assert enable_resp.json()["source"]["enabled"] is True
+
+
+async def test_marketplace_internet_connectivity_precheck(
+    admin_auth_client, app_context, tmp_path, monkeypatch
+):
+    """Remote marketplace operations fail fast with 503 when offline; local & catalog refresh degrade gracefully."""
+
+    async def _offline(*_args, **_kwargs):
+        raise InternetConnectivityError("No internet connection detected.")
+
+    monkeypatch.setattr(system_base, "check_internet_connectivity", _offline)
+
+    # Creating a remote GitHub source with sync_immediately=True fails fast with 503.
+    create_remote = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Offline GitHub",
+            "source_type": "github",
+            "mode": "catalog",
+            "location": "DMedina559/bsm-market",
+            "sync_immediately": True,
+        },
+    )
+    assert create_remote.status_code == 503, create_remote.text
+
+    # Creating a remote source with sync_immediately=False succeeds (no network needed).
+    create_deferred = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Offline GitHub Deferred",
+            "source_type": "github",
+            "mode": "catalog",
+            "location": "DMedina559/bsm-market",
+            "sync_immediately": False,
+        },
+    )
+    assert create_deferred.status_code == 201, create_deferred.text
+    remote_id = create_deferred.json()["source"]["id"]
+
+    # Explicit single-source sync on the remote source returns 503.
+    sync_remote = await admin_auth_client.post(
+        f"/api/marketplace/sources/{remote_id}/sync"
+    )
+    assert sync_remote.status_code == 503, sync_remote.text
+
+    # Local sources still work completely offline.
+    local_dir = tmp_path / "offline_local"
+    local_dir.mkdir()
+    (local_dir / "offline_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    create_local = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Offline Local",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(local_dir),
+        },
+    )
+    assert create_local.status_code == 201, create_local.text
+
+    # Batch sync skips remote sources cleanly (recording last_error) while syncing local sources.
+    sync_all = await admin_auth_client.post("/api/marketplace/sources/sync")
+    assert sync_all.status_code == 200, sync_all.text
+    by_name = {s["name"]: s for s in sync_all.json()["sources"]}
+    assert by_name["Offline Local"]["last_error"] is None
+    assert by_name["Offline GitHub Deferred"]["last_error"]
+    assert "internet" in by_name["Offline GitHub Deferred"]["last_error"].lower()
+
+    # Browsing the catalog does not fail offline and still returns the local plugin.
+    catalog = await admin_auth_client.get("/api/marketplace/catalog")
+    assert catalog.status_code == 200, catalog.text
+    ids = [item["plugin_id"] for item in catalog.json()["plugins"]]
+    assert "offline_plug" in ids
+
+
+async def test_credential_origin_binding_on_source_update(
+    admin_auth_client, app_context
+):
+    """Changing an authenticated source's repo or origin requires clearing or replacing its token."""
+    config_dir = app_context.settings.config_dir
+
+    # Authenticated GitHub source (sync_immediately=False to avoid network calls).
+    gh_create = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Bound GitHub",
+            "source_type": "github",
+            "mode": "catalog",
+            "location": "example-org/bsm-plugins",
+            "token": "ghp_original_secret",
+            "sync_immediately": False,
+        },
+    )
+    assert gh_create.status_code == 201, gh_create.text
+    gh_id = gh_create.json()["source"]["id"]
+    assert load_source_token(config_dir, gh_id) == "ghp_original_secret"
+
+    # Changing repository without clearing or replacing token must be rejected.
+    gh_retarget = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{gh_id}",
+        json={"location": "evil/repo"},
+    )
+    assert gh_retarget.status_code == 400, gh_retarget.text
+    assert load_source_token(config_dir, gh_id) == "ghp_original_secret"
+
+    # Replacing token explicitly allows changing the repository.
+    gh_replace = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{gh_id}",
+        json={"location": "other/repo", "token": "ghp_new_secret"},
+    )
+    assert gh_replace.status_code == 200, gh_replace.text
+    assert load_source_token(config_dir, gh_id) == "ghp_new_secret"
+
+    # Authenticated HTTP catalog source (allow_insecure=True so localhost URL validates).
+    http_create = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Bound HTTP",
+            "source_type": "http_catalog",
+            "mode": "catalog",
+            "location": "http://127.0.0.1:8081/v1/catalog.json",
+            "allow_insecure": True,
+            "token": "bearer_original",
+            "sync_immediately": False,
+        },
+    )
+    assert http_create.status_code == 201, http_create.text
+    http_id = http_create.json()["source"]["id"]
+
+    # Same origin, different path: allowed while keeping token.
+    same_origin = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{http_id}",
+        json={"location": "http://127.0.0.1:8081/v2/catalog.json"},
+    )
+    assert same_origin.status_code == 200, same_origin.text
+    assert load_source_token(config_dir, http_id) == "bearer_original"
+
+    # Different origin (port changed) without clear_token/token: rejected.
+    diff_origin = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{http_id}",
+        json={"location": "http://127.0.0.1:9090/catalog.json"},
+    )
+    assert diff_origin.status_code == 400, diff_origin.text
+    assert load_source_token(config_dir, http_id) == "bearer_original"
+
+    # Different origin with clear_token=True: allowed and token deleted.
+    diff_cleared = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{http_id}",
+        json={"location": "http://127.0.0.1:9090/catalog.json", "clear_token": True},
+    )
+    assert diff_cleared.status_code == 200, diff_cleared.text
+    assert has_source_token(config_dir, http_id) is False
+
+
+async def test_validated_resolver_blocks_rebinding_and_disallowed_hosts():
+    """ValidatedResolver rejects restricted IPs and unapproved hosts at connection time."""
+
+    class _FakeDelegate:
+        def __init__(self, ips: list[str]) -> None:
+            self._ips = ips
+
+        async def resolve(self, host, port=0, family=0):
+            return [
+                {
+                    "hostname": host,
+                    "host": ip,
+                    "port": port,
+                    "family": family,
+                    "proto": 0,
+                    "flags": 0,
+                }
+                for ip in self._ips
+            ]
+
+        async def close(self) -> None:
+            pass
+
+    # Rebound to loopback -> rejected in standard mode.
+    rebound_resolver = ValidatedResolver(delegate=_FakeDelegate(["127.0.0.1"]))
+    with pytest.raises(UserInputError):
+        await rebound_resolver.resolve("evil.example.com", 443)
+
+    # Cloud metadata IP -> rejected even when allow_insecure_local=True.
+    metadata_resolver = ValidatedResolver(
+        allow_insecure_local=True, delegate=_FakeDelegate(["169.254.169.254"])
+    )
+    with pytest.raises(UserInputError):
+        await metadata_resolver.resolve("metadata.local", 80)
+
+    # Disallowed hostname -> rejected before connecting.
+    host_restricted = ValidatedResolver(
+        allowed_hosts={"api.github.com"},
+        delegate=_FakeDelegate(["93.184.216.34"]),
+    )
+    with pytest.raises(UserInputError):
+        await host_restricted.resolve("evil.example.com", 443)
+
+    # Allowed host resolving to public IP -> permitted.
+    resolved = await host_restricted.resolve("api.github.com", 443)
+    assert len(resolved) == 1
+    assert resolved[0]["host"] == "93.184.216.34"
+
+
+async def test_batch_and_lazy_sync_probe_connectivity_once(
+    admin_auth_client, app_context, monkeypatch
+):
+    """Batch and lazy catalog refreshes run check_internet_connectivity only once across multiple remote sources."""
+    probe_calls = 0
+
+    async def _online(*_args, **_kwargs):
+        nonlocal probe_calls
+        probe_calls += 1
+
+    monkeypatch.setattr(system_base, "check_internet_connectivity", _online)
+
+    # Stub GitHub provider fetch_catalog so no real HTTP traffic occurs.
+    gh_provider = app_context.marketplace.get_provider("github")
+
+    async def _fake_fetch(*_args, **_kwargs):
+        from bedrock_server_manager.marketplace.models import SourceFetchResult
+
+        return SourceFetchResult(entries=[], etag="etag-1")
+
+    monkeypatch.setattr(gh_provider, "fetch_catalog", _fake_fetch)
+
+    for idx in (1, 2):
+        resp = await admin_auth_client.post(
+            "/api/marketplace/sources",
+            json={
+                "name": f"Remote Batch {idx}",
+                "source_type": "github",
+                "mode": "catalog",
+                "location": f"example-org/repo-{idx}",
+                "sync_immediately": False,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+
+    # 1. Lazy catalog refresh across 2 stale remote sources probes connectivity exactly once.
+    probe_calls = 0
+    cat_resp = await admin_auth_client.get("/api/marketplace/catalog")
+    assert cat_resp.status_code == 200, cat_resp.text
+    assert probe_calls == 1
+
+    # 2. Explicit batch sync across 2 remote sources also probes connectivity exactly once.
+    probe_calls = 0
+    sync_resp = await admin_auth_client.post("/api/marketplace/sources/sync")
+    assert sync_resp.status_code == 200, sync_resp.text
+    assert probe_calls == 1
+
+
+async def test_mid_install_source_retarget_skips_stale_provenance(
+    admin_auth_client, app_context, tmp_path, monkeypatch
+):
+    """If a source is retargeted mid-install, provenance is not attributed to the new target."""
+    dir_a = tmp_path / "src_a"
+    dir_b = tmp_path / "src_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    (dir_a / "retarget_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    (dir_b / "other_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="2.0.0"), encoding="utf-8"
+    )
+
+    create = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Retargetable Local",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(dir_a),
+        },
+    )
+    assert create.status_code == 201, create.text
+    source_id = create.json()["source"]["id"]
+
+    # First install v1.0.0 normally so a tracked provenance record already exists.
+    initial = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "retarget_plug"},
+    )
+    assert initial.status_code == 200, initial.text
+    assert "retarget_plug" in await app_context.marketplace.list_installations()
+
+    # Bump v1.1.0 in dir_a and sync so an overwrite/upgrade is ready.
+    (dir_a / "retarget_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.1.0"), encoding="utf-8"
+    )
+    sync_a = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    assert sync_a.status_code == 200, sync_a.text
+
+    local_provider = app_context.marketplace.get_provider("local")
+    orig_download = local_provider.download_artifact
+
+    async def _download_and_retarget(source, entry, dest_dir, **kwargs):
+        artifact = await orig_download(source, entry, dest_dir, **kwargs)
+        # Retarget the source to dir_b while the download is in flight.
+        await app_context.marketplace.update_source(source_id, location=str(dir_b))
+        return artifact
+
+    monkeypatch.setattr(local_provider, "download_artifact", _download_and_retarget)
+
+    inst = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "retarget_plug", "overwrite": True},
+    )
+    assert inst.status_code == 200, inst.text
+
+    # Existing stale provenance must be cleared (not left pointing to v1.0.0 or the retargeted source).
+    installations = await app_context.marketplace.list_installations()
+    assert "retarget_plug" not in installations
