@@ -1,12 +1,15 @@
 """Keep synchronous workers owned until their execution actually finishes."""
 
 import asyncio
+import concurrent.futures
 import inspect
 import logging
 import threading
 import time
 from dataclasses import dataclass
 from typing import IO, Any, Callable, TypedDict, TypeVar
+
+from .progress import report_stage
 
 Result = TypeVar("Result")
 logger = logging.getLogger(__name__)
@@ -133,3 +136,131 @@ async def run_in_thread(
             time.monotonic() - record.cancelled_at,
         )
         raise
+
+
+def run_async(coro: Any) -> Any:
+    """Run a coroutine from synchronous CLI code.
+
+    The legacy active-loop path blocks its caller and uses another event loop.
+    Async consumers must await their coroutine directly; loop-bound application
+    resources must remain on their owning loop.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(lambda: asyncio.run(coro)).result()
+
+
+class ReentrantAsyncLock:
+    """A re-entrant lock for asyncio tasks to prevent deadlocks when re-entering locked operations."""
+
+    def __init__(self) -> None:
+        self._lock: asyncio.Lock | None = None
+        self._owner: Any = None
+        self._count = 0
+        self._waiting = 0
+        self._created_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+            self._created_loop = loop
+        elif loop is not None:
+            owner_loop = None
+            if self._owner is not None and hasattr(self._owner, "get_loop"):
+                try:
+                    owner_loop = self._owner.get_loop()
+                except Exception:
+                    pass
+
+            lock_loop = getattr(self._lock, "_loop", None)
+
+            if (
+                self._created_loop is not loop
+                or (self._created_loop is not None and self._created_loop.is_closed())
+                or (
+                    lock_loop is not None
+                    and (lock_loop is not loop or lock_loop.is_closed())
+                )
+                or (
+                    owner_loop is not None
+                    and (owner_loop is not loop or owner_loop.is_closed())
+                )
+            ):
+                self._lock = asyncio.Lock()
+                self._created_loop = loop
+                self._owner = None
+                self._count = 0
+
+        return self._lock
+
+    async def acquire(self, timeout: float | None = None) -> bool:
+        lock = self._get_lock()
+        me = asyncio.current_task()
+        if me is not None and self._owner == me:
+            self._count += 1
+            return True
+
+        started = time.monotonic()
+        contended = lock.locked()
+        if contended:
+            logger.debug("Waiting for operation lock (timeout_seconds=%s)", timeout)
+            await report_stage("Waiting for another operation")
+        self._waiting += 1
+        try:
+            if timeout is not None:
+                async with asyncio.timeout(timeout):
+                    await lock.acquire()
+            else:
+                await lock.acquire()
+        except TimeoutError:
+            logger.warning(
+                "Operation lock timed out after %.3f seconds",
+                time.monotonic() - started,
+            )
+            raise
+        finally:
+            self._waiting -= 1
+
+        if contended:
+            logger.debug(
+                "Operation lock acquired after %.3f seconds", time.monotonic() - started
+            )
+        self._owner = me
+        self._count = 1
+        return True
+
+    def release(self) -> None:
+        lock = self._get_lock()
+        me = asyncio.current_task()
+        if me is None or self._owner != me:
+            raise RuntimeError(
+                "Cannot release un-acquired lock or lock owned by another task"
+            )
+        self._count -= 1
+        if self._count == 0:
+            self._owner = None
+            lock.release()
+
+    @property
+    def waiting(self) -> int:
+        return self._waiting
+
+    def locked(self) -> bool:
+        lock = self._get_lock()
+        return bool(lock.locked())
+
+    async def __aenter__(self) -> "ReentrantAsyncLock":
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.release()

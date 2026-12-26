@@ -13,11 +13,16 @@ from ..utils.server import core_validate_server_name_format
 from ..utils.threads import run_in_thread
 from .archive import publish_archive, write_archive
 from .models import PREFIXES
+from .protocols import ServerInstaller
 from .server import inventory
 
 
-async def prepare_copy(request, context) -> PrepareBackupCopyResponse:
-    from ..api.install import install_new_server
+async def prepare_copy(
+    request,
+    context,
+    *,
+    server_installer: ServerInstaller,
+) -> PrepareBackupCopyResponse:
 
     core_validate_server_name_format(request.target_server)
     if request.target_server in context.state.servers.servers:
@@ -67,7 +72,7 @@ async def prepare_copy(request, context) -> PrepareBackupCopyResponse:
             await context.task_manager.report_stage(
                 "Installing stopped destination server"
             )
-            result = await install_new_server(
+            result = await server_installer(
                 InstallNewServerRequest(
                     server_name=request.target_server,
                     target_version=request.target_version,

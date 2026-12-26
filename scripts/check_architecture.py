@@ -92,7 +92,7 @@ RULES: tuple[BoundaryRule, ...] = (
     BoundaryRule(
         module=f"{PACKAGE_NAME}.utils.threads",
         layer="leaf",
-        allowed_prefixes=(),
+        allowed_prefixes=(f"{PACKAGE_NAME}.utils.progress",),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.utils.progress",
@@ -382,6 +382,21 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     # --- Backups archive/spool kernel ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.protocols",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.cli",
+        ),
+        check_submodules=True,
+    ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.backups.contents",
         layer="leaf",

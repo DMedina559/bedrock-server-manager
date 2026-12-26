@@ -330,8 +330,9 @@ async def prepare_backup_copy(
 ) -> PrepareBackupCopyResponse:
     """Install a stopped destination and publish a port-remapped archive for review."""
     from ..backups.clone import prepare_copy
+    from .install import install_new_server
 
-    return await prepare_copy(request, app_context)
+    return await prepare_copy(request, app_context, server_installer=install_new_server)
 
 
 @api_method("can_reuse_server_backup", required_scope=PluginScope.BACKUPS_READ)

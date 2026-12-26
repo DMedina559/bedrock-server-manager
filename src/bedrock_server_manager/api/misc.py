@@ -23,7 +23,7 @@ from ..models.misc import (
 )
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
-from ..utils.general import ReentrantAsyncLock
+from ..utils.threads import ReentrantAsyncLock
 
 logger = logging.getLogger(__name__)
 

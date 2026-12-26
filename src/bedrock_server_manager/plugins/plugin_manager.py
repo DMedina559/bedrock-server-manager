@@ -44,8 +44,7 @@ if TYPE_CHECKING:
 from ..config.const import DEFAULT_ENABLED_PLUGINS
 from ..events import EventBus
 from ..logging import log_operation_error
-from ..utils.general import ReentrantAsyncLock
-from ..utils.threads import check_cancellation, run_in_thread
+from ..utils.threads import ReentrantAsyncLock, check_cancellation, run_in_thread
 from .api_bridge import create_app_api
 from .lifespan import RouterLifespan
 from .plugin_base import PluginBase

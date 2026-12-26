@@ -549,3 +549,12 @@ async def check_local_health(
         status_code=response.status_code,
         payload=payload,
     )
+
+
+def _register_backup_offline_checker() -> None:
+    from ..backups.protocols import register_default_offline_checker
+
+    register_default_offline_checker(check_bsm_offline)
+
+
+_register_backup_offline_checker()

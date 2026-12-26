@@ -21,6 +21,7 @@ from ..backups.app import (
 )
 from ..backups.models import APP_COMPONENTS, AppComponent, AppDrillResult, BackupHeader
 from ..context import AppContext
+from ..web import process as _web_process  # noqa: F401
 
 
 def _resolve_context_paths(ctx: click.Context) -> tuple[str, str, str]:

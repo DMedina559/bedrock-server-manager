@@ -39,8 +39,7 @@ from ..db.backup import (
 )
 from ..db.database import Database
 from ..error import BSMError, ConfigurationError
-from ..utils.general import run_async
-from ..web.process import check_bsm_offline
+from ..utils.threads import run_async
 from .archive import (
     ARCHIVE_BUFFER_SIZE,
     COMPRESSION_LEVELS,
@@ -65,6 +64,7 @@ from .models import (
     AppDrillResult,
     BackupHeader,
 )
+from .protocols import OfflineChecker, get_default_offline_checker
 from .space import ensure_free_space
 
 logger = logging.getLogger(__name__)
@@ -142,9 +142,29 @@ class AppBackupCatalog:
         self.save(data)
 
 
-def assert_bsm_offline(config_dir: str, data_dir: str, db_url: str) -> None:
+check_bsm_offline: OfflineChecker | None = None
+
+
+def assert_bsm_offline(
+    config_dir: str,
+    data_dir: str,
+    db_url: str,
+    *,
+    offline_checker: OfflineChecker | None = None,
+) -> None:
     """Ensure BSM is offline; raise ApplicationBackupError if running."""
-    res = check_bsm_offline(config_dir, data_dir, db_url)
+    checker = (
+        offline_checker
+        if offline_checker is not None
+        else (
+            check_bsm_offline
+            if check_bsm_offline is not None
+            else get_default_offline_checker()
+        )
+    )
+    if checker is None:
+        return
+    res = checker(config_dir, data_dir, db_url)
     if asyncio.iscoroutine(res):
         is_offline, pid = run_async(res)
     else:
