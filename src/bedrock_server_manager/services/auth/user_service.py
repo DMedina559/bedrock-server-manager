@@ -11,22 +11,22 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
-from ..db.models import (
+from ...db.models import (
     AccessRevision,
     AccountPermissions,
     IntegrationToken,
     LoginSession,
     User,
 )
-from ..error import IncompleteOperationError, StorageError, UserInputError
-from ..failures import classify_failure
-from ..models.common import CommittedMutationResult, NewPassword
-from ..state.models import UserInfoState
-from ..state.updates import AccountPatch, UserUpdate
+from ...error import IncompleteOperationError, StorageError, UserInputError
+from ...failures import classify_failure
+from ...models.common import CommittedMutationResult, NewPassword
+from ...state.models import UserInfoState
+from ...state.updates import AccountPatch, UserUpdate
 
 if TYPE_CHECKING:
-    from ..db.storage import Storage
-    from ..state.app_state import AppState
+    from ...db.storage import Storage
+    from ...state.app_state import AppState
 
 
 class UserService:
@@ -77,7 +77,7 @@ class UserService:
         keep_session_id: str | None = None,
     ) -> None:
 
-        from ..web.auth import get_password_hash_async
+        from ...web.auth import get_password_hash_async
         from .session_service import SessionService
 
         hashed_pwd = await get_password_hash_async(new_password)
@@ -120,7 +120,7 @@ class UserService:
     ) -> bool:
         """Verify current password and update hashed password for a user."""
         new_password = self._validate_new_password(new_password)
-        from ..web.auth import verify_password_async
+        from ...web.auth import verify_password_async
 
         async with self.storage.transaction() as session:
             db_user = await self.storage.user_repo.get_user_by_username(

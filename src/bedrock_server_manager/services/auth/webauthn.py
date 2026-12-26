@@ -17,7 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 
-from ..web.origin import browser_origin
+from ...web.origin import browser_origin
 
 COSE_KTY_OKP = 1
 COSE_KTY_EC2 = 2

@@ -16,22 +16,22 @@ from typing import Any, Callable, Dict, Optional
 
 from pydantic import BaseModel, ValidationError
 
-from ..diagnostics.models import TaskDiagnostic, TasksDiagnostics
-from ..error import (
+from ...diagnostics.models import TaskDiagnostic, TasksDiagnostics
+from ...error import (
     APICancelledError,
     APIResponseValidationError,
     OperationConflictError,
     UserInputError,
 )
-from ..events.bus import correlation_scope, current_correlation_id
-from ..events.operations import detached_operations
-from ..failures import error_response
-from ..logging import log_operation_error
-from ..models.tasks import TaskSnapshot, TaskState
-from ..state.revision import StateRevision, revision_clock
-from ..utils.progress import progress_scope
-from ..utils.threads import run_in_thread
-from .task_protocols import (
+from ...events.bus import correlation_scope, current_correlation_id
+from ...events.operations import detached_operations
+from ...failures import error_response
+from ...logging import log_operation_error
+from ...models.tasks import TaskSnapshot, TaskState
+from ...state.revision import StateRevision, revision_clock
+from ...utils.progress import progress_scope
+from ...utils.threads import run_in_thread
+from .protocols import (
     CapturedTaskAccess,
     TaskAccessCapture,
     TaskDiagnosticRecorder,

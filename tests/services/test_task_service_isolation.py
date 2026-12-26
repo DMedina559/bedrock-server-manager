@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bedrock_server_manager.services.task_service import TaskManager
+from bedrock_server_manager.services.tasks.task_service import TaskManager
 
 
 class _FakeNotifier:

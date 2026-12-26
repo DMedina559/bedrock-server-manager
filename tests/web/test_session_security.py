@@ -9,7 +9,7 @@ from jose import jwt
 from sqlalchemy import select
 
 from bedrock_server_manager.db.models import AccountSecurity, LoginSession
-from bedrock_server_manager.services import session_service
+from bedrock_server_manager.services.auth import session_service
 from tests.web.helpers import login
 
 
@@ -425,7 +425,7 @@ async def test_revoke_passkey_revokes_other_sessions_and_closes_sockets(
     from sqlalchemy import select
 
     from bedrock_server_manager.db.models import LoginSession, PasskeyCredential
-    from bedrock_server_manager.services.passkey_service import PasskeyService
+    from bedrock_server_manager.services.auth.passkey_service import PasskeyService
 
     owner_id = test_user.access_id
     now = int(time.time())

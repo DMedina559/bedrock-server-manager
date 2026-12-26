@@ -19,7 +19,7 @@ from bedrock_server_manager.db.models import (
     ServerAccessGrant,
     TrustedDevice,
 )
-from bedrock_server_manager.services.task_service import TaskManager
+from bedrock_server_manager.services.tasks.task_service import TaskManager
 from bedrock_server_manager.web.authorization import (
     current_authorization,
     operation_permissions,

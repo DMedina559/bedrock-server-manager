@@ -39,7 +39,7 @@ from .files import RESERVED_PLUGIN_NAMES
 if TYPE_CHECKING:
     from ..config.settings import Settings
     from ..db.storage import Storage
-    from ..services.task_service import TaskManager
+    from ..services.tasks.task_service import TaskManager
     from ..state.app_state import AppState
     from ..web.websocket_manager import ConnectionManager
     from .api_bridge import AppAPI

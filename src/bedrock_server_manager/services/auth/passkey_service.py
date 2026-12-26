@@ -10,14 +10,14 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import case, delete, func, select, update
 
-from ..db.models import (
+from ...db.models import (
     AccountSecurity,
     LoginSession,
     PasskeyChallenge,
     PasskeyCredential,
     User,
 )
-from ..utils.threads import run_in_thread
+from ...utils.threads import run_in_thread
 from .trusted_device_service import FactorProof
 from .webauthn import (
     COSE_ALG_EDDSA,

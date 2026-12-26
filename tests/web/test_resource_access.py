@@ -428,7 +428,7 @@ async def test_nonexpiring_tokens_remain_revocable_and_rotation_preserves_no_dea
 ):
     from types import SimpleNamespace
 
-    import bedrock_server_manager.services.access_service as access_module
+    import bedrock_server_manager.services.auth.access_service as access_module
 
     issued = await issue(admin_auth_client, expires_in_days=None)
     identifier = issued["credential"]["id"]

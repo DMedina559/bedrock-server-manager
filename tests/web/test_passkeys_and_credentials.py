@@ -26,7 +26,7 @@ from bedrock_server_manager.db.models import (
     PasskeyChallenge,
     User,
 )
-from bedrock_server_manager.services.webauthn import (
+from bedrock_server_manager.services.auth.webauthn import (
     FLAG_AT,
     FLAG_BE,
     FLAG_BS,

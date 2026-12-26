@@ -22,7 +22,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 
-from ..db.models import (
+from ...db.models import (
     AccountSecurity,
     AccountServerAccess,
     AuthSecurityEvent,
@@ -35,8 +35,8 @@ from ..db.models import (
     TrustedDevice,
     User,
 )
-from ..error import ConfigurationError
-from ..utils.threads import run_in_thread
+from ...error import ConfigurationError
+from ...utils.threads import run_in_thread
 from .passkey_service import PasskeyService
 from .trusted_device_service import FactorProof
 
@@ -586,7 +586,7 @@ class SessionService:
     async def verify_recent(
         self, user, identifier, password, otp, peer, trusted_device_token=None
     ):
-        from ..web.auth import authenticate_user
+        from ...web.auth import authenticate_user
 
         await self.throttle(user.username, peer, "verify")
         async with self.context.storage.transaction() as session:

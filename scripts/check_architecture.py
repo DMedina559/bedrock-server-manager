@@ -306,12 +306,12 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.services.task_protocols",
+        module=f"{PACKAGE_NAME}.services.tasks.protocols",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.services.task_service",
+        module=f"{PACKAGE_NAME}.services.tasks.task_service",
         layer="engine",
         forbid_prefixes=(
             f"{PACKAGE_NAME}.context",

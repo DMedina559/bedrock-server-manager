@@ -120,7 +120,7 @@ async def test_retention_retries_and_cancellation_drains(
     # Replace the module's asyncio reference, not the process-wide sleep function.
     from types import SimpleNamespace
 
-    import bedrock_server_manager.services.session_service as module
+    import bedrock_server_manager.services.auth.session_service as module
 
     monkeypatch.setattr(
         module,
@@ -186,7 +186,7 @@ async def test_peer_normalization_and_optional_prefix(app_context):
 async def test_equivalent_peer_forms_share_one_budget(app_context, monkeypatch):
     from fastapi import HTTPException
 
-    import bedrock_server_manager.services.session_service as module
+    import bedrock_server_manager.services.auth.session_service as module
 
     monkeypatch.setattr(module.time, "time", lambda: 2000000000)
     await app_context.settings.set("security.auth_peer_attempts", 10)

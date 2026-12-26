@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 
-from ..db.models import (
+from ...db.models import (
     AccessRevision,
     AccountPermissions,
     AccountServerAccess,
@@ -23,16 +23,16 @@ from ..db.models import (
     ServerAccessGrant,
     User,
 )
-from ..web.access_policy import ROLE_GRANTS, Permission
-from ..web.authorization import (
+from ...web.access_policy import ROLE_GRANTS, Permission
+from ...web.authorization import (
     NON_DELEGATABLE,
     PERSONAL_PERMISSIONS,
     SERVER_EVENTS,
     Authorization,
     current_authorization,
 )
-from ..web.schemas import UserResponse
-from ..web.schemas.access import (
+from ...web.schemas import UserResponse
+from ...web.schemas.access import (
     AccessPreview,
     AccountPermissionsInfo,
     AccountServerAccessInfo,

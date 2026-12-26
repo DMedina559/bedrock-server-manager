@@ -118,7 +118,7 @@ def read_only_preview(endpoint):
 
 async def capture_http_task_access(kwargs: dict) -> object:
     """Capture active HTTP authorization and build a start-time revalidation hook."""
-    from ..services.task_protocols import CapturedTaskAccess
+    from ..services.tasks.protocols import CapturedTaskAccess
 
     authorization = current_authorization.get()
     resource_name = getattr(kwargs.get("request"), "server_name", None) or kwargs.get(
@@ -156,7 +156,7 @@ async def capture_http_task_access(kwargs: dict) -> object:
 
 
 def _register_task_access_capture() -> None:
-    from ..services.task_protocols import register_default_task_access_capture
+    from ..services.tasks.protocols import register_default_task_access_capture
 
     register_default_task_access_capture(capture_http_task_access)  # type: ignore[arg-type]
 

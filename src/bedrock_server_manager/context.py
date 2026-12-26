@@ -38,12 +38,12 @@ if TYPE_CHECKING:
     from .marketplace.service import MarketplaceService
     from .plugins.api_bridge import AppAPI
     from .plugins.plugin_manager import PluginManager
+    from .services.auth.user_service import UserService
     from .services.metrics_service import MetricsService, ResourceMonitor
     from .services.plugin_service import PluginService
     from .services.server_service import ServerService
     from .services.settings_service import SettingsService
-    from .services.task_service import TaskManager
-    from .services.user_service import UserService
+    from .services.tasks.task_service import TaskManager
     from .state.app_state import AppState
     from .web.log_streamer import LogStreamer
     from .web.runtime import WebRuntime
@@ -951,7 +951,7 @@ class AppContext:
         Lazily loads and returns the TaskManager instance.
         """
         if self._task_manager is None:
-            from .services.task_service import TaskManager
+            from .services.tasks.task_service import TaskManager
             from .web.authorization import capture_http_task_access
 
             self._task_manager = TaskManager(
@@ -1072,7 +1072,7 @@ class AppContext:
     @property
     def trusted_device_service(self):
         if self._trusted_device_service is None:
-            from .services.trusted_device_service import TrustedDeviceService
+            from .services.auth.trusted_device_service import TrustedDeviceService
 
             self._trusted_device_service = TrustedDeviceService(self)
         return self._trusted_device_service
@@ -1080,7 +1080,7 @@ class AppContext:
     @property
     def session_service(self):
         if self._session_service is None:
-            from .services.session_service import SessionService
+            from .services.auth.session_service import SessionService
 
             self._session_service = SessionService(self)
         return self._session_service
@@ -1089,7 +1089,7 @@ class AppContext:
     def access_service(self):
         """Persisted credential and server authorization service."""
         if self._access_service is None:
-            from .services.access_service import AccessService
+            from .services.auth.access_service import AccessService
 
             self._access_service = AccessService(self)
         return self._access_service
@@ -1116,7 +1116,7 @@ class AppContext:
     def user_service(self) -> "UserService":
         """Return the UserService instance."""
         if self._user_service is None:
-            from .services.user_service import UserService
+            from .services.auth.user_service import UserService
 
             self._user_service = UserService(
                 state=self.state,

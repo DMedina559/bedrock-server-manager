@@ -1,10 +1,10 @@
 import pytest
 
 from bedrock_server_manager.db.storage import Storage
+from bedrock_server_manager.services.auth.user_service import UserService
 from bedrock_server_manager.services.plugin_service import PluginService
 from bedrock_server_manager.services.server_service import ServerService
 from bedrock_server_manager.services.settings_service import SettingsService
-from bedrock_server_manager.services.user_service import UserService
 from bedrock_server_manager.state.app_state import AppState
 from bedrock_server_manager.state.updates import AccountPatch
 

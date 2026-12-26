@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import case, select, update
 
-from ..db.models import (
+from ...db.models import (
     AccountSecurity,
     LoginSession,
     PasskeyCredential,
