@@ -121,32 +121,33 @@ async def post_upload_theme(
                 "web.max_theme_upload_bytes", DEFAULT_THEME_UPLOAD_BYTES
             )
         )
-        try:
-            theme_name, safe_filename, size_bytes = await run_in_thread(
-                install_theme_stream,
-                themes_dir,
-                file.file,
-                file.filename,
-                overwrite=overwrite,
-                max_bytes=max_upload_bytes,
-            )
-        except FileSizeLimitError as error:
-            raise HTTPException(
-                status_code=413,
-                detail="Uploaded theme file exceeds the maximum allowed size.",
-            ) from error
-        except FileExistsError as error:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=str(error),
-            ) from error
-
-        # Manual uploads supersede any previous marketplace provenance for this theme.
-        async with app_context.storage.write_lock:
-            async with app_context.storage.transaction() as session:
-                await app_context.storage.marketplace_repo.delete_installation(
-                    session, f"theme:{theme_name}"
+        async with app_context.marketplace.theme_lock:
+            try:
+                theme_name, safe_filename, size_bytes = await run_in_thread(
+                    install_theme_stream,
+                    themes_dir,
+                    file.file,
+                    file.filename,
+                    overwrite=overwrite,
+                    max_bytes=max_upload_bytes,
                 )
+            except FileSizeLimitError as error:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Uploaded theme file exceeds the maximum allowed size.",
+                ) from error
+            except FileExistsError as error:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=str(error),
+                ) from error
+
+            # Manual uploads supersede any previous marketplace provenance for this theme.
+            async with app_context.storage.write_lock:
+                async with app_context.storage.transaction() as session:
+                    await app_context.storage.marketplace_repo.delete_installation(
+                        session, f"theme:{theme_name}"
+                    )
 
         logger.info(
             "User '%s' uploaded custom theme '%s' (%d bytes).",
@@ -221,20 +222,21 @@ async def delete_theme(
             )
         return resolved
 
-    target = await run_in_thread(_resolve_existing)
-    try:
-        await asyncio.to_thread(target.unlink)
-        async with app_context.storage.write_lock:
-            async with app_context.storage.transaction() as session:
-                await app_context.storage.marketplace_repo.delete_installation(
-                    session, f"theme:{validated_name}"
-                )
-    except OSError as error:
-        log_operation_error(logger, "Theme delete error: %s", error, error=error)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Could not delete custom theme.",
-        ) from error
+    async with app_context.marketplace.theme_lock:
+        target = await run_in_thread(_resolve_existing)
+        try:
+            await asyncio.to_thread(target.unlink)
+            async with app_context.storage.write_lock:
+                async with app_context.storage.transaction() as session:
+                    await app_context.storage.marketplace_repo.delete_installation(
+                        session, f"theme:{validated_name}"
+                    )
+        except OSError as error:
+            log_operation_error(logger, "Theme delete error: %s", error, error=error)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Could not delete custom theme.",
+            ) from error
 
     # Reset any users who currently have this theme selected back to 'default'.
     affected_users = [

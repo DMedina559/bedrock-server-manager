@@ -13,6 +13,7 @@ from ...utils.threads import run_in_thread
 from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
 from ..http import (
     MAX_CATALOG_RESPONSE_BYTES,
+    create_validated_session,
     safe_download_to_file,
     safe_get_bytes,
 )
@@ -91,7 +92,10 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
             headers["If-None-Match"] = etag
 
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with create_validated_session(
+            timeout=timeout,
+            allow_insecure_local=allow_insecure,
+        ) as session:
             status, body, resp_headers = await safe_get_bytes(
                 session,
                 catalog_url,
@@ -233,7 +237,10 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
             headers["Authorization"] = f"Bearer {token}"
 
         timeout = aiohttp.ClientTimeout(total=max(self.timeout_seconds, 60.0))
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with create_validated_session(
+            timeout=timeout,
+            allow_insecure_local=allow_insecure,
+        ) as session:
             await safe_download_to_file(
                 session,
                 artifact_url,

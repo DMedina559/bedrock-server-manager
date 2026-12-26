@@ -16,6 +16,7 @@ from bedrock_server_manager.marketplace.credentials import (
     has_source_token,
     load_source_token,
 )
+from bedrock_server_manager.marketplace.http import ValidatedResolver
 from bedrock_server_manager.marketplace.providers.github import (
     GitHubSourceProvider,
 )
@@ -121,6 +122,14 @@ def test_security_url_repo_and_version_helpers():
     assert compare_versions("1.2.0", "1.2") == 0
     assert compare_versions("1.2.0", "1.3.0") == -1
     assert compare_versions("2.0.0", "1.9.9") == 1
+    assert compare_versions("4.1.2.dev22", "4.1.2a1") == -1
+    assert compare_versions("4.1.2.dev22", "4.1.2b1") == -1
+    assert compare_versions("4.1.2a1", "4.1.2b1") == -1
+    assert compare_versions("4.1.2b1", "4.1.2rc1") == -1
+    assert compare_versions("4.1.2rc1", "4.1.2") == -1
+    assert compare_versions("4.1.2", "4.1.2.post1") == -1
+    assert compare_versions("1.2.0alpha1", "1.2.0a1") == 0
+    assert compare_versions("1.2.0a1.dev1", "1.2.0a1") == -1
     assert is_version_compatible("4.2.0", "4.1.0") is True
     assert is_version_compatible("4.2.0", "99.0.0") is False
     assert is_update_available("1.0.0", "1.1.0") is True
@@ -1538,3 +1547,131 @@ async def test_marketplace_internet_connectivity_precheck(
     assert catalog.status_code == 200, catalog.text
     ids = [item["plugin_id"] for item in catalog.json()["plugins"]]
     assert "offline_plug" in ids
+
+
+async def test_credential_origin_binding_on_source_update(
+    admin_auth_client, app_context
+):
+    """Changing an authenticated source's repo or origin requires clearing or replacing its token."""
+    config_dir = app_context.settings.config_dir
+
+    # Authenticated GitHub source (sync_immediately=False to avoid network calls).
+    gh_create = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Bound GitHub",
+            "source_type": "github",
+            "mode": "catalog",
+            "location": "DMedina559/bsm-market",
+            "token": "ghp_original_secret",
+            "sync_immediately": False,
+        },
+    )
+    assert gh_create.status_code == 201, gh_create.text
+    gh_id = gh_create.json()["source"]["id"]
+    assert load_source_token(config_dir, gh_id) == "ghp_original_secret"
+
+    # Changing repository without clearing or replacing token must be rejected.
+    gh_retarget = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{gh_id}",
+        json={"location": "evil/repo"},
+    )
+    assert gh_retarget.status_code == 400, gh_retarget.text
+    assert load_source_token(config_dir, gh_id) == "ghp_original_secret"
+
+    # Replacing token explicitly allows changing the repository.
+    gh_replace = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{gh_id}",
+        json={"location": "other/repo", "token": "ghp_new_secret"},
+    )
+    assert gh_replace.status_code == 200, gh_replace.text
+    assert load_source_token(config_dir, gh_id) == "ghp_new_secret"
+
+    # Authenticated HTTP catalog source (allow_insecure=True so localhost URL validates).
+    http_create = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Bound HTTP",
+            "source_type": "http_catalog",
+            "mode": "catalog",
+            "location": "http://127.0.0.1:8081/v1/catalog.json",
+            "allow_insecure": True,
+            "token": "bearer_original",
+            "sync_immediately": False,
+        },
+    )
+    assert http_create.status_code == 201, http_create.text
+    http_id = http_create.json()["source"]["id"]
+
+    # Same origin, different path: allowed while keeping token.
+    same_origin = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{http_id}",
+        json={"location": "http://127.0.0.1:8081/v2/catalog.json"},
+    )
+    assert same_origin.status_code == 200, same_origin.text
+    assert load_source_token(config_dir, http_id) == "bearer_original"
+
+    # Different origin (port changed) without clear_token/token: rejected.
+    diff_origin = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{http_id}",
+        json={"location": "http://127.0.0.1:9090/catalog.json"},
+    )
+    assert diff_origin.status_code == 400, diff_origin.text
+    assert load_source_token(config_dir, http_id) == "bearer_original"
+
+    # Different origin with clear_token=True: allowed and token deleted.
+    diff_cleared = await admin_auth_client.patch(
+        f"/api/marketplace/sources/{http_id}",
+        json={"location": "http://127.0.0.1:9090/catalog.json", "clear_token": True},
+    )
+    assert diff_cleared.status_code == 200, diff_cleared.text
+    assert has_source_token(config_dir, http_id) is False
+
+
+async def test_validated_resolver_blocks_rebinding_and_disallowed_hosts():
+    """ValidatedResolver rejects restricted IPs and unapproved hosts at connection time."""
+
+    class _FakeDelegate:
+        def __init__(self, ips: list[str]) -> None:
+            self._ips = ips
+
+        async def resolve(self, host, port=0, family=0):
+            return [
+                {
+                    "hostname": host,
+                    "host": ip,
+                    "port": port,
+                    "family": family,
+                    "proto": 0,
+                    "flags": 0,
+                }
+                for ip in self._ips
+            ]
+
+        async def close(self) -> None:
+            pass
+
+    # Rebound to loopback -> rejected in standard mode.
+    rebound_resolver = ValidatedResolver(delegate=_FakeDelegate(["127.0.0.1"]))
+    with pytest.raises(UserInputError):
+        await rebound_resolver.resolve("evil.example.com", 443)
+
+    # Cloud metadata IP -> rejected even when allow_insecure_local=True.
+    metadata_resolver = ValidatedResolver(
+        allow_insecure_local=True, delegate=_FakeDelegate(["169.254.169.254"])
+    )
+    with pytest.raises(UserInputError):
+        await metadata_resolver.resolve("metadata.local", 80)
+
+    # Disallowed hostname -> rejected before connecting.
+    host_restricted = ValidatedResolver(
+        allowed_hosts={"api.github.com"},
+        delegate=_FakeDelegate(["93.184.216.34"]),
+    )
+    with pytest.raises(UserInputError):
+        await host_restricted.resolve("evil.example.com", 443)
+
+    # Allowed host resolving to public IP -> permitted.
+    resolved = await host_restricted.resolve("api.github.com", 443)
+    assert len(resolved) == 1
+    assert resolved[0]["host"] == "93.184.216.34"

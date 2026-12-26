@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
+from aiohttp.abc import AbstractResolver, ResolveResult
 from multidict import CIMultiDictProxy
 
 from ..core.files import FileSizeLimitError
 from ..error import NetworkError, UserInputError
-from .security import validate_remote_url_async
+from .security import is_disallowed_ip, validate_remote_url_async
 
 MAX_CATALOG_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB
 MAX_HTTP_REDIRECTS = 5
@@ -21,6 +24,80 @@ _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 def _strip_authorization(headers: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in headers.items() if k.lower() != "authorization"}
+
+
+class ValidatedResolver(AbstractResolver):
+    """``aiohttp`` DNS resolver that rejects restricted IPs at connection time.
+
+    Enforcing IP validation inside the connector's resolver eliminates the DNS
+    rebinding TOCTOU gap between pre-flight URL validation and ``aiohttp``'s
+    socket connection.
+    """
+
+    def __init__(
+        self,
+        *,
+        allowed_hosts: set[str] | frozenset[str] | None = None,
+        allow_insecure_local: bool = False,
+        delegate: AbstractResolver | None = None,
+    ) -> None:
+        self._allowed_hosts = (
+            frozenset(h.lower().rstrip(".") for h in allowed_hosts)
+            if allowed_hosts is not None
+            else None
+        )
+        self._allow_insecure_local = allow_insecure_local
+        self._delegate = delegate or aiohttp.DefaultResolver()
+
+    async def resolve(
+        self,
+        host: str,
+        port: int = 0,
+        family: socket.AddressFamily = socket.AF_UNSPEC,
+    ) -> list[ResolveResult]:
+        normalized_host = host.lower().rstrip(".")
+        if (
+            self._allowed_hosts is not None
+            and normalized_host not in self._allowed_hosts
+        ):
+            raise UserInputError(
+                f"Remote URL host '{host}' is not in the allowed host list."
+            )
+        results: list[ResolveResult] = list(
+            await self._delegate.resolve(host, port, family)
+        )
+        for entry in results:
+            ip_str = str(entry.get("host", ""))
+            if is_disallowed_ip(ip_str, allow_private_lan=self._allow_insecure_local):
+                raise UserInputError(
+                    f"Remote URL host '{host}' resolves to a restricted network address."
+                )
+        return results
+
+    async def close(self) -> None:
+        await self._delegate.close()
+
+
+def create_validated_session(
+    *,
+    timeout: aiohttp.ClientTimeout,
+    allowed_hosts: set[str] | frozenset[str] | None = None,
+    allow_insecure_local: bool = False,
+    **session_kwargs: Any,
+) -> aiohttp.ClientSession:
+    """Create an ``aiohttp.ClientSession`` backed by :class:`ValidatedResolver`."""
+    connector = aiohttp.TCPConnector(
+        resolver=ValidatedResolver(
+            allowed_hosts=allowed_hosts,
+            allow_insecure_local=allow_insecure_local,
+        ),
+        use_dns_cache=False,
+    )
+    return aiohttp.ClientSession(
+        timeout=timeout,
+        connector=connector,
+        **session_kwargs,
+    )
 
 
 @asynccontextmanager

@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from .. import __version__ as BSM_VERSION
 from ..core.files import (
@@ -71,6 +72,21 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def _credential_scope_key(
+    source_type: str, location: str
+) -> str | tuple[str, str, int] | None:
+    """Return the security boundary key to which a source's auth token is bound."""
+    if source_type == "github":
+        return location.strip().lower()
+    if source_type == "http_catalog":
+        parsed = urlparse(location.strip())
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port or (443 if scheme == "https" else 80)
+        return (scheme, host, port)
+    return None
+
+
 def _source_to_dict(source: "MarketplaceSource") -> dict[str, Any]:
     cached = source.cached_catalog if isinstance(source.cached_catalog, list) else []
     synced = _as_utc(source.last_synced_at)
@@ -130,6 +146,11 @@ class MarketplaceService:
             self.register_provider(LocalSourceProvider())
             self.register_provider(GitHubSourceProvider())
             self.register_provider(HttpCatalogSourceProvider())
+
+    @property
+    def theme_lock(self) -> asyncio.Lock:
+        """Shared lock serializing theme file writes, deletes, and provenance updates."""
+        return self._theme_install_lock
 
     def _source_lock(self, source_id: str) -> asyncio.Lock:
         lock = self._source_locks.get(source_id)
@@ -452,6 +473,23 @@ class MarketplaceService:
             cleaned_token = (
                 token.strip() if isinstance(token, str) and token.strip() else None
             )
+            if (
+                normalized_location is not None
+                and snapshot.has_credentials
+                and not clear_token
+                and cleaned_token is None
+            ):
+                old_scope = _credential_scope_key(
+                    snapshot.source_type, snapshot.location
+                )
+                new_scope = _credential_scope_key(
+                    snapshot.source_type, normalized_location
+                )
+                if old_scope is not None and new_scope != old_scope:
+                    raise UserInputError(
+                        "Changing an authenticated source's repository or origin requires "
+                        "clearing ('clear_token=true') or replacing the stored token."
+                    )
             if clear_token:
                 has_creds = False
             elif cleaned_token is not None:
@@ -1047,26 +1085,36 @@ class MarketplaceService:
 
         matches: list[CatalogPluginEntry] = []
         source_snapshot: SourceSnapshot | None = None
-        async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.marketplace_repo.get_source(
-                session, source_id
-            )
-            if source is not None:
-                raw_entries = (
-                    source.cached_catalog
-                    if isinstance(source.cached_catalog, list)
-                    else []
+        token: str | None = None
+        async with self._source_lock(source_id):
+            async with self.app_context.storage.transaction() as session:
+                source = await self.app_context.storage.marketplace_repo.get_source(
+                    session, source_id
                 )
-                for raw in raw_entries:
-                    try:
-                        candidate = CatalogPluginEntry.model_validate(raw)
-                    except Exception:
-                        continue
-                    if candidate.plugin_id == plugin_id and (
-                        kind is None or candidate.kind == kind
-                    ):
-                        matches.append(candidate)
-                source_snapshot = SourceSnapshot.from_orm(source)
+                if source is not None:
+                    if not source.enabled:
+                        raise UserInputError(
+                            f"Marketplace source '{source.name}' is disabled. Enable it before installing."
+                        )
+                    raw_entries = (
+                        source.cached_catalog
+                        if isinstance(source.cached_catalog, list)
+                        else []
+                    )
+                    for raw in raw_entries:
+                        try:
+                            candidate = CatalogPluginEntry.model_validate(raw)
+                        except Exception:
+                            continue
+                        if candidate.plugin_id == plugin_id and (
+                            kind is None or candidate.kind == kind
+                        ):
+                            matches.append(candidate)
+                    source_snapshot = SourceSnapshot.from_orm(source)
+            if source_snapshot is not None:
+                token = await run_in_thread(
+                    load_source_token, self._config_dir, source_id
+                )
         if source_snapshot is None:
             raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")
         if not matches:
@@ -1096,7 +1144,6 @@ class MarketplaceService:
             source_snapshot.source_type,
             allow_insecure=source_snapshot.allow_insecure,
         )
-        token = await run_in_thread(load_source_token, self._config_dir, source_id)
         if target_entry.kind == "theme":
             max_bytes = int(
                 self.app_context.settings.get(
@@ -1138,18 +1185,25 @@ class MarketplaceService:
                         theme_name = await run_in_thread(_install_theme)
                     except FileExistsError as error:
                         raise OperationConflictError(str(error)) from error
+                    recorded_source_name = source_snapshot.name
                     async with self.app_context.storage.write_lock:
                         async with self.app_context.storage.transaction() as session:
-                            await self.app_context.storage.marketplace_repo.upsert_installation(
-                                session,
-                                plugin_name=f"theme:{theme_name}",
-                                source_id=source_snapshot.id,
-                                source_name=source_snapshot.name,
-                                source_plugin_id=target_entry.plugin_id,
-                                installed_version=target_entry.version,
-                                installed_ref=artifact.resolved_ref,
-                                sha256=artifact.sha256,
+                            repo = self.app_context.storage.marketplace_repo
+                            current_source = await repo.get_source(
+                                session, source_snapshot.id
                             )
+                            if current_source is not None:
+                                recorded_source_name = current_source.name
+                                await repo.upsert_installation(
+                                    session,
+                                    plugin_name=f"theme:{theme_name}",
+                                    source_id=source_snapshot.id,
+                                    source_name=recorded_source_name,
+                                    source_plugin_id=target_entry.plugin_id,
+                                    installed_version=target_entry.version,
+                                    installed_ref=artifact.resolved_ref,
+                                    sha256=artifact.sha256,
+                                )
                 return {
                     "status": "success",
                     "kind": "theme",
@@ -1164,7 +1218,7 @@ class MarketplaceService:
                     "enabled": True,
                     "message": f"Installed theme '{theme_name}' v{target_entry.version}.",
                     "source_id": source_snapshot.id,
-                    "source_name": source_snapshot.name,
+                    "source_name": recorded_source_name,
                     "source_plugin_id": target_entry.plugin_id,
                     "sha256": artifact.sha256,
                 }
@@ -1183,18 +1237,23 @@ class MarketplaceService:
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
 
+        recorded_source_name = source_snapshot.name
         async with self.app_context.storage.write_lock:
             async with self.app_context.storage.transaction() as session:
-                await self.app_context.storage.marketplace_repo.upsert_installation(
-                    session,
-                    plugin_name=upload_result.plugin_name,
-                    source_id=source_snapshot.id,
-                    source_name=source_snapshot.name,
-                    source_plugin_id=target_entry.plugin_id,
-                    installed_version=upload_result.version or target_entry.version,
-                    installed_ref=artifact.resolved_ref,
-                    sha256=artifact.sha256,
-                )
+                repo = self.app_context.storage.marketplace_repo
+                current_source = await repo.get_source(session, source_snapshot.id)
+                if current_source is not None:
+                    recorded_source_name = current_source.name
+                    await repo.upsert_installation(
+                        session,
+                        plugin_name=upload_result.plugin_name,
+                        source_id=source_snapshot.id,
+                        source_name=recorded_source_name,
+                        source_plugin_id=target_entry.plugin_id,
+                        installed_version=upload_result.version or target_entry.version,
+                        installed_ref=artifact.resolved_ref,
+                        sha256=artifact.sha256,
+                    )
 
         enabled_state = bool(upload_result.enabled)
         if enable and not enabled_state:
@@ -1214,7 +1273,7 @@ class MarketplaceService:
             "kind": "plugin",
             "enabled": enabled_state,
             "source_id": source_snapshot.id,
-            "source_name": source_snapshot.name,
+            "source_name": recorded_source_name,
             "source_plugin_id": target_entry.plugin_id,
             "sha256": artifact.sha256,
         }

@@ -23,6 +23,7 @@ from ...utils.threads import run_in_thread
 from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
 from ..http import (
     MAX_CATALOG_RESPONSE_BYTES,
+    create_validated_session,
     safe_download_to_file,
     safe_get_bytes,
 )
@@ -479,7 +480,11 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
         mode: SourceMode = source.mode
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with create_validated_session(
+            timeout=timeout,
+            allowed_hosts=self._allowed_hosts,
+            allow_insecure_local=self.allow_insecure_local,
+        ) as session:
             # 1. Releases-first when no explicit branch/ref pin is configured.
             if not source.ref:
                 rel_scope = "release"
@@ -725,7 +730,11 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
         plugin_id = validate_item_id(entry.plugin_id, entry.kind)
         timeout = aiohttp.ClientTimeout(total=max(self.timeout_seconds, 60.0))
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with create_validated_session(
+            timeout=timeout,
+            allowed_hosts=self._allowed_hosts,
+            allow_insecure_local=self.allow_insecure_local,
+        ) as session:
             artifact = entry.artifact
             if artifact.startswith(("https://", "http://")):
                 ext = (
