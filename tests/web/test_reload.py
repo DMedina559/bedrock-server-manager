@@ -329,8 +329,8 @@ async def test_live_reload_supervisor_reloads_on_file_change_and_stops_cleanly(
     popen_kwargs: dict[str, object] = {}
     if os.name == "nt":
         popen_kwargs["creationflags"] = getattr(
-            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-        )
+            subprocess, "CREATE_NO_WINDOW", 0
+        ) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
     proc = subprocess.Popen(
         [
