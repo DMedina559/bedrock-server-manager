@@ -333,6 +333,15 @@ ROLE_BASELINE = {
     "upload_content_file": ["admin"],
     "download_content_file": ["moderator", "admin"],
     "delete_content_file": ["admin"],
+    "list_marketplace_sources": ["admin"],
+    "create_marketplace_source": ["admin"],
+    "sync_all_marketplace_sources": ["admin"],
+    "update_marketplace_source": ["admin"],
+    "delete_marketplace_source": ["admin"],
+    "sync_marketplace_source": ["admin"],
+    "get_marketplace_catalog": ["admin"],
+    "install_marketplace_item": ["admin"],
+    "upgrade_marketplace_item": ["admin"],
 }
 
 

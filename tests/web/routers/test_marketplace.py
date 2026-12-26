@@ -605,7 +605,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     themes_dir.mkdir(parents=True)
     css_v1 = '/* Amethyst — Custom theme */\n:root[data-theme="amethyst_test"] { --bsm-accent: #c28aea; }\n'
     css_v2 = '/* Amethyst — Custom theme v2 */\n:root[data-theme="amethyst_test"] { --bsm-accent: #d4a6f4; }\n'
-    (themes_dir / "amethyst_test.css").write_text(css_v1, encoding="utf-8")
+    (themes_dir / "amethyst_test.css").write_bytes(css_v1.encode("utf-8"))
 
     catalog = {
         "items": [
@@ -665,7 +665,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     assert "amethyst_test" in themes_resp.json()["themes"]
 
     # Bump theme to v2.0.0, sync, verify update_available, and upgrade
-    (themes_dir / "amethyst_test.css").write_text(css_v2, encoding="utf-8")
+    (themes_dir / "amethyst_test.css").write_bytes(css_v2.encode("utf-8"))
     catalog["items"][0]["version"] = "2.0.0"
     catalog["items"][0]["sha256"] = hashlib.sha256(css_v2.encode("utf-8")).hexdigest()
     (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
