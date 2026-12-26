@@ -555,6 +555,11 @@ async def delete_user_plugin(
                     plugin_manager.settings.config_dir,
                     validated_name,
                 )
+            async with plugin_manager.storage.write_lock:
+                async with plugin_manager.storage.transaction() as session:
+                    await plugin_manager.storage.plugin_source_repo.delete_installation(
+                        session, validated_name
+                    )
         finally:
             await plugin_manager._synchronize_config_with_disk()
 

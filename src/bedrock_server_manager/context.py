@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from .events.operations import OperationService
     from .plugins.api_bridge import AppAPI
     from .plugins.plugin_manager import PluginManager
+    from .plugins.sources.service import PluginSourceService
     from .services.metrics_service import MetricsService, ResourceMonitor
     from .services.plugin_service import PluginService
     from .services.server_service import ServerService
@@ -102,6 +103,7 @@ class AppContext:
         self._session_service = None
         self._trusted_device_service = None
         self._credentials: Optional["CredentialsService"] = None
+        self._plugin_sources: Optional["PluginSourceService"] = None
 
     async def load(self):
         """Load the application context by initializing the settings, AppState, and
@@ -1087,6 +1089,15 @@ class AppContext:
 
             self._credentials = CredentialsService(self)
         return self._credentials
+
+    @property
+    def plugin_sources(self) -> "PluginSourceService":
+        """Dedicated plugin marketplace and sources subsystem."""
+        if self._plugin_sources is None:
+            from .plugins.sources.service import PluginSourceService
+
+            self._plugin_sources = PluginSourceService(self)
+        return self._plugin_sources
 
     @property
     def user_service(self) -> "UserService":

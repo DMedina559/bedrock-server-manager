@@ -53,6 +53,9 @@ class PluginBase(ABC):
     version: str = "N/A"  # Default placeholder, should be overridden.
     author: str = "N/A"  # Optional class attribute for plugin author information.
     description: str = ""  # Optional class attribute for plugin description.
+    license: str = (
+        ""  # Optional SPDX license identifier (e.g., "MIT", "AGPL-3.0-or-later").
+    )
     dependencies: List[str] = (
         []
     )  # Optional list of required plugin names (strings) to load before this plugin.
