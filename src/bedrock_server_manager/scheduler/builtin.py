@@ -11,6 +11,7 @@ from .runner import DeferredRun
 from .tasks import (
     BackupScheduleOptions,
     PruneDownloadsScheduleOptions,
+    SyncMarketplaceSourcesScheduleOptions,
     VerifyScheduleOptions,
 )
 
@@ -248,21 +249,21 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         description="Prune old downloaded Bedrock server installer archives.",
     )
 
-    from pydantic import BaseModel, ConfigDict, Field
-
-    class SyncMarketplaceSourcesScheduleOptions(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        force: bool = Field(
-            default=False,
-            description="Force-refresh all enabled BSM Marketplace sources even if cached catalogs are still fresh.",
-        )
-
     async def _sync_marketplace_sources_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
         del server_name
         force = bool(options.get("force", False))
-        await scheduler.context.marketplace.sync_all_sources(force=force)
+        results = await scheduler.context.marketplace.sync_all_sources(force=force)
+        failed = [
+            src["name"]
+            for src in results
+            if src.get("enabled") and src.get("last_error")
+        ]
+        if failed:
+            raise RuntimeError(
+                f"Marketplace source sync failed for: {', '.join(failed)}"
+            )
 
     scheduler.tasks.register(
         "system:sync_marketplace_sources",
