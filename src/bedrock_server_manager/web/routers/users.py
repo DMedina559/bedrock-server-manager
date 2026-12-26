@@ -52,7 +52,7 @@ async def list_users_api(
 async def delete_user(
     user_id: int,
     current_user: UserSchema = Security(
-        require_permissions, scopes=[Permission.USERS_MANAGE]
+        require_permissions, scopes=[Permission.USERS_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> BaseApiResponse:

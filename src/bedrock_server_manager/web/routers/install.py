@@ -267,7 +267,7 @@ async def post_upload_custom_zip(
 async def delete_custom_zip(
     filename: str,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.DOWNLOADS_MANAGE]
+        require_permissions, scopes=[Permission.DOWNLOADS_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> BaseApiResponse:

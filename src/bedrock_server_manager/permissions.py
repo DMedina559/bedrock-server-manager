@@ -35,27 +35,38 @@ class Permission(StrEnum):
     BACKUPS_CREATE = "backups:create"
     BACKUPS_RESTORE = "backups:restore"
     BACKUPS_MANAGE = "backups:manage"
+    BACKUPS_DELETE = "backups:delete"
     BACKUPS_PRUNE = "backups:prune"
     CONTENT_READ = "content:read"
     ADDONS_READ = "addons:read"
     DOWNLOADS_READ = "downloads:read"
     DOWNLOADS_MANAGE = "downloads:manage"
+    DOWNLOADS_DELETE = "downloads:delete"
     SERVERS_CONFIGURE = "servers:configure"
     SERVERS_INSTALL = "servers:install"
     SERVERS_DELETE = "servers:delete"
     USERS_MANAGE = "users:manage"
+    USERS_DELETE = "users:delete"
     SETTINGS_READ = "settings:read"
     SETTINGS_MANAGE = "settings:manage"
+    THEMES_MANAGE = "themes:manage"
+    THEMES_DELETE = "themes:delete"
     APPLICATION_LOGS = "application:logs"
     DIAGNOSTICS_READ = "diagnostics:read"
     AUDIT_READ = "audit:read"
     PLUGINS_READ = "plugins:read"
     PLUGINS_MANAGE = "plugins:manage"
+    PLUGINS_DELETE = "plugins:delete"
+    MARKETPLACE_READ = "marketplace:read"
+    MARKETPLACE_MANAGE = "marketplace:manage"
+    MARKETPLACE_DELETE = "marketplace:delete"
     SCHEDULER_READ = "scheduler:read"
     SCHEDULER_MANAGE = "scheduler:manage"
+    SCHEDULER_DELETE = "scheduler:delete"
     BACKUPS_EXPORT = "backups:export"
     BACKUPS_DESTINATIONS = "backups:destinations"
     CONTENT_MANAGE = "content:manage"
+    CONTENT_DELETE = "content:delete"
     WORLDS_READ = "worlds:read"
     WORLDS_MANAGE = "worlds:manage"
     WORLDS_RESET = "worlds:reset"
@@ -68,6 +79,7 @@ class Permission(StrEnum):
     BANS_MANAGE = "bans:manage"
     CREDENTIALS_READ = "credentials:read"
     CREDENTIALS_MANAGE = "credentials:manage"
+    CREDENTIALS_DELETE = "credentials:delete"
 
 
 @dataclass(frozen=True)
@@ -214,6 +226,11 @@ PERMISSION_SPECS = MappingProxyType(
             roles=("moderator", "admin"),
             resource="server",
         ),
+        Permission.BACKUPS_DELETE: PermissionSpec(
+            "Delete unprotected local server backup archives",
+            roles=("moderator", "admin"),
+            resource="server",
+        ),
         Permission.BACKUPS_PRUNE: PermissionSpec(
             "Prune server backups using configured retention",
             roles=("moderator", "admin"),
@@ -233,7 +250,10 @@ PERMISSION_SPECS = MappingProxyType(
             "Read cached custom server download archives", roles=("moderator", "admin")
         ),
         Permission.DOWNLOADS_MANAGE: PermissionSpec(
-            "Upload or delete custom server installer archives"
+            "Upload custom server installer archives"
+        ),
+        Permission.DOWNLOADS_DELETE: PermissionSpec(
+            "Delete custom server installer archives"
         ),
         Permission.SERVERS_CONFIGURE: PermissionSpec(
             "Change managed server settings such as automatic updates",
@@ -250,12 +270,21 @@ PERMISSION_SPECS = MappingProxyType(
             delegatable=False,
             step_up=True,
         ),
+        Permission.USERS_DELETE: PermissionSpec(
+            "Delete application user accounts",
+            delegatable=False,
+            step_up=True,
+        ),
         Permission.SETTINGS_READ: PermissionSpec(
             "Read installation-wide application settings"
         ),
         Permission.SETTINGS_MANAGE: PermissionSpec(
             "Change installation-wide application settings"
         ),
+        Permission.THEMES_MANAGE: PermissionSpec(
+            "Upload, install, or upgrade custom Web UI themes"
+        ),
+        Permission.THEMES_DELETE: PermissionSpec("Delete custom Web UI themes"),
         Permission.APPLICATION_LOGS: PermissionSpec(
             "Read application logs across the installation"
         ),
@@ -267,13 +296,28 @@ PERMISSION_SPECS = MappingProxyType(
         ),
         Permission.PLUGINS_READ: PermissionSpec("Read plugin status and metadata"),
         Permission.PLUGINS_MANAGE: PermissionSpec(
-            "Configure, enable or reload plugins and trigger plugin events"
+            "Upload, install, configure, enable or reload plugins and trigger plugin events"
+        ),
+        Permission.PLUGINS_DELETE: PermissionSpec(
+            "Delete user-installed plugins or revert built-in plugin overrides"
+        ),
+        Permission.MARKETPLACE_READ: PermissionSpec(
+            "List configured BSM Marketplace sources and browse marketplace catalogs"
+        ),
+        Permission.MARKETPLACE_MANAGE: PermissionSpec(
+            "Add, edit, and synchronize BSM Marketplace sources"
+        ),
+        Permission.MARKETPLACE_DELETE: PermissionSpec(
+            "Delete configured BSM Marketplace sources and their stored credentials"
         ),
         Permission.SCHEDULER_READ: PermissionSpec(
             "Read global schedules and run history"
         ),
         Permission.SCHEDULER_MANAGE: PermissionSpec(
             "Configure and run installation-wide automation, including commands, updates, world resets and maintenance; jobs run as the application"
+        ),
+        Permission.SCHEDULER_DELETE: PermissionSpec(
+            "Delete installation-wide scheduled automation jobs"
         ),
         Permission.BACKUPS_EXPORT: PermissionSpec(
             "Export decrypted backup contents", resource="server"
@@ -283,7 +327,10 @@ PERMISSION_SPECS = MappingProxyType(
             resource="server",
         ),
         Permission.CONTENT_MANAGE: PermissionSpec(
-            "Upload or delete shared world and add-on template files", resource="server"
+            "Upload shared world and add-on template files", resource="server"
+        ),
+        Permission.CONTENT_DELETE: PermissionSpec(
+            "Delete shared world and add-on template files", resource="server"
         ),
         Permission.WORLDS_READ: PermissionSpec(
             "Read server world metadata and icons",
@@ -319,7 +366,12 @@ PERMISSION_SPECS = MappingProxyType(
             delegatable=False,
         ),
         Permission.CREDENTIALS_MANAGE: PermissionSpec(
-            "Rotate host encryption and signing keys and manage plugin credentials",
+            "Rotate host encryption and signing keys and write or generate plugin credentials",
+            delegatable=False,
+            step_up=True,
+        ),
+        Permission.CREDENTIALS_DELETE: PermissionSpec(
+            "Delete stored plugin credentials",
             delegatable=False,
             step_up=True,
         ),

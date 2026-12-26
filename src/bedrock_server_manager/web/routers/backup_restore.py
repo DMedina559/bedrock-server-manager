@@ -235,7 +235,7 @@ async def post_snapshot_restore(
 async def delete_snapshot(
     backup_id: str,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.BACKUPS_MANAGE]
+        require_permissions, scopes=[Permission.BACKUPS_DELETE]
     ),
     server_name: str = Depends(validate_server_registered),
     app_context: AppContext = Depends(get_app_context),

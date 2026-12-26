@@ -201,7 +201,7 @@ async def delete_plugin_credentials(
         description="Optional single credential field to remove; omit to delete all managed credentials.",
     ),
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
+        require_permissions, scopes=[Permission.CREDENTIALS_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> DeletePluginCredentialsResponse:

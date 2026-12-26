@@ -75,7 +75,7 @@ async def save_schedule(
 async def delete_schedule(
     schedule_id: str,
     user: UserResponse = Security(
-        require_permissions, scopes=[Permission.SCHEDULER_MANAGE]
+        require_permissions, scopes=[Permission.SCHEDULER_DELETE]
     ),
     context: AppContext = Depends(get_app_context),
 ) -> SuccessResponse:
