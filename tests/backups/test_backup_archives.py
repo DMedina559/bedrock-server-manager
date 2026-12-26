@@ -548,7 +548,7 @@ def test_multithreaded_spool_only_capture_skips_staging_materialization(
     import hashlib
 
     from bedrock_server_manager.backups.kernel.spool import CaptureSpool
-    from bedrock_server_manager.backups.server.unified import unified as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
 
@@ -615,7 +615,7 @@ def test_multithreaded_copy_source_size_limits_truncates_small_and_large_files(
     import hashlib
 
     from bedrock_server_manager.backups.kernel.spool import CaptureSpool
-    from bedrock_server_manager.backups.server.unified import unified as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
 
@@ -671,7 +671,7 @@ def test_multithreaded_copy_source_cancellation_and_error_propagation(
     import threading
 
     from bedrock_server_manager.backups.kernel.spool import CaptureSpool
-    from bedrock_server_manager.backups.server.unified import unified as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     source = tmp_path / "many"
     source.mkdir()
@@ -719,7 +719,7 @@ def test_multithreaded_copy_source_cancellation_and_error_propagation(
 async def test_snapshot_capture_spools_all_components_without_materializing_contents(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups.server.unified import unified as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     server = populated_server
     observed_staging_entries: list[list[Path]] = []
@@ -752,7 +752,7 @@ async def test_general_io_workers_setting_controls_backup_and_restore_concurrenc
 ):
     from pydantic import ValidationError
 
-    from bedrock_server_manager.backups.server.unified import unified as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
     from bedrock_server_manager.state.settings import GeneralSettings
     from bedrock_server_manager.utils.io import (
         DEFAULT_IO_WORKERS,
