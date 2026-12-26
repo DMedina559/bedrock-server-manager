@@ -199,11 +199,19 @@ class AppContext:
 
         await signing_key(self._settings, create=False)
 
+        from .api import system as system_api
         from .diagnostics.composition import configure_diagnostics
+        from .models.system import GetApplicationHealthRequest
+        from .scheduler import engine as _scheduler_engine  # noqa: F401
 
         if self._diagnostics is not None:
             await self._diagnostics.close()
-        self._diagnostics = configure_diagnostics(self)
+        self._diagnostics = configure_diagnostics(
+            self,
+            health_provider=lambda: system_api.get_application_health(
+                GetApplicationHealthRequest(), app_context=self
+            ),
+        )
         self._storage.diagnostics = self._diagnostics
 
         from .config.splash_text import get_splash_text

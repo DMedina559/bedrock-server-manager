@@ -170,9 +170,10 @@ def readiness(backups, summaries, value, known):
         if name in enabled
     ):
         reasons.append("A destination copy failed.")
-    from ..scheduler.engine import status as schedule_status
+    from .protocols import get_default_schedule_status_provider
 
-    sched = schedule_status(backups, value)
+    schedule_status = get_default_schedule_status_provider()
+    sched = schedule_status(backups, value) if schedule_status is not None else None
     if (sched and sched.get("last_status") in ("failed", "skipped")) or value.get(
         "schedule", {}
     ).get("status") in ("failed", "skipped"):

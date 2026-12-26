@@ -476,13 +476,16 @@ class ManagedBackups:
         keys = await run_in_thread(self.credentials.metadata)
         known = {item["key_id"] for item in keys["keys"]}
         used = {item.key_id for item in summaries if item.encrypted and item.key_id}
-        from ..scheduler.engine import status
         from .assurance import readiness
+        from .protocols import get_default_schedule_status_provider
 
+        schedule_status = get_default_schedule_status_provider()
         assurance = await run_in_thread(readiness, self, summaries, value, known)
         return BackupHealth(
             **assurance,
-            schedule=status(self, value),
+            schedule=(
+                schedule_status(self, value) if schedule_status is not None else None
+            ),
             count=len(summaries),
             total_bytes=sum(item.size for item in summaries),
             last_success_at=max((e.get("created_at", "") for e in entries), default="")

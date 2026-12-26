@@ -186,6 +186,16 @@ RULES: tuple[BoundaryRule, ...] = (
     ),
     # --- Engines: diagnostics, scheduler, marketplace, background tasks ---
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.diagnostics",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.cli",
+        ),
+        check_submodules=True,
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.diagnostics.protocols",
         layer="engine",
         allowed_prefixes=(f"{PACKAGE_NAME}.diagnostics.models",),
@@ -211,7 +221,10 @@ RULES: tuple[BoundaryRule, ...] = (
     BoundaryRule(
         module=f"{PACKAGE_NAME}.scheduler.engine",
         layer="engine",
-        allowed_prefixes=(f"{PACKAGE_NAME}.utils.timezones",),
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.utils.timezones",
+            f"{PACKAGE_NAME}.backups.protocols",
+        ),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.scheduler.runner",
@@ -414,6 +427,7 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.api",
             f"{PACKAGE_NAME}.web",
             f"{PACKAGE_NAME}.cli",
+            f"{PACKAGE_NAME}.scheduler",
         ),
         check_submodules=True,
     ),
@@ -489,7 +503,27 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.backups",
         ),
     ),
-    # --- Credentials backup primitive ---
+    # --- Credentials ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.credentials.protocols",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.credentials",
+        layer="foundation",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.cli",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.marketplace",
+            f"{PACKAGE_NAME}.diagnostics",
+        ),
+        check_submodules=True,
+    ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.credentials.backup",
         layer="foundation",

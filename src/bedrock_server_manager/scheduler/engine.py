@@ -4,6 +4,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
+from ..backups.protocols import register_default_schedule_status_provider
 from ..utils.timezones import resolve_timezone
 
 
@@ -70,3 +71,6 @@ def status(backups, value=None, moment=None):
         "last_error": record.get("error"),
         "attempts": record.get("attempts", 0),
     }
+
+
+register_default_schedule_status_provider(status)

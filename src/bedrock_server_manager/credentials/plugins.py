@@ -23,6 +23,7 @@ from pydantic_core import to_jsonable_python
 from ..error import ConfigurationError, UserInputError
 from ..utils.threads import run_in_thread
 from .generators import GeneratedSecret, extract_generated_secret_spec
+from .protocols import get_plugin_file_storage
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -450,18 +451,18 @@ class PluginCredentialsStore:
     def _read_stored_sync(
         self, config_dir: str, plugin_id: str, model: type[BaseModel]
     ) -> tuple[dict[str, Any], datetime | None]:
-        from ..plugins.files import read_plugin_content, stat_plugin_file
-        from ..plugins.settings import prune_dropped_fields
+        file_storage = get_plugin_file_storage()
+        prune_dropped_fields = file_storage.prune_dropped_fields
 
         try:
-            raw = read_plugin_content(
+            raw = file_storage.read_content(
                 config_dir,
                 plugin_id,
                 MANAGED_CREDENTIALS_FILENAME,
                 scope="credentials",
                 format="json",
             )
-            file_stat = stat_plugin_file(
+            file_stat = file_storage.stat_file(
                 config_dir,
                 plugin_id,
                 MANAGED_CREDENTIALS_FILENAME,
@@ -643,10 +644,9 @@ class PluginCredentialsStore:
                     if k in candidate and _is_value_set(v)
                 }
 
-                from ..plugins.files import write_plugin_content
-
+                file_storage = get_plugin_file_storage()
                 await run_in_thread(
-                    write_plugin_content,
+                    file_storage.write_content,
                     self.context.config_dir,
                     plugin_id,
                     MANAGED_CREDENTIALS_FILENAME,
@@ -741,10 +741,9 @@ class PluginCredentialsStore:
                     _validate_generated_fields(
                         plugin_id, model, candidate, generated_canonicals
                     )
-                    from ..plugins.files import write_plugin_content
-
+                    file_storage = get_plugin_file_storage()
                     await run_in_thread(
-                        write_plugin_content,
+                        file_storage.write_content,
                         self.context.config_dir,
                         plugin_id,
                         MANAGED_CREDENTIALS_FILENAME,
@@ -791,8 +790,9 @@ class PluginCredentialsStore:
                             f"Unknown credential field '{field}' for plugin '{plugin_id}'."
                         )
 
-                from ..plugins.files import delete_plugin_file, write_plugin_content
-
+                file_storage = get_plugin_file_storage()
+                delete_plugin_file = file_storage.delete_file
+                write_plugin_content = file_storage.write_content
                 changed_fields: list[str] = []
                 if canonical_target is None:
                     deleted = await run_in_thread(

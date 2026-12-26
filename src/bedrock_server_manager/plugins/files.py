@@ -448,3 +448,21 @@ def purge_plugin_credentials(config_dir: str, plugin_name: str) -> bool:
     shutil.rmtree(creds_dir)
     fsync_directory(creds_dir.parent)
     return True
+
+
+def _register_credentials_file_storage() -> None:
+    from ..credentials.protocols import PluginFileStorage, register_plugin_file_storage
+    from .settings import prune_dropped_fields
+
+    register_plugin_file_storage(
+        PluginFileStorage(
+            read_content=read_plugin_content,
+            stat_file=stat_plugin_file,
+            write_content=write_plugin_content,
+            delete_file=delete_plugin_file,
+            prune_dropped_fields=prune_dropped_fields,
+        )
+    )
+
+
+_register_credentials_file_storage()
