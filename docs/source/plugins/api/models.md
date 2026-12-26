@@ -8412,6 +8412,54 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Has Settings",
       "type": "boolean"
     },
+    "installed_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Installed Ref"
+    },
+    "installed_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Installed Sha256"
+    },
+    "installed_source_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Installed Source Id"
+    },
+    "installed_source_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Installed Source Name"
+    },
     "overrides_builtin": {
       "default": false,
       "title": "Overrides Builtin",

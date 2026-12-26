@@ -47,6 +47,7 @@ async def get_plugin_statuses(
     logger.debug("Attempting to get plugin statuses.")
     pm = app_context.plugin_manager
     await pm._synchronize_config_with_disk()
+    installations = await app_context.plugin_sources.list_installations()
     statuses = {}
     for name, config in pm.plugin_config.items():
         plugin = pm.get_plugin(name)
@@ -57,9 +58,14 @@ async def get_plugin_statuses(
             perms = plugin_permissions(p_class)
         else:
             perms = normalize_permissions(config.get("permissions")) or frozenset()
+        inst = installations.get(name)
         statuses[name] = {
             **config,
             **pm.get_plugin_origin(name),
+            "installed_source_id": inst["source_id"] if inst else None,
+            "installed_source_name": inst["source_name"] if inst else None,
+            "installed_ref": inst["installed_ref"] if inst else None,
+            "installed_sha256": inst["sha256"] if inst else None,
             "permissions": sorted(perms),
             "status": pm.get_plugin_status(name),
             "has_global_settings": name
