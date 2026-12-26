@@ -20,6 +20,19 @@ class CapturedTaskAccess:
 
 TaskAccessCapture = Callable[[dict[str, Any]], Awaitable[CapturedTaskAccess | None]]
 
+_default_access_capture: TaskAccessCapture | None = None
+
+
+def register_default_task_access_capture(capture: TaskAccessCapture | None) -> None:
+    """Register the host's default task-access capture hook."""
+    global _default_access_capture
+    _default_access_capture = capture
+
+
+def get_default_task_access_capture() -> TaskAccessCapture | None:
+    """Return the registered default task-access capture hook, if any."""
+    return _default_access_capture
+
 
 class TaskNotifier(Protocol):
     """Deliver task state updates to an authenticated user session."""

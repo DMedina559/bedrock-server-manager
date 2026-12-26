@@ -33,6 +33,7 @@ from .task_protocols import (
     TaskAccessCapture,
     TaskDiagnosticRecorder,
     TaskNotifier,
+    get_default_task_access_capture,
 )
 
 logger = logging.getLogger(__name__)
@@ -330,8 +331,13 @@ class TaskManager:
             raise RuntimeError("Cannot submit work for an unloading plugin.")
 
         captured: CapturedTaskAccess | None = None
-        if self._access_capture is not None:
-            captured = await self._access_capture(kwargs)
+        access_capture = (
+            self._access_capture
+            if self._access_capture is not None
+            else get_default_task_access_capture()
+        )
+        if access_capture is not None:
+            captured = await access_capture(kwargs)
         candidate = TaskRecord(
             status="queued",
             message="Task is queued.",

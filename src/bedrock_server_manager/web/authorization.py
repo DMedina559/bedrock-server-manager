@@ -113,3 +113,52 @@ def read_only_preview(endpoint):
     """Exempt only explicitly marked advisory previews from mutation step-up."""
     endpoint.__bsm_read_only_preview__ = True
     return endpoint
+
+
+async def capture_http_task_access(kwargs: dict) -> object:
+    """Capture active HTTP authorization and build a start-time revalidation hook."""
+    from ..error import APICancelledError
+    from ..services.task_protocols import CapturedTaskAccess
+
+    authorization = current_authorization.get()
+    resource_name = getattr(kwargs.get("request"), "server_name", None) or kwargs.get(
+        "server_name"
+    )
+    context = kwargs.get("app_context")
+    resource_id = None
+    if authorization and isinstance(resource_name, str):
+        resource_id = authorization.servers.get(resource_name)
+        if resource_id is None and context is not None:
+            resource_id = await context.access_service.server_identity(resource_name)
+    captured_permissions = tuple(sorted(operation_permissions.get()))
+
+    async def _revalidate() -> None:
+        if authorization is not None and context is not None:
+            refreshed = await context.access_service.task_start_authorization(
+                authorization,
+                list(captured_permissions),
+                resource_name,
+                resource_id,
+            )
+            if refreshed is None:
+                raise APICancelledError(
+                    "Authorization changed before the task started."
+                )
+            current_authorization.set(refreshed)
+
+    return CapturedTaskAccess(
+        server_id=resource_id,
+        token_id=authorization.token_id if authorization else None,
+        owner_id=authorization.owner_id if authorization else None,
+        permissions=captured_permissions,
+        revalidate=_revalidate if authorization is not None else None,
+    )
+
+
+def _register_task_access_capture() -> None:
+    from ..services.task_protocols import register_default_task_access_capture
+
+    register_default_task_access_capture(capture_http_task_access)  # type: ignore[arg-type]
+
+
+_register_task_access_capture()
