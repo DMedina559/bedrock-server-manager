@@ -1,20 +1,26 @@
-"""Local filesystem plugin source provider."""
+"""Local filesystem marketplace source provider."""
 
 from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import shutil
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from pathlib import Path, PurePosixPath
+from typing import Any
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
-from ...core.files import FileSizeLimitError
+from ...core.files import FileSizeLimitError, validate_archive
 from ...error import UserInputError
-from ...plugins.installer import validate_plugin_identifier
+from ...plugins.installer import (
+    MAX_PLUGIN_ARCHIVE_ENTRIES,
+    MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
+    validate_plugin_identifier,
+)
 from ...plugins.scopes import PluginScope
 from ...utils.threads import run_in_thread
+from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -22,25 +28,45 @@ from ..models import (
     ItemKind,
     SourceFetchResult,
     SourceMode,
+    SourceSnapshot,
     extract_theme_palette_from_css,
     sanitize_preview_colors,
 )
 from ..security import compute_sha256, validate_local_directory, verify_sha256
 from .base import MarketplaceSourceProvider
 
-if TYPE_CHECKING:
-    from ...db.models import MarketplaceSource
+logger = logging.getLogger(__name__)
 
 _IGNORED_FILENAMES = frozenset({"setup.py", "conftest.py", "__init__.py"})
 _IGNORED_DIR_NAMES = frozenset({"__pycache__", ".git", ".venv", "venv", "node_modules"})
+_MAX_LOCAL_MANIFEST_BYTES = 5 * 1024 * 1024  # 5 MiB
+_MAX_ZIP_MANIFEST_BYTES = 256 * 1024  # 256 KiB
+_MAX_THEME_CSS_PREVIEW_BYTES = 2 * 1024 * 1024  # 2 MiB
+
+
+def _read_bounded_text(path: Path, max_bytes: int) -> str:
+    if path.is_symlink():
+        raise UserInputError(f"Symlink file is not allowed: {path.name!r}")
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise FileSizeLimitError(
+            f"File '{path.name}' exceeds maximum allowed size of {max_bytes} bytes."
+        )
+    return path.read_text(encoding="utf-8-sig")
 
 
 def _extract_ast_plugin_metadata(py_path: Path) -> dict[str, Any]:
     """Statically inspect a Python file's AST for PluginBase class metadata."""
     try:
-        source = py_path.read_text(encoding="utf-8-sig")
+        source = _read_bounded_text(py_path, _MAX_LOCAL_MANIFEST_BYTES)
         tree = ast.parse(source, filename=str(py_path))
-    except (OSError, UnicodeDecodeError, SyntaxError):
+    except (
+        OSError,
+        UnicodeDecodeError,
+        SyntaxError,
+        FileSizeLimitError,
+        UserInputError,
+    ):
         return {}
 
     module_consts: dict[str, Any] = {}
@@ -212,25 +238,33 @@ def _infer_artifact_type(path: Path) -> ArtifactType:
     return "py"
 
 
-def _validate_item_id(item_id: str, kind: ItemKind) -> str:
-    if kind == "theme":
-        from ...web.routers.themes import _validate_theme_stem
-
-        return _validate_theme_stem(item_id)
-    return validate_plugin_identifier(item_id)
-
-
 def _resolve_safe_path(root: Path, relative_path: str) -> Path:
-    candidate = (root / relative_path).resolve()
-    if not candidate.is_relative_to(root.resolve()):
+    root_resolved = root.resolve()
+    raw = (relative_path or "").strip()
+    if not raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        raise UserInputError(f"Invalid marketplace artifact path '{relative_path}'.")
+    candidate = root_resolved / raw
+    # Reject symlinks at any segment between root and candidate.
+    if raw != ".":
+        current = root_resolved
+        for part in Path(raw).parts:
+            if part in {"", "."}:
+                continue
+            current = current / part
+            if current.is_symlink():
+                raise UserInputError(
+                    f"Marketplace artifact path '{relative_path}' must not contain symlinks."
+                )
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root_resolved):
         raise UserInputError(
-            f"Plugin artifact path '{relative_path}' escapes source directory."
+            f"Marketplace artifact path '{relative_path}' escapes source directory."
         )
-    if not candidate.exists():
+    if not resolved.exists():
         raise UserInputError(
-            f"Plugin artifact '{relative_path}' does not exist in source directory."
+            f"Marketplace artifact '{relative_path}' does not exist in source directory."
         )
-    return candidate
+    return resolved
 
 
 def _parse_manifest_entry(
@@ -245,14 +279,17 @@ def _parse_manifest_entry(
     plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
     if not plugin_id:
         raise UserInputError("Manifest entry is missing 'id' / 'plugin_id'.")
-    _validate_item_id(plugin_id, kind)
+    validate_item_id(plugin_id, kind)
 
     artifact_rel = str(raw.get("artifact") or default_artifact or "").strip()
     if not artifact_rel:
         raise UserInputError(f"Manifest entry for '{plugin_id}' is missing 'artifact'.")
     resolved = _resolve_safe_path(root, artifact_rel)
-    artifact_type: ArtifactType = raw.get("artifact_type") or _infer_artifact_type(
-        resolved
+    raw_artifact_type = raw.get("artifact_type")
+    artifact_type: ArtifactType = (
+        raw_artifact_type
+        if raw_artifact_type in {"py", "zip", "directory", "css"}
+        else _infer_artifact_type(resolved)
     )
 
     permissions_raw = raw.get("permissions") or []
@@ -268,9 +305,9 @@ def _parse_manifest_entry(
     if not preview_colors and kind == "theme" and resolved.is_file():
         try:
             preview_colors = extract_theme_palette_from_css(
-                resolved.read_text(encoding="utf-8-sig")
+                _read_bounded_text(resolved, _MAX_THEME_CSS_PREVIEW_BYTES)
             )
-        except OSError:
+        except (OSError, UnicodeDecodeError, FileSizeLimitError, UserInputError):
             preview_colors = {}
 
     return CatalogPluginEntry(
@@ -307,75 +344,92 @@ def _parse_manifest_entry(
     )
 
 
-def _discover_zip_metadata(zip_path: Path) -> tuple[str, dict[str, Any]]:
+def _discover_zip_metadata(zip_path: Path) -> tuple[str, dict[str, Any]] | None:
+    """Inspect a local ZIP archive and return ``(plugin_id, manifest)`` if it is a plugin."""
     fallback_id = zip_path.stem
     try:
         with ZipFile(zip_path) as archive:
-            names = [n.replace("\\", "/") for n in archive.namelist()]
+            validate_archive(
+                archive,
+                max_entries=MAX_PLUGIN_ARCHIVE_ENTRIES,
+                max_total_bytes=MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
+            )
+            members_by_name = {
+                info.filename.replace("\\", "/"): info
+                for info in archive.infolist()
+                if not info.is_dir()
+            }
             for candidate in ("plugin.json", f"{fallback_id}/plugin.json"):
-                if candidate in names:
-                    data = json.loads(archive.read(candidate).decode("utf-8"))
-                    if isinstance(data, dict):
-                        pid = str(
-                            data.get("plugin_id") or data.get("id") or fallback_id
-                        )
-                        return pid, data
+                info = members_by_name.get(candidate)
+                if info is None:
+                    continue
+                with archive.open(info) as stream:
+                    raw_bytes = stream.read(_MAX_ZIP_MANIFEST_BYTES + 1)
+                if len(raw_bytes) > _MAX_ZIP_MANIFEST_BYTES:
+                    return None
+                data = json.loads(raw_bytes.decode("utf-8-sig"))
+                if isinstance(data, dict):
+                    pid = str(data.get("plugin_id") or data.get("id") or fallback_id)
+                    return pid, data
+
+            # Without plugin.json, require a valid plugin package layout (__init__.py).
+            part_tuples = [PurePosixPath(name).parts for name in members_by_name]
+            has_root_init = any(parts == ("__init__.py",) for parts in part_tuples)
+            if has_root_init:
+                return fallback_id, {}
+            top_dirs = {parts[0] for parts in part_tuples if len(parts) >= 2}
+            has_root_files = any(len(parts) == 1 for parts in part_tuples)
+            if not has_root_files and len(top_dirs) == 1:
+                only_dir = next(iter(top_dirs))
+                if any(parts == (only_dir, "__init__.py") for parts in part_tuples):
+                    return only_dir, {}
     except (BadZipFile, OSError, ValueError):
-        pass
-    return fallback_id, {}
+        return None
+    return None
 
 
 def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]:
     catalog_file = root / "catalog.json"
-    if mode == "catalog" and catalog_file.is_file():
-        try:
-            payload = json.loads(catalog_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
+    if mode == "catalog" and catalog_file.exists():
+        if catalog_file.is_symlink():
             raise UserInputError(
-                f"Invalid catalog.json in local source '{root}': {error}"
-            ) from error
-        parsed: list[CatalogPluginEntry] = []
-        if isinstance(payload, list):
-            parsed.extend(
-                _parse_manifest_entry(item, root)
-                for item in payload
-                if isinstance(item, dict)
+                f"catalog.json in local source '{root}' must not be a symlink."
             )
-        elif isinstance(payload, dict):
-            if isinstance(payload.get("items"), list):
-                parsed.extend(
-                    _parse_manifest_entry(item, root)
-                    for item in payload["items"]
-                    if isinstance(item, dict)
+        if catalog_file.is_file():
+            try:
+                payload = json.loads(
+                    _read_bounded_text(catalog_file, _MAX_LOCAL_MANIFEST_BYTES)
                 )
-            if isinstance(payload.get("plugins"), list):
-                parsed.extend(
-                    _parse_manifest_entry(item, root, default_kind="plugin")
-                    for item in payload["plugins"]
-                    if isinstance(item, dict)
-                )
-            if isinstance(payload.get("themes"), list):
-                parsed.extend(
-                    _parse_manifest_entry(item, root, default_kind="theme")
-                    for item in payload["themes"]
-                    if isinstance(item, dict)
-                )
-        else:
-            raise UserInputError("catalog.json must contain a list or object.")
-        return parsed
+            except (OSError, ValueError, FileSizeLimitError) as error:
+                raise UserInputError(
+                    f"Invalid catalog.json in local source '{root}': {error}"
+                ) from error
+            raw_pairs = extract_manifest_items(payload)
+            parsed = [
+                _parse_manifest_entry(item, root, default_kind=item_kind)
+                for item, item_kind in raw_pairs
+            ]
+            return deduplicate_entries(parsed)
 
     root_manifest = root / "plugin.json"
-    if root_manifest.is_file():
-        try:
-            payload = json.loads(root_manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
+    if root_manifest.exists():
+        if root_manifest.is_symlink():
             raise UserInputError(
-                f"Invalid plugin.json in local source '{root}': {error}"
-            ) from error
-        if not isinstance(payload, dict):
-            raise UserInputError("plugin.json must contain a JSON object.")
-        default_art = "." if (root / "__init__.py").is_file() else None
-        return [_parse_manifest_entry(payload, root, default_artifact=default_art)]
+                f"plugin.json in local source '{root}' must not be a symlink."
+            )
+        if root_manifest.is_file():
+            try:
+                payload = json.loads(
+                    _read_bounded_text(root_manifest, _MAX_LOCAL_MANIFEST_BYTES)
+                )
+            except (OSError, ValueError, FileSizeLimitError) as error:
+                raise UserInputError(
+                    f"Invalid plugin.json in local source '{root}': {error}"
+                ) from error
+            if not isinstance(payload, dict):
+                raise UserInputError("plugin.json must contain a JSON object.")
+            default_art = "." if (root / "__init__.py").is_file() else None
+            return [_parse_manifest_entry(payload, root, default_artifact=default_art)]
 
     if mode == "repo" and (root / "__init__.py").is_file():
         plugin_id = validate_plugin_identifier(root.name)
@@ -398,7 +452,6 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
 
     # Auto-discover standalone .py files, package dirs, and .zip archives.
     entries: list[CatalogPluginEntry] = []
-    seen_ids: set[str] = set()
 
     for child in sorted(root.iterdir(), key=lambda p: p.name.lower()):
         if child.name.startswith((".", "_")) or child.name in _IGNORED_DIR_NAMES:
@@ -413,12 +466,9 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
                 plugin_id = validate_plugin_identifier(child.stem)
             except UserInputError:
                 continue
-            if plugin_id in seen_ids:
-                continue
             meta = _extract_ast_plugin_metadata(child)
             if not meta:
                 continue
-            seen_ids.add(plugin_id)
             perms = meta.get("permissions")
             entries.append(
                 CatalogPluginEntry(
@@ -438,27 +488,28 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
             )
         elif child.is_dir() and (child / "__init__.py").is_file():
             sub_manifest = child / "plugin.json"
-            if sub_manifest.is_file():
+            if sub_manifest.is_file() and not sub_manifest.is_symlink():
                 try:
-                    raw = json.loads(sub_manifest.read_text(encoding="utf-8"))
+                    raw = json.loads(
+                        _read_bounded_text(sub_manifest, _MAX_LOCAL_MANIFEST_BYTES)
+                    )
                     if isinstance(raw, dict):
                         entry = _parse_manifest_entry(
                             raw, root, default_artifact=child.name
                         )
-                        if entry.plugin_id not in seen_ids:
-                            seen_ids.add(entry.plugin_id)
-                            entries.append(entry)
+                        entries.append(entry)
                         continue
-                except (OSError, ValueError, UserInputError):
-                    pass
+                except (OSError, ValueError, UserInputError, FileSizeLimitError) as err:
+                    logger.warning(
+                        "Skipping invalid sub-manifest '%s': %s", sub_manifest, err
+                    )
             try:
                 plugin_id = validate_plugin_identifier(child.name)
             except UserInputError:
                 continue
-            if plugin_id in seen_ids:
-                continue
             meta = _extract_ast_plugin_metadata(child / "__init__.py")
-            seen_ids.add(plugin_id)
+            if not meta:
+                continue
             perms = meta.get("permissions")
             entries.append(
                 CatalogPluginEntry(
@@ -477,14 +528,14 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
                 )
             )
         elif child.is_file() and child.suffix.lower() == ".zip":
-            pid_raw, meta = _discover_zip_metadata(child)
+            discovered = _discover_zip_metadata(child)
+            if discovered is None:
+                continue
+            pid_raw, meta = discovered
             try:
                 plugin_id = validate_plugin_identifier(pid_raw)
             except UserInputError:
                 continue
-            if plugin_id in seen_ids:
-                continue
-            seen_ids.add(plugin_id)
             perms = meta.get("permissions")
             tags = meta.get("tags")
             entries.append(
@@ -511,10 +562,19 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
                 )
             )
 
-    return entries
+    return deduplicate_entries(entries)
 
 
-def _zip_directory(source_dir: Path, plugin_id: str, dest_zip: Path) -> None:
+def _zip_directory(
+    source_dir: Path,
+    plugin_id: str,
+    dest_zip: Path,
+    *,
+    max_entries: int = MAX_PLUGIN_ARCHIVE_ENTRIES,
+    max_uncompressed_bytes: int = MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
+) -> None:
+    entry_count = 0
+    total_uncompressed = 0
     with ZipFile(dest_zip, "w", compression=ZIP_DEFLATED) as archive:
         for root, dirs, files in os.walk(source_dir, followlinks=False):
             root_path = Path(root)
@@ -531,12 +591,22 @@ def _zip_directory(source_dir: Path, plugin_id: str, dest_zip: Path) -> None:
                 file_path = root_path / filename
                 if file_path.is_symlink() or not file_path.is_file():
                     continue
+                entry_count += 1
+                if entry_count > max_entries:
+                    raise UserInputError(
+                        f"Local plugin directory exceeds maximum of {max_entries} files."
+                    )
+                total_uncompressed += file_path.stat().st_size
+                if total_uncompressed > max_uncompressed_bytes:
+                    raise FileSizeLimitError(
+                        f"Local plugin directory exceeds maximum uncompressed size of {max_uncompressed_bytes} bytes."
+                    )
                 rel = file_path.relative_to(source_dir).as_posix()
                 archive.write(file_path, arcname=f"{plugin_id}/{rel}")
 
 
 class LocalSourceProvider(MarketplaceSourceProvider):
-    """Discover and stage plugins from a local filesystem directory."""
+    """Discover and stage plugins and themes from a local filesystem directory."""
 
     source_type = "local"
 
@@ -549,31 +619,36 @@ class LocalSourceProvider(MarketplaceSourceProvider):
 
     async def fetch_catalog(
         self,
-        source: "MarketplaceSource",
+        source: SourceSnapshot,
         *,
         token: str | None = None,
         etag: str | None = None,
     ) -> SourceFetchResult:
+        del token, etag
         root = validate_local_directory(source.location)
-        mode: SourceMode = "repo" if source.mode == "repo" else "catalog"
-        entries = await run_in_thread(_scan_local_source, root, mode)
+        entries = await run_in_thread(_scan_local_source, root, source.mode)
         return SourceFetchResult(entries=entries, etag=None, not_modified=False)
 
     async def download_artifact(
         self,
-        source: "MarketplaceSource",
+        source: SourceSnapshot,
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,
         token: str | None = None,
         max_bytes: int | None = None,
     ) -> DownloadedArtifact:
+        del token
         root = validate_local_directory(source.location)
         resolved = _resolve_safe_path(root, entry.artifact)
-        item_id = _validate_item_id(entry.plugin_id, entry.kind)
+        item_id = validate_item_id(entry.plugin_id, entry.kind)
 
         def _stage() -> DownloadedArtifact:
             if resolved.is_dir():
+                if entry.kind == "theme":
+                    raise UserInputError(
+                        f"Theme artifact '{resolved.name}' must be a .css file, not a directory."
+                    )
                 filename = f"{item_id}.zip"
                 target = dest_dir / filename
                 _zip_directory(resolved, item_id, target)
@@ -584,13 +659,17 @@ class LocalSourceProvider(MarketplaceSourceProvider):
                     raise UserInputError(
                         f"Unsupported local artifact '{resolved.name}' for kind '{entry.kind}'."
                     )
+                if max_bytes is not None and resolved.stat().st_size > max_bytes:
+                    raise FileSizeLimitError(
+                        f"Marketplace artifact exceeds maximum allowed size of {max_bytes} bytes."
+                    )
                 filename = f"{item_id}{ext}"
                 target = dest_dir / filename
                 shutil.copy2(resolved, target)
 
             if max_bytes is not None and target.stat().st_size > max_bytes:
                 raise FileSizeLimitError(
-                    f"Plugin artifact exceeds maximum allowed size of {max_bytes} bytes."
+                    f"Marketplace artifact exceeds maximum allowed size of {max_bytes} bytes."
                 )
 
             if entry.sha256:

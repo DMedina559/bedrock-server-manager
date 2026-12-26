@@ -2,31 +2,51 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import tempfile
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__ as BSM_VERSION
-from ..error import UserInputError
+from ..core.files import (
+    DEFAULT_PLUGIN_UPLOAD_BYTES,
+    DEFAULT_THEME_UPLOAD_BYTES,
+)
+from ..core.themes import (
+    get_themes_dir,
+    install_theme_stream,
+    list_installed_custom_themes,
+)
+from ..error import (
+    OperationConflictError,
+    ResourceNotFoundError,
+    UserInputError,
+)
 from ..plugins.installer import install_uploaded_plugin
 from ..utils.threads import run_in_thread
-from ..web.middleware.upload_limit import DEFAULT_PLUGIN_UPLOAD_BYTES
 from .credentials import (
     delete_source_token,
     load_source_token,
     save_source_token,
 )
-from .models import CatalogPluginEntry, ItemKind, SourceMode, SourceType
+from .models import (
+    CatalogPluginEntry,
+    ItemKind,
+    SourceMode,
+    SourceSnapshot,
+    SourceType,
+)
 from .providers import (
     GitHubSourceProvider,
     HttpCatalogSourceProvider,
     LocalSourceProvider,
     MarketplaceSourceProvider,
 )
-from .security import is_update_available, is_version_compatible
+from .security import is_update_available, is_version_compatible, validate_git_ref
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -35,6 +55,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_CATALOG_CACHE_TTL_SECONDS = 900  # 15 minutes
+MAX_CONCURRENT_SOURCE_SYNCS = 4
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -93,6 +114,8 @@ class MarketplaceService:
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
         self._providers: dict[str, MarketplaceSourceProvider] = {}
+        self._source_locks: dict[str, asyncio.Lock] = {}
+        self._theme_install_lock = asyncio.Lock()
         if providers is not None:
             for provider in providers.values():
                 self.register_provider(provider)
@@ -100,6 +123,13 @@ class MarketplaceService:
             self.register_provider(LocalSourceProvider())
             self.register_provider(GitHubSourceProvider())
             self.register_provider(HttpCatalogSourceProvider())
+
+    def _source_lock(self, source_id: str) -> asyncio.Lock:
+        lock = self._source_locks.get(source_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._source_locks[source_id] = lock
+        return lock
 
     def register_provider(self, provider: MarketplaceSourceProvider) -> None:
         """Register a source provider by its ``source_type`` key."""
@@ -109,7 +139,9 @@ class MarketplaceService:
         """Return the registered provider for ``source_type``."""
         provider = self._providers.get(source_type)
         if provider is None:
-            raise UserInputError(f"Unsupported plugin source type '{source_type}'.")
+            raise UserInputError(
+                f"Unsupported marketplace source type '{source_type}'."
+            )
         return provider
 
     @property
@@ -117,7 +149,7 @@ class MarketplaceService:
         return self.app_context.settings.config_dir
 
     async def list_sources(self) -> list[dict[str, Any]]:
-        """Return all configured plugin sources without exposing secrets."""
+        """Return all configured marketplace sources without exposing secrets."""
         async with self.app_context.storage.transaction() as session:
             sources = await self.app_context.storage.marketplace_repo.list_sources(
                 session
@@ -125,14 +157,14 @@ class MarketplaceService:
             return [_source_to_dict(s) for s in sources]
 
     async def get_source(self, source_id: str) -> dict[str, Any]:
-        """Return metadata for a single configured plugin source."""
+        """Return metadata for a single configured marketplace source."""
         async with self.app_context.storage.transaction() as session:
             source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
             )
             payload = _source_to_dict(source) if source is not None else None
         if payload is None:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
+            raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")
         return payload
 
     async def create_source(
@@ -148,18 +180,23 @@ class MarketplaceService:
         token: str | None = None,
         sync_immediately: bool = True,
     ) -> dict[str, Any]:
-        """Validate, persist, and optionally sync a new plugin source."""
+        """Validate, persist, and optionally sync a new marketplace source."""
         cleaned_name = name.strip()
         if not cleaned_name:
-            raise UserInputError("Plugin source name cannot be empty.")
+            raise UserInputError("Marketplace source name cannot be empty.")
         provider = self.get_provider(source_type)
         effective_insecure = (
             bool(allow_insecure) if source_type == "http_catalog" else False
         )
-        normalized_location = provider.validate_location(
-            location, mode, allow_insecure=effective_insecure
+        normalized_location = await run_in_thread(
+            provider.validate_location,
+            location,
+            mode,
+            allow_insecure=effective_insecure,
         )
         cleaned_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
+        if cleaned_ref is not None and source_type == "github":
+            cleaned_ref = validate_git_ref(cleaned_ref)
         cleaned_token = (
             token.strip() if isinstance(token, str) and token.strip() else None
         )
@@ -172,7 +209,7 @@ class MarketplaceService:
                 )
             )
         if existing is not None:
-            raise FileExistsError(
+            raise OperationConflictError(
                 f"A BSM Marketplace source named '{cleaned_name}' already exists."
             )
 
@@ -180,9 +217,7 @@ class MarketplaceService:
         prefetched_etag: str | None = None
         prefetched_at: datetime | None = None
         if sync_immediately and enabled:
-            from ..db.models import MarketplaceSource
-
-            probe_source = MarketplaceSource(
+            probe_snapshot = SourceSnapshot(
                 id="__probe__",
                 name=cleaned_name,
                 source_type=source_type,
@@ -193,16 +228,9 @@ class MarketplaceService:
                 allow_insecure=effective_insecure,
                 has_credentials=has_token,
             )
-            try:
-                fetch_result = await provider.fetch_catalog(
-                    probe_source, token=cleaned_token, etag=None
-                )
-            except UserInputError:
-                raise
-            except Exception as error:
-                raise UserInputError(
-                    f"Could not validate BSM Marketplace source '{cleaned_name}': {error}"
-                ) from error
+            fetch_result = await provider.fetch_catalog(
+                probe_snapshot, token=cleaned_token, etag=None
+            )
             prefetched_catalog = [
                 entry.model_dump(mode="json") for entry in fetch_result.entries
             ]
@@ -243,7 +271,7 @@ class MarketplaceService:
                         )
 
         if source_id is None:
-            raise FileExistsError(
+            raise OperationConflictError(
                 f"A BSM Marketplace source named '{cleaned_name}' already exists."
             )
 
@@ -277,116 +305,208 @@ class MarketplaceService:
         token: str | None = None,
         clear_token: bool = False,
     ) -> dict[str, Any]:
-        """Update an existing plugin source and its optional authentication token."""
-        not_found = False
-        name_conflict: str | None = None
-        async with self.app_context.storage.write_lock:
+        """Update an existing marketplace source and its optional authentication token."""
+        if clear_token and token is not None and token.strip():
+            raise UserInputError("Cannot provide both 'token' and 'clear_token=true'.")
+        if clear_ref and ref is not None and ref.strip():
+            raise UserInputError("Cannot provide both 'ref' and 'clear_ref=true'.")
+
+        async with self._source_lock(source_id):
             async with self.app_context.storage.transaction() as session:
-                repo = self.app_context.storage.marketplace_repo
-                existing = await repo.get_source(session, source_id)
-                if existing is None:
-                    not_found = True
-                else:
-                    cleaned_name = None
-                    if name is not None:
-                        cleaned_name = name.strip()
-                        if not cleaned_name:
-                            raise UserInputError("Plugin source name cannot be empty.")
-                        if cleaned_name != existing.name:
-                            collision = await repo.get_source_by_name(
-                                session, cleaned_name
-                            )
-                            if collision is not None:
-                                name_conflict = cleaned_name
-
-                    if name_conflict is None:
-                        effective_mode: SourceMode = (
-                            mode
-                            if mode is not None
-                            else ("repo" if existing.mode == "repo" else "catalog")
-                        )
-                        effective_insecure = (
-                            bool(allow_insecure)
-                            if allow_insecure is not None
-                            else bool(getattr(existing, "allow_insecure", False))
-                        )
-                        if existing.source_type != "http_catalog":
-                            effective_insecure = False
-                        normalized_location = None
-                        if location is not None or allow_insecure is not None:
-                            provider = self.get_provider(existing.source_type)
-                            normalized_location = provider.validate_location(
-                                location if location is not None else existing.location,
-                                effective_mode,
-                                allow_insecure=effective_insecure,
-                            )
-
-                        cleaned_ref = (
-                            ref.strip()
-                            if isinstance(ref, str) and ref.strip()
-                            else None
-                        )
-                        if ref is not None and not cleaned_ref:
-                            clear_ref = True
-
-                        has_creds: bool | None = None
-                        if clear_token:
-                            has_creds = False
-                        elif token is not None and token.strip():
-                            has_creds = True
-
-                        cache_invalidated = (
-                            (
-                                normalized_location is not None
-                                and normalized_location != existing.location
-                            )
-                            or (mode is not None and mode != existing.mode)
-                            or clear_ref
-                            or (cleaned_ref is not None and cleaned_ref != existing.ref)
-                        )
-
-                        await repo.update_source(
-                            session,
-                            source_id,
-                            name=cleaned_name,
-                            mode=mode,
-                            location=normalized_location,
-                            ref=cleaned_ref,
-                            clear_ref=clear_ref,
-                            enabled=enabled,
-                            allow_insecure=(
-                                effective_insecure
-                                if allow_insecure is not None
-                                else None
-                            ),
-                            has_credentials=has_creds,
-                            clear_cache=cache_invalidated,
-                        )
-
-        if not_found:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
-        if name_conflict is not None:
-            raise FileExistsError(
-                f"A plugin source named '{name_conflict}' already exists."
-            )
-
-        if clear_token:
-            await run_in_thread(delete_source_token, self._config_dir, source_id)
-        elif token is not None and token.strip():
-            await run_in_thread(save_source_token, self._config_dir, source_id, token)
-
-        return await self.get_source(source_id)
-
-    async def delete_source(self, source_id: str) -> None:
-        """Delete a configured plugin source and its stored credentials."""
-        async with self.app_context.storage.write_lock:
-            async with self.app_context.storage.transaction() as session:
-                deleted = await self.app_context.storage.marketplace_repo.delete_source(
+                existing = await self.app_context.storage.marketplace_repo.get_source(
                     session, source_id
                 )
-        if not deleted:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
-        await run_in_thread(delete_source_token, self._config_dir, source_id)
+                snapshot = (
+                    SourceSnapshot.from_orm(existing) if existing is not None else None
+                )
+            if snapshot is None:
+                raise ResourceNotFoundError(
+                    f"Marketplace source '{source_id}' not found."
+                )
+
+            cleaned_name: str | None = None
+            if name is not None:
+                cleaned_name = name.strip()
+                if not cleaned_name:
+                    raise UserInputError("Marketplace source name cannot be empty.")
+
+            effective_mode: SourceMode = mode if mode is not None else snapshot.mode
+            effective_insecure = (
+                bool(allow_insecure)
+                if allow_insecure is not None
+                else snapshot.allow_insecure
+            )
+            if snapshot.source_type != "http_catalog":
+                effective_insecure = False
+
+            normalized_location: str | None = None
+            if (
+                location is not None
+                or allow_insecure is not None
+                or (mode is not None and mode != snapshot.mode)
+            ):
+                provider = self.get_provider(snapshot.source_type)
+                normalized_location = await run_in_thread(
+                    provider.validate_location,
+                    location if location is not None else snapshot.location,
+                    effective_mode,
+                    allow_insecure=effective_insecure,
+                )
+
+            cleaned_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
+            if ref is not None and not cleaned_ref:
+                clear_ref = True
+            if cleaned_ref is not None and snapshot.source_type == "github":
+                cleaned_ref = validate_git_ref(cleaned_ref)
+
+            has_creds: bool | None = None
+            cleaned_token = (
+                token.strip() if isinstance(token, str) and token.strip() else None
+            )
+            if clear_token:
+                has_creds = False
+            elif cleaned_token is not None:
+                has_creds = True
+
+            # Stage disk credential change before DB commit, keeping previous token for rollback.
+            previous_token: str | None = None
+            token_changed = clear_token or cleaned_token is not None
+            if token_changed:
+                previous_token = await run_in_thread(
+                    load_source_token, self._config_dir, source_id
+                )
+                if clear_token:
+                    await run_in_thread(
+                        delete_source_token, self._config_dir, source_id
+                    )
+                elif cleaned_token is not None:
+                    await run_in_thread(
+                        save_source_token, self._config_dir, source_id, cleaned_token
+                    )
+
+            try:
+                not_found = False
+                name_conflict: str | None = None
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        repo = self.app_context.storage.marketplace_repo
+                        current = await repo.get_source(session, source_id)
+                        if current is None:
+                            not_found = True
+                        else:
+                            if (
+                                cleaned_name is not None
+                                and cleaned_name != current.name
+                            ):
+                                collision = await repo.get_source_by_name(
+                                    session, cleaned_name
+                                )
+                                if collision is not None:
+                                    name_conflict = cleaned_name
+
+                            if name_conflict is None:
+                                previous_name = current.name
+                                cache_invalidated = (
+                                    (
+                                        normalized_location is not None
+                                        and normalized_location != current.location
+                                    )
+                                    or (mode is not None and mode != current.mode)
+                                    or clear_ref
+                                    or (
+                                        cleaned_ref is not None
+                                        and cleaned_ref != current.ref
+                                    )
+                                    or (
+                                        allow_insecure is not None
+                                        and effective_insecure
+                                        != bool(
+                                            getattr(current, "allow_insecure", False)
+                                        )
+                                    )
+                                    or token_changed
+                                )
+
+                                await repo.update_source(
+                                    session,
+                                    source_id,
+                                    name=cleaned_name,
+                                    mode=mode,
+                                    location=normalized_location,
+                                    ref=cleaned_ref,
+                                    clear_ref=clear_ref,
+                                    enabled=enabled,
+                                    allow_insecure=(
+                                        effective_insecure
+                                        if allow_insecure is not None
+                                        else None
+                                    ),
+                                    has_credentials=has_creds,
+                                    clear_cache=cache_invalidated,
+                                )
+                                if (
+                                    cleaned_name is not None
+                                    and cleaned_name != previous_name
+                                ):
+                                    await repo.update_installation_source_name(
+                                        session, source_id, cleaned_name
+                                    )
+
+                if not_found:
+                    raise ResourceNotFoundError(
+                        f"Marketplace source '{source_id}' not found."
+                    )
+                if name_conflict is not None:
+                    raise OperationConflictError(
+                        f"A BSM Marketplace source named '{name_conflict}' already exists."
+                    )
+            except BaseException:
+                # Roll back disk credential change if the DB update failed.
+                if token_changed:
+                    try:
+                        if previous_token is not None:
+                            await run_in_thread(
+                                save_source_token,
+                                self._config_dir,
+                                source_id,
+                                previous_token,
+                            )
+                        else:
+                            await run_in_thread(
+                                delete_source_token, self._config_dir, source_id
+                            )
+                    except Exception:
+                        logger.exception(
+                            "Failed to roll back credential file for source '%s'.",
+                            source_id,
+                        )
+                raise
+
+            return await self.get_source(source_id)
+
+    async def delete_source(self, source_id: str) -> None:
+        """Delete a configured marketplace source and its stored credentials."""
+        async with self._source_lock(source_id):
+            async with self.app_context.storage.write_lock:
+                async with self.app_context.storage.transaction() as session:
+                    deleted = (
+                        await self.app_context.storage.marketplace_repo.delete_source(
+                            session, source_id
+                        )
+                    )
+            if not deleted:
+                raise ResourceNotFoundError(
+                    f"Marketplace source '{source_id}' not found."
+                )
+            try:
+                await run_in_thread(delete_source_token, self._config_dir, source_id)
+            except Exception:
+                logger.warning(
+                    "Deleted marketplace source '%s' from DB but failed to remove token file.",
+                    source_id,
+                    exc_info=True,
+                )
+            self._source_locks.pop(source_id, None)
 
     def _is_cache_fresh(self, source: "MarketplaceSource") -> bool:
         synced = _as_utc(source.last_synced_at)
@@ -399,88 +519,99 @@ class MarketplaceService:
         self, source_id: str, *, force: bool = False
     ) -> dict[str, Any]:
         """Refresh a source's cached catalog metadata."""
-        cached_response: dict[str, Any] | None = None
-        source_snapshot = None
-        etag: str | None = None
-        async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.marketplace_repo.get_source(
-                session, source_id
-            )
-            if source is not None:
-                if not force and self._is_cache_fresh(source):
-                    cached_response = _source_to_dict(source)
-                else:
-                    etag = None if force else source.etag
-                    source_snapshot = source
-        if cached_response is not None:
-            return cached_response
-        if source_snapshot is None:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
-        provider = self.get_provider(source_snapshot.source_type)
+        async with self._source_lock(source_id):
+            cached_response: dict[str, Any] | None = None
+            source_snapshot: SourceSnapshot | None = None
+            request_etag: str | None = None
+            async with self.app_context.storage.transaction() as session:
+                source = await self.app_context.storage.marketplace_repo.get_source(
+                    session, source_id
+                )
+                if source is not None:
+                    if not force and self._is_cache_fresh(source):
+                        cached_response = _source_to_dict(source)
+                    else:
+                        request_etag = None if force else source.etag
+                        source_snapshot = SourceSnapshot.from_orm(source)
+            if cached_response is not None:
+                return cached_response
+            if source_snapshot is None:
+                raise ResourceNotFoundError(
+                    f"Marketplace source '{source_id}' not found."
+                )
+            provider = self.get_provider(source_snapshot.source_type)
 
-        token = await run_in_thread(load_source_token, self._config_dir, source_id)
-        now = datetime.now(timezone.utc)
-        try:
-            result = await provider.fetch_catalog(
-                source_snapshot, token=token, etag=etag
+            token = await run_in_thread(load_source_token, self._config_dir, source_id)
+            now = datetime.now(timezone.utc)
+            try:
+                result = await provider.fetch_catalog(
+                    source_snapshot, token=token, etag=request_etag
+                )
+            except Exception as error:
+                error_msg = str(error) or type(error).__name__
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        await self.app_context.storage.marketplace_repo.save_sync_state(
+                            session,
+                            source_id,
+                            etag=None,
+                            cached_catalog=None,
+                            last_synced_at=None,
+                            last_error=error_msg,
+                            update_etag=False,
+                        )
+                raise
+
+            serialized = (
+                None
+                if result.not_modified
+                else [entry.model_dump(mode="json") for entry in result.entries]
             )
-        except Exception as error:
-            error_msg = str(error) or type(error).__name__
             async with self.app_context.storage.write_lock:
                 async with self.app_context.storage.transaction() as session:
-                    await self.app_context.storage.marketplace_repo.save_sync_state(
-                        session,
-                        source_id,
-                        etag=etag,
-                        cached_catalog=None,
-                        last_synced_at=None,
-                        last_error=error_msg,
+                    updated = (
+                        await self.app_context.storage.marketplace_repo.save_sync_state(
+                            session,
+                            source_id,
+                            etag=result.etag,
+                            cached_catalog=serialized,
+                            last_synced_at=now,
+                            last_error=None,
+                        )
                     )
-            raise
-
-        serialized = (
-            None
-            if result.not_modified
-            else [entry.model_dump(mode="json") for entry in result.entries]
-        )
-        async with self.app_context.storage.write_lock:
-            async with self.app_context.storage.transaction() as session:
-                updated = (
-                    await self.app_context.storage.marketplace_repo.save_sync_state(
-                        session,
-                        source_id,
-                        etag=result.etag,
-                        cached_catalog=serialized,
-                        last_synced_at=now,
-                        last_error=None,
+                    updated_payload = (
+                        _source_to_dict(updated) if updated is not None else None
                     )
+            if updated_payload is None:
+                raise ResourceNotFoundError(
+                    f"Marketplace source '{source_id}' not found."
                 )
-                updated_payload = (
-                    _source_to_dict(updated) if updated is not None else None
-                )
-        if updated_payload is None:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
-        return updated_payload
+            return updated_payload
 
     async def sync_all_sources(self, *, force: bool = False) -> list[dict[str, Any]]:
-        """Sync all enabled plugin sources, isolating per-source failures."""
+        """Sync all enabled marketplace sources concurrently, isolating per-source failures."""
         sources = await self.list_sources()
-        results: list[dict[str, Any]] = []
-        for source in sources:
+        semaphore = asyncio.Semaphore(MAX_CONCURRENT_SOURCE_SYNCS)
+
+        async def _sync_one(source: dict[str, Any]) -> dict[str, Any] | None:
             if not source["enabled"]:
-                results.append(source)
-                continue
-            try:
-                results.append(await self.sync_source(source["id"], force=force))
-            except Exception as error:
-                logger.warning(
-                    "Failed to sync plugin source '%s': %s", source["name"], error
-                )
+                return source
+            async with semaphore:
                 try:
-                    results.append(await self.get_source(source["id"]))
-                except FileNotFoundError:
-                    pass
-        return results
+                    return await self.sync_source(source["id"], force=force)
+                except Exception as error:
+                    logger.warning(
+                        "Failed to sync marketplace source '%s': %s",
+                        source["name"],
+                        error,
+                    )
+                    try:
+                        return await self.get_source(source["id"])
+                    except ResourceNotFoundError:
+                        return None
+
+        synced = await asyncio.gather(*(_sync_one(src) for src in sources))
+        return [item for item in synced if item is not None]
 
     async def list_installations(self) -> dict[str, dict[str, Any]]:
         """Return a mapping of ``plugin_name`` -> installation provenance dict."""
@@ -498,7 +629,10 @@ class MarketplaceService:
         kind: ItemKind | None = None,
         refresh: bool = False,
     ) -> dict[str, Any]:
-        """Return aggregated marketplace plugins enriched with install/update state."""
+        """Return aggregated marketplace items enriched with install/update state."""
+        sources: list["MarketplaceSource"] | None = None
+        installations_list: list["MarketplaceInstallation"] | None = None
+
         if refresh:
             if source_id:
                 await self.sync_source(source_id, force=True)
@@ -507,42 +641,59 @@ class MarketplaceService:
         else:
             # Lazily sync enabled sources that have never been synced or are stale.
             async with self.app_context.storage.transaction() as session:
-                all_sources = (
-                    await self.app_context.storage.marketplace_repo.list_sources(
-                        session
-                    )
-                )
-            for src in all_sources:
-                if source_id and src.id != source_id:
-                    continue
-                if src.enabled and not self._is_cache_fresh(src):
-                    try:
-                        await self.sync_source(src.id, force=False)
-                    except Exception as error:
-                        logger.warning(
-                            "Lazy sync failed for plugin source '%s': %s",
-                            src.name,
-                            error,
-                        )
+                repo = self.app_context.storage.marketplace_repo
+                all_sources = await repo.list_sources(session)
+                stale = [
+                    src
+                    for src in all_sources
+                    if (not source_id or src.id == source_id)
+                    and src.enabled
+                    and not self._is_cache_fresh(src)
+                ]
+                if not stale:
+                    sources = all_sources
+                    installations_list = await repo.list_installations(session)
 
-        async with self.app_context.storage.transaction() as session:
-            repo = self.app_context.storage.marketplace_repo
-            sources = await repo.list_sources(session)
-            installations = {
-                row.plugin_name: row for row in await repo.list_installations(session)
-            }
+            if stale:
+                semaphore = asyncio.Semaphore(MAX_CONCURRENT_SOURCE_SYNCS)
+
+                async def _lazy_sync(src: "MarketplaceSource") -> None:
+                    async with semaphore:
+                        try:
+                            await self.sync_source(src.id, force=False)
+                        except Exception as error:
+                            logger.warning(
+                                "Lazy sync failed for marketplace source '%s': %s",
+                                src.name,
+                                error,
+                            )
+
+                await asyncio.gather(*(_lazy_sync(src) for src in stale))
+
+        if sources is None or installations_list is None:
+            async with self.app_context.storage.transaction() as session:
+                repo = self.app_context.storage.marketplace_repo
+                sources = await repo.list_sources(session)
+                installations_list = await repo.list_installations(session)
+
+        installations = {row.plugin_name: row for row in installations_list}
+        installations_by_source_key: dict[
+            tuple[str, ItemKind, str], "MarketplaceInstallation"
+        ] = {}
+        for row in installations_list:
+            if row.source_id:
+                row_kind: ItemKind = (
+                    "theme" if row.plugin_name.startswith("theme:") else "plugin"
+                )
+                installations_by_source_key[
+                    (row.source_id, row_kind, row.source_plugin_id)
+                ] = row
 
         discovered_plugins = self.app_context.plugin_manager.plugin_config
         themes_dir_raw = self.app_context.settings.get("paths.themes")
-        installed_themes: set[str] = set()
-        if isinstance(themes_dir_raw, str) and themes_dir_raw.strip():
-            themes_path = Path(themes_dir_raw)
-            if themes_path.is_dir():
-                installed_themes = {
-                    p.stem
-                    for p in themes_path.iterdir()
-                    if p.is_file() and p.suffix.lower() == ".css"
-                }
+        installed_themes = await run_in_thread(
+            list_installed_custom_themes, themes_dir_raw
+        )
         search_lower = search.strip().lower() if search and search.strip() else None
 
         items: list[dict[str, Any]] = []
@@ -582,15 +733,31 @@ class MarketplaceService:
                         continue
 
                 if entry.kind == "theme":
-                    inst = installations.get(f"theme:{entry.plugin_id}")
-                    is_installed = entry.plugin_id in installed_themes
+                    inst = installations.get(
+                        f"theme:{entry.plugin_id}"
+                    ) or installations_by_source_key.get(
+                        (src.id, "theme", entry.plugin_id)
+                    )
+                    resolved_theme_name = (
+                        inst.plugin_name[len("theme:") :]
+                        if inst is not None and inst.plugin_name.startswith("theme:")
+                        else entry.plugin_id
+                    )
+                    is_installed = resolved_theme_name in installed_themes
                     installed_enabled = is_installed
                     installed_version = inst.installed_version if inst else None
                     has_settings = False
                     has_credentials = False
                 else:
-                    inst = installations.get(entry.plugin_id)
-                    installed_cfg = discovered_plugins.get(entry.plugin_id)
+                    inst = installations.get(
+                        entry.plugin_id
+                    ) or installations_by_source_key.get(
+                        (src.id, "plugin", entry.plugin_id)
+                    )
+                    resolved_plugin_name = (
+                        inst.plugin_name if inst is not None else entry.plugin_id
+                    )
+                    installed_cfg = discovered_plugins.get(resolved_plugin_name)
                     is_installed = installed_cfg is not None
                     installed_enabled = bool(
                         installed_cfg.get("enabled", False)
@@ -601,20 +768,20 @@ class MarketplaceService:
                     has_settings = bool(
                         is_installed
                         and (
-                            plugin_service.get_settings(entry.plugin_id)
+                            plugin_service.get_settings(resolved_plugin_name)
                             or (
-                                entry.plugin_id in plugin_service.settings_models
+                                resolved_plugin_name in plugin_service.settings_models
                                 and plugin_service.settings_models[
-                                    entry.plugin_id
+                                    resolved_plugin_name
                                 ].model_fields
                             )
                         )
                     )
                     has_credentials = bool(
                         is_installed
-                        and entry.plugin_id in plugin_service.credentials_models
+                        and resolved_plugin_name in plugin_service.credentials_models
                         and plugin_service.credentials_models[
-                            entry.plugin_id
+                            resolved_plugin_name
                         ].model_fields
                     )
                     installed_version = (inst.installed_version if inst else None) or (
@@ -687,25 +854,29 @@ class MarketplaceService:
         overwrite: bool = False,
         force: bool = False,
         enable: bool = False,
+        authorize_kind: Callable[[ItemKind], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Download, validate, and install a plugin or theme from a configured source."""
+        if kind is not None and authorize_kind is not None:
+            await authorize_kind(kind)
+
         async with self.app_context.storage.transaction() as session:
             source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
             )
             if source is not None and not source.enabled:
                 raise UserInputError(
-                    f"Plugin source '{source.name}' is disabled. Enable it before installing."
+                    f"Marketplace source '{source.name}' is disabled. Enable it before installing."
                 )
             needs_sync = source is not None and source.cached_catalog is None
         if source is None:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
+            raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")
 
         if needs_sync:
             await self.sync_source(source_id, force=True)
 
-        target_entry: CatalogPluginEntry | None = None
-        source_snapshot = None
+        matches: list[CatalogPluginEntry] = []
+        source_snapshot: SourceSnapshot | None = None
         async with self.app_context.storage.transaction() as session:
             source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
@@ -724,15 +895,23 @@ class MarketplaceService:
                     if candidate.plugin_id == plugin_id and (
                         kind is None or candidate.kind == kind
                     ):
-                        target_entry = candidate
-                        break
-                source_snapshot = source
+                        matches.append(candidate)
+                source_snapshot = SourceSnapshot.from_orm(source)
         if source_snapshot is None:
-            raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
-        if target_entry is None:
-            raise FileNotFoundError(
+            raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")
+        if not matches:
+            raise ResourceNotFoundError(
                 f"Item '{plugin_id}' not found in source '{source_snapshot.name}'."
             )
+        if kind is None and len({m.kind for m in matches}) > 1:
+            raise UserInputError(
+                f"Item '{plugin_id}' matches both a plugin and a theme in source '{source_snapshot.name}'. "
+                "Specify 'kind' ('plugin' or 'theme') to disambiguate."
+            )
+        target_entry = matches[0]
+
+        if kind is None and authorize_kind is not None:
+            await authorize_kind(target_entry.kind)
 
         if not force and not is_version_compatible(
             BSM_VERSION, target_entry.min_bsm_version
@@ -744,16 +923,18 @@ class MarketplaceService:
 
         provider = self.get_provider(source_snapshot.source_type)
         token = await run_in_thread(load_source_token, self._config_dir, source_id)
-        max_bytes = int(
-            self.app_context.settings.get(
-                (
-                    "web.max_theme_upload_bytes"
-                    if target_entry.kind == "theme"
-                    else "web.max_plugin_upload_bytes"
-                ),
-                DEFAULT_PLUGIN_UPLOAD_BYTES,
+        if target_entry.kind == "theme":
+            max_bytes = int(
+                self.app_context.settings.get(
+                    "web.max_theme_upload_bytes", DEFAULT_THEME_UPLOAD_BYTES
+                )
             )
-        )
+        else:
+            max_bytes = int(
+                self.app_context.settings.get(
+                    "web.max_plugin_upload_bytes", DEFAULT_PLUGIN_UPLOAD_BYTES
+                )
+            )
 
         staging_dir = Path(tempfile.mkdtemp(prefix="bsm-source-dl-"))
         try:
@@ -765,51 +946,36 @@ class MarketplaceService:
                 max_bytes=max_bytes,
             )
             if target_entry.kind == "theme":
-                from ..core.files import atomic_stream_file, resolve_contained_path
-                from ..web.routers.themes import (
-                    _get_themes_dir,
-                    normalize_theme_filename,
-                    validate_theme_css,
-                )
+                themes_dir = get_themes_dir(self.app_context.settings)
 
-                theme_name, safe_filename = normalize_theme_filename(artifact.filename)
-                themes_dir = _get_themes_dir(self.app_context)
-
-                def _install_theme() -> None:
-                    themes_dir.mkdir(parents=True, exist_ok=True)
-                    dest = resolve_contained_path(
-                        themes_dir,
-                        safe_filename,
-                        single_segment=True,
-                        reject_symlink=True,
-                    )
-                    if not overwrite and dest.exists():
-                        raise FileExistsError(
-                            f"Custom theme '{theme_name}' already exists. "
-                            "Pass overwrite=true to replace it."
-                        )
+                def _install_theme() -> str:
                     with artifact.path.open("rb") as fh:
-                        atomic_stream_file(
+                        installed_name, _, _ = install_theme_stream(
+                            themes_dir,
                             fh,
-                            dest,
-                            validate=validate_theme_css,
-                            max_bytes=max_bytes,
+                            artifact.filename,
                             overwrite=overwrite,
+                            max_bytes=max_bytes,
                         )
+                    return installed_name
 
-                await run_in_thread(_install_theme)
-                async with self.app_context.storage.write_lock:
-                    async with self.app_context.storage.transaction() as session:
-                        await self.app_context.storage.marketplace_repo.upsert_installation(
-                            session,
-                            plugin_name=f"theme:{theme_name}",
-                            source_id=source_snapshot.id,
-                            source_name=source_snapshot.name,
-                            source_plugin_id=target_entry.plugin_id,
-                            installed_version=target_entry.version,
-                            installed_ref=artifact.resolved_ref,
-                            sha256=artifact.sha256,
-                        )
+                async with self._theme_install_lock:
+                    try:
+                        theme_name = await run_in_thread(_install_theme)
+                    except FileExistsError as error:
+                        raise OperationConflictError(str(error)) from error
+                    async with self.app_context.storage.write_lock:
+                        async with self.app_context.storage.transaction() as session:
+                            await self.app_context.storage.marketplace_repo.upsert_installation(
+                                session,
+                                plugin_name=f"theme:{theme_name}",
+                                source_id=source_snapshot.id,
+                                source_name=source_snapshot.name,
+                                source_plugin_id=target_entry.plugin_id,
+                                installed_version=target_entry.version,
+                                installed_ref=artifact.resolved_ref,
+                                sha256=artifact.sha256,
+                            )
                 return {
                     "status": "success",
                     "kind": "theme",
@@ -829,14 +995,17 @@ class MarketplaceService:
                     "sha256": artifact.sha256,
                 }
 
-            with artifact.path.open("rb") as fh:
-                upload_result = await install_uploaded_plugin(
-                    self.app_context.plugin_manager,
-                    fh,
-                    artifact.filename,
-                    overwrite=overwrite,
-                    max_bytes=max_bytes,
-                )
+            try:
+                with artifact.path.open("rb") as fh:
+                    upload_result = await install_uploaded_plugin(
+                        self.app_context.plugin_manager,
+                        fh,
+                        artifact.filename,
+                        overwrite=overwrite,
+                        max_bytes=max_bytes,
+                    )
+            except FileExistsError as error:
+                raise OperationConflictError(str(error)) from error
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
 
@@ -855,10 +1024,16 @@ class MarketplaceService:
 
         enabled_state = bool(upload_result.enabled)
         if enable and not enabled_state:
-            await self.app_context.plugin_manager.enable_plugin(
+            enabled_ok = await self.app_context.plugin_manager.enable_plugin(
                 upload_result.plugin_name, load_immediately=True
             )
-            enabled_state = True
+            cfg = self.app_context.plugin_manager.plugin_config.get(
+                upload_result.plugin_name
+            )
+            enabled_state = bool(
+                enabled_ok
+                and (cfg.get("enabled", False) if isinstance(cfg, dict) else cfg)
+            )
 
         return {
             **upload_result.model_dump(mode="json"),
@@ -876,8 +1051,12 @@ class MarketplaceService:
         *,
         kind: ItemKind | None = None,
         force: bool = False,
+        authorize_kind: Callable[[ItemKind], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Upgrade a tracked plugin or theme from its configured source."""
+        if kind is not None and authorize_kind is not None:
+            await authorize_kind(kind)
+
         resolved_kind: ItemKind = kind or "plugin"
         async with self.app_context.storage.transaction() as session:
             repo = self.app_context.storage.marketplace_repo
@@ -886,15 +1065,31 @@ class MarketplaceService:
             elif kind == "plugin":
                 inst = await repo.get_installation(session, plugin_name)
             else:
-                inst = await repo.get_installation(session, plugin_name)
-                if inst is None:
-                    inst = await repo.get_installation(session, f"theme:{plugin_name}")
-                    if inst is not None:
-                        resolved_kind = "theme"
+                plugin_inst = await repo.get_installation(session, plugin_name)
+                theme_inst = await repo.get_installation(
+                    session, f"theme:{plugin_name}"
+                )
+                if plugin_inst is not None and theme_inst is not None:
+                    raise UserInputError(
+                        f"Both a plugin and a theme named '{plugin_name}' are tracked. "
+                        "Specify 'kind' ('plugin' or 'theme') to upgrade."
+                    )
+                if plugin_inst is not None:
+                    inst = plugin_inst
+                    resolved_kind = "plugin"
+                elif theme_inst is not None:
+                    inst = theme_inst
+                    resolved_kind = "theme"
+                else:
+                    inst = None
         if inst is None:
-            raise FileNotFoundError(
+            raise ResourceNotFoundError(
                 f"Item '{plugin_name}' was not installed from a tracked marketplace source."
             )
+
+        if kind is None and authorize_kind is not None:
+            await authorize_kind(resolved_kind)
+
         if not inst.source_id:
             raise UserInputError(
                 f"Original source '{inst.source_name or 'unknown'}' for '{plugin_name}' no longer exists."

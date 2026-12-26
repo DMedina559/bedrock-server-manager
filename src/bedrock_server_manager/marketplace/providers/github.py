@@ -1,4 +1,4 @@
-"""GitHub repository and release plugin source provider."""
+"""GitHub repository and release marketplace source provider."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import base64
 import json
 import re
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import Any
+from urllib.parse import quote, urlparse
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 import aiohttp
@@ -19,6 +20,12 @@ from ...plugins.installer import (
     validate_plugin_identifier,
 )
 from ...utils.threads import run_in_thread
+from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
+from ..http import (
+    MAX_CATALOG_RESPONSE_BYTES,
+    safe_download_to_file,
+    safe_get_bytes,
+)
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -26,18 +33,18 @@ from ..models import (
     ItemKind,
     SourceFetchResult,
     SourceMode,
+    SourceSnapshot,
     sanitize_preview_colors,
 )
 from ..security import (
     compute_sha256,
+    validate_git_ref,
     validate_github_repo,
+    validate_relative_repo_path,
     validate_remote_url,
     verify_sha256,
 )
 from .base import MarketplaceSourceProvider
-
-if TYPE_CHECKING:
-    from ...db.models import MarketplaceSource
 
 DEFAULT_GITHUB_API_BASE = "https://api.github.com"
 _GITHUB_ALLOWED_HOSTS = frozenset(
@@ -78,60 +85,89 @@ def _github_headers(
     return headers
 
 
+def _extract_github_error_message(body: bytes) -> str:
+    try:
+        payload = json.loads(body.decode("utf-8", errors="replace"))
+        if isinstance(payload, dict) and isinstance(payload.get("message"), str):
+            return str(payload["message"])[:200]
+    except ValueError:
+        pass
+    text = body.decode("utf-8", errors="replace").strip()
+    return text[:200] if text else "unexpected error"
+
+
+def _scoped_etag_value(stored_etag: str | None, scope: str) -> str | None:
+    """Return the raw HTTP ETag only when it matches ``scope`` (or is legacy unscoped)."""
+    if not stored_etag:
+        return None
+    prefix = f"{scope}|"
+    if stored_etag.startswith(prefix):
+        return stored_etag[len(prefix) :]
+    # Backwards compatibility for unscoped ETags already persisted before scoping.
+    if "|" not in stored_etag:
+        return stored_etag
+    return None
+
+
+def _wrap_scoped_etag(scope: str, raw_etag: str | None) -> str | None:
+    if not raw_etag:
+        return None
+    return f"{scope}|{raw_etag}"
+
+
 def _parse_github_manifest_items(
-    raw_items: list[dict[str, Any]],
+    raw_pairs: list[tuple[dict[str, Any], ItemKind]],
     *,
     repo_slug: str,
     default_ref: str | None,
+    validate_url_fn: Any,
     release_assets_by_name: dict[str, dict[str, Any]] | None = None,
     release_notes: str | None = None,
 ) -> list[CatalogPluginEntry]:
     entries: list[CatalogPluginEntry] = []
-    for raw in raw_items:
-        if not isinstance(raw, dict):
-            continue
-        kind_raw = str(raw.get("kind") or "plugin").strip().lower()
+    for raw, default_kind in raw_pairs:
+        kind_raw = str(raw.get("kind") or default_kind).strip().lower()
         kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
         plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
         if not plugin_id:
             continue
-        if kind == "theme":
-            from ...web.routers.themes import _validate_theme_stem
-
-            _validate_theme_stem(plugin_id)
-        else:
-            validate_plugin_identifier(plugin_id)
+        validate_item_id(plugin_id, kind)
 
         artifact_raw = str(raw.get("artifact") or "").strip()
         artifact_type_raw = raw.get("artifact_type")
-        ref = str(raw.get("ref") or default_ref or "") or None
+        ref_raw = str(raw.get("ref") or default_ref or "").strip()
+        ref = validate_git_ref(ref_raw) if ref_raw else None
 
         if release_assets_by_name and artifact_raw in release_assets_by_name:
             asset = release_assets_by_name[artifact_raw]
             artifact = str(asset.get("url") or asset.get("browser_download_url") or "")
+            if not artifact:
+                continue
+            validate_url_fn(artifact)
             inferred_type: ArtifactType = (
                 "zip"
                 if artifact_raw.lower().endswith(".zip")
                 else ("css" if artifact_raw.lower().endswith(".css") else "py")
             )
-        elif artifact_raw.startswith("https://"):
-            artifact = artifact_raw
+        elif artifact_raw.startswith(("https://", "http://")):
+            artifact = validate_url_fn(artifact_raw)
+            url_path_lower = urlparse(artifact).path.lower()
             inferred_type = (
                 "zip"
-                if artifact_raw.lower().endswith(".zip")
-                else ("css" if artifact_raw.lower().endswith(".css") else "py")
+                if url_path_lower.endswith(".zip")
+                else ("css" if url_path_lower.endswith(".css") else "py")
             )
         elif artifact_raw:
-            rel_path = artifact_raw.lstrip("/")
+            rel_path = validate_relative_repo_path(artifact_raw)
             if rel_path.lower().endswith((".py", ".zip", ".css")):
-                artifact = f"contents:{rel_path}@{ref or 'HEAD'}"
+                artifact = f"contents:{rel_path}"
                 inferred_type = (
                     "zip"
                     if rel_path.lower().endswith(".zip")
                     else ("css" if rel_path.lower().endswith(".css") else "py")
                 )
             else:
-                artifact = f"subdir:{rel_path}@{ref or 'HEAD'}"
+                artifact = f"subdir:{rel_path}"
                 inferred_type = "directory"
         else:
             artifact = f"zipball:{ref or 'HEAD'}"
@@ -185,7 +221,7 @@ def _parse_github_manifest_items(
                 preview_colors=sanitize_preview_colors(raw.get("preview_colors")),
             )
         )
-    return entries
+    return deduplicate_entries(entries)
 
 
 def _repack_zipball(
@@ -194,19 +230,20 @@ def _repack_zipball(
     plugin_id: str,
     *,
     subdir: str | None = None,
+    max_uncompressed_bytes: int = MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
 ) -> None:
     """Extract target package from a GitHub zipball and repack as ``<plugin_id>/...``."""
-    subdir_parts = (
-        tuple(p for p in PurePosixPath(subdir.strip("/")).parts if p not in {"", "."})
-        if subdir
-        else ()
-    )
+    subdir_parts: tuple[str, ...] = ()
+    if subdir:
+        safe_subdir = validate_relative_repo_path(subdir)
+        subdir_parts = PurePosixPath(safe_subdir).parts
+
     try:
         with ZipFile(raw_zip) as src_archive:
             validate_archive(
                 src_archive,
                 max_entries=MAX_PLUGIN_ARCHIVE_ENTRIES,
-                max_total_bytes=MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
+                max_total_bytes=max_uncompressed_bytes,
             )
             members: list[tuple[Any, tuple[str, ...]]] = []
             for info in src_archive.infolist():
@@ -257,10 +294,21 @@ def _repack_zipball(
                             if rel[0] == only_pkg and len(rel) > 1
                         ]
 
+            total_decompressed = 0
             with ZipFile(dest_zip, "w", compression=ZIP_DEFLATED) as dst_archive:
                 for info, rel in members:
                     arcname = f"{plugin_id}/{'/'.join(rel)}"
-                    dst_archive.writestr(arcname, src_archive.read(info))
+                    with (
+                        src_archive.open(info, "r") as src_stream,
+                        dst_archive.open(arcname, "w") as dst_stream,
+                    ):
+                        while chunk := src_stream.read(64 * 1024):
+                            total_decompressed += len(chunk)
+                            if total_decompressed > max_uncompressed_bytes:
+                                raise FileSizeLimitError(
+                                    f"GitHub archive uncompressed size exceeds limit ({max_uncompressed_bytes} bytes)."
+                                )
+                            dst_stream.write(chunk)
     except BadZipFile as error:
         raise UserInputError(
             f"Downloaded GitHub archive is not a valid ZIP: {error}"
@@ -268,7 +316,7 @@ def _repack_zipball(
 
 
 class GitHubSourceProvider(MarketplaceSourceProvider):
-    """Fetch plugin catalogs and artifacts from public or private GitHub repositories."""
+    """Fetch marketplace catalogs and artifacts from public or private GitHub repositories."""
 
     source_type = "github"
 
@@ -289,94 +337,71 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
         del mode, allow_insecure
         return validate_github_repo(location)
 
+    @property
+    def _allowed_hosts(self) -> frozenset[str] | None:
+        return None if self.allow_insecure_local else _GITHUB_ALLOWED_HOSTS
+
     def _validate_url(self, url: str) -> str:
-        if self.allow_insecure_local:
-            return validate_remote_url(url, allow_insecure_local=True)
-        return validate_remote_url(url, allowed_hosts=_GITHUB_ALLOWED_HOSTS)
+        return validate_remote_url(
+            url,
+            allowed_hosts=self._allowed_hosts,
+            allow_insecure_local=self.allow_insecure_local,
+        )
+
+    def _is_repo_api_url(self, url: str, repo_slug: str) -> bool:
+        """Return True only when ``url`` targets the configured ``repo_slug`` API namespace."""
+        base = urlparse(self.api_base_url)
+        target = urlparse(url)
+        if (
+            target.scheme.lower() != base.scheme.lower()
+            or (target.hostname or "").lower().rstrip(".")
+            != (base.hostname or "").lower().rstrip(".")
+            or target.port != base.port
+        ):
+            return False
+        base_prefix = base.path.rstrip("/")
+        repo_prefix = f"{base_prefix}/repos/{repo_slug}"
+        path = target.path
+        return path == repo_prefix or path.startswith(f"{repo_prefix}/")
 
     async def _request_json(
         self,
         session: aiohttp.ClientSession,
         url: str,
         *,
+        repo_slug: str,
         token: str | None,
         etag: str | None = None,
     ) -> tuple[int, Any, str | None]:
-        self._validate_url(url)
-        async with session.get(
-            url, headers=_github_headers(token=token, etag=etag)
-        ) as resp:
-            resp_etag = resp.headers.get("ETag")
-            if resp.status == 304:
-                return 304, None, resp_etag or etag
-            if resp.status == 404:
-                return 404, None, resp_etag
-            if resp.status in {401, 403}:
-                detail = await resp.text()
-                raise UserInputError(
-                    f"GitHub API authentication/permission error ({resp.status}): {detail[:200]}"
-                )
-            if resp.status >= 400:
-                detail = await resp.text()
-                raise UserInputError(
-                    f"GitHub API request failed ({resp.status}): {detail[:200]}"
-                )
-            data = await resp.json()
-            return resp.status, data, resp_etag
-
-    async def _download_stream(
-        self,
-        session: aiohttp.ClientSession,
-        url: str,
-        target: Path,
-        *,
-        token: str | None,
-        accept: str = "application/octet-stream",
-        max_bytes: int | None = None,
-    ) -> None:
-        """Stream a GitHub asset/archive without leaking Authorization across redirects."""
-        self._validate_url(url)
-        headers = _github_headers(token=token, accept=accept)
-        async with session.get(url, headers=headers, allow_redirects=False) as resp:
-            if resp.status in {301, 302, 303, 307, 308}:
-                redirect_url = resp.headers.get("Location")
-                if not redirect_url:
-                    raise UserInputError(
-                        "GitHub redirect response missing Location header."
-                    )
-                self._validate_url(redirect_url)
-                # Strip Authorization header when following redirect to external blob storage.
-                redirect_headers = {"User-Agent": "bedrock-server-manager"}
-                async with session.get(
-                    redirect_url, headers=redirect_headers, allow_redirects=True
-                ) as final_resp:
-                    await self._write_response_to_file(final_resp, target, max_bytes)
-                return
-            await self._write_response_to_file(resp, target, max_bytes)
-
-    async def _write_response_to_file(
-        self,
-        resp: aiohttp.ClientResponse,
-        target: Path,
-        max_bytes: int | None,
-    ) -> None:
-        if resp.status in {401, 403}:
+        status, body, headers = await safe_get_bytes(
+            session,
+            url,
+            headers=_github_headers(token=token, etag=etag),
+            allowed_hosts=self._allowed_hosts,
+            allow_insecure_local=self.allow_insecure_local,
+            auth_allowed_check=lambda u: self._is_repo_api_url(u, repo_slug),
+            max_bytes=MAX_CATALOG_RESPONSE_BYTES,
+        )
+        resp_etag = headers.get("ETag")
+        if status == 304:
+            return 304, None, resp_etag or etag
+        if status == 404:
+            return 404, None, resp_etag
+        if status in {401, 403}:
+            detail = _extract_github_error_message(body)
             raise UserInputError(
-                f"GitHub artifact download denied ({resp.status}). Check your source token."
+                f"GitHub API authentication/permission error ({status}): {detail}"
             )
-        if resp.status >= 400:
+        if status >= 400:
+            detail = _extract_github_error_message(body)
+            raise UserInputError(f"GitHub API request failed ({status}): {detail}")
+        try:
+            data = json.loads(body.decode("utf-8-sig"))
+        except (UnicodeDecodeError, ValueError) as error:
             raise UserInputError(
-                f"GitHub artifact download failed with HTTP {resp.status}."
-            )
-        total = 0
-        with target.open("wb") as out:
-            async for chunk in resp.content.iter_chunked(64 * 1024):
-                total += len(chunk)
-                if max_bytes is not None and total > max_bytes:
-                    raise FileSizeLimitError(
-                        f"Downloaded artifact exceeds maximum allowed size of {max_bytes} bytes."
-                    )
-                out.write(chunk)
+                f"GitHub API did not return valid JSON: {error}"
+            ) from error
+        return status, data, resp_etag
 
     async def _fetch_contents_json(
         self,
@@ -388,43 +413,89 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
         token: str | None,
         etag: str | None = None,
     ) -> tuple[int, Any, str | None]:
-        url = f"{self.api_base_url}/repos/{repo_slug}/contents/{file_path}?ref={ref}"
-        status, data, resp_etag = await self._request_json(
-            session, url, token=token, etag=etag
+        safe_path = validate_relative_repo_path(file_path)
+        safe_ref = validate_git_ref(ref)
+        encoded_path = quote(safe_path, safe="/")
+        encoded_ref = quote(safe_ref, safe="")
+        url = f"{self.api_base_url}/repos/{repo_slug}/contents/{encoded_path}?ref={encoded_ref}"
+        status, body, headers = await safe_get_bytes(
+            session,
+            url,
+            headers=_github_headers(
+                token=token,
+                accept="application/vnd.github.raw+json",
+                etag=etag,
+            ),
+            allowed_hosts=self._allowed_hosts,
+            allow_insecure_local=self.allow_insecure_local,
+            auth_allowed_check=lambda u: self._is_repo_api_url(u, repo_slug),
+            max_bytes=MAX_CATALOG_RESPONSE_BYTES,
         )
-        if status != 200 or not isinstance(data, dict):
-            return status, None, resp_etag
-        content_b64 = data.get("content")
-        if not isinstance(content_b64, str):
+        resp_etag = headers.get("ETag")
+        if status == 304:
+            return 304, None, resp_etag or etag
+        if status == 404:
             return 404, None, resp_etag
+        if status in {401, 403}:
+            detail = _extract_github_error_message(body)
+            raise UserInputError(
+                f"GitHub API authentication/permission error ({status}): {detail}"
+            )
+        if status >= 400:
+            detail = _extract_github_error_message(body)
+            raise UserInputError(f"GitHub API request failed ({status}): {detail}")
+
         try:
-            decoded = base64.b64decode(content_b64).decode("utf-8")
-            return 200, json.loads(decoded), resp_etag
-        except (ValueError, UnicodeDecodeError) as error:
+            parsed = json.loads(body.decode("utf-8-sig"))
+        except (UnicodeDecodeError, ValueError) as error:
             raise UserInputError(
                 f"Invalid JSON in '{file_path}' from GitHub repo '{repo_slug}': {error}"
             ) from error
 
+        # Support legacy/mock GitHub Contents API JSON envelopes ({content: base64, encoding: "base64"}).
+        if (
+            isinstance(parsed, dict)
+            and parsed.get("encoding") == "base64"
+            and isinstance(parsed.get("content"), str)
+        ):
+            try:
+                decoded = base64.b64decode(parsed["content"]).decode("utf-8-sig")
+                return 200, json.loads(decoded), resp_etag
+            except (ValueError, UnicodeDecodeError) as error:
+                raise UserInputError(
+                    f"Invalid JSON in '{file_path}' from GitHub repo '{repo_slug}': {error}"
+                ) from error
+
+        return 200, parsed, resp_etag
+
     async def fetch_catalog(
         self,
-        source: "MarketplaceSource",
+        source: SourceSnapshot,
         *,
         token: str | None = None,
         etag: str | None = None,
     ) -> SourceFetchResult:
         repo_slug = validate_github_repo(source.location)
-        mode: SourceMode = "repo" if source.mode == "repo" else "catalog"
+        mode: SourceMode = source.mode
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
             # 1. Releases-first when no explicit branch/ref pin is configured.
             if not source.ref:
+                rel_scope = "release"
                 rel_url = f"{self.api_base_url}/repos/{repo_slug}/releases/latest"
                 status, release, resp_etag = await self._request_json(
-                    session, rel_url, token=token, etag=etag
+                    session,
+                    rel_url,
+                    repo_slug=repo_slug,
+                    token=token,
+                    etag=_scoped_etag_value(etag, rel_scope),
                 )
                 if status == 304:
-                    return SourceFetchResult(not_modified=True, etag=resp_etag or etag)
+                    return SourceFetchResult(
+                        not_modified=True,
+                        etag=_wrap_scoped_etag(rel_scope, resp_etag) or etag,
+                    )
                 if status == 200 and isinstance(release, dict):
                     tag_name = str(release.get("tag_name") or "0.0.0")
                     notes = str(release.get("body") or "") or None
@@ -449,87 +520,120 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                                 "browser_download_url", ""
                             )
                         )
-                        self._validate_url(asset_url)
-                        async with session.get(
+                        m_status, m_body, _ = await safe_get_bytes(
+                            session,
                             asset_url,
                             headers=_github_headers(
                                 token=token, accept="application/octet-stream"
                             ),
-                        ) as manifest_resp:
-                            if manifest_resp.status >= 400:
-                                raise UserInputError(
-                                    f"Failed to download {manifest_name} from release {tag_name}."
-                                )
-                            manifest_data = json.loads(await manifest_resp.text())
-                        raw_items = (
-                            manifest_data.get("items")
-                            or manifest_data.get("plugins", [])
-                            if isinstance(manifest_data, dict)
-                            and ("items" in manifest_data or "plugins" in manifest_data)
-                            else (
-                                [manifest_data]
-                                if isinstance(manifest_data, dict)
-                                else manifest_data
-                            )
+                            allowed_hosts=self._allowed_hosts,
+                            allow_insecure_local=self.allow_insecure_local,
+                            auth_allowed_check=lambda u: self._is_repo_api_url(
+                                u, repo_slug
+                            ),
+                            max_bytes=MAX_CATALOG_RESPONSE_BYTES,
                         )
+                        if m_status >= 400:
+                            raise UserInputError(
+                                f"Failed to download {manifest_name} from release {tag_name} (HTTP {m_status})."
+                            )
+                        try:
+                            manifest_data = json.loads(m_body.decode("utf-8-sig"))
+                        except (UnicodeDecodeError, ValueError) as error:
+                            raise UserInputError(
+                                f"Invalid JSON in release {manifest_name}: {error}"
+                            ) from error
+                        raw_pairs = extract_manifest_items(manifest_data)
                         entries = _parse_github_manifest_items(
-                            raw_items,
+                            raw_pairs,
                             repo_slug=repo_slug,
                             default_ref=tag_name,
+                            validate_url_fn=self._validate_url,
                             release_assets_by_name=assets_by_name,
                             release_notes=notes,
                         )
-                        return SourceFetchResult(entries=entries, etag=resp_etag)
+                        return SourceFetchResult(
+                            entries=entries,
+                            etag=_wrap_scoped_etag(rel_scope, resp_etag),
+                        )
 
-                    # No manifest asset: build entries directly from .zip / .py release assets.
-                    plugin_assets = [
+                    # No manifest asset: build entries directly from .zip / .py / .css release assets.
+                    item_assets = [
                         a
                         for a in assets
-                        if str(a.get("name", "")).lower().endswith((".zip", ".py"))
+                        if str(a.get("name", ""))
+                        .lower()
+                        .endswith((".zip", ".py", ".css"))
                     ]
-                    if plugin_assets:
-                        entries = []
-                        for asset in plugin_assets:
+                    if item_assets:
+                        asset_entries: list[CatalogPluginEntry] = []
+                        single_asset = len(item_assets) == 1
+                        for asset in item_assets:
                             asset_name = str(asset["name"])
-                            pid = _slug_to_plugin_id(Path(asset_name).stem)
+                            lower_name = asset_name.lower()
+                            is_theme = lower_name.endswith(".css")
+                            kind: ItemKind = "theme" if is_theme else "plugin"
+                            stem = Path(asset_name).stem
+                            try:
+                                pid = (
+                                    validate_item_id(stem, "theme")
+                                    if is_theme
+                                    else _slug_to_plugin_id(stem)
+                                )
+                            except UserInputError:
+                                continue
                             asset_url = str(
                                 asset.get("url")
                                 or asset.get("browser_download_url", "")
                             )
-                            entries.append(
+                            if not asset_url:
+                                continue
+                            self._validate_url(asset_url)
+                            art_type: ArtifactType = (
+                                "css"
+                                if is_theme
+                                else ("zip" if lower_name.endswith(".zip") else "py")
+                            )
+                            display_name = (
+                                str(release.get("name") or pid)
+                                if single_asset
+                                else stem
+                            )
+                            asset_entries.append(
                                 CatalogPluginEntry(
+                                    kind=kind,
                                     plugin_id=pid,
-                                    name=str(release.get("name") or pid),
+                                    name=display_name,
                                     version=tag_name.lstrip("vV") or tag_name,
                                     description=(
                                         (notes or "").splitlines()[0] if notes else ""
                                     ),
                                     author=repo_slug.split("/", 1)[0],
                                     artifact=asset_url,
-                                    artifact_type=(
-                                        "zip"
-                                        if asset_name.lower().endswith(".zip")
-                                        else "py"
-                                    ),
+                                    artifact_type=art_type,
                                     ref=tag_name,
                                     repository=f"https://github.com/{repo_slug}",
                                     release_notes=notes,
                                 )
                             )
-                        return SourceFetchResult(entries=entries, etag=resp_etag)
+                        if asset_entries:
+                            return SourceFetchResult(
+                                entries=deduplicate_entries(asset_entries),
+                                etag=_wrap_scoped_etag(rel_scope, resp_etag),
+                            )
 
             # 2. Branch/tag fallback (or explicit source.ref).
-            ref = source.ref
+            ref = validate_git_ref(source.ref) if source.ref else None
             if not ref:
                 repo_url = f"{self.api_base_url}/repos/{repo_slug}"
                 status, repo_meta, _ = await self._request_json(
-                    session, repo_url, token=token
+                    session, repo_url, repo_slug=repo_slug, token=token
                 )
                 if status != 200 or not isinstance(repo_meta, dict):
                     raise UserInputError(
                         f"GitHub repository '{repo_slug}' was not found or is inaccessible."
                     )
-                ref = str(repo_meta.get("default_branch") or "main")
+                ref = validate_git_ref(str(repo_meta.get("default_branch") or "main"))
 
             manifest_candidates = (
                 ("catalog.json", "plugin.json")
@@ -537,30 +641,54 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                 else ("plugin.json", "catalog.json")
             )
             for manifest_file in manifest_candidates:
+                file_scope = f"contents:{manifest_file}:{ref}"
                 status, manifest_data, resp_etag = await self._fetch_contents_json(
-                    session, repo_slug, manifest_file, ref, token=token, etag=etag
+                    session,
+                    repo_slug,
+                    manifest_file,
+                    ref,
+                    token=token,
+                    etag=_scoped_etag_value(etag, file_scope),
                 )
                 if status == 304:
-                    return SourceFetchResult(not_modified=True, etag=resp_etag or etag)
-                if status == 200 and manifest_data is not None:
-                    raw_items = (
-                        manifest_data.get("items") or manifest_data.get("plugins", [])
-                        if isinstance(manifest_data, dict)
-                        and ("items" in manifest_data or "plugins" in manifest_data)
-                        else (
-                            [manifest_data]
-                            if isinstance(manifest_data, dict)
-                            else manifest_data
-                        )
+                    return SourceFetchResult(
+                        not_modified=True,
+                        etag=_wrap_scoped_etag(file_scope, resp_etag) or etag,
                     )
+                if status == 200 and manifest_data is not None:
+                    raw_pairs = extract_manifest_items(manifest_data)
                     entries = _parse_github_manifest_items(
-                        raw_items,
+                        raw_pairs,
                         repo_slug=repo_slug,
                         default_ref=ref,
+                        validate_url_fn=self._validate_url,
                     )
-                    return SourceFetchResult(entries=entries, etag=resp_etag)
+                    return SourceFetchResult(
+                        entries=entries,
+                        etag=_wrap_scoped_etag(file_scope, resp_etag),
+                    )
 
             if mode == "repo":
+                # Best-effort commit SHA resolution so branch-tracked repos detect new commits.
+                resolved_ref = ref
+                try:
+                    encoded_ref = quote(ref, safe="")
+                    commit_url = (
+                        f"{self.api_base_url}/repos/{repo_slug}/commits/{encoded_ref}"
+                    )
+                    c_status, commit_meta, _ = await self._request_json(
+                        session, commit_url, repo_slug=repo_slug, token=token
+                    )
+                    if (
+                        c_status == 200
+                        and isinstance(commit_meta, dict)
+                        and isinstance(commit_meta.get("sha"), str)
+                        and commit_meta["sha"].strip()
+                    ):
+                        resolved_ref = commit_meta["sha"].strip()[:12]
+                except Exception:
+                    pass
+
                 repo_name = repo_slug.split("/", 1)[1]
                 pid = _slug_to_plugin_id(repo_name)
                 return SourceFetchResult(
@@ -573,7 +701,7 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                             author=repo_slug.split("/", 1)[0],
                             artifact=f"zipball:{ref}",
                             artifact_type="zip",
-                            ref=ref,
+                            ref=resolved_ref,
                             repository=f"https://github.com/{repo_slug}",
                         )
                     ],
@@ -586,7 +714,7 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
 
     async def download_artifact(
         self,
-        source: "MarketplaceSource",
+        source: SourceSnapshot,
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,
@@ -594,12 +722,7 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
         max_bytes: int | None = None,
     ) -> DownloadedArtifact:
         repo_slug = validate_github_repo(source.location)
-        if entry.kind == "theme":
-            from ...web.routers.themes import _validate_theme_stem
-
-            plugin_id = _validate_theme_stem(entry.plugin_id)
-        else:
-            plugin_id = validate_plugin_identifier(entry.plugin_id)
+        plugin_id = validate_item_id(entry.plugin_id, entry.kind)
         timeout = aiohttp.ClientTimeout(total=max(self.timeout_seconds, 60.0))
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -612,19 +735,29 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                 )
                 filename = f"{plugin_id}{ext}"
                 target = dest_dir / filename
-                await self._download_stream(
+                await safe_download_to_file(
                     session,
                     artifact,
                     target,
-                    token=token,
-                    accept="application/octet-stream",
+                    headers=_github_headers(
+                        token=token, accept="application/octet-stream"
+                    ),
+                    allowed_hosts=self._allowed_hosts,
+                    allow_insecure_local=self.allow_insecure_local,
+                    auth_allowed_check=lambda u: self._is_repo_api_url(u, repo_slug),
                     max_bytes=max_bytes,
+                    error_prefix="GitHub artifact download",
                 )
             elif artifact.startswith("contents:"):
                 spec = artifact[len("contents:") :]
-                rel_path, _, ref = spec.rpartition("@")
-                if not rel_path:
-                    rel_path, ref = spec, (entry.ref or source.ref or "HEAD")
+                # Support both new ("contents:<rel_path>") and legacy ("contents:<rel_path>@<ref>") formats.
+                if "@" in spec and not entry.ref:
+                    rel_raw, _, ref_raw = spec.rpartition("@")
+                else:
+                    rel_raw = spec.rpartition("@")[0] if "@" in spec else spec
+                    ref_raw = entry.ref or source.ref or "HEAD"
+                rel_path = validate_relative_repo_path(rel_raw)
+                ref = validate_git_ref(ref_raw or "HEAD")
                 ext = (
                     ".css"
                     if rel_path.lower().endswith(".css")
@@ -632,35 +765,52 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                 )
                 filename = f"{plugin_id}{ext}"
                 target = dest_dir / filename
-                url = f"{self.api_base_url}/repos/{repo_slug}/contents/{rel_path.lstrip('/')}?ref={ref}"
-                await self._download_stream(
+                encoded_path = quote(rel_path, safe="/")
+                encoded_ref = quote(ref, safe="")
+                url = f"{self.api_base_url}/repos/{repo_slug}/contents/{encoded_path}?ref={encoded_ref}"
+                await safe_download_to_file(
                     session,
                     url,
                     target,
-                    token=token,
-                    accept="application/vnd.github.raw+json",
+                    headers=_github_headers(
+                        token=token, accept="application/vnd.github.raw+json"
+                    ),
+                    allowed_hosts=self._allowed_hosts,
+                    allow_insecure_local=self.allow_insecure_local,
+                    auth_allowed_check=lambda u: self._is_repo_api_url(u, repo_slug),
                     max_bytes=max_bytes,
+                    error_prefix="GitHub artifact download",
                 )
             elif artifact.startswith(("zipball:", "subdir:")):
                 if artifact.startswith("zipball:"):
                     subdir = None
-                    ref = (
+                    ref_raw = (
                         artifact[len("zipball:") :] or entry.ref or source.ref or "HEAD"
                     )
                 else:
                     spec = artifact[len("subdir:") :]
-                    subdir, _, ref = spec.rpartition("@")
-                    if not subdir:
-                        subdir, ref = spec, (entry.ref or source.ref or "HEAD")
+                    if "@" in spec and not entry.ref:
+                        subdir_raw, _, ref_raw = spec.rpartition("@")
+                    else:
+                        subdir_raw = spec.rpartition("@")[0] if "@" in spec else spec
+                        ref_raw = entry.ref or source.ref or "HEAD"
+                    subdir = validate_relative_repo_path(subdir_raw)
+                ref = validate_git_ref(ref_raw or "HEAD")
                 raw_zip = dest_dir / f"{plugin_id}_raw.zip"
-                url = f"{self.api_base_url}/repos/{repo_slug}/zipball/{ref}"
-                await self._download_stream(
+                encoded_ref = quote(ref, safe="")
+                url = f"{self.api_base_url}/repos/{repo_slug}/zipball/{encoded_ref}"
+                await safe_download_to_file(
                     session,
                     url,
                     raw_zip,
-                    token=token,
-                    accept="application/vnd.github+json",
+                    headers=_github_headers(
+                        token=token, accept="application/vnd.github+json"
+                    ),
+                    allowed_hosts=self._allowed_hosts,
+                    allow_insecure_local=self.allow_insecure_local,
+                    auth_allowed_check=lambda u: self._is_repo_api_url(u, repo_slug),
                     max_bytes=max_bytes,
+                    error_prefix="GitHub artifact download",
                 )
                 filename = f"{plugin_id}.zip"
                 target = dest_dir / filename
@@ -668,6 +818,10 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                     _repack_zipball, raw_zip, target, plugin_id, subdir=subdir
                 )
                 raw_zip.unlink(missing_ok=True)
+                if max_bytes is not None and target.stat().st_size > max_bytes:
+                    raise FileSizeLimitError(
+                        f"Repacked artifact exceeds maximum allowed size of {max_bytes} bytes."
+                    )
             else:
                 raise UserInputError(
                     f"Unsupported GitHub artifact descriptor: {artifact!r}"
