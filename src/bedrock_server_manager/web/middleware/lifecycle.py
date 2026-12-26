@@ -9,24 +9,30 @@ from ...services.lifecycle import LifecyclePhase
 from ..runtime import WebRuntime
 from .ingress import route_path
 
+_EXEMPT_LIFECYCLE_PATHS = frozenset({"/api/runtime/shutdown", "/api/runtime/restart"})
+
 
 async def reject_new_mutations(request, call_next):
     control = getattr(request.app.state, "web_runtime", None)
     path = route_path(request.scope)
-    if (
-        isinstance(control, WebRuntime)
-        and control.snapshot().phase == LifecyclePhase.STOPPING
-        and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-        and path.startswith("/api/")
-        and path != "/api/runtime/shutdown"
-    ):
-        failure = classify_failure(
-            DependencyUnavailableError("Web runtime is shutting down")
-        )
-        return JSONResponse(
-            status_code=503,
-            content=ErrorEnvelope(
-                error=APIErrorResponse.model_validate(failure.error.model_dump())
-            ).model_dump(mode="json"),
-        )
+    if isinstance(control, WebRuntime):
+        snapshot = control.snapshot()
+        if (
+            snapshot.phase == LifecyclePhase.STOPPING
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and path.startswith("/api/")
+            and path not in _EXEMPT_LIFECYCLE_PATHS
+        ):
+            message = (
+                "Web runtime is restarting"
+                if snapshot.restart_requested
+                else "Web runtime is shutting down"
+            )
+            failure = classify_failure(DependencyUnavailableError(message))
+            return JSONResponse(
+                status_code=503,
+                content=ErrorEnvelope(
+                    error=APIErrorResponse.model_validate(failure.error.model_dump())
+                ).model_dump(mode="json"),
+            )
     return await call_next(request)

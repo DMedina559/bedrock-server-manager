@@ -41,9 +41,19 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
         """
         win32serviceutil.ServiceFramework.__init__(self, args)
         self.shutdown_event = threading.Event()
-        from .runtime import WebRuntime
+        from .runtime import WebHostController, WebRuntime
 
-        self.runtime = WebRuntime()
+        self.host = WebHostController(
+            hosting_mode="windows_service",
+            restart_supported=True,
+            on_runtime_change=self._on_runtime_change,
+        )
+        self.runtime = WebRuntime(
+            hosting_mode="windows_service",
+            restart_supported=True,
+            host=self.host,
+        )
+        self.host.bind_runtime(self.runtime)
         self.logger = logging.getLogger(__name__)
 
         # The first arg from HandleCommandLine is always the service name.
@@ -52,12 +62,20 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
 
         # --- The service is now self-sufficient ---
 
+    def _on_runtime_change(self, runtime) -> None:
+        """Track the active runtime generation across in-process restarts."""
+        self.runtime = runtime
+
     def SvcStop(self):
         """Called by the SCM when the service is stopping."""
         self.logger.info("Web Service '%s': Stop request received.", self._svc_name_)
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
         try:
-            self.runtime.request_shutdown("service")
+            host = getattr(self, "host", None)
+            if host is not None:
+                host.request_shutdown("service")
+            else:
+                self.runtime.request_shutdown("service")
         except Exception as e:
             log_operation_error(self.logger, "Error sending stop: %s", e, error=e)
         self.shutdown_event.set()  # Signal the main loop to exit
@@ -83,9 +101,19 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
 
             failures = []
 
+            host = getattr(self, "host", None)
+
             def serve():
                 try:
-                    run_web_server(self.app_context, runtime=self.runtime)
+                    if host is not None:
+                        run_web_server(
+                            self.app_context,
+                            hosting_mode="windows_service",
+                            runtime=self.runtime,
+                            host_controller=host,
+                        )
+                    else:
+                        run_web_server(self.app_context, runtime=self.runtime)
                 except BaseException as error:
                     failures.append(error)
                 finally:
@@ -111,7 +139,10 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
                 if self.shutdown_event.wait(0.1) or not web_thread.is_alive():
                     break
                 if time.monotonic() >= deadline:
-                    self.runtime.request_shutdown("service")
+                    if host is not None:
+                        host.request_shutdown("service")
+                    else:
+                        self.runtime.request_shutdown("service")
                     raise RuntimeError(
                         "Web runtime did not become ready before the service deadline"
                     )

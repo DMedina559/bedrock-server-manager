@@ -1,6 +1,8 @@
 """HTTP control of the hosting runtime; no process spawning API."""
 
+import asyncio
 import ipaddress
+import time
 from typing import Literal
 
 from fastapi import (
@@ -17,11 +19,20 @@ from ...error import DependencyUnavailableError
 from ..access_metadata import describe_access
 from ..access_policy import Permission
 from ..deps.auth import get_current_user_optional, require_permissions
-from ..runtime import RuntimeStatus, ShutdownRequest, ShutdownResponse, WebRuntime
+from ..runtime import (
+    RestartRateLimitError,
+    RestartRequest,
+    RestartResponse,
+    RuntimeStatus,
+    ShutdownRequest,
+    ShutdownResponse,
+    WebRuntime,
+)
 
 router = APIRouter(prefix="/api/runtime", tags=["Runtime"])
 HEALTH_PERMISSION = Permission.HEALTH_READ
 SHUTDOWN_PERMISSION = Permission.RUNTIME_SHUTDOWN
+RESTART_PERMISSION = Permission.RUNTIME_RESTART
 ACCOUNT_SCHEMES = ["OAuth2PasswordBearer", "APIKeyCookie", "IntegrationToken"]
 HEALTH_ACCESS = [
     {
@@ -47,7 +58,22 @@ SHUTDOWN_ACCESS = [
         "permissions": [],
     },
 ]
+RESTART_ACCESS = [
+    {
+        "condition": "Administrator credential",
+        "schemes": ACCOUNT_SCHEMES,
+        "permissions": [RESTART_PERMISSION],
+    },
+    {
+        "condition": "Local restart credential",
+        "schemes": ["LocalRestart"],
+        "permissions": [],
+    },
+]
 local_key = APIKeyHeader(name="X-BSM-Shutdown-Token", auto_error=False)
+restart_key = APIKeyHeader(
+    name="X-BSM-Restart-Token", scheme_name="LocalRestart", auto_error=False
+)
 readiness_key = APIKeyHeader(
     name="X-BSM-Readiness-Token", scheme_name="LocalReadiness", auto_error=False
 )
@@ -98,6 +124,29 @@ async def shutdown_actor(
     return "administrator"
 
 
+async def restart_actor(
+    request: Request,
+    token: str | None = Security(restart_key),
+    user=Security(get_current_user_optional),
+) -> Literal["local_cli", "administrator"]:
+    runtime = getattr(request.app.state, "web_runtime", None)
+    if token is not None:
+        _require_loopback_peer(request, "Local restart access required")
+        if isinstance(runtime, WebRuntime) and runtime.authenticate_restart(token):
+            return "local_cli"
+        raise HTTPException(status_code=401, detail="Invalid restart credential")
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    await require_permissions(
+        request, SecurityScopes(scopes=[RESTART_PERMISSION]), user
+    )
+    return "administrator"
+
+
 @router.get(
     "",
     operation_id="get_web_runtime",
@@ -125,12 +174,80 @@ async def runtime_status(
 )
 async def shutdown_runtime(
     request: ShutdownRequest,
+    http_request: Request,
     background: BackgroundTasks,
     actor: Literal["local_cli", "administrator"] = Depends(shutdown_actor),
     runtime: WebRuntime = Depends(get_web_runtime),
 ) -> ShutdownResponse:
-    receipt = runtime.accept_shutdown(actor)
+    receipt, cancelled_restart_id = runtime.accept_shutdown_with_cancellation(actor)
+    if cancelled_restart_id is not None:
+        runtime.pop_cancelled_restart()
+        app_context = getattr(http_request.app.state, "app_context", None)
+        diagnostics = getattr(app_context, "_diagnostics", None)
+        if diagnostics is not None and diagnostics.accepting:
+            diagnostics.record(
+                "runtime",
+                "runtime_restart",
+                started=time.monotonic(),
+                error=asyncio.CancelledError(),
+                owner=actor,
+                operation_id=cancelled_restart_id,
+                code="runtime_restart_cancelled",
+            )
     background.add_task(runtime.signal_exit)
+    return receipt
+
+
+@router.post(
+    "/restart",
+    operation_id="restart_web_runtime",
+    status_code=202,
+    response_model=RestartResponse,
+)
+@describe_access(
+    "custom",
+    authentication="required",
+    additional_checks=["administrator-or-local-restart-token"],
+    allowed_roles=["admin"],
+    credential_alternatives=RESTART_ACCESS,
+)
+async def restart_runtime(
+    request: RestartRequest,
+    http_request: Request,
+    background: BackgroundTasks,
+    actor: Literal["local_cli", "administrator"] = Depends(restart_actor),
+    runtime: WebRuntime = Depends(get_web_runtime),
+) -> RestartResponse:
+    started = time.monotonic()
+    app_context = getattr(http_request.app.state, "app_context", None)
+    diagnostics = getattr(app_context, "_diagnostics", None)
+    try:
+        receipt, newly_accepted, restart_id = runtime.accept_restart_with_status(actor)
+    except RestartRateLimitError as error:
+        if diagnostics is not None and diagnostics.accepting:
+            diagnostics.record(
+                "runtime",
+                "runtime_restart_request",
+                started=started,
+                error=error,
+                owner=actor,
+                code="runtime_restart_rate_limited",
+            )
+        raise HTTPException(
+            status_code=429,
+            detail=str(error),
+            headers={"Retry-After": str(error.retry_after_seconds)},
+        ) from error
+    if newly_accepted and diagnostics is not None and diagnostics.accepting:
+        diagnostics.record(
+            "runtime",
+            "runtime_restart_request",
+            started=started,
+            owner=actor,
+            operation_id=restart_id,
+            code="runtime_restart_requested",
+        )
+    background.add_task(runtime.signal_restart)
     return receipt
 
 
