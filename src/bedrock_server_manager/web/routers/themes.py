@@ -343,7 +343,7 @@ async def delete_theme(
         await asyncio.to_thread(target.unlink)
         async with app_context.storage.write_lock:
             async with app_context.storage.transaction() as session:
-                await app_context.storage.plugin_source_repo.delete_installation(
+                await app_context.storage.marketplace_repo.delete_installation(
                     session, f"theme:{validated_name}"
                 )
     except OSError as error:

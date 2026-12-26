@@ -4,10 +4,10 @@ Database repositories package.
 
 from .audit_log import AuditLogRepository
 from .ban import ServerBanRepository
+from .marketplace import MarketplaceRepository
 from .player import PlayerRepository
 from .plugin import PluginRepository
 from .plugin_settings import PluginSettingsRepository
-from .plugin_sources import PluginSourceRepository
 from .server import ServerRepository
 from .settings import SettingsRepository
 from .user import UserRepository
@@ -17,7 +17,7 @@ __all__ = [
     "ServerRepository",
     "PluginRepository",
     "PluginSettingsRepository",
-    "PluginSourceRepository",
+    "MarketplaceRepository",
     "UserRepository",
     "ServerBanRepository",
     "PlayerRepository",

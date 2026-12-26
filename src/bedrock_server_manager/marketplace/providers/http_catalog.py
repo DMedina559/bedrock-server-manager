@@ -9,10 +9,10 @@ from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
-from ....core.files import FileSizeLimitError
-from ....error import UserInputError
-from ....utils.threads import run_in_thread
-from ...installer import validate_plugin_identifier
+from ...core.files import FileSizeLimitError
+from ...error import UserInputError
+from ...plugins.installer import validate_plugin_identifier
+from ...utils.threads import run_in_thread
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -22,13 +22,13 @@ from ..models import (
     SourceMode,
 )
 from ..security import compute_sha256, validate_remote_url, verify_sha256
-from .base import PluginSourceProvider
+from .base import MarketplaceSourceProvider
 
 if TYPE_CHECKING:
-    from ....db.models import PluginSource
+    from ...db.models import MarketplaceSource
 
 
-class HttpCatalogSourceProvider(PluginSourceProvider):
+class HttpCatalogSourceProvider(MarketplaceSourceProvider):
     """Fetch plugin catalogs and artifacts from any HTTPS ``catalog.json`` URL."""
 
     source_type = "http_catalog"
@@ -55,7 +55,7 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
 
     async def fetch_catalog(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         *,
         token: str | None = None,
         etag: str | None = None,
@@ -112,7 +112,7 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
             if not plugin_id:
                 continue
             if kind == "theme":
-                from ....web.routers.themes import _validate_theme_stem
+                from ...web.routers.themes import _validate_theme_stem
 
                 _validate_theme_stem(plugin_id)
             else:
@@ -196,7 +196,7 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
 
     async def download_artifact(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,
@@ -208,7 +208,7 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
         artifact_url = self._validate_url(entry.artifact, allow_insecure=allow_insecure)
         artifact_host = (urlparse(artifact_url).hostname or "").lower()
         if entry.kind == "theme":
-            from ....web.routers.themes import _validate_theme_stem
+            from ...web.routers.themes import _validate_theme_stem
 
             plugin_id = _validate_theme_stem(entry.plugin_id)
         else:

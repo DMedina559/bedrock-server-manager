@@ -1,4 +1,4 @@
-"""Repository for plugin marketplace sources and installation provenance."""
+"""Repository for BSM Marketplace sources and installation provenance."""
 
 from __future__ import annotations
 
@@ -11,36 +11,36 @@ from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import PluginInstallation, PluginSource
+from ..models import MarketplaceInstallation, MarketplaceSource
 
 
-class PluginSourceRepository:
-    """Handle database persistence for plugin sources and install provenance."""
+class MarketplaceRepository:
+    """Handle database persistence for BSM Marketplace sources and install provenance."""
 
-    async def list_sources(self, session: AsyncSession) -> list[PluginSource]:
-        """Return all configured plugin sources ordered by name."""
+    async def list_sources(self, session: AsyncSession) -> list[MarketplaceSource]:
+        """Return all configured marketplace sources ordered by name."""
         result = await session.execute(
-            select(PluginSource).order_by(PluginSource.name.asc())
+            select(MarketplaceSource).order_by(MarketplaceSource.name.asc())
         )
         return list(result.scalars().all())
 
     async def get_source(
         self, session: AsyncSession, source_id: str
-    ) -> PluginSource | None:
-        """Return a single plugin source by its primary key."""
+    ) -> MarketplaceSource | None:
+        """Return a single marketplace source by its primary key."""
         result = await session.execute(
-            select(PluginSource).filter(PluginSource.id == source_id)
+            select(MarketplaceSource).filter(MarketplaceSource.id == source_id)
         )
-        return cast(PluginSource | None, result.scalars().first())
+        return cast(MarketplaceSource | None, result.scalars().first())
 
     async def get_source_by_name(
         self, session: AsyncSession, name: str
-    ) -> PluginSource | None:
-        """Return a single plugin source by unique display name."""
+    ) -> MarketplaceSource | None:
+        """Return a single marketplace source by unique display name."""
         result = await session.execute(
-            select(PluginSource).filter(PluginSource.name == name)
+            select(MarketplaceSource).filter(MarketplaceSource.name == name)
         )
-        return cast(PluginSource | None, result.scalars().first())
+        return cast(MarketplaceSource | None, result.scalars().first())
 
     async def create_source(
         self,
@@ -55,10 +55,10 @@ class PluginSourceRepository:
         allow_insecure: bool = False,
         has_credentials: bool = False,
         source_id: str | None = None,
-    ) -> PluginSource:
-        """Insert and return a new plugin source row."""
+    ) -> MarketplaceSource:
+        """Insert and return a new marketplace source row."""
         now = datetime.now(timezone.utc)
-        record = PluginSource(
+        record = MarketplaceSource(
             id=source_id or uuid4().hex,
             name=name,
             source_type=source_type,
@@ -89,8 +89,8 @@ class PluginSourceRepository:
         allow_insecure: bool | None = None,
         has_credentials: bool | None = None,
         clear_cache: bool = False,
-    ) -> PluginSource | None:
-        """Update mutable fields on a plugin source and return the updated row."""
+    ) -> MarketplaceSource | None:
+        """Update mutable fields on a marketplace source and return the updated row."""
         record = await self.get_source(session, source_id)
         if record is None:
             return None
@@ -128,7 +128,7 @@ class PluginSourceRepository:
         cached_catalog: list[dict[str, JsonValue]] | None,
         last_synced_at: datetime | None,
         last_error: str | None,
-    ) -> PluginSource | None:
+    ) -> MarketplaceSource | None:
         """Persist refreshed catalog metadata, ETag, and sync status for a source."""
         record = await self.get_source(session, source_id)
         if record is None:
@@ -144,34 +144,36 @@ class PluginSourceRepository:
         return record
 
     async def delete_source(self, session: AsyncSession, source_id: str) -> bool:
-        """Delete a plugin source by ID and return whether a row was removed."""
+        """Delete a marketplace source by ID and return whether a row was removed."""
         res = cast(
             CursorResult[Any],
             await session.execute(
-                delete(PluginSource).filter(PluginSource.id == source_id)
+                delete(MarketplaceSource).filter(MarketplaceSource.id == source_id)
             ),
         )
         return bool(res.rowcount)
 
     async def list_installations(
         self, session: AsyncSession
-    ) -> list[PluginInstallation]:
-        """Return all tracked plugin installation provenance records."""
+    ) -> list[MarketplaceInstallation]:
+        """Return all tracked marketplace installation provenance records."""
         result = await session.execute(
-            select(PluginInstallation).order_by(PluginInstallation.plugin_name.asc())
+            select(MarketplaceInstallation).order_by(
+                MarketplaceInstallation.plugin_name.asc()
+            )
         )
         return list(result.scalars().all())
 
     async def get_installation(
         self, session: AsyncSession, plugin_name: str
-    ) -> PluginInstallation | None:
-        """Return installation provenance for a single plugin."""
+    ) -> MarketplaceInstallation | None:
+        """Return installation provenance for a single item."""
         result = await session.execute(
-            select(PluginInstallation).filter(
-                PluginInstallation.plugin_name == plugin_name
+            select(MarketplaceInstallation).filter(
+                MarketplaceInstallation.plugin_name == plugin_name
             )
         )
-        return cast(PluginInstallation | None, result.scalars().first())
+        return cast(MarketplaceInstallation | None, result.scalars().first())
 
     async def upsert_installation(
         self,
@@ -184,12 +186,12 @@ class PluginSourceRepository:
         installed_version: str | None,
         installed_ref: str | None,
         sha256: str | None,
-    ) -> PluginInstallation:
-        """Insert or update source provenance for an installed plugin."""
+    ) -> MarketplaceInstallation:
+        """Insert or update source provenance for an installed marketplace item."""
         now = datetime.now(timezone.utc)
         record = await self.get_installation(session, plugin_name)
         if record is None:
-            record = PluginInstallation(
+            record = MarketplaceInstallation(
                 plugin_name=plugin_name,
                 source_id=source_id,
                 source_name=source_name,
@@ -215,12 +217,12 @@ class PluginSourceRepository:
     async def delete_installation(
         self, session: AsyncSession, plugin_name: str
     ) -> bool:
-        """Remove tracked source provenance for a deleted plugin."""
+        """Remove tracked source provenance for a deleted marketplace item."""
         res = cast(
             CursorResult[Any],
             await session.execute(
-                delete(PluginInstallation).filter(
-                    PluginInstallation.plugin_name == plugin_name
+                delete(MarketplaceInstallation).filter(
+                    MarketplaceInstallation.plugin_name == plugin_name
                 )
             ),
         )

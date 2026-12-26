@@ -462,10 +462,10 @@ class PasskeyChallenge(Base):
     expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
 
 
-class PluginSource(Base):
-    """Represent a configured plugin marketplace or repository source."""
+class MarketplaceSource(Base):
+    """Represent a configured BSM Marketplace or repository source."""
 
-    __tablename__ = "plugin_sources"
+    __tablename__ = "marketplace_sources"
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: uuid4().hex
@@ -502,15 +502,15 @@ class PluginSource(Base):
     )
 
 
-class PluginInstallation(Base):
-    """Track source provenance and installed artifact metadata for a user plugin."""
+class MarketplaceInstallation(Base):
+    """Track source provenance and installed artifact metadata for a marketplace item."""
 
-    __tablename__ = "plugin_installations"
+    __tablename__ = "marketplace_installations"
 
     plugin_name: Mapped[str] = mapped_column(String(255), primary_key=True)
     source_id: Mapped[str | None] = mapped_column(
         String(36),
-        ForeignKey("plugin_sources.id", ondelete="SET NULL"),
+        ForeignKey("marketplace_sources.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

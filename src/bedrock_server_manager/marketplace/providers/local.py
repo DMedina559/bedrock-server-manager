@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
-from ....core.files import FileSizeLimitError
-from ....error import UserInputError
-from ....utils.threads import run_in_thread
-from ...installer import validate_plugin_identifier
-from ...scopes import PluginScope
+from ...core.files import FileSizeLimitError
+from ...error import UserInputError
+from ...plugins.installer import validate_plugin_identifier
+from ...plugins.scopes import PluginScope
+from ...utils.threads import run_in_thread
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -24,10 +24,10 @@ from ..models import (
     SourceMode,
 )
 from ..security import compute_sha256, validate_local_directory, verify_sha256
-from .base import PluginSourceProvider
+from .base import MarketplaceSourceProvider
 
 if TYPE_CHECKING:
-    from ....db.models import PluginSource
+    from ...db.models import MarketplaceSource
 
 _IGNORED_FILENAMES = frozenset({"setup.py", "conftest.py", "__init__.py"})
 _IGNORED_DIR_NAMES = frozenset({"__pycache__", ".git", ".venv", "venv", "node_modules"})
@@ -212,7 +212,7 @@ def _infer_artifact_type(path: Path) -> ArtifactType:
 
 def _validate_item_id(item_id: str, kind: ItemKind) -> str:
     if kind == "theme":
-        from ....web.routers.themes import _validate_theme_stem
+        from ...web.routers.themes import _validate_theme_stem
 
         return _validate_theme_stem(item_id)
     return validate_plugin_identifier(item_id)
@@ -523,7 +523,7 @@ def _zip_directory(source_dir: Path, plugin_id: str, dest_zip: Path) -> None:
                 archive.write(file_path, arcname=f"{plugin_id}/{rel}")
 
 
-class LocalSourceProvider(PluginSourceProvider):
+class LocalSourceProvider(MarketplaceSourceProvider):
     """Discover and stage plugins from a local filesystem directory."""
 
     source_type = "local"
@@ -537,7 +537,7 @@ class LocalSourceProvider(PluginSourceProvider):
 
     async def fetch_catalog(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         *,
         token: str | None = None,
         etag: str | None = None,
@@ -549,7 +549,7 @@ class LocalSourceProvider(PluginSourceProvider):
 
     async def download_artifact(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,

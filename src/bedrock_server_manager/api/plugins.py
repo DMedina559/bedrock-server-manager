@@ -47,7 +47,7 @@ async def get_plugin_statuses(
     logger.debug("Attempting to get plugin statuses.")
     pm = app_context.plugin_manager
     await pm._synchronize_config_with_disk()
-    installations = await app_context.plugin_sources.list_installations()
+    installations = await app_context.marketplace.list_installations()
     statuses = {}
     for name, config in pm.plugin_config.items():
         plugin = pm.get_plugin(name)

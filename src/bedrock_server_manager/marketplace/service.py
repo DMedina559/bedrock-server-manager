@@ -1,4 +1,4 @@
-"""Service coordinating plugin marketplace sources, catalog caching, and installation."""
+"""Service coordinating BSM Marketplace sources, catalog caching, and installation."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ... import __version__ as BSM_VERSION
-from ...error import UserInputError
-from ...utils.threads import run_in_thread
-from ...web.middleware.upload_limit import DEFAULT_PLUGIN_UPLOAD_BYTES
-from ..installer import install_uploaded_plugin
+from .. import __version__ as BSM_VERSION
+from ..error import UserInputError
+from ..plugins.installer import install_uploaded_plugin
+from ..utils.threads import run_in_thread
+from ..web.middleware.upload_limit import DEFAULT_PLUGIN_UPLOAD_BYTES
 from .credentials import (
     delete_source_token,
     load_source_token,
@@ -24,13 +24,13 @@ from .providers import (
     GitHubSourceProvider,
     HttpCatalogSourceProvider,
     LocalSourceProvider,
-    PluginSourceProvider,
+    MarketplaceSourceProvider,
 )
 from .security import is_update_available, is_version_compatible
 
 if TYPE_CHECKING:
-    from ...context import AppContext
-    from ...db.models import PluginInstallation, PluginSource
+    from ..context import AppContext
+    from ..db.models import MarketplaceInstallation, MarketplaceSource
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _source_to_dict(source: "PluginSource") -> dict[str, Any]:
+def _source_to_dict(source: "MarketplaceSource") -> dict[str, Any]:
     cached = source.cached_catalog if isinstance(source.cached_catalog, list) else []
     synced = _as_utc(source.last_synced_at)
     return {
@@ -64,7 +64,7 @@ def _source_to_dict(source: "PluginSource") -> dict[str, Any]:
     }
 
 
-def _installation_to_dict(inst: "PluginInstallation") -> dict[str, Any]:
+def _installation_to_dict(inst: "MarketplaceInstallation") -> dict[str, Any]:
     installed_at = _as_utc(inst.installed_at)
     updated_at = _as_utc(inst.updated_at)
     return {
@@ -80,19 +80,19 @@ def _installation_to_dict(inst: "PluginInstallation") -> dict[str, Any]:
     }
 
 
-class PluginSourceService:
-    """Manage plugin marketplace sources, cached catalogs, and plugin installs/upgrades."""
+class MarketplaceService:
+    """Manage BSM Marketplace sources, cached catalogs, and item installs/upgrades."""
 
     def __init__(
         self,
         app_context: "AppContext",
         *,
-        providers: dict[str, PluginSourceProvider] | None = None,
+        providers: dict[str, MarketplaceSourceProvider] | None = None,
         cache_ttl_seconds: int = DEFAULT_CATALOG_CACHE_TTL_SECONDS,
     ):
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
-        self._providers: dict[str, PluginSourceProvider] = {}
+        self._providers: dict[str, MarketplaceSourceProvider] = {}
         if providers is not None:
             for provider in providers.values():
                 self.register_provider(provider)
@@ -101,11 +101,11 @@ class PluginSourceService:
             self.register_provider(GitHubSourceProvider())
             self.register_provider(HttpCatalogSourceProvider())
 
-    def register_provider(self, provider: PluginSourceProvider) -> None:
+    def register_provider(self, provider: MarketplaceSourceProvider) -> None:
         """Register a source provider by its ``source_type`` key."""
         self._providers[provider.source_type] = provider
 
-    def get_provider(self, source_type: str) -> PluginSourceProvider:
+    def get_provider(self, source_type: str) -> MarketplaceSourceProvider:
         """Return the registered provider for ``source_type``."""
         provider = self._providers.get(source_type)
         if provider is None:
@@ -119,7 +119,7 @@ class PluginSourceService:
     async def list_sources(self) -> list[dict[str, Any]]:
         """Return all configured plugin sources without exposing secrets."""
         async with self.app_context.storage.transaction() as session:
-            sources = await self.app_context.storage.plugin_source_repo.list_sources(
+            sources = await self.app_context.storage.marketplace_repo.list_sources(
                 session
             )
             return [_source_to_dict(s) for s in sources]
@@ -127,7 +127,7 @@ class PluginSourceService:
     async def get_source(self, source_id: str) -> dict[str, Any]:
         """Return metadata for a single configured plugin source."""
         async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.plugin_source_repo.get_source(
+            source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
             )
             payload = _source_to_dict(source) if source is not None else None
@@ -165,12 +165,14 @@ class PluginSourceService:
         source_id: str | None = None
         async with self.app_context.storage.write_lock:
             async with self.app_context.storage.transaction() as session:
-                existing = await self.app_context.storage.plugin_source_repo.get_source_by_name(
-                    session, cleaned_name
+                existing = (
+                    await self.app_context.storage.marketplace_repo.get_source_by_name(
+                        session, cleaned_name
+                    )
                 )
                 if existing is None:
                     record = (
-                        await self.app_context.storage.plugin_source_repo.create_source(
+                        await self.app_context.storage.marketplace_repo.create_source(
                             session,
                             name=cleaned_name,
                             source_type=source_type,
@@ -198,7 +200,7 @@ class PluginSourceService:
                 # Roll back DB row if private credential write fails.
                 async with self.app_context.storage.write_lock:
                     async with self.app_context.storage.transaction() as session:
-                        await self.app_context.storage.plugin_source_repo.delete_source(
+                        await self.app_context.storage.marketplace_repo.delete_source(
                             session, source_id
                         )
                 raise
@@ -234,7 +236,7 @@ class PluginSourceService:
         name_conflict: str | None = None
         async with self.app_context.storage.write_lock:
             async with self.app_context.storage.transaction() as session:
-                repo = self.app_context.storage.plugin_source_repo
+                repo = self.app_context.storage.marketplace_repo
                 existing = await repo.get_source(session, source_id)
                 if existing is None:
                     not_found = True
@@ -333,16 +335,14 @@ class PluginSourceService:
         """Delete a configured plugin source and its stored credentials."""
         async with self.app_context.storage.write_lock:
             async with self.app_context.storage.transaction() as session:
-                deleted = (
-                    await self.app_context.storage.plugin_source_repo.delete_source(
-                        session, source_id
-                    )
+                deleted = await self.app_context.storage.marketplace_repo.delete_source(
+                    session, source_id
                 )
         if not deleted:
             raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
         await run_in_thread(delete_source_token, self._config_dir, source_id)
 
-    def _is_cache_fresh(self, source: "PluginSource") -> bool:
+    def _is_cache_fresh(self, source: "MarketplaceSource") -> bool:
         synced = _as_utc(source.last_synced_at)
         if synced is None or source.cached_catalog is None:
             return False
@@ -357,7 +357,7 @@ class PluginSourceService:
         source_snapshot = None
         etag: str | None = None
         async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.plugin_source_repo.get_source(
+            source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
             )
             if source is not None:
@@ -382,7 +382,7 @@ class PluginSourceService:
             error_msg = str(error) or type(error).__name__
             async with self.app_context.storage.write_lock:
                 async with self.app_context.storage.transaction() as session:
-                    await self.app_context.storage.plugin_source_repo.save_sync_state(
+                    await self.app_context.storage.marketplace_repo.save_sync_state(
                         session,
                         source_id,
                         etag=etag,
@@ -400,7 +400,7 @@ class PluginSourceService:
         async with self.app_context.storage.write_lock:
             async with self.app_context.storage.transaction() as session:
                 updated = (
-                    await self.app_context.storage.plugin_source_repo.save_sync_state(
+                    await self.app_context.storage.marketplace_repo.save_sync_state(
                         session,
                         source_id,
                         etag=result.etag,
@@ -439,7 +439,7 @@ class PluginSourceService:
     async def list_installations(self) -> dict[str, dict[str, Any]]:
         """Return a mapping of ``plugin_name`` -> installation provenance dict."""
         async with self.app_context.storage.transaction() as session:
-            rows = await self.app_context.storage.plugin_source_repo.list_installations(
+            rows = await self.app_context.storage.marketplace_repo.list_installations(
                 session
             )
             return {row.plugin_name: _installation_to_dict(row) for row in rows}
@@ -462,7 +462,7 @@ class PluginSourceService:
             # Lazily sync enabled sources that have never been synced or are stale.
             async with self.app_context.storage.transaction() as session:
                 all_sources = (
-                    await self.app_context.storage.plugin_source_repo.list_sources(
+                    await self.app_context.storage.marketplace_repo.list_sources(
                         session
                     )
                 )
@@ -480,7 +480,7 @@ class PluginSourceService:
                         )
 
         async with self.app_context.storage.transaction() as session:
-            repo = self.app_context.storage.plugin_source_repo
+            repo = self.app_context.storage.marketplace_repo
             sources = await repo.list_sources(session)
             installations = {
                 row.plugin_name: row for row in await repo.list_installations(session)
@@ -643,7 +643,7 @@ class PluginSourceService:
     ) -> dict[str, Any]:
         """Download, validate, and install a plugin or theme from a configured source."""
         async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.plugin_source_repo.get_source(
+            source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
             )
             if source is not None and not source.enabled:
@@ -660,7 +660,7 @@ class PluginSourceService:
         target_entry: CatalogPluginEntry | None = None
         source_snapshot = None
         async with self.app_context.storage.transaction() as session:
-            source = await self.app_context.storage.plugin_source_repo.get_source(
+            source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
             )
             if source is not None:
@@ -718,8 +718,8 @@ class PluginSourceService:
                 max_bytes=max_bytes,
             )
             if target_entry.kind == "theme":
-                from ...core.files import atomic_stream_file, resolve_contained_path
-                from ...web.routers.themes import (
+                from ..core.files import atomic_stream_file, resolve_contained_path
+                from ..web.routers.themes import (
                     _get_themes_dir,
                     normalize_theme_filename,
                     validate_theme_css,
@@ -753,7 +753,7 @@ class PluginSourceService:
                 await run_in_thread(_install_theme)
                 async with self.app_context.storage.write_lock:
                     async with self.app_context.storage.transaction() as session:
-                        await self.app_context.storage.plugin_source_repo.upsert_installation(
+                        await self.app_context.storage.marketplace_repo.upsert_installation(
                             session,
                             plugin_name=f"theme:{theme_name}",
                             source_id=source_snapshot.id,
@@ -795,7 +795,7 @@ class PluginSourceService:
 
         async with self.app_context.storage.write_lock:
             async with self.app_context.storage.transaction() as session:
-                await self.app_context.storage.plugin_source_repo.upsert_installation(
+                await self.app_context.storage.marketplace_repo.upsert_installation(
                     session,
                     plugin_name=upload_result.plugin_name,
                     source_id=source_snapshot.id,
@@ -833,7 +833,7 @@ class PluginSourceService:
         """Upgrade a tracked plugin or theme from its configured source."""
         resolved_kind: ItemKind = kind or "plugin"
         async with self.app_context.storage.transaction() as session:
-            repo = self.app_context.storage.plugin_source_repo
+            repo = self.app_context.storage.marketplace_repo
             if kind == "theme":
                 inst = await repo.get_installation(session, f"theme:{plugin_name}")
             elif kind == "plugin":

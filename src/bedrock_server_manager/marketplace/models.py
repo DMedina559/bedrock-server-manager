@@ -1,4 +1,4 @@
-"""Domain models for plugin marketplace sources and catalog entries."""
+"""Domain models for BSM Marketplace sources and catalog entries."""
 
 from __future__ import annotations
 

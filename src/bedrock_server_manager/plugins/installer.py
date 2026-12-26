@@ -557,7 +557,7 @@ async def delete_user_plugin(
                 )
             async with plugin_manager.storage.write_lock:
                 async with plugin_manager.storage.transaction() as session:
-                    await plugin_manager.storage.plugin_source_repo.delete_installation(
+                    await plugin_manager.storage.marketplace_repo.delete_installation(
                         session, validated_name
                     )
         finally:

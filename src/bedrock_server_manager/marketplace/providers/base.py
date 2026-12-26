@@ -1,4 +1,4 @@
-"""Abstract base interface for plugin marketplace source providers."""
+"""Abstract base interface for BSM Marketplace source providers."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ from ..models import (
 )
 
 if TYPE_CHECKING:
-    from ....db.models import PluginSource
+    from ...db.models import MarketplaceSource
 
 
-class PluginSourceProvider(ABC):
+class MarketplaceSourceProvider(ABC):
     """Base contract for fetching catalogs and artifacts from a plugin source."""
 
     source_type: str
@@ -31,7 +31,7 @@ class PluginSourceProvider(ABC):
     @abstractmethod
     async def fetch_catalog(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         *,
         token: str | None = None,
         etag: str | None = None,
@@ -41,7 +41,7 @@ class PluginSourceProvider(ABC):
     @abstractmethod
     async def download_artifact(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,

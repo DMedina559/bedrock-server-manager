@@ -11,14 +11,14 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 import aiohttp
 
-from ....core.files import FileSizeLimitError, validate_archive
-from ....error import UserInputError
-from ....utils.threads import run_in_thread
-from ...installer import (
+from ...core.files import FileSizeLimitError, validate_archive
+from ...error import UserInputError
+from ...plugins.installer import (
     MAX_PLUGIN_ARCHIVE_ENTRIES,
     MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
     validate_plugin_identifier,
 )
+from ...utils.threads import run_in_thread
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -33,10 +33,10 @@ from ..security import (
     validate_remote_url,
     verify_sha256,
 )
-from .base import PluginSourceProvider
+from .base import MarketplaceSourceProvider
 
 if TYPE_CHECKING:
-    from ....db.models import PluginSource
+    from ...db.models import MarketplaceSource
 
 DEFAULT_GITHUB_API_BASE = "https://api.github.com"
 _GITHUB_ALLOWED_HOSTS = frozenset(
@@ -95,7 +95,7 @@ def _parse_github_manifest_items(
         if not plugin_id:
             continue
         if kind == "theme":
-            from ....web.routers.themes import _validate_theme_stem
+            from ...web.routers.themes import _validate_theme_stem
 
             _validate_theme_stem(plugin_id)
         else:
@@ -265,7 +265,7 @@ def _repack_zipball(
         ) from error
 
 
-class GitHubSourceProvider(PluginSourceProvider):
+class GitHubSourceProvider(MarketplaceSourceProvider):
     """Fetch plugin catalogs and artifacts from public or private GitHub repositories."""
 
     source_type = "github"
@@ -405,7 +405,7 @@ class GitHubSourceProvider(PluginSourceProvider):
 
     async def fetch_catalog(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         *,
         token: str | None = None,
         etag: str | None = None,
@@ -584,7 +584,7 @@ class GitHubSourceProvider(PluginSourceProvider):
 
     async def download_artifact(
         self,
-        source: "PluginSource",
+        source: "MarketplaceSource",
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,
@@ -593,7 +593,7 @@ class GitHubSourceProvider(PluginSourceProvider):
     ) -> DownloadedArtifact:
         repo_slug = validate_github_repo(source.location)
         if entry.kind == "theme":
-            from ....web.routers.themes import _validate_theme_stem
+            from ...web.routers.themes import _validate_theme_stem
 
             plugin_id = _validate_theme_stem(entry.plugin_id)
         else:

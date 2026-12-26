@@ -11,14 +11,14 @@ import pytest
 from aiohttp import web
 
 from bedrock_server_manager.error import UserInputError
-from bedrock_server_manager.plugins.sources.credentials import (
+from bedrock_server_manager.marketplace.credentials import (
     has_source_token,
     load_source_token,
 )
-from bedrock_server_manager.plugins.sources.providers.github import (
+from bedrock_server_manager.marketplace.providers.github import (
     GitHubSourceProvider,
 )
-from bedrock_server_manager.plugins.sources.security import (
+from bedrock_server_manager.marketplace.security import (
     compare_versions,
     is_update_available,
     is_version_compatible,
@@ -120,7 +120,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Create local source
     created = await admin_auth_client.post(
-        "/api/plugins/sources",
+        "/api/marketplace/sources",
         json={
             "name": "Local Dev",
             "source_type": "local",
@@ -138,7 +138,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Duplicate source name returns 409
     dup_src = await admin_auth_client.post(
-        "/api/plugins/sources",
+        "/api/marketplace/sources",
         json={
             "name": "Local Dev",
             "source_type": "local",
@@ -149,7 +149,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
     assert dup_src.status_code == 409
 
     # Browse marketplace
-    market = await admin_auth_client.get("/api/plugins/marketplace")
+    market = await admin_auth_client.get("/api/marketplace/catalog")
     assert market.status_code == 200
     plugins = {p["plugin_id"]: p for p in market.json()["plugins"]}
     assert set(plugins) == {"market_sample", "market_pkg"}
@@ -159,7 +159,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Install standalone plugin from source
     inst = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "market_sample"},
     )
     assert inst.status_code == 200, inst.text
@@ -172,14 +172,14 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Duplicate install without overwrite returns 409
     dup_inst = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "market_sample"},
     )
     assert dup_inst.status_code == 409
 
     # Install package directory plugin (repacked as zip internally)
     inst_pkg = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "market_pkg"},
     )
     assert inst_pkg.status_code == 200, inst_pkg.text
@@ -197,22 +197,22 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
     (local_dir / "market_sample.py").write_text(
         STANDALONE_TEMPLATE.format(version="2.0.0"), encoding="utf-8"
     )
-    synced = await admin_auth_client.post(f"/api/plugins/sources/{source_id}/sync")
+    synced = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
     assert synced.status_code == 200
 
-    market_after = await admin_auth_client.get("/api/plugins/marketplace")
+    market_after = await admin_auth_client.get("/api/marketplace/catalog")
     plugins_after = {p["plugin_id"]: p for p in market_after.json()["plugins"]}
     assert plugins_after["market_sample"]["installed"] is True
     assert plugins_after["market_sample"]["installed_version"] == "1.0.0"
     assert plugins_after["market_sample"]["update_available"] is True
 
     # 1-click upgrade
-    upgraded = await admin_auth_client.post("/api/plugins/market_sample/upgrade")
+    upgraded = await admin_auth_client.post("/api/marketplace/market_sample/upgrade")
     assert upgraded.status_code == 200, upgraded.text
     assert upgraded.json()["version"] == "2.0.0"
 
     # After upgrade, update_available is False
-    market_upgraded = await admin_auth_client.get("/api/plugins/marketplace")
+    market_upgraded = await admin_auth_client.get("/api/marketplace/catalog")
     plugins_up = {p["plugin_id"]: p for p in market_upgraded.json()["plugins"]}
     assert plugins_up["market_sample"]["update_available"] is False
     assert plugins_up["market_sample"]["installed_version"] == "2.0.0"
@@ -225,14 +225,16 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Update & delete source
     patched = await admin_auth_client.patch(
-        f"/api/plugins/sources/{source_id}",
+        f"/api/marketplace/sources/{source_id}",
         json={"name": "Local Dev Renamed", "enabled": False},
     )
     assert patched.status_code == 200
     assert patched.json()["source"]["name"] == "Local Dev Renamed"
     assert patched.json()["source"]["enabled"] is False
 
-    deleted_src = await admin_auth_client.delete(f"/api/plugins/sources/{source_id}")
+    deleted_src = await admin_auth_client.delete(
+        f"/api/marketplace/sources/{source_id}"
+    )
     assert deleted_src.status_code == 200
 
 
@@ -268,7 +270,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
     (local_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
 
     res = await admin_auth_client.post(
-        "/api/plugins/sources",
+        "/api/marketplace/sources",
         json={
             "name": "Manifest Source",
             "source_type": "local",
@@ -281,7 +283,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
 
     # min_bsm_version mismatch blocks without force=True
     blocked = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "compat_plugin"},
     )
     assert blocked.status_code == 400
@@ -289,7 +291,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
 
     # Succeeds with force=True (and verifies good SHA-256)
     forced = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "compat_plugin", "force": True},
     )
     assert forced.status_code == 200
@@ -297,7 +299,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
 
     # Bad SHA-256 is rejected
     bad = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "bad_hash"},
     )
     assert bad.status_code == 400
@@ -373,13 +375,13 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
     try:
         port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
         base_url = f"http://127.0.0.1:{port}"
-        app_context.plugin_sources.register_provider(
+        app_context.marketplace.register_provider(
             GitHubSourceProvider(api_base_url=base_url, allow_insecure_local=True)
         )
 
         # 1. Private repo via Releases + PAT
         created = await admin_auth_client.post(
-            "/api/plugins/sources",
+            "/api/marketplace/sources",
             json={
                 "name": "Private GitHub",
                 "source_type": "github",
@@ -400,11 +402,11 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
         )
 
         # Non-forced sync exercises ETag 304 without error
-        await app_context.plugin_sources.sync_source(source_id, force=False)
+        await app_context.marketplace.sync_source(source_id, force=False)
 
         # Install release asset (and verify redirect did NOT receive Authorization header)
         inst = await admin_auth_client.post(
-            "/api/plugins/marketplace/install",
+            "/api/marketplace/install",
             json={"source_id": source_id, "plugin_id": "private_rel"},
         )
         assert inst.status_code == 200, inst.text
@@ -413,7 +415,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
         # Clear token via PATCH
         cleared = await admin_auth_client.patch(
-            f"/api/plugins/sources/{source_id}",
+            f"/api/marketplace/sources/{source_id}",
             json={"clear_token": True},
         )
         assert cleared.status_code == 200
@@ -422,7 +424,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
         # 2. Branch/zipball fallback repo
         branch_src = await admin_auth_client.post(
-            "/api/plugins/sources",
+            "/api/marketplace/sources",
             json={
                 "name": "Branch Repo",
                 "source_type": "github",
@@ -435,7 +437,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
         branch_id = branch_src.json()["source"]["id"]
 
         inst_branch = await admin_auth_client.post(
-            "/api/plugins/marketplace/install",
+            "/api/marketplace/install",
             json={"source_id": branch_id, "plugin_id": "branch_plugin"},
         )
         assert inst_branch.status_code == 200, inst_branch.text
@@ -448,7 +450,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
 async def test_non_admin_cannot_manage_plugin_sources(auth_client, tmp_path):
     resp = await auth_client.post(
-        "/api/plugins/sources",
+        "/api/marketplace/sources",
         json={
             "name": "Blocked",
             "source_type": "local",
@@ -460,7 +462,7 @@ async def test_non_admin_cannot_manage_plugin_sources(auth_client, tmp_path):
 
 
 def test_local_ast_discovery_resolves_plugin_scope_and_module_constants(tmp_path):
-    from bedrock_server_manager.plugins.sources.providers.local import (
+    from bedrock_server_manager.marketplace.providers.local import (
         _extract_ast_plugin_metadata,
     )
 
@@ -534,7 +536,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # Without allow_insecure=True, http:// and loopback URLs are rejected
         rejected = await admin_auth_client.post(
-            "/api/plugins/sources",
+            "/api/marketplace/sources",
             json={
                 "name": "Rejected HTTP",
                 "source_type": "http_catalog",
@@ -546,7 +548,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # Even with allow_insecure=True, cloud link-local metadata IP is still blocked
         metadata_blocked = await admin_auth_client.post(
-            "/api/plugins/sources",
+            "/api/marketplace/sources",
             json={
                 "name": "Blocked Metadata",
                 "source_type": "http_catalog",
@@ -559,7 +561,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # With allow_insecure=True, self-hosted HTTP/LAN catalog works end-to-end
         created = await admin_auth_client.post(
-            "/api/plugins/sources",
+            "/api/marketplace/sources",
             json={
                 "name": "HTTP Registry",
                 "source_type": "http_catalog",
@@ -576,7 +578,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # Install with enable=True
         inst = await admin_auth_client.post(
-            "/api/plugins/marketplace/install",
+            "/api/marketplace/install",
             json={
                 "source_id": source_id,
                 "plugin_id": "http_sample",
@@ -587,7 +589,7 @@ async def test_http_catalog_provider_and_install_with_enable(
         assert inst.json()["enabled"] is True
         assert inst.json()["sha256"] == plugin_sha
 
-        market = await admin_auth_client.get("/api/plugins/marketplace")
+        market = await admin_auth_client.get("/api/marketplace/catalog")
         plugins = {p["plugin_id"]: p for p in market.json()["plugins"]}
         assert plugins["http_sample"]["installed"] is True
         assert plugins["http_sample"]["installed_enabled"] is True
@@ -625,7 +627,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
 
     created = await admin_auth_client.post(
-        "/api/plugins/sources",
+        "/api/marketplace/sources",
         json={
             "name": "Theme Market",
             "source_type": "local",
@@ -637,7 +639,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     source_id = created.json()["source"]["id"]
 
     # Filter marketplace by kind=theme
-    market = await admin_auth_client.get("/api/plugins/marketplace?kind=theme")
+    market = await admin_auth_client.get("/api/marketplace/catalog?kind=theme")
     assert market.status_code == 200
     items = market.json()["plugins"]
     assert len(items) == 1
@@ -647,7 +649,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
 
     # Install theme
     inst = await admin_auth_client.post(
-        "/api/plugins/marketplace/install",
+        "/api/marketplace/install",
         json={
             "source_id": source_id,
             "plugin_id": "amethyst_test",
@@ -667,13 +669,13 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     catalog["items"][0]["version"] = "2.0.0"
     catalog["items"][0]["sha256"] = hashlib.sha256(css_v2.encode("utf-8")).hexdigest()
     (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
-    await admin_auth_client.post(f"/api/plugins/sources/{source_id}/sync")
+    await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
 
-    market_v2 = await admin_auth_client.get("/api/plugins/marketplace?kind=theme")
+    market_v2 = await admin_auth_client.get("/api/marketplace/catalog?kind=theme")
     assert market_v2.json()["plugins"][0]["update_available"] is True
 
     upgraded = await admin_auth_client.post(
-        "/api/plugins/amethyst_test/upgrade",
+        "/api/marketplace/amethyst_test/upgrade",
         json={"kind": "theme"},
     )
     assert upgraded.status_code == 200, upgraded.text
@@ -683,6 +685,6 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     deleted = await admin_auth_client.delete("/api/themes/amethyst_test")
     assert deleted.status_code == 200
     market_after_del = await admin_auth_client.get(
-        "/api/plugins/marketplace?kind=theme"
+        "/api/marketplace/catalog?kind=theme"
     )
     assert market_after_del.json()["plugins"][0]["installed"] is False

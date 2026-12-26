@@ -26,9 +26,9 @@ if TYPE_CHECKING:
     from .diagnostics.service import Diagnostics
     from .events import EventBus
     from .events.operations import OperationService
+    from .marketplace.service import MarketplaceService
     from .plugins.api_bridge import AppAPI
     from .plugins.plugin_manager import PluginManager
-    from .plugins.sources.service import PluginSourceService
     from .services.metrics_service import MetricsService, ResourceMonitor
     from .services.plugin_service import PluginService
     from .services.server_service import ServerService
@@ -103,7 +103,7 @@ class AppContext:
         self._session_service = None
         self._trusted_device_service = None
         self._credentials: Optional["CredentialsService"] = None
-        self._plugin_sources: Optional["PluginSourceService"] = None
+        self._marketplace: Optional["MarketplaceService"] = None
 
     async def load(self):
         """Load the application context by initializing the settings, AppState, and
@@ -1091,13 +1091,13 @@ class AppContext:
         return self._credentials
 
     @property
-    def plugin_sources(self) -> "PluginSourceService":
-        """Dedicated plugin marketplace and sources subsystem."""
-        if self._plugin_sources is None:
-            from .plugins.sources.service import PluginSourceService
+    def marketplace(self) -> "MarketplaceService":
+        """Dedicated BSM Marketplace and sources subsystem."""
+        if self._marketplace is None:
+            from .marketplace.service import MarketplaceService
 
-            self._plugin_sources = PluginSourceService(self)
-        return self._plugin_sources
+            self._marketplace = MarketplaceService(self)
+        return self._marketplace
 
     @property
     def user_service(self) -> "UserService":

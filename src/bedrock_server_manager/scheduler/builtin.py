@@ -250,28 +250,28 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
 
     from pydantic import BaseModel, ConfigDict, Field
 
-    class SyncPluginSourcesScheduleOptions(BaseModel):
+    class SyncMarketplaceSourcesScheduleOptions(BaseModel):
         model_config = ConfigDict(extra="forbid")
         force: bool = Field(
             default=False,
-            description="Force-refresh all enabled plugin sources even if cached catalogs are still fresh.",
+            description="Force-refresh all enabled BSM Marketplace sources even if cached catalogs are still fresh.",
         )
 
-    async def _sync_plugin_sources_handler(
+    async def _sync_marketplace_sources_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
         del server_name
         force = bool(options.get("force", False))
-        await scheduler.context.plugin_sources.sync_all_sources(force=force)
+        await scheduler.context.marketplace.sync_all_sources(force=force)
 
     scheduler.tasks.register(
-        "system:sync_plugin_sources",
-        _sync_plugin_sources_handler,
+        "system:sync_marketplace_sources",
+        _sync_marketplace_sources_handler,
         owner="application",
-        options_model=SyncPluginSourcesScheduleOptions,
+        options_model=SyncMarketplaceSourcesScheduleOptions,
         timeout_seconds=None,
         requires_server_lock=False,
         manage_server_lock=False,
         exclude_unset_options=True,
-        description="Sync all enabled plugin marketplace sources and check for updates.",
+        description="Sync all enabled BSM Marketplace sources and check for updates.",
     )

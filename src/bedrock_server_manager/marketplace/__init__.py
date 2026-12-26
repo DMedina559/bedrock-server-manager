@@ -1,4 +1,4 @@
-"""Plugin marketplace sources subsystem."""
+"""BSM Marketplace subsystem."""
 
 from .models import (
     CatalogPluginEntry,
@@ -6,12 +6,12 @@ from .models import (
     SourceMode,
     SourceType,
 )
-from .service import PluginSourceService
+from .service import MarketplaceService
 
 __all__ = [
     "CatalogPluginEntry",
     "DownloadedArtifact",
-    "PluginSourceService",
+    "MarketplaceService",
     "SourceMode",
     "SourceType",
 ]

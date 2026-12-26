@@ -1,4 +1,4 @@
-"""Private credential storage for plugin source authentication tokens."""
+"""Private credential storage for BSM Marketplace source authentication tokens."""
 
 from __future__ import annotations
 
@@ -6,15 +6,15 @@ import json
 import re
 from pathlib import Path
 
-from ...credentials.storage import (
+from ..credentials.storage import (
     CREDENTIALS_DIR_NAME,
     atomic_json,
     private_directory,
 )
-from ...error import ConfigurationError, UserInputError
+from ..error import ConfigurationError, UserInputError
 
 _SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_SOURCE_CREDENTIALS_SUBDIR = "plugin_sources"
+_SOURCE_CREDENTIALS_SUBDIR = "marketplace_sources"
 
 
 def _source_credentials_dir(config_dir: str | Path) -> Path:
