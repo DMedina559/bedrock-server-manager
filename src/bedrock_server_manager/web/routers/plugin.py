@@ -218,18 +218,27 @@ async def post_upload_plugin(
     operation_id="delete_plugin",
     response_model=DeletePluginResponse,
 )
+@describe_access(
+    "permission",
+    additional_checks=["purge-credentials-permission"],
+)
 async def delete_plugin(
+    request: Request,
     plugin_name: str,
     purge_credentials: bool = Query(
         default=False,
         description="Also permanently delete stored credentials for this plugin.",
     ),
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+        require_permissions, scopes=[Permission.PLUGINS_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> DeletePluginResponse:
     """Delete a user-installed plugin or revert a built-in plugin override."""
+    if purge_credentials:
+        await require_context_permission(
+            request, current_user, Permission.CREDENTIALS_DELETE
+        )
     try:
         result = await delete_user_plugin(
             app_context.plugin_manager,

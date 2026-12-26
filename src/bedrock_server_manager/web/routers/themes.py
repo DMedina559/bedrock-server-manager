@@ -108,7 +108,7 @@ async def post_upload_theme(
         description="Overwrite an existing custom theme with the same name.",
     ),
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.SETTINGS_MANAGE]
+        require_permissions, scopes=[Permission.THEMES_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> ThemeUploadResponse:
@@ -193,7 +193,7 @@ async def post_upload_theme(
 async def delete_theme(
     theme_name: str,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.SETTINGS_MANAGE]
+        require_permissions, scopes=[Permission.THEMES_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> BaseApiResponse:

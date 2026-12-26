@@ -245,7 +245,7 @@ async def delete_content_file(
     category: ContentCategory,
     filename: str,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.CONTENT_MANAGE]
+        require_permissions, scopes=[Permission.CONTENT_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> BaseApiResponse:

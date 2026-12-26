@@ -430,7 +430,7 @@ async def test_custom_zip_routes_enforce_permissions(
         )
     ).status_code == 403
 
-    # Scoped token with downloads:manage can upload and delete.
+    # Scoped token with downloads:manage can upload, but cannot delete without downloads:delete.
     manage_token = await admin_auth_client.post(
         "/api/account/tokens",
         json={"name": "Downloads Manage", "permissions": ["downloads:manage"]},
@@ -447,5 +447,17 @@ async def test_custom_zip_routes_enforce_permissions(
     assert (
         await admin_auth_client.delete(
             f"/api/downloads/custom/{archive_name}", headers=manage_headers
+        )
+    ).status_code == 403
+
+    delete_token = await admin_auth_client.post(
+        "/api/account/tokens",
+        json={"name": "Downloads Delete", "permissions": ["downloads:delete"]},
+    )
+    assert delete_token.status_code == 201, delete_token.text
+    delete_headers = {"Authorization": f"Bearer {delete_token.json()['token']}"}
+    assert (
+        await admin_auth_client.delete(
+            f"/api/downloads/custom/{archive_name}", headers=delete_headers
         )
     ).status_code == 200

@@ -1112,7 +1112,7 @@ async def test_github_release_manifest_redirect_strips_pat_and_blocks_cross_repo
         await runner.cleanup()
 
 
-async def test_theme_install_and_upgrade_require_settings_manage_permission(
+async def test_marketplace_theme_and_delete_permissions(
     admin_auth_client, app_context, tmp_path
 ):
     from bedrock_server_manager.permissions import Permission
@@ -1151,8 +1151,52 @@ async def test_theme_install_and_upgrade_require_settings_manage_permission(
         encoding="utf-8",
     )
 
+    async def _token_headers(name: str, perms: list[Permission]) -> dict[str, str]:
+        resp = await admin_auth_client.post(
+            "/api/account/tokens", json={"name": name, "permissions": perms}
+        )
+        assert resp.status_code == 201, resp.text
+        return {"Authorization": f"Bearer {resp.json()['token']}"}
+
+    read_headers = await _token_headers("market-read", [Permission.MARKETPLACE_READ])
+    manage_headers = await _token_headers(
+        "market-manage", [Permission.MARKETPLACE_READ, Permission.MARKETPLACE_MANAGE]
+    )
+    delete_market_headers = await _token_headers(
+        "market-delete", [Permission.MARKETPLACE_DELETE]
+    )
+    plugin_headers = await _token_headers(
+        "plugin-only", [Permission.MARKETPLACE_READ, Permission.PLUGINS_MANAGE]
+    )
+    plugin_del_headers = await _token_headers(
+        "plugin-delete", [Permission.PLUGINS_DELETE]
+    )
+    theme_headers = await _token_headers(
+        "theme-only", [Permission.MARKETPLACE_READ, Permission.THEMES_MANAGE]
+    )
+    theme_del_headers = await _token_headers("theme-delete", [Permission.THEMES_DELETE])
+
+    # marketplace:read can browse, cannot create sources.
+    assert (
+        await admin_auth_client.get("/api/marketplace/sources", headers=read_headers)
+    ).status_code == 200
+    assert (
+        await admin_auth_client.post(
+            "/api/marketplace/sources",
+            headers=read_headers,
+            json={
+                "name": "Denied Source",
+                "source_type": "local",
+                "mode": "catalog",
+                "location": str(market_dir),
+            },
+        )
+    ).status_code == 403
+
+    # marketplace:manage can create & sync sources, cannot delete them.
     created = await admin_auth_client.post(
         "/api/marketplace/sources",
+        headers=manage_headers,
         json={
             "name": "Perm Market",
             "source_type": "local",
@@ -1162,28 +1206,11 @@ async def test_theme_install_and_upgrade_require_settings_manage_permission(
     )
     assert created.status_code == 201, created.text
     source_id = created.json()["source"]["id"]
-
-    # Create a token with ONLY plugins:read + plugins:manage (NO settings:manage).
-    plugin_tok_resp = await admin_auth_client.post(
-        "/api/account/tokens",
-        json={
-            "name": "plugin-only",
-            "permissions": [Permission.PLUGINS_READ, Permission.PLUGINS_MANAGE],
-        },
-    )
-    assert plugin_tok_resp.status_code == 201, plugin_tok_resp.text
-    plugin_headers = {"Authorization": f"Bearer {plugin_tok_resp.json()['token']}"}
-
-    # Create a token with ONLY plugins:read + settings:manage (NO plugins:manage).
-    theme_tok_resp = await admin_auth_client.post(
-        "/api/account/tokens",
-        json={
-            "name": "theme-only",
-            "permissions": [Permission.PLUGINS_READ, Permission.SETTINGS_MANAGE],
-        },
-    )
-    assert theme_tok_resp.status_code == 201, theme_tok_resp.text
-    theme_headers = {"Authorization": f"Bearer {theme_tok_resp.json()['token']}"}
+    assert (
+        await admin_auth_client.delete(
+            f"/api/marketplace/sources/{source_id}", headers=manage_headers
+        )
+    ).status_code == 403
 
     # Plugin-only token cannot install a theme (explicit or unspecified kind).
     for body in (
@@ -1195,23 +1222,38 @@ async def test_theme_install_and_upgrade_require_settings_manage_permission(
         )
         assert denied.status_code == 403, denied.text
 
-    # Plugin-only token CAN install a plugin.
+    # Plugin-only token CAN install a plugin, but cannot delete it without plugins:delete.
     ok_plug = await admin_auth_client.post(
         "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "perm_plug", "kind": "plugin"},
         headers=plugin_headers,
     )
     assert ok_plug.status_code == 200, ok_plug.text
+    assert (
+        await admin_auth_client.delete("/api/plugins/perm_plug", headers=plugin_headers)
+    ).status_code == 403
 
-    # Theme-only token cannot install a plugin.
+    # plugins:delete cannot purge credentials without credentials:delete (non-delegatable).
+    assert (
+        await admin_auth_client.delete(
+            "/api/plugins/perm_plug?purge_credentials=true",
+            headers=plugin_del_headers,
+        )
+    ).status_code == 403
+    assert (
+        await admin_auth_client.delete(
+            "/api/plugins/perm_plug", headers=plugin_del_headers
+        )
+    ).status_code == 200
+
+    # Theme-only token cannot install a plugin, CAN install/upgrade themes, cannot delete themes.
     denied_plug = await admin_auth_client.post(
         "/api/marketplace/install",
-        json={"source_id": source_id, "plugin_id": "perm_plug", "overwrite": True},
+        json={"source_id": source_id, "plugin_id": "perm_plug"},
         headers=theme_headers,
     )
     assert denied_plug.status_code == 403, denied_plug.text
 
-    # Theme-only token CAN install and upgrade a theme.
     ok_theme = await admin_auth_client.post(
         "/api/marketplace/install",
         json={"source_id": source_id, "plugin_id": "perm_theme", "kind": "theme"},
@@ -1219,19 +1261,35 @@ async def test_theme_install_and_upgrade_require_settings_manage_permission(
     )
     assert ok_theme.status_code == 200, ok_theme.text
 
-    denied_upgrade = await admin_auth_client.post(
-        "/api/marketplace/perm_theme/upgrade",
-        json={"kind": "theme"},
-        headers=plugin_headers,
-    )
-    assert denied_upgrade.status_code == 403, denied_upgrade.text
+    assert (
+        await admin_auth_client.post(
+            "/api/marketplace/perm_theme/upgrade",
+            json={"kind": "theme"},
+            headers=plugin_headers,
+        )
+    ).status_code == 403
+    assert (
+        await admin_auth_client.post(
+            "/api/marketplace/perm_theme/upgrade",
+            json={"kind": "theme"},
+            headers=theme_headers,
+        )
+    ).status_code == 200
+    assert (
+        await admin_auth_client.delete("/api/themes/perm_theme", headers=theme_headers)
+    ).status_code == 403
+    assert (
+        await admin_auth_client.delete(
+            "/api/themes/perm_theme", headers=theme_del_headers
+        )
+    ).status_code == 200
 
-    ok_upgrade = await admin_auth_client.post(
-        "/api/marketplace/perm_theme/upgrade",
-        json={"kind": "theme"},
-        headers=theme_headers,
-    )
-    assert ok_upgrade.status_code == 200, ok_upgrade.text
+    # marketplace:delete can delete the source.
+    assert (
+        await admin_auth_client.delete(
+            f"/api/marketplace/sources/{source_id}", headers=delete_market_headers
+        )
+    ).status_code == 200
 
 
 async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(

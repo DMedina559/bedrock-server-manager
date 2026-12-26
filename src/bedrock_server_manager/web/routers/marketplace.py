@@ -33,7 +33,7 @@ router = APIRouter(
 
 MARKETPLACE_ITEM_PERMISSIONS: dict[ItemKind, Permission] = {
     "plugin": Permission.PLUGINS_MANAGE,
-    "theme": Permission.SETTINGS_MANAGE,
+    "theme": Permission.THEMES_MANAGE,
 }
 
 MARKETPLACE_ITEM_ACCESS = [
@@ -45,14 +45,14 @@ MARKETPLACE_ITEM_ACCESS = [
     {
         "condition": "kind=theme",
         "schemes": ["OAuth2PasswordBearer", "APIKeyCookie", "IntegrationToken"],
-        "permissions": [Permission.SETTINGS_MANAGE],
+        "permissions": [Permission.THEMES_MANAGE],
     },
 ]
 
 
 async def _require_any_marketplace_manage(request: Request, user: UserResponse) -> None:
     """Require at least plugin or theme management permission before probing an unspecified kind."""
-    for perm in (Permission.PLUGINS_MANAGE, Permission.SETTINGS_MANAGE):
+    for perm in (Permission.PLUGINS_MANAGE, Permission.THEMES_MANAGE):
         try:
             await require_context_permission(request, user, perm)
             return
@@ -72,7 +72,7 @@ async def _require_any_marketplace_manage(request: Request, user: UserResponse) 
 )
 async def get_marketplace_sources(
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_READ]
+        require_permissions, scopes=[Permission.MARKETPLACE_READ]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> MarketplaceSourcesListResponse:
@@ -93,7 +93,7 @@ async def get_marketplace_sources(
 async def post_create_marketplace_source(
     payload: MarketplaceSourceCreatePayload,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+        require_permissions, scopes=[Permission.MARKETPLACE_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> MarketplaceSourceResponse:
@@ -134,7 +134,7 @@ async def post_create_marketplace_source(
 )
 async def post_sync_all_marketplace_sources(
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+        require_permissions, scopes=[Permission.MARKETPLACE_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> MarketplaceSourcesListResponse:
@@ -159,7 +159,7 @@ async def patch_update_marketplace_source(
     source_id: str,
     payload: MarketplaceSourceUpdatePayload,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+        require_permissions, scopes=[Permission.MARKETPLACE_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> MarketplaceSourceResponse:
@@ -196,7 +196,7 @@ async def patch_update_marketplace_source(
 async def delete_marketplace_source(
     source_id: str,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+        require_permissions, scopes=[Permission.MARKETPLACE_DELETE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> ActionResponse:
@@ -218,7 +218,7 @@ async def delete_marketplace_source(
 async def post_sync_marketplace_source(
     source_id: str,
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_MANAGE]
+        require_permissions, scopes=[Permission.MARKETPLACE_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> MarketplaceSourceResponse:
@@ -257,7 +257,7 @@ async def get_marketplace_catalog(
         description="Optional item kind filter ('plugin' or 'theme').",
     ),
     current_user: UserResponse = Security(
-        require_permissions, scopes=[Permission.PLUGINS_READ]
+        require_permissions, scopes=[Permission.MARKETPLACE_READ]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> MarketplaceCatalogResponse:
