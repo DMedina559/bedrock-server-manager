@@ -117,7 +117,12 @@ async def test_scheduler_management_explicitly_delegates_application_jobs(
     assert any(
         schedule.configuration.task == "world:reset" for schedule in snapshot.schedules
     )
-    assert (await admin_auth_client.delete(path, headers=headers)).status_code == 200
+    assert (await admin_auth_client.delete(path, headers=headers)).status_code == 403
+    del_token = await issue(admin_auth_client, ["scheduler:delete"])
+    del_headers = {"Authorization": f"Bearer {del_token['token']}"}
+    assert (
+        await admin_auth_client.delete(path, headers=del_headers)
+    ).status_code == 200
 
 
 async def test_server_log_http_and_socket_scopes_respect_token_server_ids(
