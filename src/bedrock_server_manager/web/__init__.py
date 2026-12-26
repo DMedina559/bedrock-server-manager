@@ -1,4 +1,5 @@
 # bedrock_server_manager/web/__init__.py
+from .app import create_app, create_web_app
 from .deps import (
     cookie_scheme,
     get_app_context,
@@ -11,6 +12,9 @@ from .deps import (
 )
 
 __all__ = [
+    # Application factories
+    "create_app",
+    "create_web_app",
     # Dependencies
     "get_current_user_optional",
     "get_current_user",

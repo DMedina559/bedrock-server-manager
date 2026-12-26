@@ -80,3 +80,41 @@ def create_web_app(
     configure_swagger(app)
     app_context.plugin_manager.bind_web_app(app)
     return app
+
+
+def create_app(
+    app_context: AppContext | None = None,
+    runtime: WebRuntime | None = None,
+    *,
+    config_dir: str | None = None,
+    data_dir: str | None = None,
+    db_url: str | None = None,
+    log_level: str | None = None,
+    configure_logging: bool = True,
+) -> FastAPI:
+    """Build a ready-to-serve FastAPI application, loading a fresh context if omitted.
+
+    Callable with zero arguments as an importable ASGI factory (for example,
+    ``uvicorn bedrock_server_manager.web.app:create_app --factory``) and reused
+    across consecutive runtime restart generations.
+    """
+    if app_context is None:
+        if configure_logging:
+            from ..logging import setup_logging
+
+            setup_logging(
+                force_reconfigure=False,
+                config_dir=config_dir,
+                log_level=log_level,
+            )
+        app_context = AppContext(
+            config_dir=config_dir,
+            data_dir=data_dir,
+            db_url=db_url,
+            log_level=log_level,
+        )
+        from ..utils.general import run_async, startup_checks
+
+        run_async(app_context.load())
+        startup_checks(app_context)
+    return create_web_app(app_context, runtime=runtime)
