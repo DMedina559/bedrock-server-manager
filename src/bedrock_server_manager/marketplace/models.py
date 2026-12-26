@@ -7,14 +7,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from .security import sanitize_external_url
 
 SourceType = Literal["local", "github", "http_catalog"]
 SourceMode = Literal["catalog", "repo"]
 ItemKind = Literal["plugin", "theme"]
 ArtifactType = Literal["py", "zip", "directory", "css"]
 
+MAX_DESCRIPTION_CHARS = 4_000
+MAX_RELEASE_NOTES_CHARS = 16_000
+
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 _CSS_RULE_RE = re.compile(r"([^{}]+)\{([^{}]+)\}", re.S)
 _CSS_VAR_RE = re.compile(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);")
 _PALETTE_KEYS = ("--bsm-page", "--bsm-surface", "--bsm-surface-raised", "--bsm-accent")
@@ -42,8 +48,9 @@ def sanitize_preview_colors(raw: Any) -> dict[str, list[str]]:
 
 def extract_theme_palette_from_css(text: str) -> dict[str, list[str]]:
     """Extract dark/light BSM palette swatches from a theme CSS stylesheet."""
+    stripped = _CSS_COMMENT_RE.sub("", text)
     palette: dict[str, list[str]] = {}
-    for selector, body in _CSS_RULE_RE.findall(text):
+    for selector, body in _CSS_RULE_RE.findall(stripped):
         sel_lower = selector.lower()
         mode: str | None = None
         if 'data-mode="dark"' in sel_lower or "data-mode='dark'" in sel_lower:
@@ -65,6 +72,44 @@ def extract_theme_palette_from_css(text: str) -> dict[str, list[str]]:
     if "dark" in palette or "light" in palette:
         palette.pop("default", None)
     return palette
+
+
+@dataclass(frozen=True)
+class SourceSnapshot:
+    """Immutable value snapshot of a marketplace source passed to providers."""
+
+    id: str
+    name: str
+    source_type: SourceType
+    mode: SourceMode
+    location: str
+    ref: str | None = None
+    enabled: bool = True
+    allow_insecure: bool = False
+    has_credentials: bool = False
+    etag: str | None = None
+
+    @classmethod
+    def from_orm(cls, source: Any) -> "SourceSnapshot":
+        """Create an immutable snapshot from a ``MarketplaceSource`` ORM record."""
+        source_type: SourceType = (
+            source.source_type
+            if source.source_type in {"local", "github", "http_catalog"}
+            else "local"
+        )
+        mode: SourceMode = "repo" if source.mode == "repo" else "catalog"
+        return cls(
+            id=str(source.id),
+            name=str(source.name),
+            source_type=source_type,
+            mode=mode,
+            location=str(source.location),
+            ref=source.ref,
+            enabled=bool(source.enabled),
+            allow_insecure=bool(getattr(source, "allow_insecure", False)),
+            has_credentials=bool(source.has_credentials),
+            etag=source.etag,
+        )
 
 
 class CatalogPluginEntry(BaseModel):
@@ -91,6 +136,32 @@ class CatalogPluginEntry(BaseModel):
     release_notes: str | None = None
     preview_colors: dict[str, list[str]] = Field(default_factory=dict)
 
+    @field_validator("homepage", "repository", "license_url", mode="before")
+    @classmethod
+    def _validate_external_urls(cls, value: Any) -> str | None:
+        return sanitize_external_url(value)
+
+    @field_validator("preview_colors", mode="before")
+    @classmethod
+    def _validate_preview_colors(cls, value: Any) -> dict[str, list[str]]:
+        return sanitize_preview_colors(value)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _bound_description(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        text = str(value)
+        return text[:MAX_DESCRIPTION_CHARS]
+
+    @field_validator("release_notes", mode="before")
+    @classmethod
+    def _bound_release_notes(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value)
+        return text[:MAX_RELEASE_NOTES_CHARS] if text else None
+
 
 class SourceFetchResult(BaseModel):
     """Result returned by a source provider when refreshing a catalog."""
@@ -102,7 +173,7 @@ class SourceFetchResult(BaseModel):
 
 @dataclass(frozen=True)
 class DownloadedArtifact:
-    """Staged artifact file ready to pass to the plugin installer."""
+    """Staged artifact file ready to pass to the plugin or theme installer."""
 
     filename: str
     path: Path

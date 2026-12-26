@@ -6,40 +6,59 @@ import hashlib
 import ipaddress
 import re
 import socket
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import urlparse
 
 from ..error import UserInputError
+from ..utils.threads import run_in_thread
 
 _GITHUB_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _VERSION_PART_RE = re.compile(r"(\d+|[A-Za-z]+)")
+_INVALID_REF_CHARS_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\#&%]")
+_CLOUD_METADATA_IPS = frozenset(
+    {
+        ipaddress.ip_address("169.254.169.254"),
+        ipaddress.ip_address("fd00:ec2::254"),
+    }
+)
+MAX_EXTERNAL_URL_LENGTH = 2048
+
+
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
 def validate_local_directory(location: str) -> Path:
-    """Validate and resolve a local filesystem plugin source directory."""
+    """Validate and resolve a local filesystem marketplace source directory."""
     raw = (location or "").strip()
-    if not raw or "\x00" in raw:
+    if not raw or _has_control_chars(raw):
         raise UserInputError("Local source path must be a non-empty directory path.")
     path = Path(raw).expanduser().resolve()
     if not path.exists():
-        raise UserInputError(f"Local plugin source directory does not exist: {path}")
+        raise UserInputError(
+            f"Local marketplace source directory does not exist: {path}"
+        )
     if not path.is_dir():
-        raise UserInputError(f"Local plugin source path is not a directory: {path}")
+        raise UserInputError(
+            f"Local marketplace source path is not a directory: {path}"
+        )
     return path
 
 
 def validate_github_repo(location: str) -> str:
     """Normalize and validate a GitHub repository reference to ``owner/repo``."""
     raw = (location or "").strip()
-    if not raw:
+    if not raw or _has_control_chars(raw):
         raise UserInputError("GitHub source location is required (e.g. 'owner/repo').")
 
     if raw.startswith(("http://", "https://")):
         parsed = urlparse(raw)
         if parsed.scheme != "https":
             raise UserInputError("GitHub repository URLs must use HTTPS.")
-        if parsed.hostname not in {"github.com", "www.github.com"}:
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if host not in {"github.com", "www.github.com"}:
             raise UserInputError(
                 "GitHub source URL must point to github.com (or use 'owner/repo')."
             )
@@ -73,19 +92,79 @@ def validate_github_repo(location: str) -> str:
     return slug
 
 
-def _is_disallowed_ip(ip_str: str) -> bool:
+def validate_git_ref(ref: str) -> str:
+    """Validate a Git branch, tag, or commit reference for safe URL usage."""
+    cleaned = (ref or "").strip()
+    if not cleaned or len(cleaned) > 255:
+        raise UserInputError("Git ref must be between 1 and 255 characters long.")
+    if (
+        _INVALID_REF_CHARS_RE.search(cleaned)
+        or ".." in cleaned
+        or "@{" in cleaned
+        or "//" in cleaned
+        or cleaned.startswith(("-", "/", "."))
+        or cleaned.endswith(("/", ".", ".lock"))
+    ):
+        raise UserInputError(f"Invalid Git ref '{ref}'.")
+    return cleaned
+
+
+def validate_relative_repo_path(path: str) -> str:
+    """Validate a repository-relative POSIX path without traversal or query injection."""
+    raw = (path or "").strip().replace("\\", "/")
+    if not raw or _has_control_chars(raw) or any(ch in raw for ch in ("?", "#", "&")):
+        raise UserInputError(f"Invalid repository path '{path}'.")
+    stripped = raw.lstrip("/")
+    posix = PurePosixPath(stripped)
+    if (
+        not stripped
+        or posix.is_absolute()
+        or any(part in {"", ".", ".."} for part in posix.parts)
+    ):
+        raise UserInputError(f"Invalid repository path '{path}'.")
+    return "/".join(posix.parts)
+
+
+def sanitize_external_url(raw: Any) -> str | None:
+    """Return a safe ``http://`` or ``https://`` metadata URL, or ``None`` if unsafe."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if (
+        not cleaned
+        or len(cleaned) > MAX_EXTERNAL_URL_LENGTH
+        or _has_control_chars(cleaned)
+    ):
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return None
+    if not parsed.hostname or parsed.username or parsed.password:
+        return None
+    return cleaned
+
+
+def _is_disallowed_ip(ip_str: str, *, allow_private_lan: bool = False) -> bool:
     try:
-        ip = ipaddress.ip_address(ip_str)
+        ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(ip_str)
     except ValueError:
         return True
-    return bool(
-        ip.is_private
-        or ip.is_loopback
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if (
+        ip in _CLOUD_METADATA_IPS
         or ip.is_link_local
         or ip.is_multicast
-        or ip.is_reserved
         or ip.is_unspecified
-    )
+    ):
+        return True
+    if allow_private_lan:
+        # Allow private/loopback/CGNAT addresses in explicit self-hosted opt-in mode,
+        # while still blocking non-private reserved ranges.
+        if ip.is_reserved and not (ip.is_private or ip.is_loopback):
+            return True
+        return False
+    return bool(not ip.is_global or ip.is_private or ip.is_loopback or ip.is_reserved)
 
 
 def validate_remote_url(
@@ -94,36 +173,31 @@ def validate_remote_url(
     allowed_hosts: set[str] | frozenset[str] | None = None,
     allow_insecure_local: bool = False,
 ) -> str:
-    """Validate that a remote URL uses HTTPS and does not target private/loopback IPs."""
+    """Validate that a remote URL uses HTTPS and does not target restricted IPs."""
     raw = (url or "").strip()
+    if not raw or _has_control_chars(raw):
+        raise UserInputError(
+            "Remote source URL is required and must not contain control characters."
+        )
     parsed = urlparse(raw)
-    if not allow_insecure_local and parsed.scheme != "https":
+    scheme = parsed.scheme.lower()
+    if not allow_insecure_local and scheme != "https":
         raise UserInputError(f"Remote source URL must use HTTPS: {raw}")
-    if parsed.scheme not in {"http", "https"}:
+    if scheme not in {"http", "https"}:
         raise UserInputError(f"Unsupported URL scheme: {parsed.scheme!r}")
     if parsed.username or parsed.password:
         raise UserInputError("Remote URLs must not contain embedded credentials.")
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         raise UserInputError("Remote URL must specify a hostname.")
-    if allowed_hosts is not None and host not in allowed_hosts:
-        raise UserInputError(f"Host '{host}' is not allowed for this source type.")
+    if allowed_hosts is not None:
+        normalized_allowed = {h.lower().rstrip(".") for h in allowed_hosts}
+        if host not in normalized_allowed:
+            raise UserInputError(f"Host '{host}' is not allowed for this source type.")
 
-    if allow_insecure_local:
-        # Even in self-hosted/LAN opt-in mode, block link-local cloud metadata ranges.
-        try:
-            ip = ipaddress.ip_address(host)
-        except ValueError:
-            ip = None
-        if ip is not None and (
-            ip.is_link_local or ip.is_multicast or ip.is_unspecified
-        ):
-            raise UserInputError(
-                f"Remote URL IP address '{host}' is not permitted (link-local or reserved)."
-            )
-        return raw
-
-    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+    if not allow_insecure_local and (
+        host in {"localhost", "localhost.localdomain"} or host.endswith(".local")
+    ):
         raise UserInputError(f"Remote URL host '{host}' is not permitted.")
 
     # Direct IP literal check first.
@@ -132,16 +206,23 @@ def validate_remote_url(
     except ValueError:
         pass
     else:
-        if _is_disallowed_ip(host):
+        if _is_disallowed_ip(host, allow_private_lan=allow_insecure_local):
+            reason = (
+                "link-local or reserved"
+                if allow_insecure_local
+                else "private, loopback, or restricted"
+            )
             raise UserInputError(
-                f"Remote URL IP address '{host}' is not permitted (private or loopback)."
+                f"Remote URL IP address '{host}' is not permitted ({reason})."
             )
         return raw
 
-    # Resolve hostname to guard against DNS rebinding to private networks.
+    # Resolve hostname to guard against DNS rebinding to restricted networks
+    # (including link-local cloud metadata IPs even in allow_insecure_local mode).
+    default_port = 443 if scheme == "https" else 80
     try:
         addr_infos = socket.getaddrinfo(
-            host, parsed.port or 443, type=socket.SOCK_STREAM
+            host, parsed.port or default_port, type=socket.SOCK_STREAM
         )
     except OSError:
         # Let the HTTP client report network/DNS resolution errors cleanly.
@@ -149,11 +230,28 @@ def validate_remote_url(
 
     for info in addr_infos:
         sockaddr = info[4]
-        if sockaddr and _is_disallowed_ip(str(sockaddr[0])):
+        if sockaddr and _is_disallowed_ip(
+            str(sockaddr[0]), allow_private_lan=allow_insecure_local
+        ):
             raise UserInputError(
                 f"Remote URL host '{host}' resolves to a restricted network address."
             )
     return raw
+
+
+async def validate_remote_url_async(
+    url: str,
+    *,
+    allowed_hosts: set[str] | frozenset[str] | None = None,
+    allow_insecure_local: bool = False,
+) -> str:
+    """Validate a remote URL off the asyncio event loop so DNS lookups do not block."""
+    return await run_in_thread(
+        validate_remote_url,
+        url,
+        allowed_hosts=allowed_hosts,
+        allow_insecure_local=allow_insecure_local,
+    )
 
 
 def compute_sha256(path: Path) -> str:
@@ -186,17 +284,23 @@ def _parse_version_key(raw: str) -> tuple[tuple[int, int, str], ...] | None:
         return None
     # Split off build metadata (+...)
     cleaned = cleaned.split("+", 1)[0]
-    # Separate prerelease marker if present (-alpha, b1, rc1, etc.)
     tokens = _VERSION_PART_RE.findall(cleaned)
-    if not tokens:
+    # Require a leading numeric segment so branch names like 'main' or 'dev' are
+    # treated as incomparable strings rather than ordered versions.
+    if not tokens or not tokens[0].isdigit():
         return None
     key: list[tuple[int, int, str]] = []
     for token in tokens:
         if token.isdigit():
             key.append((1, int(token), ""))
         else:
-            # Pre-release tags sort before numeric segments of equal prefix.
-            key.append((0, 0, token.lower()))
+            lower = token.lower()
+            if lower == "post":
+                # Post-release tags sort after the base release.
+                key.append((2, 0, lower))
+            else:
+                # Pre-release tags sort before numeric segments of equal prefix.
+                key.append((0, 0, lower))
     return tuple(key)
 
 

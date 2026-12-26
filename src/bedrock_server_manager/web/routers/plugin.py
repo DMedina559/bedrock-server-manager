@@ -17,7 +17,7 @@ from fastapi import (
 
 from ...api import plugins as plugins_api
 from ...context import AppContext
-from ...core.files import FileSizeLimitError
+from ...core.files import DEFAULT_PLUGIN_UPLOAD_BYTES, FileSizeLimitError
 from ...models import (
     DeletePluginResponse,
     GetPluginSettingsRequest,
@@ -45,7 +45,6 @@ from ..access_policy import Permission
 from ..authorization import server_collection
 from ..deps import get_app_context
 from ..deps.auth import require_context_permission, require_permissions
-from ..middleware.upload_limit import DEFAULT_PLUGIN_UPLOAD_BYTES
 from ..schemas import (
     PluginPagesResponse,
     UserResponse,
@@ -185,6 +184,12 @@ async def post_upload_plugin(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=str(error),
             ) from error
+        # Manual uploads supersede any previous marketplace provenance for this plugin.
+        async with app_context.storage.write_lock:
+            async with app_context.storage.transaction() as session:
+                await app_context.storage.marketplace_repo.delete_installation(
+                    session, result.plugin_name
+                )
         logger.info(
             "User '%s' uploaded %s plugin '%s' v%s (overrides_builtin=%s).",
             current_user.username,
