@@ -113,6 +113,10 @@ def run_web_server(
     debug: bool = False,
     *,
     reload: bool = False,
+    reload_dirs: list[str] | None = None,
+    reload_includes: list[str] | None = None,
+    reload_excludes: list[str] | None = None,
+    reload_delay: float = 0.25,
     hosting_mode: HostingMode = "direct",
     runtime: WebRuntime | None = None,
     host_controller: WebHostController | None = None,
@@ -124,9 +128,17 @@ def run_web_server(
         port=port,
         debug=debug,
         reload=reload,
+        reload_dirs=list(reload_dirs or ()),
+        reload_includes=list(reload_includes or ()),
+        reload_excludes=list(reload_excludes or ()),
+        reload_delay=reload_delay,
         hosting_mode=hosting_mode,
         instance_id=instance_id,
     )
+    if options.reload and options.hosting_mode != "direct":
+        from ..error import BSMError
+
+        raise BSMError("--reload is only supported in direct foreground mode.")
     restart_supported = not options.reload
     controller = host_controller or WebHostController(
         hosting_mode=options.hosting_mode,
@@ -141,6 +153,11 @@ def run_web_server(
     control = ControlFiles(current_context.config_dir, current_runtime)
     control.acquire()
     try:
+        if options.reload:
+            from .reload import run_reload_supervisor
+
+            run_reload_supervisor(current_context, options, control)
+            return
         while True:
             failed = False
             try:

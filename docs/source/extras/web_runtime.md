@@ -102,9 +102,42 @@ and retains records if graceful stop fails. `--force` permits verified process
 termination as a fallback, including legacy PID-only installations. Normal stops
 work on Windows without calling TerminateProcess. Force can interrupt cleanup.
 
-`--debug` enables Uvicorn debug logging. It does not start an automatic reload
-supervisor. Trusted forwarding sources are configured by `web.forwarded_allow_ips`
-(default `127.0.0.1`); configure your reverse proxy's address if needed.
+`--debug` enables Uvicorn debug logging without leaking HTTP tracebacks and
+does not start an automatic reload supervisor. Trusted forwarding sources are
+configured by `web.forwarded_allow_ips` (default `127.0.0.1`); configure your
+reverse proxy's address if needed.
+
+## Development reload mode
+
+For local Python development in foreground (`--mode direct`), pass `--reload`
+to run Uvicorn's source-reload supervisor backed by the importable
+`bedrock_server_manager.web.app:create_app` factory:
+
+```sh
+bedrock-server-manager web start --reload --debug
+bedrock-server-manager web start --reload --reload-dir ./src --reload-delay 0.5
+```
+
+- **Decoupled from `--debug`**: `--reload` is disabled by default and is
+  independent of `--debug` (which only increases log verbosity).
+- **Watch safeguards**: `--reload-dir` defaults to the installed
+  `bedrock_server_manager` package directory (never the current working
+  directory). Passing BSM's configuration or data directory directly is
+  rejected, and runtime/data paths plus volatile artifacts (`*.db*`, `*.log`,
+  `*.pid`, `*.lock`, `*.control.json`, archives, and server/world/backup
+  directories) are excluded automatically. Additional patterns can be provided
+  with `--reload-include`, `--reload-exclude`, and `--reload-delay`.
+- **Single-instance & lifecycle coordination**: The reload supervisor retains
+  the exclusive `runtime/web_server.lock` across worker reloads while each
+  worker publishes its active control record (`web_server.control.json`). In
+  reload mode, `GET /api/runtime` reports `reload_enabled: true` and
+  `restart_supported: false` (`POST /api/runtime/restart` returns HTTP 503),
+  while `POST /api/runtime/shutdown` and `web stop` coordinate clean shutdown
+  of both the worker and supervisor.
+- **Managed Bedrock servers**: File-save reloads skip tearing down running
+  managed Bedrock servers by default so active test servers stay up across code
+  edits; explicit shutdowns still perform full server cleanup.
+- **Foreground only**: `--reload` is rejected with `--mode detached`.
 
 ## Service supervision
 
