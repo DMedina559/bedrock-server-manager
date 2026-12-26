@@ -544,9 +544,9 @@ class GitHubSourceProvider(MarketplaceSourceProvider):
                     return SourceFetchResult(not_modified=True, etag=resp_etag or etag)
                 if status == 200 and manifest_data is not None:
                     raw_items = (
-                        manifest_data.get("plugins", [])
+                        manifest_data.get("items") or manifest_data.get("plugins", [])
                         if isinstance(manifest_data, dict)
-                        and "plugins" in manifest_data
+                        and ("items" in manifest_data or "plugins" in manifest_data)
                         else (
                             [manifest_data]
                             if isinstance(manifest_data, dict)
