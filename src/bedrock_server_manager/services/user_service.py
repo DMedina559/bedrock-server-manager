@@ -8,8 +8,16 @@ import time
 from typing import TYPE_CHECKING, Awaitable, Callable, Literal
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
+from ..db.models import (
+    AccessRevision,
+    AccountPermissions,
+    IntegrationToken,
+    LoginSession,
+    User,
+)
 from ..error import IncompleteOperationError, StorageError, UserInputError
 from ..failures import classify_failure
 from ..models.common import CommittedMutationResult, NewPassword
@@ -68,9 +76,7 @@ class UserService:
         event_name: str,
         keep_session_id: str | None = None,
     ) -> None:
-        from sqlalchemy import update
 
-        from ..db.models import LoginSession, User
         from ..web.auth import get_password_hash_async
         from .session_service import SessionService
 
@@ -297,13 +303,6 @@ class UserService:
                         from sqlalchemy import delete as sql_delete
                         from sqlalchemy import update as sql_update
 
-                        from ..db.models import (
-                            AccessRevision,
-                            AccountPermissions,
-                            IntegrationToken,
-                            LoginSession,
-                        )
-
                         now = int(time.time())
                         user.auth_revision += 1
                         if action == "role":
@@ -446,8 +445,6 @@ class UserService:
                             and registration.permission_mode == "custom"
                         ):
                             from sqlalchemy import update as sql_update
-
-                            from ..db.models import AccessRevision, AccountPermissions
 
                             session.add(
                                 AccountPermissions(

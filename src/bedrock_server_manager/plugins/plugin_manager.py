@@ -29,9 +29,12 @@ from typing import (
 )
 
 from fastapi import APIRouter, FastAPI
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.routing import BaseRoute, Route
 from starlette.types import Lifespan
+
+from .files import RESERVED_PLUGIN_NAMES
 
 if TYPE_CHECKING:
     from ..config.settings import Settings
@@ -311,7 +314,6 @@ class PluginManager:
 
     def _find_plugin_path(self, plugin_name: str) -> Optional[Path]:
         """Searches for the plugin file or package in the configured plugin directories."""
-        from .files import RESERVED_PLUGIN_NAMES
 
         if (
             not plugin_name
@@ -1494,7 +1496,6 @@ class PluginManager:
         for owner in list(self._mounted_routes):
             self._remove_web_routes(owner)
         self._web_app.router.lifespan_context = self._web_lifespan
-        from fastapi.staticfiles import StaticFiles
 
         for owner in dict.fromkeys([*self._router_owners, *self._mount_owners]):
             before = {id(route) for route in self._web_app.router.routes}

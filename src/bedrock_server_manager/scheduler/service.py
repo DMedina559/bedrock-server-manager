@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ..error import UserInputError
+from ..utils import timezones
+from ..utils.timezones import resolve_timezone, schedule_timezones
 
 if TYPE_CHECKING:
     from ..models.scheduler import ListSchedulesResponse
@@ -137,7 +139,6 @@ class Scheduler:
             name for name in list(self._handlers) if self.tasks.available(name)
         ]
         types = sorted(available_handlers)
-        from ..utils.timezones import schedule_timezones, timezone_database_available
 
         return ListSchedulesResponse(
             schedules=entries,
@@ -160,7 +161,7 @@ class Scheduler:
             },
             server_time=datetime.now(timezone.utc).isoformat(),
             host_timezone=datetime.now().astimezone().tzname(),
-            timezone_database_available=timezone_database_available(),
+            timezone_database_available=timezones.timezone_database_available(),
             timezones=await run_in_thread(schedule_timezones),
         )
 
@@ -384,7 +385,6 @@ class Scheduler:
                     definition = self.tasks.get_task_definition(config["task"])
                     if definition is None:
                         raise ValueError("handler_unavailable")
-                    from ..utils.timezones import resolve_timezone
 
                     await run_in_thread(resolve_timezone, config["timezone"])
 
@@ -515,14 +515,12 @@ class Scheduler:
     async def diagnostic_snapshot(self):
 
         from ..diagnostics.models import PluginValues, SchedulerDiagnostics
-        from ..utils.timezones import timezone_database_available
         from .runner import has_active_lease
 
         entries = self.context.state.scheduler.records
         enabled = [
             (config, state) for config, state in entries.values() if config["enabled"]
         ]
-        from ..utils.timezones import resolve_timezone
 
         def unavailable(config):
             if (
@@ -558,7 +556,7 @@ class Scheduler:
                 else None
             ),
             last_error_type=self.last_error_type,
-            timezone_database_available=timezone_database_available(),
+            timezone_database_available=timezones.timezone_database_available(),
         )
 
         # Keep the established metadata wire contract for existing 4.0 clients.

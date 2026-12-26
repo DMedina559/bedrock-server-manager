@@ -1,5 +1,6 @@
 import click
 
+from ..error import UserInputError
 from ..utils.general import run_async
 
 
@@ -28,7 +29,6 @@ def reset_password_command(ctx, username: str):
     try:
         run_async(_reset())
     except Exception as error:
-        from ..error import UserInputError
 
         if isinstance(error, UserInputError):
             raise click.ClickException(str(error)) from None

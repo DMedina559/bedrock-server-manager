@@ -5,12 +5,12 @@ import os
 import platform
 from typing import TYPE_CHECKING, Dict, Optional
 
+from ...events.operations import OperationService
 from .paths import ServerPaths
 
 if TYPE_CHECKING:
     from ...config.settings import Settings
     from ...db.storage import Storage
-    from ...events.operations import OperationService
     from ...events.publisher import EventPublisher
     from ...state.app_state import AppState
 
@@ -48,7 +48,6 @@ class ServerResources:
         self._runtime_state = state.runtime if state is not None else RuntimeState()
         self.storage = storage
         self.events = events
-        from ...events.operations import OperationService
 
         self.operations = operations if operations is not None else OperationService()
         _base_dir_val = self.settings.get("paths.servers")

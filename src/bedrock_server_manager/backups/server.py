@@ -25,7 +25,12 @@ from ..credentials import (
     private_directory,
 )
 from ..error import BackupRestoreError, ConfigurationError
-from ..events.operations import OperationName, report_operation_stage
+from ..events.operations import (
+    OperationName,
+    OperationResultQuery,
+    report_operation_stage,
+)
+from ..failures import classify_failure
 from ..logging import log_operation_error
 from ..models.common import CleanupResult
 from ..utils.io import (
@@ -62,6 +67,7 @@ from .models import (
 )
 from .recovery import RestoreJournal, apply_settings, settings_export
 from .selection import selection, server_entries
+from .space import capture_preflight, existing_parent, restore_capacity
 from .spool import CaptureSpool
 from .staging import (  # noqa: F401
     DEFAULT_COPY_WORKERS,
@@ -423,7 +429,6 @@ class UnifiedServerBackups(ManagedBackups):
                         safe_name(world)
                         if Path(world).name != world:
                             raise BackupRestoreError("Invalid active world name.")
-                        from .space import capture_preflight
 
                         await self._stage(progress, "Checking backup staging space")
                         await run_in_thread(capture_preflight, self, chosen, world)
@@ -727,7 +732,6 @@ class UnifiedServerBackups(ManagedBackups):
                     log_operation_error(
                         self.logger, "Backup created but retention failed", error=error
                     )
-                    from ..failures import classify_failure
 
                     retention = CleanupResult(
                         failures={filename: classify_failure(error).error}
@@ -775,7 +779,6 @@ class UnifiedServerBackups(ManagedBackups):
 
     async def can_reuse_sequence_snapshot(self, *, mode=None, components=None) -> bool:
         """Require a complete capture covering every component currently present."""
-        from ..events.operations import OperationResultQuery
 
         async with self.server.operation_lock:
             _, chosen = selection(self.server.settings, mode, components)
@@ -1245,7 +1248,6 @@ class UnifiedServerBackups(ManagedBackups):
                 )
             path = await run_in_thread(self.resolve_backup, identifier)
             password = await run_in_thread(self._password, path, recovery_key)
-            from .space import existing_parent, restore_capacity
 
             target_root = Path(self.server.paths.server_dir)
             if dry_run:
@@ -1398,7 +1400,6 @@ class UnifiedServerBackups(ManagedBackups):
                     raise BackupRestoreError(
                         "Restore plan is stale. Review a new plan before restoring."
                     )
-                from .space import restore_capacity
 
                 capacity = await run_in_thread(
                     restore_capacity, self, manifest, targets, staged=True
@@ -1501,7 +1502,6 @@ class UnifiedServerBackups(ManagedBackups):
                         else:
                             await run_in_thread(journal.commit)
                     except BaseException as error:
-                        import asyncio
 
                         committed = await run_in_thread(
                             lambda: journal.record.exists()

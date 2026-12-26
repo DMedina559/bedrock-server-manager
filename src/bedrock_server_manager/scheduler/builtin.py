@@ -7,6 +7,10 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+import aiofiles.ospath
+
+from ..backups.assurance import parsed_time
+from ..backups.selection import selection
 from ..error import BackupRestoreError, UserInputError
 from ..utils.threads import run_in_thread
 from .runner import DeferredRun
@@ -29,7 +33,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     def _validate_backup_options(
         sched: Scheduler, server_name: str, options: dict[str, Any]
     ) -> None:
-        from ..backups.selection import selection
         from ..models.backup_restore import CreateSnapshotRequest
 
         allowed = {"encrypted", "mode", "components", "stop_start_server"}
@@ -74,7 +77,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     async def _verify_backups_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
-        from ..backups.assurance import parsed_time
 
         server = scheduler.context.get_server(server_name, require_installation=False)
         age = options.get("minimum_age_hours", 168)
@@ -210,8 +212,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     async def _prune_downloads_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
-
-        import aiofiles.ospath
 
         base_dir = scheduler.context.settings.get("paths.downloads")
         if not base_dir:

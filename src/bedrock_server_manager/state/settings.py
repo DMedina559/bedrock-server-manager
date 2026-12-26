@@ -30,6 +30,7 @@ from ..backups.contents import (
 from ..diagnostics.models import DiagnosticOptions
 from ..error import ConfigurationError
 from ..events.models import EventOptions
+from ..utils.timezones import resolve_timezone
 from .models import json_equal
 
 logger = logging.getLogger(__name__)
@@ -58,8 +59,6 @@ class GeneralSettings(SettingsRecord):
     @field_validator("timezone")
     @classmethod
     def known_timezone(cls, value: str) -> str:
-
-        from ..utils.timezones import resolve_timezone
 
         try:
             resolve_timezone(value)
@@ -241,8 +240,6 @@ class BackupSchedule(SettingsRecord):
     @field_validator("timezone")
     @classmethod
     def known_timezone(cls, value):
-
-        from ..utils.timezones import resolve_timezone
 
         try:
             resolve_timezone(value)

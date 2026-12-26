@@ -6,6 +6,7 @@ import logging
 
 import aiofiles.ospath
 
+from ..backups.assurance import cleanup_destination, recovery_drill
 from ..backups.models import BackupCreated
 from ..context import AppContext
 from ..error import (
@@ -42,6 +43,7 @@ from ..models.backup_restore import (
 )
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
+from ..utils.progress import report_stage
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +262,6 @@ async def delete_server_backup(
     request: DeleteSnapshotRequest, *, app_context: AppContext
 ) -> ManageSnapshotResponse:
     """Delete an unprotected local backup archive for a server."""
-    from ..utils.progress import report_stage
 
     await report_stage("Deleting backup")
     backups = app_context.get_server(
@@ -286,7 +287,6 @@ async def manage_server_snapshot(
         request.server_name, require_installation=False
     ).backups
     key = request.recovery_key.get_secret_value() if request.recovery_key else None
-    from ..utils.progress import report_stage
 
     await report_stage(
         {
@@ -309,7 +309,6 @@ async def manage_server_snapshot(
     elif request.action == "delete":
         await backups.delete_snapshot(request.backup_id)
     elif request.action == "drill":
-        from ..backups.assurance import recovery_drill
 
         await recovery_drill(backups, request.backup_id, key)
     elif request.action == "annotate":
@@ -369,7 +368,6 @@ async def cleanup_backup_destination(
     request: CleanupBackupDestinationRequest, *, app_context: AppContext
 ) -> CleanupBackupDestinationResponse:
     """Preview external copy cleanup, or apply an unchanged reviewed plan."""
-    from ..backups.assurance import cleanup_destination
 
     backups = app_context.get_server(
         request.server_name, require_installation=False

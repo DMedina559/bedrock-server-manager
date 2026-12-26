@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Callable, Sequence, cast
 
 import uvicorn
 from pydantic import BaseModel, ConfigDict, Field
+from uvicorn._subprocess import get_subprocess
 from uvicorn.supervisors import ChangeReload
 from uvicorn.supervisors.basereload import BaseReload
 
@@ -198,7 +199,6 @@ def _create_reload_supervisor(
     setattr(supervisor, "should_restart", _should_restart)
 
     if os.name == "nt":
-        from uvicorn._subprocess import get_subprocess
 
         def _windows_restart() -> None:
             supervisor.is_restarting = True

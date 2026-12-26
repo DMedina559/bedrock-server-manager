@@ -7,7 +7,7 @@ from logging import Logger
 from pathlib import Path
 from typing import Any, ClassVar, List, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ..error import UserInputError
 from ..logging import log_operation_error
@@ -24,6 +24,7 @@ from ..models import (
     SetServerCustomValueResponse,
 )
 from .api_bridge import AppAPI
+from .settings import prune_dropped_fields
 
 
 class PluginBase(ABC):
@@ -177,14 +178,11 @@ class PluginBase(ABC):
         the declared model.
         """
 
-        from pydantic import ValidationError
-
         from ..credentials.plugins import (
             MANAGED_CREDENTIALS_FILENAME,
             _field_lookup_maps,
             _normalize_for_validation,
         )
-        from .settings import prune_dropped_fields
 
         model = self.credentials_model
         if model is None:
@@ -230,7 +228,6 @@ class PluginBase(ABC):
             _field_lookup_maps,
             evaluate_credentials_status,
         )
-        from .settings import prune_dropped_fields
 
         model = self.credentials_model
         if model is None or not model.model_fields:

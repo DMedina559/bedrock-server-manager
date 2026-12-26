@@ -24,10 +24,10 @@ from ..core.files import (
     FileSizeLimitError,
     validate_archive,
 )
-from ..error import UserInputError
+from ..error import ConfigurationError, UserInputError
 from ..models.plugins import DeletePluginResponse, PluginUploadResponse
 from ..utils.threads import run_in_thread
-from .files import RESERVED_PLUGIN_NAMES, purge_plugin_credentials
+from .files import RESERVED_PLUGIN_NAMES, plugin_path, purge_plugin_credentials
 from .plugin_base import PluginBase
 from .scopes import plugin_permissions
 
@@ -274,7 +274,6 @@ def _inspect_staged_plugin(
                     )
                 if attr == "credentials_model":
                     from ..credentials.plugins import validate_credentials_model
-                    from ..error import ConfigurationError
 
                     try:
                         validate_credentials_model(model)
@@ -506,7 +505,6 @@ async def delete_user_plugin(
             )
 
         if purge_credentials:
-            from .files import plugin_path
 
             def _preflight_credential_purge() -> None:
                 creds_dir = plugin_path(

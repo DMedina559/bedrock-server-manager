@@ -22,7 +22,14 @@ from ..credentials import fsync_directory, private_directory
 from ..error import BackupRestoreError
 from ..utils.io import resolve_io_workers
 from ..utils.threads import check_cancellation
-from .models import PREFIXES, BackupHeader, BackupManifest
+from .models import (
+    BASE_COMPONENTS,
+    COMPONENTS,
+    DIRECTORY_COMPONENTS,
+    PREFIXES,
+    BackupHeader,
+    BackupManifest,
+)
 from .spool import CaptureSpool
 from .work import FileWork
 
@@ -338,7 +345,6 @@ def unpack(
     max_workers: int | None = None,
 ) -> BackupManifest:
     """Authenticate the complete stream and validate inventory before using contents."""
-    from .space import ensure_free_space
 
     if durable and not materialize:
         raise ValueError("Durable extraction requires materialized files")
@@ -378,6 +384,8 @@ def unpack(
                 if encryption_header.version != 3:
                     raise ValueError("Unsupported encryption format")
             # Reserve space before materializing the authenticated compressed stream.
+            from .space import ensure_free_space
+
             ensure_free_space(destination, members[1].size)
             if stage_callback is not None:
                 stage_callback("Authenticating backup payload")
@@ -512,6 +520,8 @@ def unpack(
                             manifest = BackupManifest.model_validate_json(stream.read())
                             check_manifest_limits(manifest, max_bytes, max_files)
                             if materialize:
+                                from .space import ensure_free_space
+
                                 ensure_free_space(
                                     destination,
                                     sum(item.size for item in manifest.files)
@@ -716,7 +726,6 @@ def unpack(
 
 
 def validate_manifest(manifest: BackupManifest) -> None:
-    from .models import BASE_COMPONENTS, COMPONENTS, DIRECTORY_COMPONENTS
 
     if not set(BASE_COMPONENTS).issubset(manifest.components) or not set(
         manifest.components

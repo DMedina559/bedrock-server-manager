@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..context import AppContext
 from ..core.server.software import install_or_update, is_update_needed
-from ..error import UserInputError
+from ..error import IncompleteOperationError, UserInputError
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
 from ..models.install import (
@@ -148,7 +148,6 @@ async def update_server(
                     app_context=app_context,
                 )
             if backup.status != "success":
-                from ..error import IncompleteOperationError
 
                 raise IncompleteOperationError(
                     "Pre-update backup did not complete.", backup

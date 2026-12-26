@@ -6,7 +6,11 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from pydantic import SecretStr
+
 from ..error import UserInputError
+from ..utils.threads import run_in_thread
+from .files import plugin_path, read_plugin_content, write_plugin_content
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -70,8 +74,6 @@ async def read_plugin_file(
     plugin_name: str,
 ):
     """Read a file from this plugin's private, shared public, or credentials directory."""
-    from ..utils.threads import run_in_thread
-    from .files import read_plugin_content
 
     return await run_in_thread(
         read_plugin_content,
@@ -94,8 +96,6 @@ async def write_plugin_file(
 ) -> None:
     """Atomically write a file inside this plugin's private, shared public, or credentials directory."""
     from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
-    from ..utils.threads import run_in_thread
-    from .files import write_plugin_content
 
     if (
         scope == "credentials"
@@ -127,7 +127,6 @@ async def delete_plugin_file(
 ) -> bool:
     """Delete a regular file from this plugin's private, shared public, or credentials directory."""
     from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
-    from ..utils.threads import run_in_thread
     from .files import delete_plugin_file as _delete_plugin_file
 
     if (
@@ -171,7 +170,6 @@ async def regenerate_plugin_credential(
     plugin_name: str,
 ) -> Any:
     """Regenerate one declarative generatable credential field and return its new ``SecretStr``."""
-    from pydantic import SecretStr
 
     generated, revealed, _ = await app_context.credentials.plugins.generate(
         plugin_name,
@@ -193,7 +191,6 @@ async def list_plugin_files(
     plugin_name: str,
 ) -> list[str]:
     """List regular files in this plugin's private, shared public, or credentials directory."""
-    from ..utils.threads import run_in_thread
     from .files import list_plugin_files as _list_plugin_files
 
     return await run_in_thread(
@@ -214,7 +211,6 @@ async def plugin_file_exists(
     plugin_name: str,
 ) -> bool:
     """Return whether a regular file exists in this plugin's private, shared public, or credentials directory."""
-    from ..utils.threads import run_in_thread
     from .files import plugin_file_exists as _plugin_file_exists
 
     return await run_in_thread(
@@ -234,7 +230,6 @@ async def stat_plugin_file(
     plugin_name: str,
 ) -> PluginFileStat:
     """Return metadata for a regular file in this plugin's private, shared public, or credentials directory."""
-    from ..utils.threads import run_in_thread
     from .files import stat_plugin_file as _stat_plugin_file
 
     return await run_in_thread(
@@ -254,8 +249,6 @@ async def get_plugin_data_path(
     plugin_name: str,
 ):
     """Return a validated path inside this plugin's private directory or the shared public plugin directory."""
-    from ..utils.threads import run_in_thread
-    from .files import plugin_path
 
     if scope == "credentials":
         raise UserInputError(

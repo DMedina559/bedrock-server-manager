@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from ...error import UserInputError
 from ..models import Schedule, ScheduleRun
@@ -111,7 +111,6 @@ class SchedulerRepository:
 
     async def histories(self, names, limit=20):
         """Fetch bounded histories in one query, including on SQLite and MySQL."""
-        from sqlalchemy import func
 
         names = list(names)
         if not names:

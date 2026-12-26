@@ -14,8 +14,11 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import HTTPException
 from jose import JWTError, jwt
 from pydantic import TypeAdapter
+from sqlalchemy import update
 
 from ..config import Settings
+from ..db.models import User
+from ..error import DependencyUnavailableError
 from ..models.common import Password
 from ..utils.threads import run_in_thread
 from .authorization import Authorization
@@ -177,7 +180,6 @@ async def resolve_session_token(
     except JWTError:
         return None
     except Exception as error:
-        from ..error import DependencyUnavailableError
 
         if isinstance(error, DependencyUnavailableError):
             raise
@@ -261,9 +263,6 @@ async def authenticate_user(
     if not hashed_password.startswith(
         "$argon2id$"
     ) or _password_hasher.check_needs_rehash(hashed_password):
-        from sqlalchemy import update
-
-        from ..db.models import User
 
         upgraded = await get_password_hash_async(password_form)
         async with app_context.storage.transaction() as session:

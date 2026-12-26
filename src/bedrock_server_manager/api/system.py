@@ -22,6 +22,7 @@ from ..models.system import (
 from ..plugins.api_bridge import api_method
 from ..plugins.scopes import PluginScope
 from ..state.revision import revision_clock
+from ..utils import timezones
 
 logger = logging.getLogger(__name__)
 _health_failures = RepeatedFailureReporter(logger)
@@ -88,11 +89,10 @@ async def get_application_health(
     except Exception as error:
         _health_failures.report("database", "Health check %s failed: %s", error)
         database_healthy = False
-    from ..utils.timezones import timezone_database_available
 
     results = {
         "timezone_data": (
-            timezone_database_available(),
+            timezones.timezone_database_available(),
             "Regional timezone data available",
             "Regional timezone data unavailable; UTC schedules remain usable",
         ),

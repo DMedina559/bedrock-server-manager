@@ -8,8 +8,10 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__
+from ..events.models import EventActivityQuery
 from ..events.operations import OperationActivityQuery
 from ..state.revision import revision_clock
+from ..utils.threads import worker_snapshot
 from .history import DiagnosticHistoryStore
 from .models import (
     BackupsDiagnostics,
@@ -101,7 +103,6 @@ def configure_diagnostics(
             if context._web_runtime is not None
             else None
         )
-        from ..utils.threads import worker_snapshot
 
         workers = worker_snapshot()
         return RuntimeDiagnostics(
@@ -172,7 +173,6 @@ def configure_diagnostics(
         return context.storage.diagnostic_snapshot()
 
     async def events():
-        from ..events.models import EventActivityQuery
 
         bus = context._events
         if bus is None:
@@ -199,7 +199,6 @@ def configure_diagnostics(
         manager = context._plugin_manager
         if manager is None:
             raise RuntimeError("Plugins not initialized")
-        from ..events.models import EventActivityQuery
 
         activity = context.events.diagnostics(EventActivityQuery(limit=1))
         owned = (

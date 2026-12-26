@@ -21,6 +21,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from securetar import SecureTarArchive, SecureTarHeader
+from sqlalchemy.engine.url import make_url
 
 from ..config.const import get_installed_version
 from ..credentials import (
@@ -185,7 +186,6 @@ def _compute_sha256(path: Path) -> str:
 def _sqlite_path_from_url(sync_url: str) -> Path | None:
     if not sync_url.startswith("sqlite:"):
         return None
-    from sqlalchemy.engine.url import make_url
 
     db_path = make_url(sync_url).database
     if not db_path or db_path == ":memory:":

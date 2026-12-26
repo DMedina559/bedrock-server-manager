@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from ..error import BackupRestoreError
+from ..utils.progress import report_stage
 from ..utils.threads import run_in_thread
 from .archive import digest, safe_name
 from .models import DestinationCleanupPlan
+from .protocols import get_default_schedule_status_provider
 
 
 def utcnow():
@@ -170,7 +172,6 @@ def readiness(backups, summaries, value, known):
         if name in enabled
     ):
         reasons.append("A destination copy failed.")
-    from .protocols import get_default_schedule_status_provider
 
     schedule_status = get_default_schedule_status_provider()
     sched = schedule_status(backups, value) if schedule_status is not None else None
@@ -219,7 +220,6 @@ async def recovery_drill(
             {"backup_id": identifier, "checked_at": started, "status": "running"},
         )
         try:
-            from ..utils.progress import report_stage
 
             await report_stage("Preparing isolated recovery drill")
             plan = await backups.plan_restore(

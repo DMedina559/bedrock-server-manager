@@ -5,6 +5,7 @@ from starlette.routing import BaseRoute
 
 from ..config import get_installed_version
 from ..context import AppContext
+from ..logging import setup_logging
 from ..models.common import ErrorEnvelope
 from . import routers
 from .access_metadata import configure_access_schema, validate_core_access
@@ -121,7 +122,6 @@ def create_app(
             if log_level is not None:
                 bcm_config.set_custom_log_level(log_level)
         if configure_logging:
-            from ..logging import setup_logging
 
             setup_logging(
                 force_reconfigure=False,

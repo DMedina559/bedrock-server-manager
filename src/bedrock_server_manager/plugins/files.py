@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ..backups.archive import safe_name
+from ..credentials.protocols import PluginFileStorage, register_plugin_file_storage
 from ..credentials.storage import (
     CREDENTIALS_DIR_NAME,
     atomic_bytes,
@@ -20,6 +21,7 @@ from ..credentials.storage import (
     private_directory,
 )
 from ..error import UserInputError
+from .settings import prune_dropped_fields
 
 RESERVED_PLUGIN_DIRS = frozenset({"public", "shared", "private", "credentials"})
 RESERVED_PLUGIN_NAMES = RESERVED_PLUGIN_DIRS
@@ -451,8 +453,6 @@ def purge_plugin_credentials(config_dir: str, plugin_name: str) -> bool:
 
 
 def _register_credentials_file_storage() -> None:
-    from ..credentials.protocols import PluginFileStorage, register_plugin_file_storage
-    from .settings import prune_dropped_fields
 
     register_plugin_file_storage(
         PluginFileStorage(

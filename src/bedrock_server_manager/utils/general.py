@@ -6,9 +6,13 @@ Includes startup checks, timestamp generation, and interactive prompts.
 
 import logging
 import os
+import shutil
 import sys
 from datetime import datetime, timezone
 from typing import Any, List
+from uuid import uuid4
+
+import aiofiles.ospath
 
 from ..error import AppFileNotFoundError, FileOperationError
 from ..logging import log_operation_error
@@ -189,7 +193,6 @@ def _migrate_legacy_layout(
                 if os.path.isfile(legacy_log_path):
                     try:
                         if os.path.getsize(legacy_log_path) > 0:
-                            from uuid import uuid4
 
                             mtime = datetime.fromtimestamp(
                                 os.path.getmtime(legacy_log_path), timezone.utc
@@ -201,7 +204,6 @@ def _migrate_legacy_layout(
                             try:
                                 os.replace(legacy_log_path, target_log_path)
                             except PermissionError:
-                                import shutil
 
                                 shutil.copy2(legacy_log_path, target_log_path)
                         else:
@@ -226,7 +228,6 @@ async def list_content_files(
     Internal helper to list files with specified extensions from a sub-folder
     within the global content directory.
     """
-    import aiofiles.ospath
 
     from ..core.system import find_files
 

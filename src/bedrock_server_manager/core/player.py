@@ -2,6 +2,9 @@ import logging
 import os
 from typing import TYPE_CHECKING, Callable, Dict, List
 
+import aiofiles.os
+import aiofiles.ospath
+
 if TYPE_CHECKING:
     from ..db.storage import Storage
     from .bedrock_server import BedrockServer
@@ -45,8 +48,6 @@ async def discover_and_store_players(  # noqa: C901
     storage: "Storage",
 ) -> PlayerScanDetails:
     """Scans all server logs for player data and updates the central player database asynchronously."""
-    import aiofiles.os
-    import aiofiles.ospath
 
     if not base_dir or not await aiofiles.ospath.isdir(base_dir):
         raise AppFileNotFoundError(str(base_dir), "Server base directory")

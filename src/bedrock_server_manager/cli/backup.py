@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
@@ -197,7 +198,6 @@ def _interactive_create(config_dir: str, data_dir: str, db_url: str) -> None:
     try:
         out_path = Path(output_dir_str)
         if out_path.is_dir() or not out_path.suffix:
-            from datetime import datetime, timezone
 
             ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             target_file: Path | None = out_path / f"bsm_app_backup_{ts}.bsmappbackup"

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from ...state.models import ServerConfigState, json_equal
-from ..models import Server, ServerBan
+from ..models import Server, ServerAccessGrant, ServerBan
 
 
 class ServerRepository:
@@ -72,7 +72,6 @@ class ServerRepository:
 
     async def delete_server(self, session: AsyncSession, server_name: str) -> bool:
         """Delete a server record and its associated bans and access grants from the database."""
-        from ..models import ServerAccessGrant
 
         db_server = await self.get_server_by_name(session, server_name)
         if db_server:

@@ -9,6 +9,7 @@ from ..error import BackupRestoreError
 from ..utils.threads import check_cancellation
 from .archive import safe_name
 from .models import PACK_COMPONENTS, RestoreVolume
+from .selection import server_entries
 
 HEADROOM = 16 * 1024 * 1024
 
@@ -78,7 +79,6 @@ def scan_source_tree(
 
 
 def capture_preflight(backups, chosen, world, cancellation_event=None):
-    from .selection import server_entries
     from .server import is_link
 
     root = Path(backups.server.paths.server_dir)

@@ -24,6 +24,8 @@ from ..error import (
     UserInputError,
 )
 from ..events.bus import correlation_scope, current_correlation_id
+from ..events.operations import detached_operations
+from ..failures import error_response
 from ..logging import log_operation_error
 from ..models.tasks import TaskSnapshot, TaskState
 from ..state.revision import StateRevision, revision_clock
@@ -282,7 +284,6 @@ class TaskManager:
                 await self._update_task(task_id, "completed", "Task completed.", result)
             except Exception as e:
                 log_operation_error(logger, "Task %s failed: %s", task_id, e, error=e)
-                from ..failures import error_response
 
                 error = error_response(e)
                 await self._update_task(
@@ -423,8 +424,6 @@ class TaskManager:
                         return await execute()
             finally:
                 _current_task_id.reset(token)
-
-        from ..events.operations import detached_operations
 
         with detached_operations():
             task = asyncio.create_task(_runner(), context=copy_context())

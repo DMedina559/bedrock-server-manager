@@ -13,6 +13,7 @@ from ..models import (
     AccountPermissions,
     AccountSecurity,
     AccountServerAccess,
+    AuditLog,
     IntegrationToken,
     LoginSession,
     PasskeyChallenge,
@@ -83,7 +84,6 @@ class UserRepository:
 
     async def delete_user(self, session: AsyncSession, user: User) -> None:
         """Delete a User record from the database."""
-        from ..models import AuditLog
 
         await session.execute(
             update(AuditLog).where(AuditLog.user_id == user.id).values(user_id=None)

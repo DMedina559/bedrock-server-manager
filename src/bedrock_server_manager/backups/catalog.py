@@ -1,5 +1,6 @@
 """Private recovery metadata, verified retention, and mounted storage destinations."""
 
+import hashlib
 import json
 import os
 import tarfile
@@ -8,6 +9,19 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
+
+from ..failures import classify_failure
+from ..utils.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
+from .assurance import (
+    copy_current,
+    maintain_assurance,
+    parsed_time,
+    readiness,
+    remember_copy,
+)
+from .models import PREFIXES, ServerSettingsExport
+from .protocols import get_default_schedule_status_provider
+from .selection import server_entries
 
 if TYPE_CHECKING:
     from ..credentials import BackupCredentials
@@ -65,7 +79,6 @@ class DirectoryDestination:
             return
         descriptor, temporary = tempfile.mkstemp(prefix=".bsm-copy-", dir=root)
         try:
-            import hashlib
 
             source_hash = hashlib.sha256()
             with os.fdopen(descriptor, "wb") as output, source.open("rb") as stream:
@@ -354,7 +367,6 @@ class ManagedBackups:
     def _validate_recovery_contents(
         staging: Path, manifest: Any, spool: "CaptureSpool | None" = None
     ) -> None:
-        from .models import PREFIXES, ServerSettingsExport
 
         def _has_staged_file(rel_path: str) -> bool:
             target = staging / rel_path
@@ -437,7 +449,6 @@ class ManagedBackups:
             attempts = previous.get("attempts", 0) if automatic else 0
             copies[destination] = {"status": "pending", "attempts": attempts + 1}
             await run_in_thread(self.catalog.update, identifier, copies=copies)
-            from .assurance import remember_copy
 
             try:
                 await run_in_thread(
@@ -476,8 +487,6 @@ class ManagedBackups:
         keys = await run_in_thread(self.credentials.metadata)
         known = {item["key_id"] for item in keys["keys"]}
         used = {item.key_id for item in summaries if item.encrypted and item.key_id}
-        from .assurance import readiness
-        from .protocols import get_default_schedule_status_provider
 
         schedule_status = get_default_schedule_status_provider()
         assurance = await run_in_thread(readiness, self, summaries, value, known)
@@ -526,7 +535,6 @@ class ManagedBackups:
         """Perform one bounded unit, leaving queued interactive work first in line."""
         if self.server.operation_lock.locked() or self.server.operation_lock.waiting:
             return
-        from .assurance import maintain_assurance
 
         if await maintain_assurance(self):
             return
@@ -539,7 +547,6 @@ class ManagedBackups:
                 or self.server.operation_lock.waiting
             ):
                 return
-            from .assurance import copy_current, parsed_time
 
             due = item.verification.verified_at is None or (
                 datetime.now(timezone.utc) - parsed_time(item.verification.verified_at)
@@ -727,7 +734,6 @@ class ManagedBackups:
                     deleted.append(item.filename)
                     metadata.pop(item.filename, None)
                 except OSError:
-                    from ..failures import classify_failure
 
                     failures[item.filename] = classify_failure(
                         OSError("Backup could not be removed.")
@@ -751,8 +757,6 @@ class ManagedBackups:
         hashes=None,
         max_workers: int | None = None,
     ):
-        from ..utils.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
-        from .models import PREFIXES
         from .recovery import settings_export
 
         io_workers = (
@@ -810,7 +814,6 @@ class ManagedBackups:
                 component, name
             )
             if component == "server_directory":
-                from .selection import server_entries
 
                 for entry in server_entries(target):
                     self._check_tree(entry, cancellation_event)

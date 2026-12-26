@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..error import OperationConflictError
+from ..error import APICancelledError, OperationConflictError
 from .protocols import GuardedOperationConflictPolicy, OperationConflictPolicy
 
 
@@ -362,7 +362,6 @@ class OperationService:
             try:
                 yield handle
             except BaseException as error:
-                from ..error import APICancelledError
 
                 status = (
                     "cancelled"

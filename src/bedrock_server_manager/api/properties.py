@@ -1,3 +1,5 @@
+import aiofiles
+
 from ..context import AppContext
 from ..events import trigger_event
 from ..models.properties import (
@@ -20,7 +22,6 @@ async def get_properties(
     request: GetPropertiesRequest, *, app_context: AppContext
 ) -> GetPropertiesResponse:
     """Return the current server properties for a given server."""
-    import aiofiles
 
     server = app_context.get_server(request.server_name)
     properties = await server.properties.get_server_properties()
@@ -38,7 +39,6 @@ async def get_raw_properties(
     request: GetRawPropertiesRequest, *, app_context: AppContext
 ) -> GetRawPropertiesResponse:
     """Read the complete properties document without parsing its keys or comments."""
-    import aiofiles
 
     server = app_context.get_server(request.server_name)
     async with aiofiles.open(

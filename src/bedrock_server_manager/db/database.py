@@ -18,7 +18,9 @@ from typing import AsyncGenerator
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import event, inspect, text
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -126,8 +128,6 @@ class Database:
         connect_args = {}
         if db_url.startswith("sqlite"):
             connect_args["timeout"] = 20.0
-
-            from sqlalchemy.engine import make_url
 
             db_file = make_url(self._get_sync_db_url()).database
             if db_file and db_file != ":memory:":
@@ -246,7 +246,6 @@ class Database:
 
     def _run_alembic_upgrade(self) -> None:
         """Runs synchronous Alembic migration command."""
-        from sqlalchemy import create_engine
 
         sync_url = self._get_sync_db_url()
         logging.getLogger("alembic").setLevel(logging.WARNING)
@@ -273,7 +272,6 @@ class Database:
         try:
             alembic_cfg = Config(self._alembic_ini_path())
             alembic_cfg.set_main_option("skip_logging_config", "true")
-            from alembic.script import ScriptDirectory
 
             script = ScriptDirectory.from_config(alembic_cfg)
             head = script.get_current_head()
@@ -287,7 +285,6 @@ class Database:
 
     def _run_alembic_downgrade(self, revision: str = "-1") -> None:
         """Runs synchronous Alembic downgrade command."""
-        from sqlalchemy import create_engine
 
         sync_url = self._get_sync_db_url()
         logging.getLogger("alembic").setLevel(logging.WARNING)
@@ -334,7 +331,6 @@ class Database:
                 has_version = inspector.has_table("alembic_version")
                 current_rev = None
                 if has_version:
-                    from sqlalchemy import text
 
                     res = conn.execute(text("SELECT version_num FROM alembic_version"))
                     current_rev = res.scalar_one_or_none()

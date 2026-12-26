@@ -647,7 +647,6 @@ class Diagnostics:
                 self._lock.acquire(), timeout=self.options.provider_timeout_seconds * 2
             )
         except TimeoutError as error:
-            from ..error import DependencyUnavailableError
 
             raise DependencyUnavailableError(
                 "Diagnostics collection is busy"

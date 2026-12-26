@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from ..logging import log_operation_error
@@ -132,7 +133,6 @@ class WebServerWindowsService(_ServiceBase):  # type: ignore[valid-type, misc]
                 if self.app_context
                 else 30
             )
-            import time
 
             deadline = time.monotonic() + timeout
             while self.runtime.snapshot().phase != LifecyclePhase.READY:

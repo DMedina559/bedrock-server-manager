@@ -12,6 +12,7 @@ import psutil
 from httpx2 import AsyncClient, TransportError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from ..backups.protocols import register_default_offline_checker
 from ..core.system import process as processes
 from ..error import (
     BSMError,
@@ -552,7 +553,6 @@ async def check_local_health(
 
 
 def _register_backup_offline_checker() -> None:
-    from ..backups.protocols import register_default_offline_checker
 
     register_default_offline_checker(check_bsm_offline)
 

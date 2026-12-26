@@ -11,6 +11,7 @@ from uuid import uuid4
 import psutil
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from ..credentials.storage import protect
 from ..error import OperationConflictError
 from .runtime import WebRuntime
 
@@ -135,7 +136,6 @@ class ControlFiles:
                 time.sleep(0.02 * (attempt + 1))
 
     def _write(self, name: str, data: str) -> None:
-        from ..credentials.storage import protect
 
         temporary = self.directory / f".{name}.{uuid4().hex}"
         target = self.directory / name

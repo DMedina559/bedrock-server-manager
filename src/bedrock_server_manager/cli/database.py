@@ -10,7 +10,8 @@ import click
 import questionary
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.engine.url import make_url
 
 from ..context import AppContext
 from ..db import models
@@ -116,7 +117,6 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                 is_managed = inspector.has_table("alembic_version")
                 current_rev = None
                 if is_managed:
-                    from sqlalchemy import text
 
                     current_rev = connection.execute(
                         text("SELECT version_num FROM alembic_version")
@@ -211,7 +211,6 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
                             fg="yellow",
                         )
                         if is_managed and target_rev:
-                            from sqlalchemy import text
 
                             connection.execute(text("DELETE FROM alembic_version"))
                             connection.execute(
@@ -301,7 +300,6 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
 
     # --- Backup Database ---
     if sync_db_url.startswith("sqlite:"):
-        from sqlalchemy.engine.url import make_url
 
         db_path = make_url(sync_db_url).database
         backup_dir = _resolve_backup_dir(app_context)

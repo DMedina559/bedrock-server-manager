@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any, Dict
 
+import aiofiles.ospath
 from pydantic import ValidationError
 
 from ..config import API_COMMAND_BLACKLIST
@@ -318,7 +319,6 @@ async def stop_server(
             # A failed stop may leave a live process: retain its PID file.
             if stopped:
                 try:
-                    import aiofiles.ospath
 
                     pid_file_path = server.get_pid_file_path()
                     if await aiofiles.ospath.isfile(pid_file_path):

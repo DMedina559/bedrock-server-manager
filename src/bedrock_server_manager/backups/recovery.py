@@ -17,7 +17,7 @@ from ..utils.io import (
     resolve_io_workers,
     run_concurrent_tasks,
 )
-from ..utils.threads import check_cancellation
+from ..utils.threads import check_cancellation, run_in_thread
 from .archive import safe_name
 from .models import PACK_COMPONENTS, ServerSettingsExport
 from .work import FileWork, tree_paths
@@ -119,7 +119,6 @@ async def apply_settings(
         raise BackupRestoreError("Persistent server settings are unavailable.")
 
     from ..state.updates import ServerUpdate
-    from ..utils.threads import run_in_thread
 
     async def before_publish():
         if commit is not None:
@@ -258,7 +257,6 @@ class RestoreJournal:
         atomic_json(self.record, state)
 
     async def recover(self) -> None:
-        from ..utils.threads import run_in_thread
 
         if not await run_in_thread(self.path.exists):
             return
