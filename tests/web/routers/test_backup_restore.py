@@ -192,7 +192,7 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
     import asyncio
     import threading
 
-    from bedrock_server_manager.backups.server import unified as implementation
+    from bedrock_server_manager.backups.server.unified import unified as implementation
 
     server = populated_server
     snapshot = await server.backups.create_snapshot(mode="world")

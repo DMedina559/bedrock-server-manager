@@ -369,7 +369,7 @@ async def test_plugin_permission_lifecycle(app_context, test_app, plugin_factory
     plugin = await plugin_factory(
         "permission_example",
         """
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 class Plugin(PluginBase):
     version = "1.0.0"
     http_permissions = [

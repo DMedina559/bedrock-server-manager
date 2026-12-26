@@ -222,7 +222,7 @@ async def test_granular_plugin_lifecycle(db, app_context, tmp_path):
     plugin_dir = pm.plugin_dirs[0]
     plugin_file = plugin_dir / "sample_test_plugin.py"
     plugin_code = """
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 class SampleTestPlugin(PluginBase):
     version = "1.0.0"

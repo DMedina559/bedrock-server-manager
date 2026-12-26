@@ -234,7 +234,7 @@ async def test_cancelled_plugin_import_drains_and_cleans_sys_modules(
         plugin_file = plugin_dir / "slow_import_plugin.py"
         plugin_file.write_text(
             "import _test_cancel_sync\n"
-            "from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
+            "from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase\n"
             "_test_cancel_sync.signal_entered()\n"
             "_test_cancel_sync.release.wait(5)\n"
             "class SlowPlugin(PluginBase):\n"

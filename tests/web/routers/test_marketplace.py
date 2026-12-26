@@ -34,7 +34,7 @@ from bedrock_server_manager.marketplace.service import (
 
 STANDALONE_TEMPLATE = '''"""Sample marketplace plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class MarketSamplePlugin(PluginBase):
@@ -50,7 +50,7 @@ class MarketSamplePlugin(PluginBase):
 
 PACKAGE_INIT_TEMPLATE = '''"""Sample marketplace package plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class MarketPackagePlugin(PluginBase):

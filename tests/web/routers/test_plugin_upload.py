@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 VALID_STANDALONE_PLUGIN = '''"""Sample standalone test plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class SampleStandalonePlugin(PluginBase):
@@ -21,7 +21,7 @@ class SampleStandalonePlugin(PluginBase):
 
 VALID_PACKAGE_INIT = '''"""Sample package plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 from .helper import HELPER_VERSION
 
 
@@ -183,7 +183,7 @@ async def test_user_plugin_can_override_builtin_and_revert_on_delete(
 
     override_code = '''"""Custom override of built-in autostart plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class CustomAutostartOverride(PluginBase):
@@ -259,12 +259,12 @@ async def test_plugin_upload_validation_errors_and_permissions(
         ("no_subclass.py", b"x = 42\n"),
         (
             "missing_version.py",
-            b"from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
+            b"from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase\n"
             b"class NoVer(PluginBase):\n    pass\n",
         ),
         (
             "bad_perm.py",
-            b"from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
+            b"from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase\n"
             b"class BadPerm(PluginBase):\n"
             b"    version = '1.0.0'\n"
             b"    permissions = ['not:a:real:scope']\n",
@@ -389,7 +389,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
     app_context.plugin_manager.plugin_dirs = [user_plugins_dir, builtin_dir]
 
     override_code = (
-        "from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
+        "from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase\n"
         "class OverrideAuto(PluginBase):\n"
         "    version = '9.9.9'\n"
     )

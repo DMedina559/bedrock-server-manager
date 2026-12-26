@@ -1,4 +1,4 @@
-"""Unit tests for scoped plugin file storage in bedrock_server_manager.plugins.files."""
+"""Unit tests for scoped plugin file storage in bedrock_server_manager.plugins.host.files."""
 
 import os
 import stat

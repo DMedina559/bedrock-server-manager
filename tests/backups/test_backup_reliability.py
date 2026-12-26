@@ -41,7 +41,7 @@ async def test_process_killed_during_restore_is_recovered(tmp_path, stage):
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from bedrock_server_manager.backups.recovery import RestoreJournal
+from bedrock_server_manager.backups.server.recovery import RestoreJournal
 root = Path(sys.argv[1])
 server = SimpleNamespace(paths=SimpleNamespace(server_dir=str(root)), server_name="test")
 journal = RestoreJournal(server)
