@@ -71,6 +71,18 @@ def _is_default_source(source: "MarketplaceSource | SourceSnapshot") -> bool:
     )
 
 
+def _source_matches_snapshot(
+    current: "MarketplaceSource | None", snapshot: SourceSnapshot
+) -> bool:
+    """Return True when ``current`` still refers to the same source target as ``snapshot``."""
+    return (
+        current is not None
+        and current.source_type == snapshot.source_type
+        and current.mode == snapshot.mode
+        and current.location == snapshot.location
+    )
+
+
 def _as_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
@@ -145,6 +157,7 @@ class MarketplaceService:
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
+        self._plugin_install_lock = asyncio.Lock()
         self._seed_lock = asyncio.Lock()
         self._default_source_checked = False
         if providers is not None:
@@ -159,6 +172,11 @@ class MarketplaceService:
     def theme_lock(self) -> asyncio.Lock:
         """Shared lock serializing theme file writes, deletes, and provenance updates."""
         return self._theme_install_lock
+
+    @property
+    def plugin_lock(self) -> asyncio.Lock:
+        """Shared lock serializing plugin installs, uploads, deletes, and provenance updates."""
+        return self._plugin_install_lock
 
     def _source_lock(self, source_id: str) -> asyncio.Lock:
         lock = self._source_locks.get(source_id)
@@ -654,7 +672,11 @@ class MarketplaceService:
         return age < timedelta(seconds=self.cache_ttl_seconds)
 
     async def sync_source(
-        self, source_id: str, *, force: bool = False
+        self,
+        source_id: str,
+        *,
+        force: bool = False,
+        _skip_connectivity_check: bool = False,
     ) -> dict[str, Any]:
         """Refresh a source's cached catalog metadata."""
         async with self._source_lock(source_id):
@@ -682,10 +704,11 @@ class MarketplaceService:
             token = await run_in_thread(load_source_token, self._config_dir, source_id)
             now = datetime.now(timezone.utc)
             try:
-                await self._ensure_internet_connectivity(
-                    source_snapshot.source_type,
-                    allow_insecure=source_snapshot.allow_insecure,
-                )
+                if not _skip_connectivity_check:
+                    await self._ensure_internet_connectivity(
+                        source_snapshot.source_type,
+                        allow_insecure=source_snapshot.allow_insecure,
+                    )
                 result = await provider.fetch_catalog(
                     source_snapshot, token=token, etag=request_etag
                 )
@@ -779,7 +802,9 @@ class MarketplaceService:
                     return None
             async with semaphore:
                 try:
-                    return await self.sync_source(source["id"], force=force)
+                    return await self.sync_source(
+                        source["id"], force=force, _skip_connectivity_check=True
+                    )
                 except Exception as error:
                     logger.warning(
                         "Failed to sync marketplace source '%s': %s",
@@ -879,7 +904,9 @@ class MarketplaceService:
                         return
                     async with semaphore:
                         try:
-                            await self.sync_source(src.id, force=False)
+                            await self.sync_source(
+                                src.id, force=False, _skip_connectivity_check=True
+                            )
                         except Exception as error:
                             logger.warning(
                                 "Lazy sync failed for marketplace source '%s': %s",
@@ -1203,7 +1230,10 @@ class MarketplaceService:
                             current_source = await repo.get_source(
                                 session, source_snapshot.id
                             )
-                            if current_source is not None:
+                            if _source_matches_snapshot(
+                                current_source, source_snapshot
+                            ):
+                                assert current_source is not None
                                 recorded_source_name = current_source.name
                                 await repo.upsert_installation(
                                     session,
@@ -1234,37 +1264,42 @@ class MarketplaceService:
                     "sha256": artifact.sha256,
                 }
 
-            try:
-                with artifact.path.open("rb") as fh:
-                    upload_result = await install_uploaded_plugin(
-                        self.app_context.plugin_manager,
-                        fh,
-                        artifact.filename,
-                        overwrite=overwrite,
-                        max_bytes=max_bytes,
-                    )
-            except FileExistsError as error:
-                raise OperationConflictError(str(error)) from error
+            recorded_source_name = source_snapshot.name
+            async with self._plugin_install_lock:
+                try:
+                    with artifact.path.open("rb") as fh:
+                        upload_result = await install_uploaded_plugin(
+                            self.app_context.plugin_manager,
+                            fh,
+                            artifact.filename,
+                            overwrite=overwrite,
+                            max_bytes=max_bytes,
+                        )
+                except FileExistsError as error:
+                    raise OperationConflictError(str(error)) from error
+
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        repo = self.app_context.storage.marketplace_repo
+                        current_source = await repo.get_source(
+                            session, source_snapshot.id
+                        )
+                        if _source_matches_snapshot(current_source, source_snapshot):
+                            assert current_source is not None
+                            recorded_source_name = current_source.name
+                            await repo.upsert_installation(
+                                session,
+                                plugin_name=upload_result.plugin_name,
+                                source_id=source_snapshot.id,
+                                source_name=recorded_source_name,
+                                source_plugin_id=target_entry.plugin_id,
+                                installed_version=upload_result.version
+                                or target_entry.version,
+                                installed_ref=artifact.resolved_ref,
+                                sha256=artifact.sha256,
+                            )
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
-
-        recorded_source_name = source_snapshot.name
-        async with self.app_context.storage.write_lock:
-            async with self.app_context.storage.transaction() as session:
-                repo = self.app_context.storage.marketplace_repo
-                current_source = await repo.get_source(session, source_snapshot.id)
-                if current_source is not None:
-                    recorded_source_name = current_source.name
-                    await repo.upsert_installation(
-                        session,
-                        plugin_name=upload_result.plugin_name,
-                        source_id=source_snapshot.id,
-                        source_name=recorded_source_name,
-                        source_plugin_id=target_entry.plugin_id,
-                        installed_version=upload_result.version or target_entry.version,
-                        installed_ref=artifact.resolved_ref,
-                        sha256=artifact.sha256,
-                    )
 
         enabled_state = bool(upload_result.enabled)
         if enable and not enabled_state:

@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
 
+from packaging.version import InvalidVersion, Version
+
 from ..error import UserInputError
 from ..utils.threads import run_in_thread
 
@@ -325,10 +327,39 @@ def _parse_version_key(raw: str) -> tuple[tuple[int, int, str], ...] | None:
     return tuple(key)
 
 
+def _parse_pep440(raw: str) -> Version | None:
+    """Parse ``raw`` as a PEP 440 :class:`Version`, ignoring ``+`` build metadata."""
+    cleaned = (raw or "").strip()
+    if not cleaned or cleaned.upper() == "N/A":
+        return None
+    # Ignore SemVer/PEP 440 build/local metadata (+...) for precedence comparisons.
+    cleaned = cleaned.split("+", 1)[0].strip()
+    if not cleaned:
+        return None
+    try:
+        return Version(cleaned)
+    except InvalidVersion:
+        return None
+
+
 def compare_versions(left: str | None, right: str | None) -> int | None:
-    """Compare two version strings; returns -1, 0, 1, or None if incomparable."""
+    """Compare two version strings; returns -1, 0, 1, or None if incomparable.
+
+    Uses :class:`packaging.version.Version` (PEP 440) when both inputs parse
+    cleanly, ignoring ``+`` build/local metadata so SemVer build suffixes do not
+    trigger spurious upgrades. Falls back to a tokenized numeric/stage comparator
+    for non-PEP-440 third-party versions; non-numeric Git refs return ``None``.
+    """
     if not left or not right:
         return None
+    left_ver = _parse_pep440(left)
+    right_ver = _parse_pep440(right)
+    if left_ver is not None and right_ver is not None:
+        if left_ver < right_ver:
+            return -1
+        if left_ver > right_ver:
+            return 1
+        return 0
     left_key = _parse_version_key(left)
     right_key = _parse_version_key(right)
     if left_key is None or right_key is None:

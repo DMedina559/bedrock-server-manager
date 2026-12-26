@@ -49,6 +49,7 @@ dependencies = [
     "httpx2 >=2.5.0,<2.19",
     "aiosqlite >=0.22.0,<0.23",
     "argon2-cffi >=23.1,<26",
+    "packaging >=24.0,<27",
 
 ]
 

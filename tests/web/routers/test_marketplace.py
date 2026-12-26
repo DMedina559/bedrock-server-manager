@@ -129,6 +129,13 @@ def test_security_url_repo_and_version_helpers():
     assert compare_versions("4.1.2", "4.1.2.post1") == -1
     assert compare_versions("1.2.0alpha1", "1.2.0a1") == 0
     assert compare_versions("1.2.0a1.dev1", "1.2.0a1") == -1
+    assert compare_versions("1.2a1", "1.2.0a1") == 0
+    assert compare_versions("1.2.post1", "1.2.1") == -1
+    assert compare_versions("1.0-1", "1.0.1") == -1
+    assert compare_versions("1!1.0", "2.0") == 1
+    assert compare_versions("1.0.0+build1", "1.0.0+build2") == 0
+    assert compare_versions("2026.04-hotfix1", "2026.04-hotfix2") == -1
+    assert compare_versions("main", "1.0.0") is None
     assert is_version_compatible("4.2.0", "4.1.0") is True
     assert is_version_compatible("4.2.0", "99.0.0") is False
     assert is_update_available("1.0.0", "1.1.0") is True
@@ -1695,3 +1702,100 @@ async def test_validated_resolver_blocks_rebinding_and_disallowed_hosts():
     resolved = await host_restricted.resolve("api.github.com", 443)
     assert len(resolved) == 1
     assert resolved[0]["host"] == "93.184.216.34"
+
+
+async def test_batch_and_lazy_sync_probe_connectivity_once(
+    admin_auth_client, app_context, monkeypatch
+):
+    """Batch and lazy catalog refreshes run check_internet_connectivity only once across multiple remote sources."""
+    probe_calls = 0
+
+    async def _online(*_args, **_kwargs):
+        nonlocal probe_calls
+        probe_calls += 1
+
+    monkeypatch.setattr(system_base, "check_internet_connectivity", _online)
+
+    # Stub GitHub provider fetch_catalog so no real HTTP traffic occurs.
+    gh_provider = app_context.marketplace.get_provider("github")
+
+    async def _fake_fetch(*_args, **_kwargs):
+        from bedrock_server_manager.marketplace.models import SourceFetchResult
+
+        return SourceFetchResult(entries=[], etag="etag-1")
+
+    monkeypatch.setattr(gh_provider, "fetch_catalog", _fake_fetch)
+
+    for idx in (1, 2):
+        resp = await admin_auth_client.post(
+            "/api/marketplace/sources",
+            json={
+                "name": f"Remote Batch {idx}",
+                "source_type": "github",
+                "mode": "catalog",
+                "location": f"example-org/repo-{idx}",
+                "sync_immediately": False,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+
+    # 1. Lazy catalog refresh across 2 stale remote sources probes connectivity exactly once.
+    probe_calls = 0
+    cat_resp = await admin_auth_client.get("/api/marketplace/catalog")
+    assert cat_resp.status_code == 200, cat_resp.text
+    assert probe_calls == 1
+
+    # 2. Explicit batch sync across 2 remote sources also probes connectivity exactly once.
+    probe_calls = 0
+    sync_resp = await admin_auth_client.post("/api/marketplace/sources/sync")
+    assert sync_resp.status_code == 200, sync_resp.text
+    assert probe_calls == 1
+
+
+async def test_mid_install_source_retarget_skips_stale_provenance(
+    admin_auth_client, app_context, tmp_path, monkeypatch
+):
+    """If a source is retargeted mid-install, provenance is not attributed to the new target."""
+    dir_a = tmp_path / "src_a"
+    dir_b = tmp_path / "src_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    (dir_a / "retarget_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
+    )
+    (dir_b / "other_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="2.0.0"), encoding="utf-8"
+    )
+
+    create = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Retargetable Local",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(dir_a),
+        },
+    )
+    assert create.status_code == 201, create.text
+    source_id = create.json()["source"]["id"]
+
+    local_provider = app_context.marketplace.get_provider("local")
+    orig_download = local_provider.download_artifact
+
+    async def _download_and_retarget(source, entry, dest_dir, **kwargs):
+        artifact = await orig_download(source, entry, dest_dir, **kwargs)
+        # Retarget the source to dir_b while the download is in flight.
+        await app_context.marketplace.update_source(source_id, location=str(dir_b))
+        return artifact
+
+    monkeypatch.setattr(local_provider, "download_artifact", _download_and_retarget)
+
+    inst = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "retarget_plug"},
+    )
+    assert inst.status_code == 200, inst.text
+
+    # Provenance must NOT point to the retargeted source.
+    installations = await app_context.marketplace.list_installations()
+    assert "retarget_plug" not in installations
