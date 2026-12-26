@@ -23,7 +23,10 @@ pytestmark = pytest.mark.skipif(
 async def test_auth_workloads(auth_client, app_context, websocket_client):
     import asyncio
 
-    from bedrock_server_manager.web.auth import create_access_token
+    from bedrock_server_manager.web.security.auth import (
+        create_access_token,
+        resolve_session_token,
+    )
 
     token = await create_access_token(app_context, {"sub": "testuser"})
     headers = {"Authorization": f"Bearer {token}"}
@@ -33,7 +36,6 @@ async def test_auth_workloads(auth_client, app_context, websocket_client):
         )
         owner_id = user.access_id
     # Prepare a real scoped credential and factor outside measured operations.
-    from bedrock_server_manager.web.auth import resolve_session_token
     from bedrock_server_manager.web.schemas.access import CreateIntegrationToken
 
     resolved = await resolve_session_token(app_context, token)

@@ -403,6 +403,19 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.plugins.sdk",
+        layer="engine",
+        forbid_prefixes=(
+            *HOST_LAYERS,
+            f"{PACKAGE_NAME}.db",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.marketplace",
+            f"{PACKAGE_NAME}.diagnostics",
+        ),
+        check_submodules=True,
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.plugins.sdk.plugin_base",
         layer="engine",
         forbid_prefixes=(
@@ -490,6 +503,21 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     # --- WebSocket transport & web runtime primitives ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.web.realtime",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.context",
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.cli",
+            f"{PACKAGE_NAME}.db",
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.marketplace",
+        ),
+        check_submodules=True,
+    ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.web.realtime.websocket_manager",
         layer="engine",

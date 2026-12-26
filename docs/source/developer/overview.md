@@ -18,9 +18,9 @@ Core publishes through the event subsystem without importing HTTP API machinery.
 
 BSM is organized as a modular monolith with enforced one-way dependencies:
 
-1. **Pure leaf primitives**: `error.py`, `permissions.py`, `utils/threads.py`, `utils/io.py`, `utils/progress.py`, `utils/timezones.py`, `core/files.py`, `credentials/storage.py`, and `credentials/generators.py`. These modules have zero or leaf-only internal imports and must never import `AppContext`, `api/`, `web/`, `services/`, `db/`, or domain models.
-2. **Core foundations & engines**: Subsystem core modules (`events/`, `state/`, `db/`, `marketplace/`, `scheduler/`, `diagnostics/`, `plugins/`, `backups/`) depend only on leaf primitives, lower foundations, and small `protocols.py` host interfaces.
-3. **BSM adapters & application composition**: BSM-specific policies, ORM repositories, route handlers, and `AppContext` wire concrete adapters into subsystem cores.
+1. **Pure leaf primitives**: `error.py`, `permissions.py`, `utils/threads.py`, `utils/io.py`, `utils/progress.py`, `utils/timezones.py`, `core/files.py`, `credentials/storage.py`, `credentials/generators.py`, `state/revision.py`, `state/primitives.py`, and subsystem `protocols.py` modules. These modules have zero or leaf-only internal imports and must never import `AppContext`, `api/`, `web/`, `services/`, `db/`, or domain models.
+2. **Core foundations & engines**: Subsystem core modules (`events/`, `state/`, `db/`, `marketplace/`, `scheduler/`, `diagnostics/`, `plugins/sdk/`, `backups/kernel/`) depend only on leaf primitives, lower foundations, and small `protocols.py` host interfaces.
+3. **BSM adapters & application composition**: Domain subpackages (`events/builtin/`, `backups/server/`, `plugins/host/`, `plugins/bridge/`, `services/auth/`, `services/tasks/`, `web/security/`, `web/hosting/`, `web/realtime/`), ORM repositories, route handlers, and `AppContext` wire concrete adapters into subsystem cores.
 
 Run `python scripts/check_architecture.py` to verify declared layer boundaries locally and in CI.
 
