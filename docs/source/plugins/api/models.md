@@ -10978,10 +10978,34 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "debug": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Debug"
+    },
     "draining_workers": {
       "default": 0,
       "title": "Draining Workers",
       "type": "integer"
+    },
+    "hosting_mode": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Hosting Mode"
     },
     "kind": {
       "const": "runtime",
@@ -11029,6 +11053,54 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": false,
       "title": "Ready",
       "type": "boolean"
+    },
+    "reload_enabled": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reload Enabled"
+    },
+    "restart_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Restart Reason"
+    },
+    "restart_requested": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Restart Requested"
+    },
+    "restart_supported": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Restart Supported"
     },
     "running_workers": {
       "default": 0,

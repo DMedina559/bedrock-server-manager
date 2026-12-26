@@ -1,6 +1,6 @@
 # Web composition and package boundaries
 
-`web.app.create_web_app` assembles the application without starting services. Keep request processing and runtime behavior in their owning modules:
+`web.app.create_web_app` assembles the application from a loaded context without starting services, and `web.app.create_app` wraps it as an importable zero-argument ASGI factory reusable across restart generations. Keep request processing and runtime behavior in their owning modules:
 
 | Concern | Module |
 |---|---|
