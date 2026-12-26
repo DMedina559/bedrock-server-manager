@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -122,19 +123,35 @@ class ControlFiles:
         """Remove the published control record while retaining the OS lock and PID."""
         if self._file is None:
             return
-        (self.directory / "web_server.control.json").unlink(missing_ok=True)
+        target = self.directory / "web_server.control.json"
+        for attempt in range(5):
+            try:
+                target.unlink(missing_ok=True)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
 
     def _write(self, name: str, data: str) -> None:
         from ..credentials.storage import protect
 
         temporary = self.directory / f".{name}.{uuid4().hex}"
+        target = self.directory / name
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 protect(temporary)
                 stream.write(data)
-            os.replace(temporary, self.directory / name)
-            protect(self.directory / name)
+            for attempt in range(5):
+                try:
+                    os.replace(temporary, target)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
+            protect(target)
         finally:
             temporary.unlink(missing_ok=True)
 

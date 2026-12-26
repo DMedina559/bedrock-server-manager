@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -45,12 +46,23 @@ class WebProcessPaths(BaseModel):
 
 
 def read_control(paths: WebProcessPaths) -> ControlRecord | None:
-    try:
-        return ControlRecord.model_validate_json(paths.control_file.read_text())
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeError, ValueError) as error:
-        raise ServerProcessError("Invalid web runtime control file") from error
+    last_permission_error: PermissionError | None = None
+    for attempt in range(5):
+        try:
+            return ControlRecord.model_validate_json(paths.control_file.read_text())
+        except FileNotFoundError:
+            return None
+        except PermissionError as error:
+            last_permission_error = error
+            if attempt < 4:
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            break
+        except (OSError, UnicodeError, ValueError) as error:
+            raise ServerProcessError("Invalid web runtime control file") from error
+    raise ServerProcessError(
+        "Invalid web runtime control file"
+    ) from last_permission_error
 
 
 async def verify_web_owner(
