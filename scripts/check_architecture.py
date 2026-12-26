@@ -381,6 +381,104 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.diagnostics",
         ),
     ),
+    # --- Backups archive/spool kernel ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.contents",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.models",
+        layer="leaf",
+        allowed_prefixes=(f"{PACKAGE_NAME}.backups.contents",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.selection",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.space",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.spool",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.reports",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.work",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.backups.archive",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.credentials",
+            f"{PACKAGE_NAME}.backups",
+        ),
+    ),
+    # --- Credentials backup primitive ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.credentials.backup",
+        layer="foundation",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.credentials",
+        ),
+    ),
+    # --- WebSocket transport & web runtime primitives ---
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.web.websocket_manager",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.context",
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.cli",
+            f"{PACKAGE_NAME}.db",
+            f"{PACKAGE_NAME}.services",
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.marketplace",
+            f"{PACKAGE_NAME}.models",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.web.runtime",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.services.lifecycle",
+            f"{PACKAGE_NAME}.web",
+        ),
+    ),
 )
 
 
