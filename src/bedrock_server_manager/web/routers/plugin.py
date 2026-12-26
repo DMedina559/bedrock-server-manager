@@ -426,15 +426,20 @@ async def get_plugin_marketplace(
         default=None,
         description="Optional text search across name, author, description, and tags.",
     ),
+    kind: Literal["plugin", "theme"] | None = Query(
+        default=None,
+        description="Optional item kind filter ('plugin' or 'theme').",
+    ),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PLUGINS_READ]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> PluginMarketplaceResponse:
-    """Return the aggregated plugin marketplace catalog enriched with install/update status."""
+    """Return the aggregated marketplace catalog enriched with install/update status."""
     catalog = await app_context.plugin_sources.get_marketplace_catalog(
         source_id=source_id,
         search=search,
+        kind=kind,
         refresh=False,
     )
     return PluginMarketplaceResponse.model_validate({"status": "success", **catalog})
@@ -457,6 +462,7 @@ async def post_install_marketplace_plugin(
         result = await app_context.plugin_sources.install_from_source(
             payload.source_id,
             payload.plugin_id,
+            kind=payload.kind,
             overwrite=payload.overwrite,
             force=payload.force,
             enable=payload.enable,
@@ -501,9 +507,10 @@ async def post_upgrade_plugin(
 ) -> PluginSourceInstallResponse:
     """Upgrade a tracked plugin from its configured source."""
     force = payload.force if payload is not None else False
+    kind = payload.kind if payload is not None else None
     try:
         result = await app_context.plugin_sources.upgrade_plugin(
-            plugin_name, force=force
+            plugin_name, kind=kind, force=force
         )
     except FileNotFoundError as error:
         raise HTTPException(

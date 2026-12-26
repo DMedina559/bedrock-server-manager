@@ -593,3 +593,96 @@ async def test_http_catalog_provider_and_install_with_enable(
         assert plugins["http_sample"]["installed_enabled"] is True
     finally:
         await runner.cleanup()
+
+
+async def test_theme_marketplace_install_upgrade_and_delete(
+    admin_auth_client, app_context, tmp_path
+):
+    market_dir = tmp_path / "theme_market"
+    themes_dir = market_dir / "themes"
+    themes_dir.mkdir(parents=True)
+    css_v1 = '/* Amethyst — Custom theme */\n:root[data-theme="amethyst_test"] { --bsm-accent: #c28aea; }\n'
+    css_v2 = '/* Amethyst — Custom theme v2 */\n:root[data-theme="amethyst_test"] { --bsm-accent: #d4a6f4; }\n'
+    (themes_dir / "amethyst_test.css").write_text(css_v1, encoding="utf-8")
+
+    catalog = {
+        "items": [
+            {
+                "kind": "theme",
+                "id": "amethyst_test",
+                "name": "Amethyst Test",
+                "version": "1.0.0",
+                "author": "dmedina559",
+                "description": "Custom purple theme",
+                "artifact": "themes/amethyst_test.css",
+                "artifact_type": "css",
+                "sha256": hashlib.sha256(css_v1.encode("utf-8")).hexdigest(),
+                "license": "MIT",
+                "categories": ["theme", "dark-mode"],
+            }
+        ]
+    }
+    (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+
+    created = await admin_auth_client.post(
+        "/api/plugins/sources",
+        json={
+            "name": "Theme Market",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(market_dir),
+        },
+    )
+    assert created.status_code == 201, created.text
+    source_id = created.json()["source"]["id"]
+
+    # Filter marketplace by kind=theme
+    market = await admin_auth_client.get("/api/plugins/marketplace?kind=theme")
+    assert market.status_code == 200
+    items = market.json()["plugins"]
+    assert len(items) == 1
+    assert items[0]["kind"] == "theme"
+    assert items[0]["plugin_id"] == "amethyst_test"
+    assert items[0]["installed"] is False
+
+    # Install theme
+    inst = await admin_auth_client.post(
+        "/api/plugins/marketplace/install",
+        json={
+            "source_id": source_id,
+            "plugin_id": "amethyst_test",
+            "kind": "theme",
+        },
+    )
+    assert inst.status_code == 200, inst.text
+    assert inst.json()["kind"] == "theme"
+    assert inst.json()["plugin_type"] == "theme"
+
+    # Theme now appears in GET /api/themes
+    themes_resp = await admin_auth_client.get("/api/themes")
+    assert "amethyst_test" in themes_resp.json()["themes"]
+
+    # Bump theme to v2.0.0, sync, verify update_available, and upgrade
+    (themes_dir / "amethyst_test.css").write_text(css_v2, encoding="utf-8")
+    catalog["items"][0]["version"] = "2.0.0"
+    catalog["items"][0]["sha256"] = hashlib.sha256(css_v2.encode("utf-8")).hexdigest()
+    (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    await admin_auth_client.post(f"/api/plugins/sources/{source_id}/sync")
+
+    market_v2 = await admin_auth_client.get("/api/plugins/marketplace?kind=theme")
+    assert market_v2.json()["plugins"][0]["update_available"] is True
+
+    upgraded = await admin_auth_client.post(
+        "/api/plugins/amethyst_test/upgrade",
+        json={"kind": "theme"},
+    )
+    assert upgraded.status_code == 200, upgraded.text
+    assert upgraded.json()["version"] == "2.0.0"
+
+    # Delete theme clears provenance
+    deleted = await admin_auth_client.delete("/api/themes/amethyst_test")
+    assert deleted.status_code == 200
+    market_after_del = await admin_auth_client.get(
+        "/api/plugins/marketplace?kind=theme"
+    )
+    assert market_after_del.json()["plugins"][0]["installed"] is False

@@ -250,8 +250,9 @@ class PluginSourceResponse(SuccessResponse):
 
 
 class MarketplacePluginInfo(APIResponse):
-    """Plugin entry from a configured source enriched with local install state."""
+    """Marketplace item from a configured source enriched with local install state."""
 
+    kind: Literal["plugin", "theme"] = "plugin"
     source_id: str
     source_name: str
     source_type: Literal["local", "github", "http_catalog"]
@@ -260,7 +261,7 @@ class MarketplacePluginInfo(APIResponse):
     version: str
     description: str = ""
     author: str = ""
-    artifact_type: Literal["py", "zip", "directory"] = "py"
+    artifact_type: Literal["py", "zip", "directory", "css"] = "py"
     ref: str | None = None
     sha256: str | None = None
     min_bsm_version: str | None = None
@@ -291,10 +292,14 @@ class PluginMarketplaceResponse(SuccessResponse):
 
 
 class PluginSourceInstallPayload(APIRequest):
-    """Request payload for installing a plugin from a configured source."""
+    """Request payload for installing a plugin or theme from a configured source."""
 
     source_id: NonEmptyStr
     plugin_id: NonEmptyStr
+    kind: Literal["plugin", "theme"] | None = Field(
+        default=None,
+        description="Optional item kind ('plugin' or 'theme') to disambiguate matching IDs.",
+    )
     overwrite: bool = Field(
         default=False,
         description="Overwrite an existing user plugin with the same name.",
@@ -310,21 +315,31 @@ class PluginSourceInstallPayload(APIRequest):
 
 
 class PluginUpgradePayload(APIRequest):
-    """Request payload for upgrading a tracked plugin from its source."""
+    """Request payload for upgrading a tracked plugin or theme from its source."""
 
+    kind: Literal["plugin", "theme"] | None = Field(
+        default=None,
+        description="Optional item kind ('plugin' or 'theme') to upgrade.",
+    )
     force: bool = Field(
         default=False,
         description="Bypass min_bsm_version compatibility warning.",
     )
-    enable: bool = Field(
-        default=False,
-        description="Immediately enable and load the plugin after installation.",
-    )
 
 
-class PluginSourceInstallResponse(PluginUploadResponse):
-    """Response model for installing or upgrading a plugin from a source."""
+class PluginSourceInstallResponse(SuccessResponse):
+    """Response model for installing or upgrading a plugin or theme from a source."""
 
+    kind: Literal["plugin", "theme"] = "plugin"
+    plugin_name: str
+    plugin_type: Literal["standalone", "package", "theme"]
+    source: Literal["user", "override"]
+    overrides_builtin: bool = False
+    version: str
+    author: str = ""
+    description: str = ""
+    permissions: list[str] = Field(default_factory=list)
+    enabled: bool = False
     source_id: str
     source_name: str
     source_plugin_id: str

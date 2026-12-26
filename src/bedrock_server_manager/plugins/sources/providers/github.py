@@ -23,6 +23,7 @@ from ..models import (
     ArtifactType,
     CatalogPluginEntry,
     DownloadedArtifact,
+    ItemKind,
     SourceFetchResult,
     SourceMode,
 )
@@ -88,10 +89,17 @@ def _parse_github_manifest_items(
     for raw in raw_items:
         if not isinstance(raw, dict):
             continue
+        kind_raw = str(raw.get("kind") or "plugin").strip().lower()
+        kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
         plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
         if not plugin_id:
             continue
-        validate_plugin_identifier(plugin_id)
+        if kind == "theme":
+            from ....web.routers.themes import _validate_theme_stem
+
+            _validate_theme_stem(plugin_id)
+        else:
+            validate_plugin_identifier(plugin_id)
 
         artifact_raw = str(raw.get("artifact") or "").strip()
         artifact_type_raw = raw.get("artifact_type")
@@ -101,16 +109,26 @@ def _parse_github_manifest_items(
             asset = release_assets_by_name[artifact_raw]
             artifact = str(asset.get("url") or asset.get("browser_download_url") or "")
             inferred_type: ArtifactType = (
-                "zip" if artifact_raw.lower().endswith(".zip") else "py"
+                "zip"
+                if artifact_raw.lower().endswith(".zip")
+                else ("css" if artifact_raw.lower().endswith(".css") else "py")
             )
         elif artifact_raw.startswith("https://"):
             artifact = artifact_raw
-            inferred_type = "zip" if artifact_raw.lower().endswith(".zip") else "py"
+            inferred_type = (
+                "zip"
+                if artifact_raw.lower().endswith(".zip")
+                else ("css" if artifact_raw.lower().endswith(".css") else "py")
+            )
         elif artifact_raw:
             rel_path = artifact_raw.lstrip("/")
-            if rel_path.lower().endswith((".py", ".zip")):
+            if rel_path.lower().endswith((".py", ".zip", ".css")):
                 artifact = f"contents:{rel_path}@{ref or 'HEAD'}"
-                inferred_type = "zip" if rel_path.lower().endswith(".zip") else "py"
+                inferred_type = (
+                    "zip"
+                    if rel_path.lower().endswith(".zip")
+                    else ("css" if rel_path.lower().endswith(".css") else "py")
+                )
             else:
                 artifact = f"subdir:{rel_path}@{ref or 'HEAD'}"
                 inferred_type = "directory"
@@ -120,7 +138,7 @@ def _parse_github_manifest_items(
 
         artifact_type: ArtifactType = (
             artifact_type_raw
-            if artifact_type_raw in {"py", "zip", "directory"}
+            if artifact_type_raw in {"py", "zip", "directory", "css"}
             else inferred_type
         )
         perms = raw.get("permissions")
@@ -128,6 +146,7 @@ def _parse_github_manifest_items(
         cats = raw.get("categories")
         entries.append(
             CatalogPluginEntry(
+                kind=kind,
                 plugin_id=plugin_id,
                 name=str(raw.get("name") or plugin_id),
                 version=str(raw.get("version") or ref or "0.0.0"),
@@ -441,9 +460,10 @@ class GitHubSourceProvider(PluginSourceProvider):
                                 )
                             manifest_data = json.loads(await manifest_resp.text())
                         raw_items = (
-                            manifest_data.get("plugins", [])
+                            manifest_data.get("items")
+                            or manifest_data.get("plugins", [])
                             if isinstance(manifest_data, dict)
-                            and "plugins" in manifest_data
+                            and ("items" in manifest_data or "plugins" in manifest_data)
                             else (
                                 [manifest_data]
                                 if isinstance(manifest_data, dict)
@@ -572,13 +592,22 @@ class GitHubSourceProvider(PluginSourceProvider):
         max_bytes: int | None = None,
     ) -> DownloadedArtifact:
         repo_slug = validate_github_repo(source.location)
-        plugin_id = validate_plugin_identifier(entry.plugin_id)
+        if entry.kind == "theme":
+            from ....web.routers.themes import _validate_theme_stem
+
+            plugin_id = _validate_theme_stem(entry.plugin_id)
+        else:
+            plugin_id = validate_plugin_identifier(entry.plugin_id)
         timeout = aiohttp.ClientTimeout(total=max(self.timeout_seconds, 60.0))
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
             artifact = entry.artifact
             if artifact.startswith(("https://", "http://")):
-                ext = ".zip" if entry.artifact_type == "zip" else ".py"
+                ext = (
+                    ".css"
+                    if entry.artifact_type == "css"
+                    else (".zip" if entry.artifact_type == "zip" else ".py")
+                )
                 filename = f"{plugin_id}{ext}"
                 target = dest_dir / filename
                 await self._download_stream(
@@ -594,7 +623,11 @@ class GitHubSourceProvider(PluginSourceProvider):
                 rel_path, _, ref = spec.rpartition("@")
                 if not rel_path:
                     rel_path, ref = spec, (entry.ref or source.ref or "HEAD")
-                ext = ".zip" if rel_path.lower().endswith(".zip") else ".py"
+                ext = (
+                    ".css"
+                    if rel_path.lower().endswith(".css")
+                    else (".zip" if rel_path.lower().endswith(".zip") else ".py")
+                )
                 filename = f"{plugin_id}{ext}"
                 target = dest_dir / filename
                 url = f"{self.api_base_url}/repos/{repo_slug}/contents/{rel_path.lstrip('/')}?ref={ref}"

@@ -19,6 +19,7 @@ from ..models import (
     ArtifactType,
     CatalogPluginEntry,
     DownloadedArtifact,
+    ItemKind,
     SourceFetchResult,
     SourceMode,
 )
@@ -201,9 +202,20 @@ def _extract_ast_plugin_metadata(py_path: Path) -> dict[str, Any]:
 def _infer_artifact_type(path: Path) -> ArtifactType:
     if path.is_dir():
         return "directory"
-    if path.suffix.lower() == ".zip":
+    suffix = path.suffix.lower()
+    if suffix == ".zip":
         return "zip"
+    if suffix == ".css":
+        return "css"
     return "py"
+
+
+def _validate_item_id(item_id: str, kind: ItemKind) -> str:
+    if kind == "theme":
+        from ....web.routers.themes import _validate_theme_stem
+
+        return _validate_theme_stem(item_id)
+    return validate_plugin_identifier(item_id)
 
 
 def _resolve_safe_path(root: Path, relative_path: str) -> Path:
@@ -220,12 +232,18 @@ def _resolve_safe_path(root: Path, relative_path: str) -> Path:
 
 
 def _parse_manifest_entry(
-    raw: dict[str, Any], root: Path, *, default_artifact: str | None = None
+    raw: dict[str, Any],
+    root: Path,
+    *,
+    default_artifact: str | None = None,
+    default_kind: ItemKind = "plugin",
 ) -> CatalogPluginEntry:
+    kind_raw = str(raw.get("kind") or default_kind).strip().lower()
+    kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
     plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
     if not plugin_id:
-        raise UserInputError("Manifest plugin entry is missing 'id' / 'plugin_id'.")
-    validate_plugin_identifier(plugin_id)
+        raise UserInputError("Manifest entry is missing 'id' / 'plugin_id'.")
+    _validate_item_id(plugin_id, kind)
 
     artifact_rel = str(raw.get("artifact") or default_artifact or "").strip()
     if not artifact_rel:
@@ -245,6 +263,7 @@ def _parse_manifest_entry(
     categories = [str(c) for c in cats_raw] if isinstance(cats_raw, list) else []
 
     return CatalogPluginEntry(
+        kind=kind,
         plugin_id=plugin_id,
         name=str(raw.get("name") or plugin_id),
         version=str(raw.get("version") or "0.0.0"),
@@ -303,14 +322,35 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
             raise UserInputError(
                 f"Invalid catalog.json in local source '{root}': {error}"
             ) from error
-        raw_items = payload.get("plugins", []) if isinstance(payload, dict) else payload
-        if not isinstance(raw_items, list):
-            raise UserInputError("catalog.json must contain a list of plugins.")
-        return [
-            _parse_manifest_entry(item, root)
-            for item in raw_items
-            if isinstance(item, dict)
-        ]
+        parsed: list[CatalogPluginEntry] = []
+        if isinstance(payload, list):
+            parsed.extend(
+                _parse_manifest_entry(item, root)
+                for item in payload
+                if isinstance(item, dict)
+            )
+        elif isinstance(payload, dict):
+            if isinstance(payload.get("items"), list):
+                parsed.extend(
+                    _parse_manifest_entry(item, root)
+                    for item in payload["items"]
+                    if isinstance(item, dict)
+                )
+            if isinstance(payload.get("plugins"), list):
+                parsed.extend(
+                    _parse_manifest_entry(item, root, default_kind="plugin")
+                    for item in payload["plugins"]
+                    if isinstance(item, dict)
+                )
+            if isinstance(payload.get("themes"), list):
+                parsed.extend(
+                    _parse_manifest_entry(item, root, default_kind="theme")
+                    for item in payload["themes"]
+                    if isinstance(item, dict)
+                )
+        else:
+            raise UserInputError("catalog.json must contain a list or object.")
+        return parsed
 
     root_manifest = root / "plugin.json"
     if root_manifest.is_file():
@@ -518,20 +558,21 @@ class LocalSourceProvider(PluginSourceProvider):
     ) -> DownloadedArtifact:
         root = validate_local_directory(source.location)
         resolved = _resolve_safe_path(root, entry.artifact)
-        plugin_id = validate_plugin_identifier(entry.plugin_id)
+        item_id = _validate_item_id(entry.plugin_id, entry.kind)
 
         def _stage() -> DownloadedArtifact:
             if resolved.is_dir():
-                filename = f"{plugin_id}.zip"
+                filename = f"{item_id}.zip"
                 target = dest_dir / filename
-                _zip_directory(resolved, plugin_id, target)
+                _zip_directory(resolved, item_id, target)
             else:
                 ext = resolved.suffix.lower()
-                if ext not in {".py", ".zip"}:
+                allowed_exts = {".css"} if entry.kind == "theme" else {".py", ".zip"}
+                if ext not in allowed_exts:
                     raise UserInputError(
-                        f"Unsupported local plugin artifact '{resolved.name}'. Expected .py, .zip, or package directory."
+                        f"Unsupported local artifact '{resolved.name}' for kind '{entry.kind}'."
                     )
-                filename = f"{plugin_id}{ext}"
+                filename = f"{item_id}{ext}"
                 target = dest_dir / filename
                 shutil.copy2(resolved, target)
 

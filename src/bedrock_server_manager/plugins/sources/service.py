@@ -19,7 +19,7 @@ from .credentials import (
     load_source_token,
     save_source_token,
 )
-from .models import CatalogPluginEntry, SourceMode, SourceType
+from .models import CatalogPluginEntry, ItemKind, SourceMode, SourceType
 from .providers import (
     GitHubSourceProvider,
     HttpCatalogSourceProvider,
@@ -449,6 +449,7 @@ class PluginSourceService:
         *,
         source_id: str | None = None,
         search: str | None = None,
+        kind: ItemKind | None = None,
         refresh: bool = False,
     ) -> dict[str, Any]:
         """Return aggregated marketplace plugins enriched with install/update state."""
@@ -486,6 +487,16 @@ class PluginSourceService:
             }
 
         discovered_plugins = self.app_context.plugin_manager.plugin_config
+        themes_dir_raw = self.app_context.settings.get("paths.themes")
+        installed_themes: set[str] = set()
+        if isinstance(themes_dir_raw, str) and themes_dir_raw.strip():
+            themes_path = Path(themes_dir_raw)
+            if themes_path.is_dir():
+                installed_themes = {
+                    p.stem
+                    for p in themes_path.iterdir()
+                    if p.is_file() and p.suffix.lower() == ".css"
+                }
         search_lower = search.strip().lower() if search and search.strip() else None
 
         items: list[dict[str, Any]] = []
@@ -505,9 +516,13 @@ class PluginSourceService:
                 except Exception:
                     continue
 
+                if kind is not None and entry.kind != kind:
+                    continue
+
                 if search_lower:
                     haystack = " ".join(
                         [
+                            entry.kind,
                             entry.plugin_id,
                             entry.name,
                             entry.description,
@@ -520,37 +535,48 @@ class PluginSourceService:
                     if search_lower not in haystack:
                         continue
 
-                inst = installations.get(entry.plugin_id)
-                installed_cfg = discovered_plugins.get(entry.plugin_id)
-                is_installed = installed_cfg is not None
-                installed_enabled = bool(
-                    installed_cfg.get("enabled", False)
-                    if isinstance(installed_cfg, dict)
-                    else installed_cfg
-                )
-                plugin_service = self.app_context.plugin_service
-                has_settings = bool(
-                    is_installed
-                    and (
-                        plugin_service.get_settings(entry.plugin_id)
-                        or (
-                            entry.plugin_id in plugin_service.settings_models
-                            and plugin_service.settings_models[
-                                entry.plugin_id
-                            ].model_fields
+                if entry.kind == "theme":
+                    inst = installations.get(f"theme:{entry.plugin_id}")
+                    is_installed = entry.plugin_id in installed_themes
+                    installed_enabled = is_installed
+                    installed_version = inst.installed_version if inst else None
+                    has_settings = False
+                    has_credentials = False
+                else:
+                    inst = installations.get(entry.plugin_id)
+                    installed_cfg = discovered_plugins.get(entry.plugin_id)
+                    is_installed = installed_cfg is not None
+                    installed_enabled = bool(
+                        installed_cfg.get("enabled", False)
+                        if isinstance(installed_cfg, dict)
+                        else installed_cfg
+                    )
+                    plugin_service = self.app_context.plugin_service
+                    has_settings = bool(
+                        is_installed
+                        and (
+                            plugin_service.get_settings(entry.plugin_id)
+                            or (
+                                entry.plugin_id in plugin_service.settings_models
+                                and plugin_service.settings_models[
+                                    entry.plugin_id
+                                ].model_fields
+                            )
                         )
                     )
-                )
-                has_credentials = bool(
-                    is_installed
-                    and entry.plugin_id in plugin_service.credentials_models
-                    and plugin_service.credentials_models[entry.plugin_id].model_fields
-                )
-                installed_version = (inst.installed_version if inst else None) or (
-                    str(installed_cfg.get("version"))
-                    if isinstance(installed_cfg, dict) and installed_cfg.get("version")
-                    else None
-                )
+                    has_credentials = bool(
+                        is_installed
+                        and entry.plugin_id in plugin_service.credentials_models
+                        and plugin_service.credentials_models[
+                            entry.plugin_id
+                        ].model_fields
+                    )
+                    installed_version = (inst.installed_version if inst else None) or (
+                        str(installed_cfg.get("version"))
+                        if isinstance(installed_cfg, dict)
+                        and installed_cfg.get("version")
+                        else None
+                    )
                 installed_from_this_source = bool(
                     inst is not None and inst.source_id == src.id
                 )
@@ -567,6 +593,7 @@ class PluginSourceService:
 
                 items.append(
                     {
+                        "kind": entry.kind,
                         "source_id": src.id,
                         "source_name": src.name,
                         "source_type": src.source_type,
@@ -609,11 +636,12 @@ class PluginSourceService:
         source_id: str,
         plugin_id: str,
         *,
+        kind: ItemKind | None = None,
         overwrite: bool = False,
         force: bool = False,
         enable: bool = False,
     ) -> dict[str, Any]:
-        """Download, validate, and install a plugin from a configured source."""
+        """Download, validate, and install a plugin or theme from a configured source."""
         async with self.app_context.storage.transaction() as session:
             source = await self.app_context.storage.plugin_source_repo.get_source(
                 session, source_id
@@ -646,7 +674,9 @@ class PluginSourceService:
                         candidate = CatalogPluginEntry.model_validate(raw)
                     except Exception:
                         continue
-                    if candidate.plugin_id == plugin_id:
+                    if candidate.plugin_id == plugin_id and (
+                        kind is None or candidate.kind == kind
+                    ):
                         target_entry = candidate
                         break
                 source_snapshot = source
@@ -654,14 +684,14 @@ class PluginSourceService:
             raise FileNotFoundError(f"Plugin source '{source_id}' not found.")
         if target_entry is None:
             raise FileNotFoundError(
-                f"Plugin '{plugin_id}' not found in source '{source_snapshot.name}'."
+                f"Item '{plugin_id}' not found in source '{source_snapshot.name}'."
             )
 
         if not force and not is_version_compatible(
             BSM_VERSION, target_entry.min_bsm_version
         ):
             raise UserInputError(
-                f"Plugin '{plugin_id}' requires BSM >= {target_entry.min_bsm_version} "
+                f"Item '{plugin_id}' requires BSM >= {target_entry.min_bsm_version} "
                 f"(current: {BSM_VERSION}). Pass force=true to install anyway."
             )
 
@@ -669,7 +699,12 @@ class PluginSourceService:
         token = await run_in_thread(load_source_token, self._config_dir, source_id)
         max_bytes = int(
             self.app_context.settings.get(
-                "web.max_plugin_upload_bytes", DEFAULT_PLUGIN_UPLOAD_BYTES
+                (
+                    "web.max_theme_upload_bytes"
+                    if target_entry.kind == "theme"
+                    else "web.max_plugin_upload_bytes"
+                ),
+                DEFAULT_PLUGIN_UPLOAD_BYTES,
             )
         )
 
@@ -682,6 +717,71 @@ class PluginSourceService:
                 token=token,
                 max_bytes=max_bytes,
             )
+            if target_entry.kind == "theme":
+                from ...core.files import atomic_stream_file, resolve_contained_path
+                from ...web.routers.themes import (
+                    _get_themes_dir,
+                    normalize_theme_filename,
+                    validate_theme_css,
+                )
+
+                theme_name, safe_filename = normalize_theme_filename(artifact.filename)
+                themes_dir = _get_themes_dir(self.app_context)
+
+                def _install_theme() -> None:
+                    themes_dir.mkdir(parents=True, exist_ok=True)
+                    dest = resolve_contained_path(
+                        themes_dir,
+                        safe_filename,
+                        single_segment=True,
+                        reject_symlink=True,
+                    )
+                    if not overwrite and dest.exists():
+                        raise FileExistsError(
+                            f"Custom theme '{theme_name}' already exists. "
+                            "Pass overwrite=true to replace it."
+                        )
+                    with artifact.path.open("rb") as fh:
+                        atomic_stream_file(
+                            fh,
+                            dest,
+                            validate=validate_theme_css,
+                            max_bytes=max_bytes,
+                            overwrite=overwrite,
+                        )
+
+                await run_in_thread(_install_theme)
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        await self.app_context.storage.plugin_source_repo.upsert_installation(
+                            session,
+                            plugin_name=f"theme:{theme_name}",
+                            source_id=source_snapshot.id,
+                            source_name=source_snapshot.name,
+                            source_plugin_id=target_entry.plugin_id,
+                            installed_version=target_entry.version,
+                            installed_ref=artifact.resolved_ref,
+                            sha256=artifact.sha256,
+                        )
+                return {
+                    "status": "success",
+                    "kind": "theme",
+                    "plugin_name": theme_name,
+                    "plugin_type": "theme",
+                    "source": "user",
+                    "overrides_builtin": False,
+                    "version": target_entry.version,
+                    "author": target_entry.author,
+                    "description": target_entry.description,
+                    "permissions": [],
+                    "enabled": True,
+                    "message": f"Installed theme '{theme_name}' v{target_entry.version}.",
+                    "source_id": source_snapshot.id,
+                    "source_name": source_snapshot.name,
+                    "source_plugin_id": target_entry.plugin_id,
+                    "sha256": artifact.sha256,
+                }
+
             with artifact.path.open("rb") as fh:
                 upload_result = await install_uploaded_plugin(
                     self.app_context.plugin_manager,
@@ -715,6 +815,7 @@ class PluginSourceService:
 
         return {
             **upload_result.model_dump(mode="json"),
+            "kind": "plugin",
             "enabled": enabled_state,
             "source_id": source_snapshot.id,
             "source_name": source_snapshot.name,
@@ -723,25 +824,42 @@ class PluginSourceService:
         }
 
     async def upgrade_plugin(
-        self, plugin_name: str, *, force: bool = False
+        self,
+        plugin_name: str,
+        *,
+        kind: ItemKind | None = None,
+        force: bool = False,
     ) -> dict[str, Any]:
-        """Upgrade an installed plugin from its tracked source."""
+        """Upgrade a tracked plugin or theme from its configured source."""
+        resolved_kind: ItemKind = kind or "plugin"
         async with self.app_context.storage.transaction() as session:
-            inst = await self.app_context.storage.plugin_source_repo.get_installation(
-                session, plugin_name
-            )
+            repo = self.app_context.storage.plugin_source_repo
+            if kind == "theme":
+                inst = await repo.get_installation(session, f"theme:{plugin_name}")
+            elif kind == "plugin":
+                inst = await repo.get_installation(session, plugin_name)
+            else:
+                inst = await repo.get_installation(session, plugin_name)
+                if inst is None:
+                    inst = await repo.get_installation(session, f"theme:{plugin_name}")
+                    if inst is not None:
+                        resolved_kind = "theme"
         if inst is None:
             raise FileNotFoundError(
-                f"Plugin '{plugin_name}' was not installed from a tracked plugin source."
+                f"Item '{plugin_name}' was not installed from a tracked marketplace source."
             )
         if not inst.source_id:
             raise UserInputError(
-                f"Original source '{inst.source_name or 'unknown'}' for plugin '{plugin_name}' no longer exists."
+                f"Original source '{inst.source_name or 'unknown'}' for '{plugin_name}' no longer exists."
             )
         source_id = inst.source_id
         source_plugin_id = inst.source_plugin_id
 
         await self.sync_source(source_id, force=True)
         return await self.install_from_source(
-            source_id, source_plugin_id, overwrite=True, force=force
+            source_id,
+            source_plugin_id,
+            kind=resolved_kind,
+            overwrite=True,
+            force=force,
         )

@@ -17,6 +17,7 @@ from ..models import (
     ArtifactType,
     CatalogPluginEntry,
     DownloadedArtifact,
+    ItemKind,
     SourceFetchResult,
     SourceMode,
 )
@@ -93,21 +94,29 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
                     ) from error
 
         raw_items: Any = (
-            payload.get("plugins", [])
-            if isinstance(payload, dict) and "plugins" in payload
+            payload.get("items") or payload.get("plugins", [])
+            if isinstance(payload, dict)
+            and ("items" in payload or "plugins" in payload)
             else ([payload] if isinstance(payload, dict) else payload)
         )
         if not isinstance(raw_items, list):
-            raise UserInputError("Remote catalog JSON must contain a list of plugins.")
+            raise UserInputError("Remote catalog JSON must contain a list of items.")
 
         entries: list[CatalogPluginEntry] = []
         for raw in raw_items:
             if not isinstance(raw, dict):
                 continue
+            kind_raw = str(raw.get("kind") or "plugin").strip().lower()
+            kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
             plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
             if not plugin_id:
                 continue
-            validate_plugin_identifier(plugin_id)
+            if kind == "theme":
+                from ....web.routers.themes import _validate_theme_stem
+
+                _validate_theme_stem(plugin_id)
+            else:
+                validate_plugin_identifier(plugin_id)
 
             artifact_raw = str(raw.get("artifact") or raw.get("url") or "").strip()
             if not artifact_raw:
@@ -118,17 +127,23 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
                 urljoin(catalog_url, artifact_raw), allow_insecure=allow_insecure
             )
             artifact_type_raw = raw.get("artifact_type")
+            url_path_lower = urlparse(resolved_url).path.lower()
             inferred: ArtifactType = (
-                "zip" if urlparse(resolved_url).path.lower().endswith(".zip") else "py"
+                "css"
+                if url_path_lower.endswith(".css")
+                else ("zip" if url_path_lower.endswith(".zip") else "py")
             )
             artifact_type: ArtifactType = (
-                artifact_type_raw if artifact_type_raw in {"py", "zip"} else inferred
+                artifact_type_raw
+                if artifact_type_raw in {"py", "zip", "css"}
+                else inferred
             )
             perms = raw.get("permissions")
             tags = raw.get("tags")
             cats = raw.get("categories")
             entries.append(
                 CatalogPluginEntry(
+                    kind=kind,
                     plugin_id=plugin_id,
                     name=str(raw.get("name") or plugin_id),
                     version=str(raw.get("version") or "0.0.0"),
@@ -192,8 +207,17 @@ class HttpCatalogSourceProvider(PluginSourceProvider):
         catalog_host = (urlparse(source.location).hostname or "").lower()
         artifact_url = self._validate_url(entry.artifact, allow_insecure=allow_insecure)
         artifact_host = (urlparse(artifact_url).hostname or "").lower()
-        plugin_id = validate_plugin_identifier(entry.plugin_id)
-        ext = ".zip" if entry.artifact_type == "zip" else ".py"
+        if entry.kind == "theme":
+            from ....web.routers.themes import _validate_theme_stem
+
+            plugin_id = _validate_theme_stem(entry.plugin_id)
+        else:
+            plugin_id = validate_plugin_identifier(entry.plugin_id)
+        ext = (
+            ".css"
+            if entry.artifact_type == "css"
+            else (".zip" if entry.artifact_type == "zip" else ".py")
+        )
         filename = f"{plugin_id}{ext}"
         target = dest_dir / filename
 

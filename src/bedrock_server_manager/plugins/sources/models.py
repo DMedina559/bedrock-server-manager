@@ -10,12 +10,14 @@ from pydantic import BaseModel, Field
 
 SourceType = Literal["local", "github", "http_catalog"]
 SourceMode = Literal["catalog", "repo"]
-ArtifactType = Literal["py", "zip", "directory"]
+ItemKind = Literal["plugin", "theme"]
+ArtifactType = Literal["py", "zip", "directory", "css"]
 
 
 class CatalogPluginEntry(BaseModel):
-    """Normalized metadata for a single plugin offered by a source."""
+    """Normalized metadata for a single marketplace item offered by a source."""
 
+    kind: ItemKind = "plugin"
     plugin_id: str
     name: str
     version: str
