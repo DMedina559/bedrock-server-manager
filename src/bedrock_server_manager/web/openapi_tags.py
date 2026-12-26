@@ -46,6 +46,10 @@ OPENAPI_TAGS = [
         ),
         ("Downloads", "Downloaded Bedrock versions and cleanup."),
         ("Plugin Management", "Plugin discovery, configuration, events, and reloads."),
+        (
+            "BSM Marketplace",
+            "Marketplace sources, catalog discovery, and plugin/theme installations.",
+        ),
         ("Runtime", "Hosting runtime status and graceful shutdown."),
         ("Background Tasks", "Managed operations and their outcomes."),
         ("Logs", "Application and server log history."),

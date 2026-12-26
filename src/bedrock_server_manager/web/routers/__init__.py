@@ -17,6 +17,7 @@ from .events import router as events_router
 from .install import router as install_router
 from .logs import router as logs_router
 from .main import router as main_router
+from .marketplace import router as marketplace_router
 from .permissions import router as permissions_router
 from .players import router as players_router
 from .plugin import router as plugin_router
@@ -64,6 +65,7 @@ all_routers = [
     themes_router,
     bans_router,
     plugin_router,
+    marketplace_router,
     tasks_router,
     main_router,
     account_router,
@@ -91,6 +93,7 @@ __all__ = [
     "install_router",
     "logs_router",
     "main_router",
+    "marketplace_router",
     "permissions_router",
     "players_router",
     "plugin_router",

@@ -29,6 +29,7 @@ from ..state.models import ServerConfigState, json_equal
 from ..state.settings import SettingsState
 from .repositories import (
     AuditLogRepository,
+    MarketplaceRepository,
     PlayerRepository,
     PluginRepository,
     ServerBanRepository,
@@ -61,6 +62,7 @@ class Storage:
         self.settings_repo = SettingsRepository()
         self.server_repo = ServerRepository()
         self.plugin_repo = PluginRepository()
+        self.marketplace_repo = MarketplaceRepository()
         self.user_repo = UserRepository()
         self.ban_repo = ServerBanRepository()
         self.player_repo = PlayerRepository()

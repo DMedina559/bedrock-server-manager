@@ -29,6 +29,10 @@ class PluginInfo(APIResponse):
     source: Literal["builtin", "user"] = "user"
     overrides_builtin: bool = False
     plugin_type: Literal["standalone", "package"] = "standalone"
+    installed_source_id: str | None = None
+    installed_source_name: str | None = None
+    installed_ref: str | None = None
+    installed_sha256: str | None = None
 
 
 class PluginUploadResponse(SuccessResponse):

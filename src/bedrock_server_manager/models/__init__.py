@@ -184,6 +184,18 @@ from .install import (
     UpdateServerResponse,
 )
 from .logs import WaitForServerLogRequest, WaitForServerLogResponse
+from .marketplace import (
+    MarketplaceCatalogResponse,
+    MarketplaceInstallPayload,
+    MarketplaceInstallResponse,
+    MarketplaceItemInfo,
+    MarketplaceSourceCreatePayload,
+    MarketplaceSourceInfo,
+    MarketplaceSourceResponse,
+    MarketplaceSourcesListResponse,
+    MarketplaceSourceUpdatePayload,
+    MarketplaceUpgradePayload,
+)
 from .misc import (
     PruneDownloadCacheRequest,
     PruneDownloadCacheResponse,
@@ -566,6 +578,16 @@ __all__ = [
     "PlayerPermissionPayload",
     "PlayerScanDetails",
     "PlayerScanError",
+    "MarketplaceCatalogResponse",
+    "MarketplaceInstallPayload",
+    "MarketplaceInstallResponse",
+    "MarketplaceItemInfo",
+    "MarketplaceSourceCreatePayload",
+    "MarketplaceSourceInfo",
+    "MarketplaceSourceResponse",
+    "MarketplaceSourcesListResponse",
+    "MarketplaceSourceUpdatePayload",
+    "MarketplaceUpgradePayload",
     "PluginCredentialFieldStatus",
     "PluginCredentialsUpdatePayload",
     "PluginInfo",

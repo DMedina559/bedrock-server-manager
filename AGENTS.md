@@ -10,7 +10,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/source/developer/development
   - **Dedicated Subsystems** (`services/`, `backups/`, `scheduler/`, `events/`, `diagnostics/`, `plugins/`, `state/`, `db/`, `core/`): Domain business logic, models, storage, and process/runtime control. Keep each subsystem focused on its own domain and independent of HTTP routes and UI presentation.
 - Keep shared logic compatible across both Web UI/API and CLI (`bsm-cli`).
 - Typed plugin data APIs use `@api_method(...)`, request/response models, and `@validate_contract`.
-- Runnable plugin examples belong in `plugins/`; fault injection and recursive-operation diagnostics belong in `tests/`.
+- Fault injection and recursive-operation diagnostics belong in `tests/`.
 
 ## Code Quality, Edge Cases & Standards
 

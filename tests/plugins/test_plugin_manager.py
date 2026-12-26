@@ -423,10 +423,23 @@ async def test_example_listener_logs_metadata_without_payload(
     plugin_factory, app_context, caplog
 ):
     import logging
-    from pathlib import Path
 
-    source = Path(__file__).resolve().parents[2] / "plugins" / "pong_plugin.py"
-    plugin = await plugin_factory("pong_example", source.read_text())
+    source = """from bedrock_server_manager import PluginBase, app_event
+
+
+class PongPlugin(PluginBase):
+    version = "2.1.0"
+    permissions = []
+
+    @app_event("ping_plugin:ping")
+    async def received(self, server_name: str, **kwargs):
+        self.logger.info(
+            "Received ping for %s from %s",
+            server_name,
+            kwargs.get("_triggering_plugin", "unknown"),
+        )
+"""
+    plugin = await plugin_factory("pong_example", source)
     caplog.clear()
     with caplog.at_level(logging.DEBUG):
         await plugin.received(

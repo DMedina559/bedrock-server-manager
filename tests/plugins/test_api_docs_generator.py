@@ -6,12 +6,65 @@ from pathlib import Path
 from bedrock_server_manager.plugins.api_bridge import create_app_api
 
 
-def test_generated_docs_include_lifecycle_contract_and_usable_example():
-    path = Path(__file__).parents[2] / "plugins" / "api_docs_generator.py"
-    spec = importlib.util.spec_from_file_location("api_docs_generator", path)
+def _load_formatter():
+    path = Path(__file__).parents[2] / "scripts" / "generate_plugin_docs.py"
+    spec = importlib.util.spec_from_file_location("generate_plugin_docs", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    generator = module.APIDocsGenerator.__new__(module.APIDocsGenerator)
+    return module.PluginDocsFormatter()
+
+
+PING_PLUGIN_SOURCE = '''"""Publish an owned, typed event after a successful server start."""
+
+from pydantic import BaseModel, ConfigDict
+
+from bedrock_server_manager import PluginBase, app_event
+from bedrock_server_manager.models import StartServerResponse
+
+
+class PingPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    server_name: str
+
+
+class PingPlugin(PluginBase):
+    version = "2.1.0"
+    permissions = []
+
+    @app_event("on_load")
+    async def loaded(self, **kwargs):
+        self.api.events.define("ping_plugin:ping", PingPayload)
+
+    @app_event("after_server_start")
+    async def send_ping_event(
+        self, server_name: str, result: StartServerResponse, **kwargs
+    ):
+        if result.status == "success":
+            await self.api.events.emit("ping_plugin:ping", server_name=server_name)
+'''
+
+PONG_PLUGIN_SOURCE = '''"""Listen for the ping example's typed event."""
+
+from bedrock_server_manager import PluginBase, app_event
+
+
+class PongPlugin(PluginBase):
+    version = "2.1.0"
+    permissions = []
+    dependencies = ["ping_plugin"]
+
+    @app_event("ping_plugin:ping")
+    async def received(self, server_name: str, **kwargs):
+        self.logger.info(
+            "Received ping for %s from %s",
+            server_name,
+            kwargs.get("_triggering_plugin", "unknown"),
+        )
+'''
+
+
+def test_generated_docs_include_lifecycle_contract_and_usable_example():
+    generator = _load_formatter()
     api = create_app_api("documentation", None)
     contracts = [
         item for item in api.list_available_apis() if item["name"] == "start_server"
@@ -58,9 +111,8 @@ async def test_ping_pong_examples_use_typed_owned_events(plugin_factory, caplog)
 
     from bedrock_server_manager.models import StartServerResponse
 
-    root = Path(__file__).parents[2] / "plugins"
-    ping = await plugin_factory("ping_plugin", (root / "ping_plugin.py").read_text())
-    await plugin_factory("pong_plugin", (root / "pong_plugin.py").read_text())
+    ping = await plugin_factory("ping_plugin", PING_PLUGIN_SOURCE)
+    await plugin_factory("pong_plugin", PONG_PLUGIN_SOURCE)
     with caplog.at_level(logging.INFO):
         await ping.send_ping_event(
             "example",
@@ -79,13 +131,7 @@ def test_type_labels_ignore_validation_repr_and_normalize_union_syntax():
 
     from pydantic import Field
 
-    spec = importlib.util.spec_from_file_location(
-        "api_docs_generator",
-        Path(__file__).parents[2] / "plugins/api_docs_generator.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    generator = module.APIDocsGenerator.__new__(module.APIDocsGenerator)
+    generator = _load_formatter()
     for metadata in (Field(min_length=1), Field(min_length=2, strict=True)):
         assert (
             generator._format_type_hint(list[Annotated[str, metadata]]) == "list[str]"
@@ -103,13 +149,7 @@ def test_reference_bundle_deduplicates_models_and_cleans_only_generated_pages(tm
     import json
     import re
 
-    spec = importlib.util.spec_from_file_location(
-        "api_docs_generator",
-        Path(__file__).parents[2] / "plugins/api_docs_generator.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    generator = module.APIDocsGenerator.__new__(module.APIDocsGenerator)
+    generator = _load_formatter()
     operations = create_app_api("documentation", None).list_available_apis()
     references = generator.format_reference_files(operations)
     assert references == generator.format_reference_files(list(reversed(operations)))

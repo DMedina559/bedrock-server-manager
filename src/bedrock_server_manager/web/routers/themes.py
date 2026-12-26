@@ -341,6 +341,11 @@ async def delete_theme(
     target = await run_in_thread(_resolve_existing)
     try:
         await asyncio.to_thread(target.unlink)
+        async with app_context.storage.write_lock:
+            async with app_context.storage.transaction() as session:
+                await app_context.storage.marketplace_repo.delete_installation(
+                    session, f"theme:{validated_name}"
+                )
     except OSError as error:
         log_operation_error(logger, "Theme delete error: %s", error, error=error)
         raise HTTPException(

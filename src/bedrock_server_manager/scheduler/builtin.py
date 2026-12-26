@@ -247,3 +247,31 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         exclude_unset_options=True,
         description="Prune old downloaded Bedrock server installer archives.",
     )
+
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class SyncMarketplaceSourcesScheduleOptions(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        force: bool = Field(
+            default=False,
+            description="Force-refresh all enabled BSM Marketplace sources even if cached catalogs are still fresh.",
+        )
+
+    async def _sync_marketplace_sources_handler(
+        *, server_name: str, options: dict[str, Any]
+    ) -> None:
+        del server_name
+        force = bool(options.get("force", False))
+        await scheduler.context.marketplace.sync_all_sources(force=force)
+
+    scheduler.tasks.register(
+        "system:sync_marketplace_sources",
+        _sync_marketplace_sources_handler,
+        owner="application",
+        options_model=SyncMarketplaceSourcesScheduleOptions,
+        timeout_seconds=None,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Sync all enabled BSM Marketplace sources and check for updates.",
+    )

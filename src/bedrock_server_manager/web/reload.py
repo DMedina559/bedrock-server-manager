@@ -196,6 +196,26 @@ def _create_reload_supervisor(
         return cast("list[Path] | None", original_should_restart())
 
     setattr(supervisor, "should_restart", _should_restart)
+
+    if os.name == "nt":
+        from uvicorn._subprocess import get_subprocess
+
+        def _windows_restart() -> None:
+            supervisor.is_restarting = True
+            supervisor.process.terminate()
+            supervisor.process.join(timeout=10)
+            if supervisor.process.is_alive():
+                supervisor.process.kill()
+                supervisor.process.join(timeout=5)
+            supervisor.process = get_subprocess(
+                config=supervisor.config,
+                target=supervisor.target,
+                sockets=supervisor.sockets,
+            )
+            supervisor.process.start()
+
+        setattr(supervisor, "restart", _windows_restart)
+
     return supervisor
 
 
