@@ -93,6 +93,7 @@ class ControlFiles:
                     )
 
     def publish(self, host: str, port: int) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
         try:
             created_at = psutil.Process().create_time()
         except psutil.Error:

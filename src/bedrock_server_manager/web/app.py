@@ -96,9 +96,30 @@ def create_app(
 
     Callable with zero arguments as an importable ASGI factory (for example,
     ``uvicorn bedrock_server_manager.web.app:create_app --factory``) and reused
-    across consecutive runtime restart generations.
+    across consecutive runtime restart generations and Uvicorn reload workers.
     """
     if app_context is None:
+        from .reload import get_active_worker_exit_hook, load_reload_launch_state
+
+        launch = load_reload_launch_state()
+        if launch is not None:
+            config_dir = config_dir or launch.config_dir
+            data_dir = data_dir or launch.data_dir
+            db_url = db_url or launch.db_url
+            log_level = log_level or launch.log_level
+        if any(
+            value is not None for value in (config_dir, data_dir, db_url, log_level)
+        ):
+            from ..config import bcm_config
+
+            if config_dir is not None:
+                bcm_config.set_custom_config_dir(config_dir)
+            if data_dir is not None:
+                bcm_config.set_custom_data_dir(data_dir)
+            if db_url is not None:
+                bcm_config.set_custom_db_url(db_url)
+            if log_level is not None:
+                bcm_config.set_custom_log_level(log_level)
         if configure_logging:
             from ..logging import setup_logging
 
@@ -117,4 +138,21 @@ def create_app(
 
         run_async(app_context.load())
         startup_checks(app_context)
+        if launch is not None and runtime is None:
+            from .control import ControlFiles
+
+            runtime = WebRuntime(
+                hosting_mode=launch.hosting_mode,
+                debug=launch.debug,
+                reload_enabled=True,
+                restart_supported=False,
+            )
+            runtime.on_ready = lambda rt=runtime, cfg=app_context.config_dir, h=launch.host, p=launch.port: ControlFiles(
+                cfg, rt
+            ).publish(
+                h, p
+            )
+            exit_hook = get_active_worker_exit_hook()
+            if exit_hook is not None:
+                runtime.attach(exit_hook)
     return create_web_app(app_context, runtime=runtime)

@@ -79,6 +79,10 @@ class WebRunOptions(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     debug: bool = False
     reload: bool = False
+    reload_dirs: list[str] = Field(default_factory=list)
+    reload_includes: list[str] = Field(default_factory=list)
+    reload_excludes: list[str] = Field(default_factory=list)
+    reload_delay: float = Field(default=0.25, gt=0)
     hosting_mode: HostingMode = "direct"
     instance_id: str | None = None
 

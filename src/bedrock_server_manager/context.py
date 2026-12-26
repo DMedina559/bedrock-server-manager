@@ -594,25 +594,38 @@ class AppContext:
                 "cancel server restoration",
                 lambda: asyncio.gather(restore_task, return_exceptions=True),
             )
-        self.stopped_running_servers = await self._snapshot_running_servers()
-        # Priority 2: stop managed servers and drain their process workers while
-        # plugins, event listeners, and WebSocket transports are still active.
-        if self._bedrock_process_manager is not None and (
-            started is None or "servers" in started
-        ):
-            server_stop_deadline = max(
-                timeout,
-                float(self.settings.get("lifecycle.server_stop_timeout_seconds", 10.0))
-                + float(
-                    self.settings.get("lifecycle.output_drain_timeout_seconds", 2.0)
+        skip_server_teardown = (
+            self._web_runtime is not None
+            and self._web_runtime.reload_enabled
+            and not self._web_runtime.snapshot().shutdown_requested
+        )
+        if skip_server_teardown:
+            self.stopped_running_servers = []
+            logger.info(
+                "Reload mode active; skipping managed Bedrock server teardown during worker reload."
+            )
+        else:
+            self.stopped_running_servers = await self._snapshot_running_servers()
+            # Priority 2: stop managed servers and drain their process workers while
+            # plugins, event listeners, and WebSocket transports are still active.
+            if self._bedrock_process_manager is not None and (
+                started is None or "servers" in started
+            ):
+                server_stop_deadline = max(
+                    timeout,
+                    float(
+                        self.settings.get("lifecycle.server_stop_timeout_seconds", 10.0)
+                    )
+                    + float(
+                        self.settings.get("lifecycle.output_drain_timeout_seconds", 2.0)
+                    )
+                    + 10.0,
                 )
-                + 10.0,
-            )
-            await stop(
-                "stop servers",
-                self._bedrock_process_manager.shutdown,
-                server_stop_deadline,
-            )
+                await stop(
+                    "stop servers",
+                    self._bedrock_process_manager.shutdown,
+                    server_stop_deadline,
+                )
         for server in list(self._servers.values()):
             await stop(f"drain process {server.server_name}", server.process.drain)
         if any(server.process.has_pending_work for server in self._servers.values()):
