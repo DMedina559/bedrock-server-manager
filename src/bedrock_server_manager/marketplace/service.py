@@ -43,6 +43,7 @@ from .models import (
     SourceSnapshot,
     SourceType,
 )
+from .protocols import ConnectivityChecker, MarketplaceHostProtocol
 from .providers import (
     GitHubSourceProvider,
     HttpCatalogSourceProvider,
@@ -52,7 +53,6 @@ from .providers import (
 from .security import is_update_available, is_version_compatible, validate_git_ref
 
 if TYPE_CHECKING:
-    from ..context import AppContext
     from ..db.models import MarketplaceInstallation, MarketplaceSource
 
 logger = logging.getLogger(__name__)
@@ -147,13 +147,17 @@ class MarketplaceService:
 
     def __init__(
         self,
-        app_context: "AppContext",
+        app_context: MarketplaceHostProtocol,
         *,
         providers: dict[str, MarketplaceSourceProvider] | None = None,
         cache_ttl_seconds: int = DEFAULT_CATALOG_CACHE_TTL_SECONDS,
+        app_version: str | None = None,
+        connectivity_check: ConnectivityChecker | None = None,
     ):
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
+        self.app_version = app_version if app_version is not None else BSM_VERSION
+        self._connectivity_check = connectivity_check
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
@@ -200,7 +204,15 @@ class MarketplaceService:
 
     @property
     def _config_dir(self) -> str:
-        return self.app_context.settings.config_dir
+        return str(self.app_context.settings.config_dir)
+
+    async def _check_connectivity(self) -> None:
+        if self._connectivity_check is not None:
+            ok = await self._connectivity_check()
+            if not ok:
+                raise InternetConnectivityError("Internet connectivity check failed.")
+            return
+        await system_base.check_internet_connectivity()
 
     def _requires_internet(
         self, source_type: str, *, allow_insecure: bool = False
@@ -221,7 +233,7 @@ class MarketplaceService:
         """Probe internet connectivity before remote marketplace operations."""
         if not self._requires_internet(source_type, allow_insecure=allow_insecure):
             return
-        await system_base.check_internet_connectivity()
+        await self._check_connectivity()
 
     async def ensure_default_source(self) -> bool:
         """Ensure the built-in ``DMedina559/bsm-market`` source exists unless disabled in settings."""
@@ -768,7 +780,7 @@ class MarketplaceService:
         internet_error: str | None = None
         if enabled_remote:
             try:
-                await system_base.check_internet_connectivity()
+                await self._check_connectivity()
             except InternetConnectivityError as error:
                 internet_error = str(error) or "No internet connectivity."
                 logger.warning(
@@ -873,7 +885,7 @@ class MarketplaceService:
                 internet_error: str | None = None
                 if stale_remote:
                     try:
-                        await system_base.check_internet_connectivity()
+                        await self._check_connectivity()
                     except InternetConnectivityError as error:
                         internet_error = str(error) or "No internet connectivity."
                         logger.warning(
@@ -1048,7 +1060,9 @@ class MarketplaceService:
                         available_ref=entry.ref,
                     )
                 )
-                compatible = is_version_compatible(BSM_VERSION, entry.min_bsm_version)
+                compatible = is_version_compatible(
+                    self.app_version, entry.min_bsm_version
+                )
 
                 items.append(
                     {
@@ -1086,7 +1100,7 @@ class MarketplaceService:
                 )
 
         return {
-            "bsm_version": BSM_VERSION,
+            "bsm_version": self.app_version,
             "sources": source_summaries,
             "plugins": items,
         }
@@ -1170,11 +1184,11 @@ class MarketplaceService:
             await authorize_kind(target_entry.kind)
 
         if not force and not is_version_compatible(
-            BSM_VERSION, target_entry.min_bsm_version
+            self.app_version, target_entry.min_bsm_version
         ):
             raise UserInputError(
                 f"Item '{plugin_id}' requires BSM >= {target_entry.min_bsm_version} "
-                f"(current: {BSM_VERSION}). Pass force=true to install anyway."
+                f"(current: {self.app_version}). Pass force=true to install anyway."
             )
 
         provider = self.get_provider(source_snapshot.source_type)

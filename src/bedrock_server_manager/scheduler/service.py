@@ -16,6 +16,7 @@ from ..logging import RepeatedFailureReporter
 from ..utils.threads import run_in_thread
 from .builtin import register_builtin_tasks
 from .engine import occurrences, signature
+from .protocols import ScheduleRepositoryProtocol
 from .runner import DeferredRun, next_attempt, run_schedule
 from .tasks import TaskRegistry
 
@@ -25,27 +26,40 @@ logger = logging.getLogger(__name__)
 class Scheduler:
     """Manage scheduled server tasks and the background execution loop."""
 
-    def __init__(self, context):
+    def __init__(
+        self,
+        context: Any = None,
+        *,
+        repository: ScheduleRepositoryProtocol | None = None,
+        task_registry: TaskRegistry | None = None,
+        register_builtins: bool = True,
+    ):
         self._log_failures = RepeatedFailureReporter(logging.getLogger(__name__))
         self.context = context
+        self._repository = repository
         self.task = None
-        self._jobs = {}
+        self._jobs: dict[str, Any] = {}
         self._active_schedules: set[str] = set()
         self._slots = asyncio.Semaphore(4)
         self._limit = 4
         self._interval = 60
         self._wake = asyncio.Event()
-        self.tasks = TaskRegistry(context)
+        self.tasks = (
+            task_registry if task_registry is not None else TaskRegistry(context)
+        )
         self._handlers = self.tasks.handlers
         self._settings_lock = asyncio.Lock()
         self._migration_lock = asyncio.Lock()
         self.last_tick_at = None
         self._last_tick_monotonic = None
         self.last_error_type = None
-        self._register_builtin_tasks()
+        if register_builtins:
+            self._register_builtin_tasks()
 
     @property
     def repository(self):
+        if self._repository is not None:
+            return self._repository
         return self.context.storage.scheduler_repo
 
     def _register_builtin_tasks(self) -> None:

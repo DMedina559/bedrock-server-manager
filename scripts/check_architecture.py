@@ -231,6 +231,21 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.marketplace",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.context",
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.cli",
+            f"{PACKAGE_NAME}.services",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.diagnostics",
+        ),
+        check_submodules=True,
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.marketplace.models",
         layer="engine",
         allowed_prefixes=(f"{PACKAGE_NAME}.marketplace.security",),

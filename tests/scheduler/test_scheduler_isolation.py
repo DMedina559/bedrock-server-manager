@@ -52,3 +52,28 @@ def test_scheduler_runner_candidate_respects_active_lease() -> None:
 
     clear_lease(record)
     assert has_active_lease(record, moment=now) is False
+
+
+async def test_scheduler_service_accepts_injected_repository_without_app_context() -> (
+    None
+):
+    from bedrock_server_manager.scheduler.service import Scheduler
+
+    class _FakeScheduleRepo:
+        async def list(self) -> list[tuple[str, dict, dict]]:
+            return [
+                (
+                    "sched-1",
+                    {"server_name": "srv-1", "task": "demo:task", "enabled": True},
+                    {"status": "waiting"},
+                )
+            ]
+
+    scheduler = Scheduler(
+        context=None,
+        repository=_FakeScheduleRepo(),  # type: ignore[arg-type]
+        register_builtins=False,
+    )
+    configs = await scheduler.configurations("srv-1")
+    assert list(configs.keys()) == ["sched-1"]
+    assert await scheduler.configurations("other") == {}
