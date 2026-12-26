@@ -1,18 +1,21 @@
-"""Generic HTTPS JSON catalog plugin source provider."""
+"""Generic HTTPS JSON catalog marketplace source provider."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
-from ...core.files import FileSizeLimitError
 from ...error import UserInputError
-from ...plugins.installer import validate_plugin_identifier
 from ...utils.threads import run_in_thread
+from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
+from ..http import (
+    MAX_CATALOG_RESPONSE_BYTES,
+    safe_download_to_file,
+    safe_get_bytes,
+)
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -20,17 +23,28 @@ from ..models import (
     ItemKind,
     SourceFetchResult,
     SourceMode,
+    SourceSnapshot,
     sanitize_preview_colors,
 )
-from ..security import compute_sha256, validate_remote_url, verify_sha256
+from ..security import (
+    compute_sha256,
+    validate_remote_url,
+    validate_remote_url_async,
+    verify_sha256,
+)
 from .base import MarketplaceSourceProvider
 
-if TYPE_CHECKING:
-    from ...db.models import MarketplaceSource
+
+def _url_origin(url: str) -> tuple[str, str, int]:
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return (scheme, host, port)
 
 
 class HttpCatalogSourceProvider(MarketplaceSourceProvider):
-    """Fetch plugin catalogs and artifacts from any HTTPS ``catalog.json`` URL."""
+    """Fetch marketplace catalogs and artifacts from any HTTPS ``catalog.json`` URL."""
 
     source_type = "http_catalog"
 
@@ -43,26 +57,30 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
         self.allow_insecure_local = allow_insecure_local
         self.timeout_seconds = timeout_seconds
 
-    def _validate_url(self, url: str, *, allow_insecure: bool = False) -> str:
-        return validate_remote_url(
-            url, allow_insecure_local=self.allow_insecure_local or allow_insecure
-        )
+    def _effective_insecure(self, allow_insecure: bool) -> bool:
+        return self.allow_insecure_local or allow_insecure
 
     def validate_location(
         self, location: str, mode: SourceMode, *, allow_insecure: bool = False
     ) -> str:
         del mode
-        return self._validate_url(location, allow_insecure=allow_insecure)
+        return validate_remote_url(
+            location, allow_insecure_local=self._effective_insecure(allow_insecure)
+        )
 
     async def fetch_catalog(
         self,
-        source: "MarketplaceSource",
+        source: SourceSnapshot,
         *,
         token: str | None = None,
         etag: str | None = None,
     ) -> SourceFetchResult:
-        allow_insecure = bool(getattr(source, "allow_insecure", False))
-        catalog_url = self._validate_url(source.location, allow_insecure=allow_insecure)
+        allow_insecure = self._effective_insecure(source.allow_insecure)
+        catalog_url = await validate_remote_url_async(
+            source.location, allow_insecure_local=allow_insecure
+        )
+        catalog_origin = _url_origin(catalog_url)
+
         headers: dict[str, str] = {
             "Accept": "application/json",
             "User-Agent": "bedrock-server-manager",
@@ -74,58 +92,48 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
 
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(catalog_url, headers=headers) as resp:
-                resp_etag = resp.headers.get("ETag")
-                if resp.status == 304:
-                    return SourceFetchResult(not_modified=True, etag=resp_etag or etag)
-                if resp.status in {401, 403}:
-                    raise UserInputError(
-                        f"Catalog authentication/permission error ({resp.status})."
-                    )
-                if resp.status >= 400:
-                    raise UserInputError(
-                        f"Catalog request failed with HTTP {resp.status}."
-                    )
-                text = await resp.text()
-                try:
-                    payload = json.loads(text)
-                except ValueError as error:
-                    raise UserInputError(
-                        f"Catalog URL did not return valid JSON: {error}"
-                    ) from error
+            status, body, resp_headers = await safe_get_bytes(
+                session,
+                catalog_url,
+                headers=headers,
+                allow_insecure_local=allow_insecure,
+                auth_allowed_check=lambda u: _url_origin(u) == catalog_origin,
+                max_bytes=MAX_CATALOG_RESPONSE_BYTES,
+            )
+            resp_etag = resp_headers.get("ETag")
+            if status == 304:
+                return SourceFetchResult(not_modified=True, etag=resp_etag or etag)
+            if status in {401, 403}:
+                raise UserInputError(
+                    f"Catalog authentication/permission error ({status})."
+                )
+            if status >= 400:
+                raise UserInputError(f"Catalog request failed with HTTP {status}.")
+            try:
+                payload = json.loads(body.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError) as error:
+                raise UserInputError(
+                    f"Catalog URL did not return valid JSON: {error}"
+                ) from error
 
-        raw_items: Any = (
-            payload.get("items") or payload.get("plugins", [])
-            if isinstance(payload, dict)
-            and ("items" in payload or "plugins" in payload)
-            else ([payload] if isinstance(payload, dict) else payload)
-        )
-        if not isinstance(raw_items, list):
-            raise UserInputError("Remote catalog JSON must contain a list of items.")
+        raw_pairs = extract_manifest_items(payload)
 
         entries: list[CatalogPluginEntry] = []
-        for raw in raw_items:
-            if not isinstance(raw, dict):
-                continue
-            kind_raw = str(raw.get("kind") or "plugin").strip().lower()
+        for raw, default_kind in raw_pairs:
+            kind_raw = str(raw.get("kind") or default_kind).strip().lower()
             kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
             plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
             if not plugin_id:
                 continue
-            if kind == "theme":
-                from ...web.routers.themes import _validate_theme_stem
-
-                _validate_theme_stem(plugin_id)
-            else:
-                validate_plugin_identifier(plugin_id)
+            validate_item_id(plugin_id, kind)
 
             artifact_raw = str(raw.get("artifact") or raw.get("url") or "").strip()
             if not artifact_raw:
                 raise UserInputError(
                     f"Catalog entry '{plugin_id}' is missing 'artifact' URL."
                 )
-            resolved_url = self._validate_url(
-                urljoin(catalog_url, artifact_raw), allow_insecure=allow_insecure
+            resolved_url = await validate_remote_url_async(
+                urljoin(catalog_url, artifact_raw), allow_insecure_local=allow_insecure
             )
             artifact_type_raw = raw.get("artifact_type")
             url_path_lower = urlparse(resolved_url).path.lower()
@@ -194,27 +202,23 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
                     preview_colors=sanitize_preview_colors(raw.get("preview_colors")),
                 )
             )
-        return SourceFetchResult(entries=entries, etag=resp_etag)
+        return SourceFetchResult(entries=deduplicate_entries(entries), etag=resp_etag)
 
     async def download_artifact(
         self,
-        source: "MarketplaceSource",
+        source: SourceSnapshot,
         entry: CatalogPluginEntry,
         dest_dir: Path,
         *,
         token: str | None = None,
         max_bytes: int | None = None,
     ) -> DownloadedArtifact:
-        allow_insecure = bool(getattr(source, "allow_insecure", False))
-        catalog_host = (urlparse(source.location).hostname or "").lower()
-        artifact_url = self._validate_url(entry.artifact, allow_insecure=allow_insecure)
-        artifact_host = (urlparse(artifact_url).hostname or "").lower()
-        if entry.kind == "theme":
-            from ...web.routers.themes import _validate_theme_stem
-
-            plugin_id = _validate_theme_stem(entry.plugin_id)
-        else:
-            plugin_id = validate_plugin_identifier(entry.plugin_id)
+        allow_insecure = self._effective_insecure(source.allow_insecure)
+        catalog_origin = _url_origin(source.location)
+        artifact_url = await validate_remote_url_async(
+            entry.artifact, allow_insecure_local=allow_insecure
+        )
+        plugin_id = validate_item_id(entry.plugin_id, entry.kind)
         ext = (
             ".css"
             if entry.artifact_type == "css"
@@ -224,34 +228,22 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
         target = dest_dir / filename
 
         headers: dict[str, str] = {"User-Agent": "bedrock-server-manager"}
-        # Only forward token when downloading from the same host as the catalog.
-        if token and artifact_host == catalog_host:
+        # Only forward token when downloading from the exact same origin as the catalog.
+        if token and _url_origin(artifact_url) == catalog_origin:
             headers["Authorization"] = f"Bearer {token}"
 
         timeout = aiohttp.ClientTimeout(total=max(self.timeout_seconds, 60.0))
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(
-                artifact_url, headers=headers, allow_redirects=False
-            ) as resp:
-                if resp.status in {301, 302, 303, 307, 308}:
-                    redirect_url = resp.headers.get("Location")
-                    if not redirect_url:
-                        raise UserInputError(
-                            "Redirect response missing Location header."
-                        )
-                    validated_redirect = self._validate_url(
-                        urljoin(artifact_url, redirect_url),
-                        allow_insecure=allow_insecure,
-                    )
-                    redirect_headers = {"User-Agent": "bedrock-server-manager"}
-                    async with session.get(
-                        validated_redirect,
-                        headers=redirect_headers,
-                        allow_redirects=True,
-                    ) as final_resp:
-                        await self._write_stream(final_resp, target, max_bytes)
-                else:
-                    await self._write_stream(resp, target, max_bytes)
+            await safe_download_to_file(
+                session,
+                artifact_url,
+                target,
+                headers=headers,
+                allow_insecure_local=allow_insecure,
+                auth_allowed_check=lambda u: _url_origin(u) == catalog_origin,
+                max_bytes=max_bytes,
+                error_prefix="Artifact download",
+            )
 
         if entry.sha256:
             digest = await run_in_thread(verify_sha256, target, entry.sha256)
@@ -264,25 +256,3 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
             sha256=digest,
             resolved_ref=entry.ref,
         )
-
-    @staticmethod
-    async def _write_stream(
-        resp: aiohttp.ClientResponse,
-        target: Path,
-        max_bytes: int | None,
-    ) -> None:
-        if resp.status in {401, 403}:
-            raise UserInputError(
-                f"Artifact download denied ({resp.status}). Check your source token."
-            )
-        if resp.status >= 400:
-            raise UserInputError(f"Artifact download failed with HTTP {resp.status}.")
-        total = 0
-        with target.open("wb") as out:
-            async for chunk in resp.content.iter_chunked(64 * 1024):
-                total += len(chunk)
-                if max_bytes is not None and total > max_bytes:
-                    raise FileSizeLimitError(
-                        f"Downloaded artifact exceeds maximum allowed size of {max_bytes} bytes."
-                    )
-                out.write(chunk)

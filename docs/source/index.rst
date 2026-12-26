@@ -32,6 +32,7 @@ documentation matching your installed release.
    features/content_management.md
    features/settings.md
    features/default_plugins.md
+   features/marketplace.md
 
 .. toctree::
    :maxdepth: 2
@@ -109,6 +110,7 @@ documentation matching your installed release.
    developer/reference/backups/index
    developer/reference/scheduler/index
    developer/reference/plugins/index
+   developer/reference/marketplace/index
    developer/reference/utils/index
 
 Source Code: `GitHub <https://github.com/DMedina559/bedrock-server-manager>`_

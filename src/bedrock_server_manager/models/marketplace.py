@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .common import APIRequest, APIResponse, NonEmptyStr, SuccessResponse
 
@@ -29,7 +29,11 @@ class MarketplaceSourceInfo(APIResponse):
 class MarketplaceSourceCreatePayload(APIRequest):
     """Request payload for creating a new BSM Marketplace source."""
 
-    name: NonEmptyStr = Field(..., description="Unique display name for the source.")
+    name: NonEmptyStr = Field(
+        ...,
+        max_length=120,
+        description="Unique display name for the source.",
+    )
     source_type: Literal["local", "github", "http_catalog"] = Field(
         ...,
         description="Provider type ('local' directory, 'github' repository, or 'http_catalog' URL).",
@@ -40,10 +44,12 @@ class MarketplaceSourceCreatePayload(APIRequest):
     )
     location: NonEmptyStr = Field(
         ...,
+        max_length=1024,
         description="Local directory path, GitHub repository ('owner/repo' or URL), or catalog URL.",
     )
     ref: str | None = Field(
         default=None,
+        max_length=255,
         description="Optional GitHub branch or tag pin (omit to prefer GitHub Releases).",
     )
     enabled: bool = Field(default=True, description="Whether this source is active.")
@@ -53,6 +59,7 @@ class MarketplaceSourceCreatePayload(APIRequest):
     )
     token: str | None = Field(
         default=None,
+        max_length=4096,
         description="Optional authentication token (e.g. GitHub PAT or Bearer token).",
     )
     sync_immediately: bool = Field(
@@ -64,15 +71,23 @@ class MarketplaceSourceCreatePayload(APIRequest):
 class MarketplaceSourceUpdatePayload(APIRequest):
     """Request payload for updating an existing BSM Marketplace source."""
 
-    name: NonEmptyStr | None = None
+    name: NonEmptyStr | None = Field(default=None, max_length=120)
     mode: Literal["catalog", "repo"] | None = None
-    location: NonEmptyStr | None = None
-    ref: str | None = None
+    location: NonEmptyStr | None = Field(default=None, max_length=1024)
+    ref: str | None = Field(default=None, max_length=255)
     clear_ref: bool = False
     enabled: bool | None = None
     allow_insecure: bool | None = None
-    token: str | None = None
+    token: str | None = Field(default=None, max_length=4096)
     clear_token: bool = False
+
+    @model_validator(mode="after")
+    def _check_exclusive_clear_flags(self) -> "MarketplaceSourceUpdatePayload":
+        if self.clear_token and self.token is not None and self.token.strip():
+            raise ValueError("Cannot provide both 'token' and 'clear_token=true'.")
+        if self.clear_ref and self.ref is not None and self.ref.strip():
+            raise ValueError("Cannot provide both 'ref' and 'clear_ref=true'.")
+        return self
 
 
 class MarketplaceSourcesListResponse(SuccessResponse):

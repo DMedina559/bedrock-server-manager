@@ -7,7 +7,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -128,12 +128,14 @@ class MarketplaceRepository:
         cached_catalog: list[dict[str, JsonValue]] | None,
         last_synced_at: datetime | None,
         last_error: str | None,
+        update_etag: bool = True,
     ) -> MarketplaceSource | None:
         """Persist refreshed catalog metadata, ETag, and sync status for a source."""
         record = await self.get_source(session, source_id)
         if record is None:
             return None
-        record.etag = etag
+        if update_etag:
+            record.etag = etag
         if cached_catalog is not None:
             record.cached_catalog = cached_catalog
         if last_synced_at is not None:
@@ -213,6 +215,20 @@ class MarketplaceRepository:
             record.updated_at = now
         await session.flush()
         return record
+
+    async def update_installation_source_name(
+        self, session: AsyncSession, source_id: str, source_name: str
+    ) -> int:
+        """Propagate a source rename to tracked installation provenance rows."""
+        res = cast(
+            CursorResult[Any],
+            await session.execute(
+                update(MarketplaceInstallation)
+                .where(MarketplaceInstallation.source_id == source_id)
+                .values(source_name=source_name)
+            ),
+        )
+        return int(res.rowcount or 0)
 
     async def delete_installation(
         self, session: AsyncSession, plugin_name: str

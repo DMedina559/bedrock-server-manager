@@ -56,6 +56,17 @@ class PruneDownloadsScheduleOptions(BaseModel):
     )
 
 
+class SyncMarketplaceSourcesScheduleOptions(BaseModel):
+    """Serializable options for scheduled BSM Marketplace source refreshes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    force: bool = Field(
+        default=False,
+        description="Force-refresh all enabled BSM Marketplace sources even if cached catalogs are still fresh.",
+    )
+
+
 class EmptyScheduleOptions(BaseModel):
     """Options model for scheduled API tasks that take only server_name."""
 
