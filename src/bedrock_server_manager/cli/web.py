@@ -68,7 +68,40 @@ def _config_dir(ctx: click.Context) -> str:
     "-d",
     "--debug",
     is_flag=True,
-    help="Enable Uvicorn debug logging; no reload supervisor.",
+    help="Enable Uvicorn debug logging without enabling source reload.",
+)
+@click.option(
+    "--reload",
+    is_flag=True,
+    help="Enable Uvicorn automatic source reload for development (direct mode only).",
+)
+@click.option(
+    "--reload-dir",
+    "reload_dirs",
+    multiple=True,
+    type=click.Path(file_okay=False, dir_okay=True, resolve_path=True),
+    help="Directory to watch for reload changes (defaults to the BSM package).",
+)
+@click.option(
+    "--reload-include",
+    "reload_includes",
+    multiple=True,
+    type=str,
+    help="Glob pattern of files to include when watching for reload changes.",
+)
+@click.option(
+    "--reload-exclude",
+    "reload_excludes",
+    multiple=True,
+    type=str,
+    help="Glob pattern of files to exclude when watching for reload changes.",
+)
+@click.option(
+    "--reload-delay",
+    type=click.FloatRange(min=0.05, max=30.0),
+    default=0.25,
+    show_default=True,
+    help="Delay in seconds between file-change checks in reload mode.",
 )
 @click.option(
     "-m",
@@ -85,12 +118,36 @@ def _config_dir(ctx: click.Context) -> str:
     hidden=True,
 )
 @click.pass_context
-def start_web_server(ctx, host, port, debug, mode, instance_id, hosting_mode):
+def start_web_server(
+    ctx,
+    host,
+    port,
+    debug,
+    reload,
+    reload_dirs,
+    reload_includes,
+    reload_excludes,
+    reload_delay,
+    mode,
+    instance_id,
+    hosting_mode,
+):
     """Start directly or detach and wait for HTTP readiness."""
+    if reload and mode != "direct":
+        raise click.UsageError("--reload is only supported in direct foreground mode.")
+    if not reload and (reload_dirs or reload_includes or reload_excludes):
+        raise click.UsageError(
+            "--reload-dir, --reload-include, and --reload-exclude require --reload."
+        )
     options = WebRunOptions(
         host=host,
         port=port,
         debug=debug,
+        reload=reload,
+        reload_dirs=list(reload_dirs),
+        reload_includes=list(reload_includes),
+        reload_excludes=list(reload_excludes),
+        reload_delay=reload_delay,
         hosting_mode=hosting_mode if mode == "direct" else "direct",
         instance_id=instance_id,
     )
