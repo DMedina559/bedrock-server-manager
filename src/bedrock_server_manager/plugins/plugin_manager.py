@@ -49,6 +49,7 @@ from ..utils.threads import check_cancellation, run_in_thread
 from .api_bridge import create_app_api
 from .lifespan import RouterLifespan
 from .plugin_base import PluginBase
+from .protocols import PluginRouteValidator
 from .runtime import PluginRuntime, PluginStatus
 from .scopes import (
     normalize_permissions,
@@ -123,11 +124,17 @@ class PluginManager:
         ) = None,
         scheduler_provider: Callable[[], Any] | None = None,
         diagnostics_provider: Callable[[], Any] | None = None,
+        access_policy: Any = None,
+        route_validator: PluginRouteValidator | None = None,
     ):
         """Initialize the PluginManager with explicit required dependencies."""
-        from ..web.access_policy import AccessPolicy
+        if access_policy is None:
+            from ..web.access_policy import AccessPolicy
 
-        self.access_policy = AccessPolicy()
+            self.access_policy = AccessPolicy()
+        else:
+            self.access_policy = access_policy
+        self._route_validator = route_validator
         self.diagnostic_failure = diagnostic_failure
         self._plugin_observations: dict[str, dict[str, Any]] = {}
         self._unloading: set[str] = set()
@@ -1410,7 +1417,11 @@ class PluginManager:
                     self._router_lifespans.pop(name, None)
 
     def _validate_web_routers(self, extra=()):
-        from ..web.router_validation import validate_plugin_routes
+        validator = self._route_validator
+        if validator is None:
+            from ..web.router_validation import validate_plugin_routes
+
+            validator = validate_plugin_routes
 
         mounted = {
             id(route) for routes in self._mounted_routes.values() for route in routes
@@ -1420,9 +1431,7 @@ class PluginManager:
             if self._web_app
             else []
         )
-        validate_plugin_routes(
-            base, [*self.plugin_fastapi_routers, *extra], self.access_policy
-        )
+        validator(base, [*self.plugin_fastapi_routers, *extra], self.access_policy)
 
     async def _register_plugin_extensions(
         self,

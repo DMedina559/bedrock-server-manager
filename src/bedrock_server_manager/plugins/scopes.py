@@ -2,12 +2,10 @@
 
 from collections.abc import Iterator, Mapping
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from ..permissions import CORE_DESCRIPTIONS, Permission
-
-if TYPE_CHECKING:
-    from ..context import AppContext
+from .protocols import PluginPermissionHost
 
 
 class PluginScope(StrEnum):
@@ -207,7 +205,7 @@ def plugin_has_permission(plugin: object | None, scope: str) -> bool:
 
 
 def require_plugin_permission(
-    app_context: "AppContext", plugin_name: str, scope: str
+    app_context: PluginPermissionHost, plugin_name: str, scope: str
 ) -> None:
     pm = app_context.plugin_manager
     get_granted = getattr(pm, "get_granted_permissions", None)
