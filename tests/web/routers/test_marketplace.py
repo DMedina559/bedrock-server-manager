@@ -1779,6 +1779,21 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
     assert create.status_code == 201, create.text
     source_id = create.json()["source"]["id"]
 
+    # First install v1.0.0 normally so a tracked provenance record already exists.
+    initial = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "retarget_plug"},
+    )
+    assert initial.status_code == 200, initial.text
+    assert "retarget_plug" in await app_context.marketplace.list_installations()
+
+    # Bump v1.1.0 in dir_a and sync so an overwrite/upgrade is ready.
+    (dir_a / "retarget_plug.py").write_text(
+        STANDALONE_TEMPLATE.format(version="1.1.0"), encoding="utf-8"
+    )
+    sync_a = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    assert sync_a.status_code == 200, sync_a.text
+
     local_provider = app_context.marketplace.get_provider("local")
     orig_download = local_provider.download_artifact
 
@@ -1792,10 +1807,10 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
 
     inst = await admin_auth_client.post(
         "/api/marketplace/install",
-        json={"source_id": source_id, "plugin_id": "retarget_plug"},
+        json={"source_id": source_id, "plugin_id": "retarget_plug", "overwrite": True},
     )
     assert inst.status_code == 200, inst.text
 
-    # Provenance must NOT point to the retargeted source.
+    # Existing stale provenance must be cleared (not left pointing to v1.0.0 or the retargeted source).
     installations = await app_context.marketplace.list_installations()
     assert "retarget_plug" not in installations

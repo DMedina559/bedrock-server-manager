@@ -1245,6 +1245,10 @@ class MarketplaceService:
                                     installed_ref=artifact.resolved_ref,
                                     sha256=artifact.sha256,
                                 )
+                            else:
+                                await repo.delete_installation(
+                                    session, f"theme:{theme_name}"
+                                )
                 return {
                     "status": "success",
                     "kind": "theme",
@@ -1297,6 +1301,10 @@ class MarketplaceService:
                                 or target_entry.version,
                                 installed_ref=artifact.resolved_ref,
                                 sha256=artifact.sha256,
+                            )
+                        else:
+                            await repo.delete_installation(
+                                session, upload_result.plugin_name
                             )
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
