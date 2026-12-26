@@ -9,7 +9,7 @@ import os
 import signal
 from pathlib import Path
 from socket import socket
-from typing import TYPE_CHECKING, Callable, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence, cast
 
 import uvicorn
 from pydantic import BaseModel, ConfigDict, Field
@@ -193,7 +193,7 @@ def _create_reload_supervisor(
         if shutdown_file.exists():
             supervisor.should_exit.set()
             raise StopIteration()
-        return original_should_restart()
+        return cast("list[Path] | None", original_should_restart())
 
     setattr(supervisor, "should_restart", _should_restart)
     return supervisor
