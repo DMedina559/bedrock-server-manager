@@ -14,6 +14,7 @@ import stat
 import tarfile
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -194,7 +195,6 @@ def _sqlite_path_from_url(sync_url: str) -> Path | None:
 
 def _backup_sqlite_file(src_path: Path, dst_path: Path) -> None:
     """Create a WAL-consistent SQLite backup copy using sqlite3.Connection.backup."""
-    from contextlib import closing
 
     with (
         closing(sqlite3.connect(str(src_path))) as src_conn,

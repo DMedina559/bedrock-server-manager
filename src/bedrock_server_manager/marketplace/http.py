@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -272,6 +273,5 @@ async def safe_download_to_file(
 
 
 def _current_exception() -> BaseException | None:
-    import sys
 
     return sys.exc_info()[1]

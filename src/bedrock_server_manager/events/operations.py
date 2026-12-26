@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..error import OperationConflictError
 from .protocols import GuardedOperationConflictPolicy, OperationConflictPolicy
 
 
@@ -306,14 +307,12 @@ class OperationService:
         parent = frames[-1].handle.snapshot if frames else None
         identifier = uuid4().hex
         if len(frames) >= 64:
-            from ..error import OperationConflictError
 
             raise OperationConflictError("Operation depth limit reached")
         if frames:
             sequence = frames[-1].sequence
         else:
             if len(self._active) >= self.max_sequences:
-                from ..error import OperationConflictError
 
                 raise OperationConflictError("Operation sequence capacity reached")
             sequence = _Sequence(
@@ -338,7 +337,6 @@ class OperationService:
             with self._lock:
                 if not frames:
                     if len(self._active) >= self.max_sequences:
-                        from ..error import OperationConflictError
 
                         raise OperationConflictError(
                             "Operation sequence capacity reached"
@@ -353,7 +351,6 @@ class OperationService:
                 if conflict is not None:
                     if not frames:
                         self._active.pop(sequence.sequence_id, None)
-                    from ..error import OperationConflictError
 
                     raise OperationConflictError(
                         f"Server '{server_name}' already has an active {conflict.name} "

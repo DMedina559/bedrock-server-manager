@@ -2,6 +2,7 @@
 """Provide API functions for application-wide information and actions."""
 
 import logging
+import platform
 
 from ..config import const as config_const
 from ..context import AppContext
@@ -64,7 +65,6 @@ def get_system_and_app_info(
     request: GetSystemAndAppInfoRequest, *, app_context: AppContext
 ) -> GetSystemAndAppInfoResponse:
     """Return basic system and application information."""
-    import platform
 
     splash_txt = app_context.splash_txt
     data = {

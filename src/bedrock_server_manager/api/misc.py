@@ -8,6 +8,7 @@ to be thread-safe.
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Optional
 
 from ..context import AppContext
@@ -47,7 +48,6 @@ async def prune_download_cache(
     download_dir = request.download_dir
     keep_count = request.keep_count
     if plugin_name is not None:
-        from pathlib import Path
 
         if app_context is None:
             raise PermissionError(

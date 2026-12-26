@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from ..context import AppContext
 from ..core.server.software import install_or_update, is_update_needed
@@ -33,7 +34,6 @@ async def install_new_server(
     plugin_name: str | None = None,
 ) -> InstallNewServerResponse:
     """Installs a new server instance."""
-    from pathlib import Path
 
     server_name = request.server_name
     target_version = request.target_version

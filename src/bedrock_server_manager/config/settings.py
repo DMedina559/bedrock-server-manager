@@ -4,6 +4,8 @@
 import logging
 from typing import TYPE_CHECKING, Any, Optional, cast
 
+from ..error import BSMError
+
 if TYPE_CHECKING:
     from ..db.storage import Storage
     from ..state.app_state import AppState
@@ -34,7 +36,6 @@ class Settings:
     @property
     def state(self) -> "AppState":
         if self.app_context is None:
-            from ..error import BSMError
 
             raise BSMError("Settings.state accessed without an associated app_context.")
         from ..state.app_state import AppState
@@ -44,7 +45,6 @@ class Settings:
     @property
     def storage(self) -> "Storage":
         if self.app_context is None:
-            from ..error import BSMError
 
             raise BSMError(
                 "Settings.storage accessed without an associated app_context."
@@ -75,7 +75,6 @@ class Settings:
         SettingsService.
         """
         if self.app_context is None:
-            from ..error import BSMError
 
             raise BSMError("Settings.set accessed without an associated app_context.")
         await self.app_context.settings_service.update_setting(key, value)

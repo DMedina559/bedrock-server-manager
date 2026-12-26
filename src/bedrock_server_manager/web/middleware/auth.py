@@ -4,6 +4,7 @@ import hmac
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from ...error import BSMError
 from ..auth import get_jwt_secret_key
 from ..cookies import clear_session_cookie
 from ..deps.auth import get_current_user_optional
@@ -37,7 +38,6 @@ async def add_user_to_request(request: Request, call_next):
     # 2. Normal auth lookup for API and Page requests
     from fastapi import HTTPException
 
-    from ...error import BSMError
     from ...failures import classify_failure
     from ...models.common import APIErrorResponse, ErrorEnvelope
 

@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 
+from ..error import APICancelledError
 from ..permissions import NON_DELEGATABLE as NON_DELEGATABLE
 from ..permissions import PERSONAL_PERMISSIONS as PERSONAL_PERMISSIONS
 from ..permissions import SERVER_PERMISSIONS as SERVER_PERMISSIONS
@@ -117,7 +118,6 @@ def read_only_preview(endpoint):
 
 async def capture_http_task_access(kwargs: dict) -> object:
     """Capture active HTTP authorization and build a start-time revalidation hook."""
-    from ..error import APICancelledError
     from ..services.task_protocols import CapturedTaskAccess
 
     authorization = current_authorization.get()

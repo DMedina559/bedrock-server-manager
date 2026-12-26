@@ -281,7 +281,6 @@ class UnifiedServerBackups(ManagedBackups):
         mode: BackupMode | None = None,
         components: list[SelectableComponent] | None = None,
     ) -> BackupSummary:
-        import time
 
         stages: dict[str, float] = {}
         previous_stage: str | None = None

@@ -35,6 +35,7 @@ from ..db.models import (
     TrustedDevice,
     User,
 )
+from ..error import ConfigurationError
 from ..utils.threads import run_in_thread
 from .passkey_service import PasskeyService
 from .trusted_device_service import FactorProof
@@ -811,7 +812,6 @@ class SessionService:
         return Path(self.context.credentials.mfa.path)
 
     def _cipher(self, create=False):
-        from ..error import ConfigurationError
 
         try:
             return self.context.credentials.mfa.cipher(create=create)

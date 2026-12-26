@@ -1,6 +1,7 @@
 # bedrock_server_manager/core/system/linux.py
 """Linux systemd service definition and autostart helpers."""
 
+import getpass
 import logging
 import os
 import platform
@@ -143,7 +144,6 @@ def create_systemd_service_file(  # noqa: C901
     )
     exec_stop_line = f"ExecStop={exec_stop_command}" if exec_stop_command else ""
     if system:
-        import getpass
 
         current_user = getpass.getuser()
         try:

@@ -9,8 +9,11 @@ creation and lifecycle asynchronously.
 
 import asyncio
 import logging
+import sqlite3
+import weakref
 from contextlib import asynccontextmanager
 from importlib.resources import files
+from pathlib import Path
 from typing import AsyncGenerator
 
 from alembic import command
@@ -123,7 +126,6 @@ class Database:
         connect_args = {}
         if db_url.startswith("sqlite"):
             connect_args["timeout"] = 20.0
-            from pathlib import Path
 
             from sqlalchemy.engine import make_url
 
@@ -140,8 +142,6 @@ class Database:
         )
 
         if db_url.startswith("sqlite"):
-            import sqlite3
-            import weakref
 
             wal_configured = False
 

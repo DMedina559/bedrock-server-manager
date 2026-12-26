@@ -4,11 +4,13 @@ import asyncio
 import logging
 import signal
 import threading
+import time
 from typing import Any
 
 import uvicorn
 
 from ..context import AppContext
+from ..error import BSMError
 from ..logging import apply_logging_config, configure_web_logging
 from ..services.lifecycle import LifecyclePhase
 from ..utils.general import startup_checks
@@ -82,7 +84,6 @@ def _cleanup_aborted_next_context(
     cancelled_by: str,
 ) -> None:
     """Close a freshly loaded successor context when an external stop cancels restart."""
-    import time
 
     async def _close() -> None:
         if context._diagnostics is not None and context._diagnostics.accepting:
@@ -136,7 +137,6 @@ def run_web_server(
         instance_id=instance_id,
     )
     if options.reload and options.hosting_mode != "direct":
-        from ..error import BSMError
 
         raise BSMError("--reload is only supported in direct foreground mode.")
     restart_supported = not options.reload

@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import threading
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -188,7 +189,6 @@ class ServerWorlds:
             def _copy_and_truncate_world(
                 cancellation_event: threading.Event | None = None,
             ) -> None:
-                from contextlib import nullcontext
 
                 from ...backups.archive import safe_name
                 from ...backups.server import copy_source

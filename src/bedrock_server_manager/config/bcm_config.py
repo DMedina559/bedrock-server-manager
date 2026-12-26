@@ -8,7 +8,8 @@ import logging
 import os
 import tempfile
 import threading
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any, Dict, cast
 
 from platformdirs import user_config_dir
 from pydantic import ValidationError
@@ -77,7 +78,6 @@ def get_config_dir() -> str:
 
 def get_config_path() -> str:
     """Return the full, platform-specific path to the configuration file."""
-    from pathlib import Path
 
     with _config_write_lock:
         root = Path(get_config_dir())
@@ -111,7 +111,6 @@ def get_config_path() -> str:
 
 def _read_raw_config() -> Dict[str, Any]:
     """Reads the JSON configuration file without applying defaults or overrides."""
-    from typing import cast
 
     config_path = get_config_path()
     if os.path.exists(config_path):

@@ -9,7 +9,8 @@ import logging
 import math
 import time
 import uuid
-from contextvars import ContextVar
+from collections import Counter
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
@@ -423,8 +424,6 @@ class TaskManager:
             finally:
                 _current_task_id.reset(token)
 
-        from contextvars import copy_context
-
         from ..events.operations import detached_operations
 
         with detached_operations():
@@ -500,7 +499,6 @@ class TaskManager:
 
     def diagnostic_snapshot(self) -> TasksDiagnostics:
         """Read bounded task identity and timing without arguments or result payloads."""
-        from collections import Counter
 
         items = []
         for task_id, record in self._tasks.items():

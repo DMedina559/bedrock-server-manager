@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import platform
+import shlex
 import subprocess
 import time
 from typing import Any, Dict, List, Optional, Sequence, Union
@@ -130,7 +131,6 @@ class GuardedProcess:
         :returns: The asynchronous process object.
         """
         kwargs["env"] = self.guard_env
-        import shlex
 
         cmd_str = shlex.join(str(arg) for arg in self.command)
         return await asyncio.create_subprocess_shell(cmd_str, **kwargs)

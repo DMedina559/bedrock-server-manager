@@ -18,6 +18,7 @@ from ..error import (
     ConfigParseError,
     MissingArgumentError,
     ServerError,
+    ServerProcessError,
     ServerRunningError,
     UserInputError,
 )
@@ -653,7 +654,6 @@ async def wait_for_server_log(
     plugin_name: str | None = None,
 ) -> WaitForServerLogResponse:
     """Wait for owned live output, bounded and cancelled with its plugin owner."""
-    from ..error import ServerProcessError
 
     run = app_context.get_server(request.server_name).process.run
     if run is None:

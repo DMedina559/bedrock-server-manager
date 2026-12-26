@@ -6,6 +6,7 @@ import inspect
 import logging
 import re
 from dataclasses import dataclass
+from importlib import import_module
 from typing import TYPE_CHECKING, Annotated, Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
@@ -287,7 +288,6 @@ class TaskRegistry:
         failure_message: str | None = None,
     ) -> TaskDefinition:
         """Register an API method to run as a scheduled task."""
-        from importlib import import_module
 
         from ..api.contract import get_contract
         from ..plugins.api_bridge import _api_methods, _api_registry

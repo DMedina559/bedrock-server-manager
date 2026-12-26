@@ -4,7 +4,9 @@
 import functools
 import inspect
 import logging
+from contextlib import asynccontextmanager
 from copy import deepcopy
+from importlib import import_module
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -195,7 +197,6 @@ def create_app_api(
     """Factory function to create an AppAPI instance."""
 
     # Register built-in adapters explicitly at the API boundary.
-    from importlib import import_module
 
     import_module("bedrock_server_manager.api")
 
@@ -266,7 +267,6 @@ def create_app_api(
         def capability(*args: Any, **kwargs: Any) -> Any:
             if name == "server_lifecycle_manager":
                 inject(args, kwargs)
-                from contextlib import asynccontextmanager
 
                 @asynccontextmanager
                 async def managed_lifecycle():

@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from typing import Any, Dict, Literal, Optional, Set
+from zoneinfo import ZoneInfoNotFoundError
 
 from pydantic import (
     AnyHttpUrl,
@@ -57,7 +58,6 @@ class GeneralSettings(SettingsRecord):
     @field_validator("timezone")
     @classmethod
     def known_timezone(cls, value: str) -> str:
-        from zoneinfo import ZoneInfoNotFoundError
 
         from ..utils.timezones import resolve_timezone
 
@@ -241,7 +241,6 @@ class BackupSchedule(SettingsRecord):
     @field_validator("timezone")
     @classmethod
     def known_timezone(cls, value):
-        from zoneinfo import ZoneInfoNotFoundError
 
         from ..utils.timezones import resolve_timezone
 

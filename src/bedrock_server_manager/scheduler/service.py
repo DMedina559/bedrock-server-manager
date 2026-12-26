@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from ..error import UserInputError
 
 if TYPE_CHECKING:
     from ..models.scheduler import ListSchedulesResponse
@@ -161,7 +165,6 @@ class Scheduler:
         )
 
     async def save(self, request):
-        from ..error import UserInputError
 
         self.context.get_server(
             request.configuration.server_name, require_installation=False
@@ -237,7 +240,6 @@ class Scheduler:
                     and not previous[1].get("lease")
                 )
             ):
-                from ..error import UserInputError
 
                 raise UserInputError(
                     "Wait for the active schedule run to finish before removing it"
@@ -246,8 +248,6 @@ class Scheduler:
             self._wake.set()
 
     async def execute(self, name, config, server, slot, execution=None):
-        import time
-        from uuid import uuid4
 
         from ..events.bus import current_correlation_id
 
@@ -459,9 +459,7 @@ class Scheduler:
 
     async def control(self, request):
         """Explicit controls are revision checked and never replay an active run."""
-        from uuid import uuid4
 
-        from ..error import UserInputError
         from .runner import clear_lease, has_active_lease
 
         async with self._settings_lock:
@@ -515,7 +513,6 @@ class Scheduler:
                 return
 
     async def diagnostic_snapshot(self):
-        import time
 
         from ..diagnostics.models import PluginValues, SchedulerDiagnostics
         from ..utils.timezones import timezone_database_available
@@ -599,7 +596,6 @@ class Scheduler:
         )
 
     def check_health(self):
-        import time
 
         return (
             self.task is not None
@@ -633,7 +629,6 @@ class Scheduler:
                 )
 
     async def _run(self):
-        import time
 
         from ..services.lifecycle import LifecyclePhase
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from ..error import BackupRestoreError, UserInputError
 from ..utils.threads import run_in_thread
 from .runner import DeferredRun
 from .tasks import (
@@ -28,7 +30,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         sched: Scheduler, server_name: str, options: dict[str, Any]
     ) -> None:
         from ..backups.selection import selection
-        from ..error import BackupRestoreError, UserInputError
         from ..models.backup_restore import CreateSnapshotRequest
 
         allowed = {"encrypted", "mode", "components", "stop_start_server"}
@@ -62,7 +63,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     def _validate_verify_options(
         sched: Scheduler, server_name: str, options: dict[str, Any]
     ) -> None:
-        from ..error import UserInputError
 
         allowed = {"minimum_age_hours"}
         if set(options) - allowed:
@@ -210,7 +210,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     async def _prune_downloads_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
-        import os
 
         import aiofiles.ospath
 

@@ -26,6 +26,7 @@ plugin system.
 import asyncio
 import logging
 import os
+from pathlib import Path
 from typing import Optional
 
 from ..context import AppContext
@@ -80,7 +81,6 @@ async def export_world(
     server_name = request.server_name
     export_dir = request.export_dir
     if plugin_name is not None and export_dir:
-        from pathlib import Path
 
         content_base = app_context.settings.get("paths.content")
         if not content_base:
@@ -162,7 +162,6 @@ async def import_world(
     selected_file_path = request.selected_file_path
     stop_start_server = request.stop_start_server
     if plugin_name is not None:
-        from pathlib import Path
 
         content_base = app_context.settings.get("paths.content")
         if not content_base:

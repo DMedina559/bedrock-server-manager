@@ -4,12 +4,21 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import platform
+import time
 from collections.abc import Sequence
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from sqlalchemy import inspect, select
 
+from .error import (
+    AppFileNotFoundError,
+    BSMError,
+    ConfigurationError,
+    ResourceNotFoundError,
+)
 from .services.lifecycle import LifecyclePhase, is_application_ready, run_stage
 
 logger = getLogger(__name__)
@@ -294,7 +303,6 @@ class AppContext:
         *,
         restart_id: str | None = None,
     ) -> None:
-        import time
 
         started = time.monotonic()
         max_concurrent = max(
@@ -417,7 +425,6 @@ class AppContext:
         grace = self.settings.get("lifecycle.cancellation_grace_seconds", 2.0)
 
         async def startup_hooks() -> None:
-            import os
 
             from .config.const import GUARD_VARIABLE
 
@@ -711,7 +718,6 @@ class AppContext:
         if self._db_url is None:
             raw_db_url = self.pre_app_config.get("db_url")
             if not raw_db_url:
-                from .error import ConfigurationError
 
                 raise ConfigurationError("Database URL ('db_url') is not configured.")
             self._db_url = str(raw_db_url)
@@ -728,7 +734,6 @@ class AppContext:
     def log_dir(self) -> str:
         """str: The absolute path to the application's logs directory."""
         if self._log_dir is None:
-            import os
 
             self._log_dir = os.path.join(self.config_dir, "logs")
         return self._log_dir
@@ -814,7 +819,6 @@ class AppContext:
     def state(self) -> "AppState":
         """Return the AppState instance."""
         if self._state is None:
-            from .error import BSMError
 
             raise BSMError(
                 "AppContext.state accessed before AppContext.load() was called."
@@ -850,7 +854,6 @@ class AppContext:
     def storage(self) -> "Storage":
         """Return the Storage instance."""
         if self._storage is None:
-            from .error import BSMError
 
             raise BSMError(
                 "AppContext.storage accessed before AppContext.load() was called."
@@ -1159,7 +1162,6 @@ class AppContext:
         self, server_name: str, *, require_installation: bool = True
     ) -> "BedrockServer":
         """Retrieve a registered server, rejecting invalid and unknown names."""
-        from .error import ResourceNotFoundError
         from .utils.server import core_validate_server_name_format
 
         core_validate_server_name_format(server_name)
@@ -1168,13 +1170,9 @@ class AppContext:
         if not require_installation:
             return self.prepare_server(server_name)
         # Recheck files even for cached handles, since an installation can disappear.
-        import os
-
-        from .error import AppFileNotFoundError
 
         server = self._servers.get(server_name)
         if server is None:
-            import platform
 
             from .core.server.paths import ServerPaths
 

@@ -3,6 +3,7 @@
 Service managing user domain state mutations and user account operations.
 """
 
+import secrets
 import time
 from typing import TYPE_CHECKING, Awaitable, Callable, Literal
 
@@ -175,7 +176,6 @@ class UserService:
         permissions: list[str] | None = None,
     ) -> str:
         """Generate and persist a new registration token."""
-        import secrets
 
         if ttl_seconds <= 0:
             raise UserInputError("Registration token TTL must be positive.")

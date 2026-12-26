@@ -1,6 +1,7 @@
 # bedrock_server_manager/plugins/plugin_base.py
 """Plugin base class and extension hooks."""
 
+import json
 from abc import ABC
 from logging import Logger
 from pathlib import Path
@@ -175,7 +176,6 @@ class PluginBase(ABC):
         ``SecretStr`` fields), or ``None`` if stored credentials do not satisfy
         the declared model.
         """
-        import json
 
         from pydantic import ValidationError
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 
 import click
@@ -21,6 +23,7 @@ from ..backups.app import (
 )
 from ..backups.models import APP_COMPONENTS, AppComponent, AppDrillResult, BackupHeader
 from ..context import AppContext
+from ..error import BSMError
 from ..web import process as _web_process  # noqa: F401
 
 
@@ -783,12 +786,9 @@ def _recovery_password_prompt(enabled: bool) -> str | None:
 )
 def extract_backup_cmd(archive: Path, destination: Path, recovery_key: bool):
     """Validate and extract a backup archive directly into a new DESTINATION directory."""
-    import os
-    import tempfile
 
     from ..backups.archive import unpack
     from ..credentials import private_directory
-    from ..error import BSMError
 
     if destination.exists():
         raise click.ClickException("Destination must not already exist.")

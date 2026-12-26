@@ -11,6 +11,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 from uuid import uuid4
 
+from ..error import DependencyUnavailableError, UserInputError
 from ..events.models import EventActivityQuery, EventDiagnostics, EventSubscriptions
 from ..events.operations import OperationActivity, OperationActivityQuery
 from ..logging import RepeatedFailureReporter
@@ -617,7 +618,6 @@ class Diagnostics:
 
     async def _snapshot(self, subsystem: str | None = None) -> DiagnosticSnapshot:
         if not self.accepting:
-            from ..error import DependencyUnavailableError
 
             raise DependencyUnavailableError("Diagnostics collection is closed")
         if self._lock.locked() and self._last_snapshot is not None:
@@ -779,7 +779,6 @@ class Diagnostics:
         self, correlation_id: str, *, limit: int = 100, cursor: str | None = None
     ) -> DiagnosticTrace:
         """Read correlated live and retained metadata without operation inputs."""
-        from ..error import UserInputError
 
         if not correlation_id or len(correlation_id) > 160:
             raise UserInputError(

@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from ..error import UserInputError
+
 if TYPE_CHECKING:
     from ..context import AppContext
     from .files import (
@@ -92,7 +94,6 @@ async def write_plugin_file(
 ) -> None:
     """Atomically write a file inside this plugin's private, shared public, or credentials directory."""
     from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
-    from ..error import UserInputError
     from ..utils.threads import run_in_thread
     from .files import write_plugin_content
 
@@ -126,7 +127,6 @@ async def delete_plugin_file(
 ) -> bool:
     """Delete a regular file from this plugin's private, shared public, or credentials directory."""
     from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
-    from ..error import UserInputError
     from ..utils.threads import run_in_thread
     from .files import delete_plugin_file as _delete_plugin_file
 
@@ -254,7 +254,6 @@ async def get_plugin_data_path(
     plugin_name: str,
 ):
     """Return a validated path inside this plugin's private directory or the shared public plugin directory."""
-    from ..error import UserInputError
     from ..utils.threads import run_in_thread
     from .files import plugin_path
 

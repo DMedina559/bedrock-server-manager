@@ -1,5 +1,7 @@
 """Select explicit remembered-device proofs without mixing bearer/cookie identities."""
 
+import time
+
 from .cookies import cookie_options
 
 HEADER = "x-bsm-trusted-device-token"
@@ -32,7 +34,6 @@ def deliver_device(response, request, owner_id, issued, *, cookie_mode):
         return {}
     token, expiry = issued
     if cookie_mode:
-        import time
 
         response.set_cookie(
             cookie_name(owner_id),

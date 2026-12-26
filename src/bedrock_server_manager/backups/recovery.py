@@ -1,5 +1,6 @@
 """Write-ahead restore journal spanning files and one server settings record."""
 
+import asyncio
 import json
 import os
 import shutil
@@ -116,7 +117,6 @@ async def apply_settings(
 
     if server.state is None or server.storage is None:
         raise BackupRestoreError("Persistent server settings are unavailable.")
-    import asyncio
 
     from ..state.updates import ServerUpdate
     from ..utils.threads import run_in_thread

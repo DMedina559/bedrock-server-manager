@@ -7,6 +7,8 @@ import shutil
 import stat
 import tempfile
 import threading
+import time
+import zipfile
 from collections.abc import AsyncIterator, Iterable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager, suppress
@@ -380,8 +382,6 @@ def atomic_world_archive(
     *,
     max_workers: int | None = None,
 ) -> None:
-    import time
-    import zipfile
 
     source_root = Path(source)
     destination = Path(target)
