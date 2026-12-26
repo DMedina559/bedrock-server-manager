@@ -29,14 +29,14 @@ if TYPE_CHECKING:
     from .events import PluginEvent as PluginEvent
     from .models import TaskAcceptedResponse as TaskAcceptedResponse
     from .plugins import PluginBase as PluginBase
-    from .plugins.app_event import app_event as app_event
-    from .plugins.decorators import data_provider as data_provider
-    from .plugins.decorators import diagnostic_provider as diagnostic_provider
-    from .plugins.decorators import scheduled_task as scheduled_task
-    from .plugins.files import PluginFileStat as PluginFileStat
-    from .plugins.scopes import PluginScope as PluginScope
-    from .plugins.settings import ExistingServerName as ExistingServerName
-    from .plugins.task_loop import task_loop as task_loop
+    from .plugins.host.files import PluginFileStat as PluginFileStat
+    from .plugins.sdk.app_event import app_event as app_event
+    from .plugins.sdk.decorators import data_provider as data_provider
+    from .plugins.sdk.decorators import diagnostic_provider as diagnostic_provider
+    from .plugins.sdk.decorators import scheduled_task as scheduled_task
+    from .plugins.sdk.scopes import PluginScope as PluginScope
+    from .plugins.sdk.settings import ExistingServerName as ExistingServerName
+    from .plugins.sdk.task_loop import task_loop as task_loop
     from .web.access_policy import Permission as Permission
     from .web.deps.auth import get_current_user as get_current_user
     from .web.deps.auth import get_current_user_optional as get_current_user_optional

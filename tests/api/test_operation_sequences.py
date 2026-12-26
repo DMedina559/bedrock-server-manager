@@ -254,7 +254,7 @@ async def test_scope_bounds_immutability_failure_and_child_task_isolation():
 
 async def test_operation_results_survive_disabled_event_history():
     from bedrock_server_manager.events import EventBus
-    from bedrock_server_manager.plugins.api_bridge import create_app_api
+    from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
 
     bus = EventBus(EventOptions(history_limit=0))
     api = create_app_api("application", None, is_core=True, events=bus)

@@ -210,8 +210,8 @@ from bedrock_server_manager.models import (
     WaitForServerLogRequest,
     WaitForServerLogResponse,
 )
-from bedrock_server_manager.plugins.files import PluginFileStat
-from bedrock_server_manager.plugins.operation_api import (  # noqa: F401
+from bedrock_server_manager.plugins.host.files import PluginFileStat
+from bedrock_server_manager.plugins.sdk.operation_api import (  # noqa: F401
     PluginOperationAPI as PluginOperationAPI,
 )
 

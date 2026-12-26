@@ -1,6 +1,6 @@
 import pytest
 
-from bedrock_server_manager.plugins.plugin_manager import PluginManager
+from bedrock_server_manager.plugins.host.plugin_manager import PluginManager
 
 
 def test_not_singleton(app_context):
@@ -116,7 +116,7 @@ async def test_reload_plugins(app_context, plugin_factory):
 def test_event_owners_canonical_order():
     from types import SimpleNamespace
 
-    from bedrock_server_manager.plugins.plugin_manager import PluginManager
+    from bedrock_server_manager.plugins.host.plugin_manager import PluginManager
 
     fake_plugin = SimpleNamespace(
         name="My Custom Display Name",
@@ -190,7 +190,7 @@ async def test_event_dispatch_app_context_sanitization(app_context, plugin_facto
 
 async def test_topological_dependency_sorting(app_context):
     """Test inter-plugin dependency resolution sorts in correct topological order."""
-    from bedrock_server_manager.plugins.plugin_base import PluginBase
+    from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
     pm = app_context.plugin_manager
 
@@ -810,8 +810,8 @@ async def test_uninstalled_plugin_prunes_orphaned_settings(app_context, ownershi
 def test_concrete_plugin_initialization_and_version_warning(app_context, caplog):
     import logging
 
-    from bedrock_server_manager.plugins.api_bridge import create_app_api
-    from bedrock_server_manager.plugins.plugin_base import PluginBase
+    from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
+    from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
     class ValidPlugin(PluginBase):
         version = "1.2.3"

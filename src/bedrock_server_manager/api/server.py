@@ -56,8 +56,8 @@ from ..models.server import (
     UpdateServerPlayerStatsRequest,
     UpdateServerPlayerStatsResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..state.revision import revision_clock
 from ..utils.threads import run_in_thread
 

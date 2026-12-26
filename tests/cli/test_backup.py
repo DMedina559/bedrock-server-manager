@@ -392,7 +392,7 @@ async def test_backup_recursive_plugin_credentials_encrypted_and_unencrypted(
     import stat
 
     from bedrock_server_manager.backups.app import inspect_app_backup
-    from bedrock_server_manager.plugins.files import (
+    from bedrock_server_manager.plugins.host.files import (
         read_plugin_content,
         write_plugin_content,
     )

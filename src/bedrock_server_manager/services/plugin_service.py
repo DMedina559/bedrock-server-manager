@@ -11,7 +11,7 @@ from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 from pydantic_core import PydanticUndefined, to_jsonable_python
 
 from ..error import UserInputError
-from ..plugins.settings import prune_dropped_fields
+from ..plugins.sdk.settings import prune_dropped_fields
 from ..state.models import PluginInfoState
 from ..state.updates import UNSET, PluginUpdate, Unset
 from ..utils.server import valid_server_names

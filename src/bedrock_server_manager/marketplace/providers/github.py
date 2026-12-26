@@ -14,7 +14,7 @@ import aiohttp
 
 from ...core.files import FileSizeLimitError, validate_archive
 from ...error import UserInputError
-from ...plugins.installer import (
+from ...plugins.host.installer import (
     MAX_PLUGIN_ARCHIVE_ENTRIES,
     MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
     validate_plugin_identifier,

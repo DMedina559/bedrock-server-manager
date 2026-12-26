@@ -17,8 +17,8 @@ from ..models.application import (
     UpdateServerStatusesResponse,
 )
 from ..models.common import ServerSummary
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..state.revision import revision_clock
 from ..utils import list_content_files
 

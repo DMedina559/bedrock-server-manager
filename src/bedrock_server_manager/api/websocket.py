@@ -18,8 +18,8 @@ from ..models.websocket import (
     SendToUserRequest,
     SendToUserResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 
 def _delivery_status(

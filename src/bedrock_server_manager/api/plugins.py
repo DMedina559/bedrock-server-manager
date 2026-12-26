@@ -28,8 +28,8 @@ from ..models.plugins import (
     TriggerExternalAppEventResponse,
     UpdatePluginSettingsRequest,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import (
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import (
     PluginScope,
     normalize_permissions,
     plugin_permissions,

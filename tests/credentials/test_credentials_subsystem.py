@@ -25,8 +25,8 @@ from bedrock_server_manager.credentials import (
 )
 from bedrock_server_manager.db.models import AccountSecurity, LoginSession
 from bedrock_server_manager.error import ConfigurationError, UserInputError
-from bedrock_server_manager.plugins.files import write_plugin_content
-from bedrock_server_manager.plugins.installer import delete_user_plugin
+from bedrock_server_manager.plugins.host.files import write_plugin_content
+from bedrock_server_manager.plugins.host.installer import delete_user_plugin
 
 # ---------------------------------------------------------------------------
 # Generators & Pydantic declarative metadata

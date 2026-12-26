@@ -18,12 +18,12 @@ from typing import (
     cast,
 )
 
-from .event_api import PluginEventAPI
-from .operation_api import PluginOperationAPI
+from ..sdk.event_api import PluginEventAPI
+from ..sdk.operation_api import PluginOperationAPI
 
 if TYPE_CHECKING:
-    from ..context import AppContext
-    from ..events import EventBus
+    from ...context import AppContext
+    from ...events import EventBus
 
 if TYPE_CHECKING:
     from .api_types import (
@@ -136,7 +136,7 @@ def api_method(
         except (ValueError, TypeError):
             pass
 
-        from ..api.contract import validate_contract
+        from ...api.contract import validate_contract
 
         func = cast(F, validate_contract(func))
         if permission_resolver is not None and (
@@ -214,8 +214,8 @@ def create_app_api(
         file_bus.check_owner(file_owner, file_generation)
 
     def runtime_dispatcher(name: str) -> Callable[..., Any]:
-        from ..api.server import server_lifecycle_manager
-        from . import runtime_capabilities
+        from ...api.server import server_lifecycle_manager
+        from ..host import runtime_capabilities
 
         if app_context is None:
             raise RuntimeError("Runtime capabilities require application context")
@@ -243,7 +243,7 @@ def create_app_api(
             if not is_core:
                 require_owner()
                 if name == "server_lifecycle_manager":
-                    from .scopes import PluginScope, require_plugin_permission
+                    from ..sdk.scopes import PluginScope, require_plugin_permission
 
                     require_plugin_permission(
                         app_context, plugin_name, PluginScope.SERVERS_LIFECYCLE
@@ -318,7 +318,7 @@ def create_app_api(
             if not is_core:
                 require_owner()
                 if required_scope is not None:
-                    from .scopes import require_plugin_permission
+                    from ..sdk.scopes import require_plugin_permission
 
                     if app_context is None:
                         raise RuntimeError(
@@ -327,8 +327,8 @@ def create_app_api(
                     require_plugin_permission(app_context, plugin_name, required_scope)
                 resolver = getattr(api_function, "__bsm_scope_resolver__", None)
                 if resolver is not None:
-                    from ..api.contract import get_contract
-                    from .scopes import require_plugin_permission
+                    from ...api.contract import get_contract
+                    from ..sdk.scopes import require_plugin_permission
 
                     if app_context is None:
                         raise RuntimeError(
@@ -375,7 +375,7 @@ def create_app_api(
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 check_permission(args, kwargs)
                 kwargs = inject_runtime(args, kwargs)
-                from ..events.operations import operation_source
+                from ...events.operations import operation_source
 
                 with operation_source(
                     "application" if is_core else f"plugin:{plugin_name}"
@@ -395,10 +395,10 @@ def create_app_api(
             setattr(sync_wrapper, "__signature__", public_signature)
             return sync_wrapper
 
-    from ..events.capabilities import create_event_capabilities
+    from ...events.capabilities import create_event_capabilities
 
     def require_diagnostics() -> None:
-        from .scopes import PluginScope, require_plugin_permission
+        from ..sdk.scopes import PluginScope, require_plugin_permission
 
         if app_context is None:
             raise PermissionError("Global activity requires diagnostics:read")
@@ -605,7 +605,7 @@ class AppAPI:
         self, include_internal: Optional[bool] = None
     ) -> List[Dict[str, Any]]:
         """Return details of all registered APIs from allowed modules."""
-        from ..api.contract import get_contract
+        from ...api.contract import get_contract
 
         if include_internal is None:
             include_internal = self._is_core
@@ -625,7 +625,7 @@ class AppAPI:
             try:
                 sig = inspect.signature(func)
                 contract = get_contract(func)
-                from ..models.common import APIErrorResponse
+                from ...models.common import APIErrorResponse
 
                 params_info = [
                     {

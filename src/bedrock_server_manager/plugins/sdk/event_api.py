@@ -4,8 +4,8 @@ from typing import Any, Callable, TypeVar, cast
 
 from pydantic import BaseModel
 
-from ..events.context import PluginEvent
-from ..events.models import (
+from ...events.context import PluginEvent
+from ...events.models import (
     EventActivityQuery,
     EventCatalog,
     EventContext,

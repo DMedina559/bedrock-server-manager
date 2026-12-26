@@ -7,8 +7,11 @@ import pytest
 
 from bedrock_server_manager.api.plugins import get_plugin_statuses
 from bedrock_server_manager.models import GetPluginStatusesRequest
-from bedrock_server_manager.plugins.api_bridge import _api_registry, create_app_api
-from bedrock_server_manager.plugins.scopes import (
+from bedrock_server_manager.plugins.bridge.api_bridge import (
+    _api_registry,
+    create_app_api,
+)
+from bedrock_server_manager.plugins.sdk.scopes import (
     VALID_PERMISSION_SCOPES,
     normalize_permissions,
     plugin_permissions,
@@ -59,7 +62,7 @@ def test_malformed_declarations_are_rejected(value):
 
 
 def test_permission_catalog_mapping_is_consistent():
-    from bedrock_server_manager.plugins.scopes import PluginScope
+    from bedrock_server_manager.plugins.sdk.scopes import PluginScope
     from bedrock_server_manager.web.access_policy import CORE_DESCRIPTIONS, Permission
 
     create_app_api("catalog", None)
@@ -126,7 +129,7 @@ async def test_sensitive_apis_deny_before_dispatch(plugin_factory, monkeypatch, 
     plugin = await make_plugin(plugin_factory, permissions=[])
     _, calls = spy_api(monkeypatch, name)
     domain = _api_registry[name][4]
-    from bedrock_server_manager.plugins.api_types import API_METHODS
+    from bedrock_server_manager.plugins.bridge.api_types import API_METHODS
 
     method = next(k for k, v in API_METHODS[domain].items() if v == name)
     with pytest.raises(PermissionError):
@@ -434,7 +437,7 @@ async def test_permissions_are_snapshotted_until_reload(
 
 
 def test_absent_plugin_and_none_permissions_are_rejected():
-    from bedrock_server_manager.plugins.scopes import plugin_has_permission
+    from bedrock_server_manager.plugins.sdk.scopes import plugin_has_permission
 
     assert not plugin_has_permission(None, "servers:command")
     with pytest.raises(TypeError):
@@ -474,7 +477,7 @@ async def test_omitted_permissions_enforces_empty_scopes_and_none_is_error(
 async def test_zero_permission_plugin_cannot_escalate_by_mutating_attribute(
     plugin_factory,
 ):
-    from bedrock_server_manager.plugins.scopes import PluginScope
+    from bedrock_server_manager.plugins.sdk.scopes import PluginScope
 
     plugin = await make_plugin(plugin_factory, permissions=[])
     # Attempt to self-grant a privileged scope on the mutable plugin instance.

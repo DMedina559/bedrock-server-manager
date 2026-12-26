@@ -328,42 +328,42 @@ RULES: tuple[BoundaryRule, ...] = (
     ),
     # --- Plugin runtime core ---
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.protocols",
+        module=f"{PACKAGE_NAME}.plugins.host.protocols",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.discovery",
+        module=f"{PACKAGE_NAME}.plugins.host.discovery",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.decorators",
+        module=f"{PACKAGE_NAME}.plugins.sdk.decorators",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.lifespan",
+        module=f"{PACKAGE_NAME}.plugins.host.lifespan",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.settings",
+        module=f"{PACKAGE_NAME}.plugins.sdk.settings",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.subscription",
+        module=f"{PACKAGE_NAME}.plugins.sdk.subscription",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.task_loop",
+        module=f"{PACKAGE_NAME}.plugins.sdk.task_loop",
         layer="leaf",
         allowed_prefixes=(),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.scopes",
+        module=f"{PACKAGE_NAME}.plugins.sdk.scopes",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.permissions",
@@ -371,7 +371,7 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.app_event",
+        module=f"{PACKAGE_NAME}.plugins.sdk.app_event",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.events",
@@ -379,7 +379,7 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.event_api",
+        module=f"{PACKAGE_NAME}.plugins.sdk.event_api",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.events",
@@ -387,7 +387,7 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.operation_api",
+        module=f"{PACKAGE_NAME}.plugins.sdk.operation_api",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.events",
@@ -395,7 +395,7 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.runtime",
+        module=f"{PACKAGE_NAME}.plugins.host.runtime",
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.state",
@@ -403,7 +403,7 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.plugins.plugin_base",
+        module=f"{PACKAGE_NAME}.plugins.sdk.plugin_base",
         layer="engine",
         forbid_prefixes=(
             *HOST_LAYERS,

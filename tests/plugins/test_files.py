@@ -7,7 +7,7 @@ from datetime import timezone
 import pytest
 
 from bedrock_server_manager.error import BackupRestoreError, UserInputError
-from bedrock_server_manager.plugins.files import (
+from bedrock_server_manager.plugins.host.files import (
     RESERVED_PLUGIN_NAMES,
     PluginFileStat,
     delete_plugin_file,

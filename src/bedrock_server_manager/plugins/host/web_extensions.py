@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ..credentials.storage import CREDENTIALS_DIR_NAME
+from ...credentials.storage import CREDENTIALS_DIR_NAME
 from .files import plugin_path
 from .protocols import PluginRouteValidator
 
@@ -119,7 +119,7 @@ def validate_web_routers(
 ) -> None:
     """Validate plugin FastAPI routers against base routes and access policy."""
     if validator is None:
-        from ..web.router_validation import validate_plugin_routes
+        from ...web.router_validation import validate_plugin_routes
 
         validator = validate_plugin_routes
 

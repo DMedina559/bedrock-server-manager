@@ -304,7 +304,7 @@ async def test_plugin_upload_validation_errors_and_permissions(
 async def test_delete_plugin_retains_credentials_unless_purged(
     admin_auth_client, app_context, tmp_path
 ):
-    from bedrock_server_manager.plugins.files import (
+    from bedrock_server_manager.plugins.host.files import (
         plugin_file_exists,
         write_plugin_content,
     )

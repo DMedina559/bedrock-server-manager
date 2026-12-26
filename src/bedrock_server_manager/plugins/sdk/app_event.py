@@ -1,6 +1,6 @@
 from typing import Callable
 
-from ..events.models import EventFilter
+from ...events.models import EventFilter
 
 
 def app_event(

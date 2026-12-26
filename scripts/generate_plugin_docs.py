@@ -16,8 +16,10 @@ from bedrock_server_manager.events.builtin import (  # noqa: E402, F401
     server as status_events,
 )
 from bedrock_server_manager.events.registry import builtin_events  # noqa: E402
-from bedrock_server_manager.plugins.api_bridge import create_app_api  # noqa: E402
-from bedrock_server_manager.plugins.api_types import API_METHODS  # noqa: E402
+from bedrock_server_manager.plugins.bridge.api_bridge import (  # noqa: E402
+    create_app_api,
+)
+from bedrock_server_manager.plugins.bridge.api_types import API_METHODS  # noqa: E402
 
 
 class PluginDocsFormatter:

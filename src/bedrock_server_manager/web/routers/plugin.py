@@ -39,7 +39,7 @@ from ...models import (
     TriggerExternalAppEventResponse,
     UpdatePluginSettingsRequest,
 )
-from ...plugins.installer import delete_user_plugin, install_uploaded_plugin
+from ...plugins.host.installer import delete_user_plugin, install_uploaded_plugin
 from ..access_metadata import describe_access
 from ..access_policy import Permission
 from ..authorization import server_collection

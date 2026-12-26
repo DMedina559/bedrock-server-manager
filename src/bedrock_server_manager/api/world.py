@@ -45,8 +45,8 @@ from ..models.world import (
     ResetWorldRequest,
     ResetWorldResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils import get_timestamp
 from .server import server_lifecycle_manager
 

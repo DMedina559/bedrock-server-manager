@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from bedrock_server_manager.api.contract import get_contract  # noqa: E402
-from bedrock_server_manager.plugins.api_types import API_METHODS  # noqa: E402
+from bedrock_server_manager.plugins.bridge.api_types import API_METHODS  # noqa: E402
 
 
 def contracts():

@@ -12,8 +12,8 @@ from ..models.properties import (
     ValidatePropertyValueRequest,
     ValidatePropertyValueResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from .server import server_lifecycle_manager
 
 

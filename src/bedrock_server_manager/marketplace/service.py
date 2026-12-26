@@ -28,7 +28,7 @@ from ..error import (
     ResourceNotFoundError,
     UserInputError,
 )
-from ..plugins.installer import install_uploaded_plugin
+from ..plugins.host.installer import install_uploaded_plugin
 from ..utils.threads import run_in_thread
 from .credentials import (
     delete_source_token,

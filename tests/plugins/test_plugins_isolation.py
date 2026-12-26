@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from bedrock_server_manager.plugins.event_api import PluginEventAPI
-from bedrock_server_manager.plugins.operation_api import PluginOperationAPI
-from bedrock_server_manager.plugins.scopes import (
+from bedrock_server_manager.plugins.sdk.event_api import PluginEventAPI
+from bedrock_server_manager.plugins.sdk.operation_api import PluginOperationAPI
+from bedrock_server_manager.plugins.sdk.scopes import (
     PluginScope,
     require_plugin_permission,
 )

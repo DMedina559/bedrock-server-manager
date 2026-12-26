@@ -13,8 +13,8 @@ from ..models.install import (
     UpdateServerRequest,
     UpdateServerResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils.preparation import preparation_stage
 from .server import server_lifecycle_manager
 

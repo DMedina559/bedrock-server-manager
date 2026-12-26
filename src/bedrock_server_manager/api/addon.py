@@ -37,8 +37,8 @@ from ..models.addon import (
     UpdateSubpackResponse,
 )
 from ..models.common import FailureInfo
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils import list_content_files
 from .server import server_lifecycle_manager
 

@@ -11,8 +11,8 @@ from ..models.permissions import (
     SetPermissionsRequest,
     SetPermissionsResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 
 @api_method("set_permissions", required_scope=PluginScope.PERMISSIONS_MANAGE)

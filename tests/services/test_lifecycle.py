@@ -7,7 +7,7 @@ import pytest
 from fastapi import APIRouter, FastAPI
 
 from bedrock_server_manager.context import AppContext
-from bedrock_server_manager.plugins.lifespan import RouterLifespan
+from bedrock_server_manager.plugins.host.lifespan import RouterLifespan
 from bedrock_server_manager.services.lifecycle import LifecyclePhase, run_stage
 from bedrock_server_manager.utils.general import startup_checks
 from bedrock_server_manager.web.app import create_web_app

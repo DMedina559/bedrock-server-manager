@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import SecretStr
 
-from ..error import UserInputError
-from ..utils.threads import run_in_thread
+from ...error import UserInputError
+from ...utils.threads import run_in_thread
 from .files import plugin_path, read_plugin_content, write_plugin_content
 
 if TYPE_CHECKING:
-    from ..context import AppContext
+    from ...context import AppContext
     from .files import (
         PluginDataPathScope,
         PluginFileFormat,
@@ -95,7 +95,7 @@ async def write_plugin_file(
     plugin_name: str,
 ) -> None:
     """Atomically write a file inside this plugin's private, shared public, or credentials directory."""
-    from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
+    from ...credentials.plugins import MANAGED_CREDENTIALS_FILENAME
 
     if (
         scope == "credentials"
@@ -126,7 +126,7 @@ async def delete_plugin_file(
     plugin_name: str,
 ) -> bool:
     """Delete a regular file from this plugin's private, shared public, or credentials directory."""
-    from ..credentials.plugins import MANAGED_CREDENTIALS_FILENAME
+    from ...credentials.plugins import MANAGED_CREDENTIALS_FILENAME
     from .files import delete_plugin_file as _delete_plugin_file
 
     if (
@@ -280,12 +280,12 @@ async def get_system_path(
     plugin_name: str,
 ) -> Path:
     """Return a validated host storage path for a granted path scope."""
-    from .scopes import GRANTABLE_PATH_SCOPES
+    from ..sdk.scopes import GRANTABLE_PATH_SCOPES
 
     if scope not in GRANTABLE_PATH_SCOPES:
         raise PermissionError(f"Scope '{scope}' is not a grantable system path.")
 
-    from .scopes import require_plugin_permission
+    from ..sdk.scopes import require_plugin_permission
 
     require_plugin_permission(app_context, plugin_name, f"path:{scope}")
 

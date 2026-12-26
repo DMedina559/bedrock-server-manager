@@ -10,7 +10,10 @@ from click.testing import CliRunner
 from bedrock_server_manager.__main__ import create_cli_app
 from bedrock_server_manager.backups.kernel.archive import safe_name
 from bedrock_server_manager.error import BackupRestoreError
-from bedrock_server_manager.plugins.files import read_plugin_json, write_plugin_json
+from bedrock_server_manager.plugins.host.files import (
+    read_plugin_json,
+    write_plugin_json,
+)
 
 
 def test_portable_paths_reject_unsafe_names():

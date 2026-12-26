@@ -1,18 +1,18 @@
 # bedrock_server_manager/plugins/__init__.py
 from ..credentials.generators import GeneratedSecret, generated_secret
 from ..events import CancellableEvent
-from .api_bridge import AppAPI, api_method
-from .app_event import app_event
-from .decorators import (
+from .bridge.api_bridge import AppAPI, api_method
+from .host.files import PluginFileStat
+from .host.plugin_manager import PluginManager
+from .sdk.app_event import app_event
+from .sdk.decorators import (
     data_provider,
     diagnostic_provider,
     scheduled_task,
 )
-from .files import PluginFileStat
-from .plugin_base import PluginBase
-from .plugin_manager import PluginManager
-from .scopes import PluginScope
-from .task_loop import task_loop
+from .sdk.plugin_base import PluginBase
+from .sdk.scopes import PluginScope
+from .sdk.task_loop import task_loop
 
 __all__ = [
     "PluginBase",

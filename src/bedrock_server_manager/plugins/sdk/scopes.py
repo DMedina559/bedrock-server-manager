@@ -4,8 +4,8 @@ from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from typing import Final
 
-from ..permissions import CORE_DESCRIPTIONS, Permission
-from .protocols import PluginPermissionHost
+from ...permissions import CORE_DESCRIPTIONS, Permission
+from ..host.protocols import PluginPermissionHost
 
 
 class PluginScope(StrEnum):
@@ -96,7 +96,7 @@ SCOPE_DESCRIPTIONS[PluginScope.SERVERS_LOGS] = (
 
 def get_known_permission_scopes() -> dict[str, str]:
     """Dynamically discover all grantable capability scopes from registered APIs and path settings."""
-    from .api_bridge import _api_registry
+    from ..bridge.api_bridge import _api_registry
 
     scopes: dict[str, str] = dict(SCOPE_DESCRIPTIONS)
     for key in GRANTABLE_PATH_SCOPES:

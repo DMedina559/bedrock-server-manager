@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field
 
-from ..state.models import PersistentRecord
+from ...state.models import PersistentRecord
 
 PluginStatus = Literal["LOADED", "DISABLED", "ERROR", "UNLOADED", "UNKNOWN"]
 

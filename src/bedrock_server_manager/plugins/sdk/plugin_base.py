@@ -9,9 +9,9 @@ from typing import Any, ClassVar, List, cast
 
 from pydantic import BaseModel, ValidationError
 
-from ..error import UserInputError
-from ..logging import log_operation_error
-from ..models import (
+from ...error import UserInputError
+from ...logging import log_operation_error
+from ...models import (
     GetGlobalSettingRequest,
     GetPluginSettingRequest,
     GetServerRunningStatusRequest,
@@ -23,7 +23,7 @@ from ..models import (
     SetServerCustomValueRequest,
     SetServerCustomValueResponse,
 )
-from .api_bridge import AppAPI
+from ..bridge.api_bridge import AppAPI
 from .settings import prune_dropped_fields
 
 
@@ -178,7 +178,7 @@ class PluginBase(ABC):
         the declared model.
         """
 
-        from ..credentials.plugins import (
+        from ...credentials.plugins import (
             MANAGED_CREDENTIALS_FILENAME,
             _field_lookup_maps,
             _normalize_for_validation,
@@ -223,7 +223,7 @@ class PluginBase(ABC):
 
     async def has_plugin_credentials(self) -> bool:
         """Return whether this plugin's declared ``credentials_model`` has valid stored credentials."""
-        from ..credentials.plugins import (
+        from ...credentials.plugins import (
             MANAGED_CREDENTIALS_FILENAME,
             _field_lookup_maps,
             evaluate_credentials_status,

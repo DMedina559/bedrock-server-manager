@@ -36,8 +36,8 @@ if TYPE_CHECKING:
     from .events import EventBus
     from .events.operations import OperationService
     from .marketplace.service import MarketplaceService
-    from .plugins.api_bridge import AppAPI
-    from .plugins.plugin_manager import PluginManager
+    from .plugins.bridge.api_bridge import AppAPI
+    from .plugins.host.plugin_manager import PluginManager
     from .services.auth.user_service import UserService
     from .services.metrics_service import MetricsService, ResourceMonitor
     from .services.plugin_service import PluginService
@@ -807,7 +807,7 @@ class AppContext:
         Lazily loads and returns the API instance.
         """
         if not hasattr(self, "_api") or self._api is None:
-            from .plugins.api_bridge import create_app_api
+            from .plugins.bridge.api_bridge import create_app_api
 
             self._api = create_app_api("CoreAPI", self, is_core=True)
         return self._api
@@ -916,8 +916,8 @@ class AppContext:
         Lazily loads and returns the PluginManager instance.
         """
         if self._plugin_manager is None:
-            from .plugins.api_bridge import create_app_api
-            from .plugins.plugin_manager import PluginManager
+            from .plugins.bridge.api_bridge import create_app_api
+            from .plugins.host.plugin_manager import PluginManager
 
             self._plugin_manager = PluginManager(
                 state=self.state,

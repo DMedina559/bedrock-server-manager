@@ -37,28 +37,28 @@ from starlette.types import Lifespan
 from .files import RESERVED_PLUGIN_NAMES
 
 if TYPE_CHECKING:
-    from ..config.settings import Settings
-    from ..db.storage import Storage
-    from ..services.tasks.task_service import TaskManager
-    from ..state.app_state import AppState
-    from ..web.websocket_manager import ConnectionManager
-    from .api_bridge import AppAPI
+    from ...config.settings import Settings
+    from ...db.storage import Storage
+    from ...services.tasks.task_service import TaskManager
+    from ...state.app_state import AppState
+    from ...web.websocket_manager import ConnectionManager
+    from ..bridge.api_bridge import AppAPI
 
-from ..config.const import DEFAULT_ENABLED_PLUGINS
-from ..events import EventBus
-from ..logging import log_operation_error
-from ..utils.threads import ReentrantAsyncLock, check_cancellation, run_in_thread
-from .api_bridge import create_app_api
-from .discovery import sort_plugin_dependencies
-from .lifespan import RouterLifespan
-from .plugin_base import PluginBase
-from .protocols import PluginRouteValidator
-from .runtime import PluginRuntime, PluginStatus
-from .scopes import (
+from ...config.const import DEFAULT_ENABLED_PLUGINS
+from ...events import EventBus
+from ...logging import log_operation_error
+from ...utils.threads import ReentrantAsyncLock, check_cancellation, run_in_thread
+from ..bridge.api_bridge import create_app_api
+from ..sdk.plugin_base import PluginBase
+from ..sdk.scopes import (
     normalize_permissions,
     plugin_permissions,
 )
-from .settings import prune_dropped_fields
+from ..sdk.settings import prune_dropped_fields
+from .discovery import sort_plugin_dependencies
+from .lifespan import RouterLifespan
+from .protocols import PluginRouteValidator
+from .runtime import PluginRuntime, PluginStatus
 from .web_extensions import validate_static_mounts, validate_web_routers
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ class PluginManager:
                             "Settings models must be Pydantic model classes"
                         )
                     if attribute == "credentials_model":
-                        from ..credentials.plugins import validate_credentials_model
+                        from ...credentials.plugins import validate_credentials_model
 
                         validate_credentials_model(model)
                     model.model_json_schema()
@@ -133,7 +133,7 @@ class PluginManager:
     ):
         """Initialize the PluginManager with explicit required dependencies."""
         if access_policy is None:
-            from ..web.access_policy import AccessPolicy
+            from ...web.access_policy import AccessPolicy
 
             self.access_policy = AccessPolicy()
         else:
@@ -148,7 +148,7 @@ class PluginManager:
         self.storage = storage
         self.settings = settings
         user_plugin_dir = Path(self.settings.get("paths.plugins"))
-        default_plugin_dir = Path(__file__).parent / "default"
+        default_plugin_dir = Path(__file__).resolve().parents[1] / "default"
 
         self.plugin_dirs: List[Path] = [user_plugin_dir, default_plugin_dir]
         logger.debug("Plugin directories configured: %s", self.plugin_dirs)
@@ -235,7 +235,7 @@ class PluginManager:
 
     async def _save_config(self) -> None:
         """Persist plugin configuration DB-first and publish to AppState after commit."""
-        from ..state.models import PluginInfoState
+        from ...state.models import PluginInfoState
 
         records = [
             PluginInfoState(
@@ -1535,7 +1535,7 @@ class PluginManager:
         self, *, event_activity, registered_providers: dict[str, int], managed_tasks
     ):
         """Expose owned plugin capabilities and lifecycle observations without exception text."""
-        from ..diagnostics.models import PluginDiagnostic, PluginsDiagnostics
+        from ...diagnostics.models import PluginDiagnostic, PluginsDiagnostics
 
         names = sorted(self.state.plugins.plugins)
         result = []

@@ -13,12 +13,12 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from ...core.files import FileSizeLimitError, validate_archive
 from ...error import UserInputError
-from ...plugins.installer import (
+from ...plugins.host.installer import (
     MAX_PLUGIN_ARCHIVE_ENTRIES,
     MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
     validate_plugin_identifier,
 )
-from ...plugins.scopes import PluginScope
+from ...plugins.sdk.scopes import PluginScope
 from ...utils.threads import run_in_thread
 from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
 from ..models import (

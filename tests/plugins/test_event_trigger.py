@@ -164,7 +164,7 @@ class Canceller(PluginBase):
 
 
 async def test_event_subscription_scope_sync_async_and_reentry():
-    from bedrock_server_manager.plugins.subscription import EventSubscriptionScope
+    from bedrock_server_manager.plugins.sdk.subscription import EventSubscriptionScope
 
     cleaned: list[str] = []
 

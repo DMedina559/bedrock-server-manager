@@ -14,7 +14,7 @@ from bedrock_server_manager.permissions import (
     STEP_UP_PERMISSIONS,
     Permission,
 )
-from bedrock_server_manager.plugins.api_bridge import create_app_api
+from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
 
 SOURCE = """
 from pydantic import BaseModel

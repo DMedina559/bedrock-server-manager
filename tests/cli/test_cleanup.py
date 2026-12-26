@@ -356,7 +356,7 @@ def test_cleanup_cache_allowed_when_bsm_running(
 def test_cleanup_retains_plugin_credentials_unless_explicitly_purged(
     runner, app_context, monkeypatch
 ):
-    from bedrock_server_manager.plugins.files import write_plugin_content
+    from bedrock_server_manager.plugins.host.files import write_plugin_content
 
     cfg = app_context.config_dir
     core_jwt = Path(cfg) / "credentials" / "jwt.key"

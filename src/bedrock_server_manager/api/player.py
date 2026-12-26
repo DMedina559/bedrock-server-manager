@@ -20,8 +20,8 @@ from ..models.player import (
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 logger = logging.getLogger(__name__)
 

@@ -25,7 +25,7 @@ from ..models.credentials import (
     UpdatePluginCredentialsRequest,
     UpdatePluginCredentialsResponse,
 )
-from ..plugins.api_bridge import api_method
+from ..plugins.bridge.api_bridge import api_method
 
 logger = logging.getLogger(__name__)
 

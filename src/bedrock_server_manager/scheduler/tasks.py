@@ -290,7 +290,7 @@ class TaskRegistry:
         """Register an API method to run as a scheduled task."""
 
         from ..api.contract import get_contract
-        from ..plugins.api_bridge import _api_methods, _api_registry
+        from ..plugins.bridge.api_bridge import _api_methods, _api_registry
 
         import_module("bedrock_server_manager.api")
 
@@ -348,7 +348,7 @@ class TaskRegistry:
 
         plugin_api_call = None
         if owner.startswith("plugin:"):
-            from ..plugins.api_bridge import create_app_api
+            from ..plugins.bridge.api_bridge import create_app_api
 
             self.context.events.check_owner(owner, generation)
             if resolved_api_name is not None:

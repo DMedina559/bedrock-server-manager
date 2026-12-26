@@ -19,17 +19,17 @@ from zipfile import BadZipFile, ZipFile
 
 from pydantic import BaseModel
 
-from ..core.files import (
+from ...core.files import (
     _WINDOWS_RESERVED_NAMES,
     FileSizeLimitError,
     validate_archive,
 )
-from ..error import ConfigurationError, UserInputError
-from ..models.plugins import DeletePluginResponse, PluginUploadResponse
-from ..utils.threads import run_in_thread
+from ...error import ConfigurationError, UserInputError
+from ...models.plugins import DeletePluginResponse, PluginUploadResponse
+from ...utils.threads import run_in_thread
+from ..sdk.plugin_base import PluginBase
+from ..sdk.scopes import plugin_permissions
 from .files import RESERVED_PLUGIN_NAMES, plugin_path, purge_plugin_credentials
-from .plugin_base import PluginBase
-from .scopes import plugin_permissions
 
 if TYPE_CHECKING:
     from .plugin_manager import PluginManager
@@ -273,7 +273,7 @@ def _inspect_staged_plugin(
                         f"Plugin '{plugin_name}' attribute '{attr}' must be a Pydantic BaseModel subclass."
                     )
                 if attr == "credentials_model":
-                    from ..credentials.plugins import validate_credentials_model
+                    from ...credentials.plugins import validate_credentials_model
 
                     try:
                         validate_credentials_model(model)

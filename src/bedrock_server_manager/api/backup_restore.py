@@ -41,8 +41,8 @@ from ..models.backup_restore import (
     SnapshotReuseRequest,
     SnapshotReuseResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils.progress import report_stage
 
 logger = logging.getLogger(__name__)

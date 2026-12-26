@@ -16,10 +16,12 @@ from ..credentials import CREDENTIALS_DIR_NAME
 from ..error import FileOperationError
 from ..failures import classify_failure
 from ..models.common import CleanupResult, FailureInfo
-from ..plugins.files import (
+from ..plugins.host.files import (
     RESERVED_PLUGIN_NAMES,
 )
-from ..plugins.files import purge_plugin_credentials as _purge_plugin_credentials_dir
+from ..plugins.host.files import (
+    purge_plugin_credentials as _purge_plugin_credentials_dir,
+)
 from .logs import (
     _discover_all_server_names,
     _is_cli_own_log,
