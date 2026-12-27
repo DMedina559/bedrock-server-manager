@@ -103,6 +103,17 @@ def test_diagnostics_with_custom_evaluator_runs_without_bsm(tmp_path: Path) -> N
             assert snap.summary.status == "degraded"
             assert any(f.issue.code == "queue_backlog" for f in snap.summary.findings)
 
+            # A faulty plugin evaluator must not crash snapshot() and is cleaned up by remove_owner().
+            def broken_evaluator(_section):
+                raise RuntimeError("boom")
+
+            diag.register("ext:broken", queue_provider, owner="ext", evaluator=broken_evaluator)
+            snap2 = await diag.snapshot()
+            assert any(f.issue.code == "evaluator_failed" for f in snap2.summary.findings)
+            diag.remove_owner("ext")
+            snap3 = await diag.snapshot()
+            assert not any(f.issue.code == "evaluator_failed" for f in snap3.summary.findings)
+
         asyncio.run(main())
         """,
     )

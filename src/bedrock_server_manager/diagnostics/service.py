@@ -126,7 +126,7 @@ class Diagnostics:
         self._subscriber_wake: asyncio.Event | None = None
         self.subscriber_notifier: Callable[[], Coroutine[Any, Any, None]] | None = None
         self.subscriber_interval_seconds: float = 3.0
-        self._evaluators: dict[str, HealthEvaluator] = {}
+        self._evaluators: dict[str, tuple[str, HealthEvaluator]] = {}
 
     def register(
         self,
@@ -139,14 +139,20 @@ class Diagnostics:
         try:
             self._register(name, provider, owner=owner)
             if evaluator is not None:
-                self._evaluators[name] = evaluator
+                self._evaluators[name] = (owner, evaluator)
         except ValueError:
             self.provider_rejections += 1
             raise
 
-    def register_evaluator(self, name: str, evaluator: HealthEvaluator) -> None:
+    def register_evaluator(
+        self,
+        name: str,
+        evaluator: HealthEvaluator,
+        *,
+        owner: str = "application",
+    ) -> None:
         """Attach a custom health evaluator for a diagnostic section name."""
-        self._evaluators[name] = evaluator
+        self._evaluators[name] = (owner, evaluator)
 
     def _register(
         self, name: str, provider: Provider, *, owner: str = "application"
@@ -192,6 +198,9 @@ class Diagnostics:
         self._last_snapshot = None
 
     def remove_owner(self, owner: str) -> None:
+        for eval_name, (eval_owner, _) in list(self._evaluators.items()):
+            if eval_owner == owner:
+                del self._evaluators[eval_name]
         for name, (registered, _) in list(self._providers.items()):
             if registered == owner:
                 del self._providers[name]
@@ -320,9 +329,37 @@ class Diagnostics:
             return base
         extra_findings: list[DiagnosticFinding] = []
         for section in sections:
-            evaluator = self._evaluators.get(section.name)
-            if evaluator is not None:
-                extra_findings.extend(evaluator(section))
+            entry = self._evaluators.get(section.name)
+            if entry is None:
+                continue
+            eval_owner, evaluator = entry
+            try:
+                produced = evaluator(section)
+                if not isinstance(produced, list) or not all(
+                    isinstance(item, DiagnosticFinding) for item in produced
+                ):
+                    raise TypeError(
+                        "Diagnostic evaluator must return list[DiagnosticFinding]"
+                    )
+                extra_findings.extend(produced)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Diagnostic evaluator for '%s' (owner '%s') failed",
+                    section.name,
+                    eval_owner,
+                    exc_info=True,
+                )
+                extra_findings.append(
+                    DiagnosticFinding(
+                        subsystem=section.name,
+                        owner=eval_owner,
+                        issue=DiagnosticIssue(
+                            code="evaluator_failed",
+                            severity="warning",
+                            message="Diagnostic health evaluator failed.",
+                        ),
+                    )
+                )
         if not extra_findings:
             return base
         combined = [*base.findings, *extra_findings]

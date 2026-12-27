@@ -11,6 +11,7 @@ SCHEDULER_FILES = (
     "foundation/progress.py",
     "foundation/concurrency.py",
     "foundation/logging.py",
+    "foundation/serialization.py",
     "foundation/timezones.py",
     "error.py",
     "backups/kernel/contents.py",
@@ -38,10 +39,15 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
         files=SCHEDULER_FILES,
         script="""
         import asyncio
+        from contextlib import asynccontextmanager
         from types import SimpleNamespace
+        from pydantic import BaseModel
 
         from vendored_app.scheduler.service import Scheduler
         from vendored_app.scheduler.tasks import TaskRegistry
+
+        class CleanupOptions(BaseModel):
+            dry_run: bool = False
 
         class _FakeRepo:
             def __init__(self) -> None:
@@ -64,11 +70,47 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
             repo = _FakeRepo()
             executor = _FakeExecutor()
             registry = TaskRegistry(context=None)
+            locks_acquired: list[str] = []
+
+            @asynccontextmanager
+            async def fake_lock(target_name: str):
+                locks_acquired.append(target_name)
+                yield
 
             async def noop_handler(**kwargs):
                 pass
 
-            registry.register("custom:cleanup", noop_handler, owner="custom")
+            registry.register(
+                "custom:cleanup",
+                noop_handler,
+                owner="custom",
+                options_model=CleanupOptions,
+                manage_server_lock=True,
+            )
+
+            # 1. Fails closed when manage_server_lock=True and no lock_provider or operation_lock.
+            strict_scheduler = Scheduler(
+                context=None,
+                repository=repo,
+                task_registry=registry,
+                register_builtins=False,
+                target_resolver=lambda name: SimpleNamespace(server_name=name),
+                task_executor=executor,
+            )
+            try:
+                await strict_scheduler.execute(
+                    "sched-strict",
+                    {"task": "custom:cleanup", "server_name": "worker-1", "options": {"dry_run": True}},
+                    strict_scheduler._resolve_target("worker-1"),
+                    "2026-12-26T00:00:00+00:00",
+                )
+            except RuntimeError as exc:
+                assert "operation lock" in str(exc)
+            else:
+                raise AssertionError("Expected RuntimeError when lock is missing")
+
+            # 2. Succeeds with injected lock_provider and typed Pydantic options_model.
+            repo.runs.clear()
             scheduler = Scheduler(
                 context=None,
                 repository=repo,
@@ -76,6 +118,7 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 register_builtins=False,
                 target_resolver=lambda name: SimpleNamespace(server_name=name),
                 task_executor=executor,
+                lock_provider=fake_lock,
             )
 
             target = scheduler._resolve_target("worker-1")
@@ -85,6 +128,7 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 target,
                 "2026-12-26T00:00:00+00:00",
             )
+            assert locks_acquired == ["worker-1"]
             assert executor.calls == [("custom:cleanup", "worker-1", {"dry_run": True})]
             assert repo.runs == [
                 ("sched-1", "2026-12-26T00:00:00+00:00", "running"),

@@ -7,13 +7,14 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ..error import UserInputError
 from ..foundation import timezones
+from ..foundation.serialization import to_plain_json_data
 from ..foundation.timezones import resolve_timezone, schedule_timezones
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ class Scheduler:
         target_resolver: Callable[[str], Any] | None = None,
         readiness_check: Callable[[], bool] | None = None,
         task_executor: TaskExecutorProtocol | None = None,
+        lock_provider: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
     ):
         self._log_failures = RepeatedFailureReporter(logging.getLogger(__name__))
         self.context = context
@@ -49,6 +51,7 @@ class Scheduler:
         self._target_resolver = target_resolver
         self._readiness_check = readiness_check
         self._task_executor = task_executor
+        self._lock_provider = lock_provider
         self.task = None
         self._jobs: dict[str, Any] = {}
         self._active_schedules: set[str] = set()
@@ -178,9 +181,7 @@ class Scheduler:
 
     async def save(self, request):
 
-        self.context.get_server(
-            request.configuration.server_name, require_installation=False
-        )
+        self._resolve_target(request.configuration.server_name)
         task = request.configuration.task
         options = request.configuration.options
         definition = self.tasks.get_task_definition(task)
@@ -191,8 +192,6 @@ class Scheduler:
                 )
             elif definition.options_model is not None:
                 try:
-                    from ..services.plugin_service import _json_settings
-
                     validated_model = definition.options_model.model_validate_json(
                         json.dumps(options), strict=True
                     )
@@ -201,7 +200,7 @@ class Scheduler:
                             validated_model.model_dump_json(exclude_unset=True)
                         )
                     else:
-                        checked = _json_settings(validated_model)
+                        checked = to_plain_json_data(validated_model)
                 except ValueError as error:
                     raise UserInputError(
                         "Invalid scheduled plugin task options"
@@ -359,15 +358,13 @@ class Scheduler:
 
             options = dict(config.get("options", {}))
             if definition.options_model is not None:
-                from ..services.plugin_service import _json_settings
-
                 validated = definition.options_model.model_validate_json(
                     json.dumps(options), strict=True
                 )
                 if definition.exclude_unset_options:
                     options = json.loads(validated.model_dump_json(exclude_unset=True))
                 else:
-                    options = _json_settings(validated)
+                    options = to_plain_json_data(validated)
             kwargs: dict[str, Any] = {
                 "server_name": server.server_name,
                 "options": options,
@@ -384,12 +381,21 @@ class Scheduler:
                 if definition.timeout_seconds is not None
                 else nullcontext()
             ):
-                async with (
-                    server.operation_lock
-                    if definition.manage_server_lock
-                    and hasattr(server, "operation_lock")
-                    else nullcontext()
-                ):
+                lock_cm: Any
+                if definition.manage_server_lock:
+                    if self._lock_provider is not None:
+                        lock_cm = self._lock_provider(server.server_name)
+                    elif hasattr(server, "operation_lock"):
+                        lock_cm = server.operation_lock
+                    else:
+                        raise RuntimeError(
+                            f"Scheduled task '{config['task']}' requires an operation lock, "
+                            f"but target '{server.server_name}' does not provide one and no "
+                            "lock_provider was configured."
+                        )
+                else:
+                    lock_cm = nullcontext()
+                async with lock_cm:
                     if self._task_executor is not None:
                         await self._task_executor.execute(
                             config["task"],
@@ -511,9 +517,7 @@ class Scheduler:
                 if not self.tasks.available(config["task"]):
                     raise UserInputError("Scheduled task handler is unavailable")
 
-                self.context.get_server(
-                    config["server_name"], require_installation=False
-                )
+                self._resolve_target(config["server_name"])
 
                 def mutate(current, state):
                     if (

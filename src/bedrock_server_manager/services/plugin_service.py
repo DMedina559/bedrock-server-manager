@@ -7,8 +7,8 @@ import copy
 import json
 from typing import TYPE_CHECKING, Any, Dict, Optional, cast
 
-from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
-from pydantic_core import PydanticUndefined, to_jsonable_python
+from pydantic import BaseModel, JsonValue, ValidationError
+from pydantic_core import PydanticUndefined
 
 from ..error import UserInputError
 from ..plugins.sdk.settings import prune_dropped_fields
@@ -21,16 +21,7 @@ if TYPE_CHECKING:
     from ..state.app_state import AppState
 
 
-def _json_settings(value):
-    if isinstance(value, SecretStr):
-        return value.get_secret_value()
-    if isinstance(value, BaseModel):
-        return _json_settings(value.model_dump(mode="python"))
-    if isinstance(value, dict):
-        return {key: _json_settings(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_settings(item) for item in value]
-    return to_jsonable_python(value)
+from ..foundation.serialization import to_plain_json_data as _json_settings
 
 
 class PluginService:
