@@ -204,6 +204,14 @@ def _lookup_process_name(pid: int | None) -> str | None:
         return None
 
 
+_BSM_HELD_SOCKET_STATES: frozenset[str] = frozenset(
+    {
+        psutil.CONN_ESTABLISHED,
+        psutil.CONN_CLOSE_WAIT,
+    }
+)
+
+
 def inspect_tcp_port_conflict(
     port: int,
     *,
@@ -214,7 +222,10 @@ def inspect_tcp_port_conflict(
     Uses ``psutil.net_connections(kind="tcp")`` when permissions allow, falling
     back on POSIX to a secondary ``SO_REUSEADDR`` probe so unprivileged
     processes can still distinguish an active ``LISTEN`` socket from
-    ``TIME_WAIT`` sockets.
+    ``TIME_WAIT`` sockets. Active ``ESTABLISHED`` or ``CLOSE_WAIT`` sockets held
+    by BSM's own process (for example, a plugin holding an accepted connection
+    during startup) are also classified as active in-process conflicts so
+    startup fails fast instead of deadlocking for the full ``TIME_WAIT`` budget.
 
     :param port: TCP port number that failed the strict bind probe.
     :param bsm_server_pids: Optional mapping of running BSM server PIDs to server names.
@@ -223,7 +234,9 @@ def inspect_tcp_port_conflict(
     states: set[str] = set()
     listener_pid: int | None = None
     found_listener = False
+    bsm_held_socket = False
     psutil_inspected = False
+    current_pid = os.getpid()
 
     try:
         for conn in psutil.net_connections(kind="tcp"):
@@ -236,6 +249,8 @@ def inspect_tcp_port_conflict(
                 found_listener = True
                 if conn.pid is not None and listener_pid is None:
                     listener_pid = conn.pid
+            elif conn.pid == current_pid and conn.status in _BSM_HELD_SOCKET_STATES:
+                bsm_held_socket = True
         psutil_inspected = True
     except (psutil.AccessDenied, psutil.Error, OSError):
         pass
@@ -253,8 +268,18 @@ def inspect_tcp_port_conflict(
             process_name=_lookup_process_name(listener_pid),
             bsm_server_name=bsm_server_name,
             owned_by_bsm_process=(
-                listener_pid is not None and listener_pid == os.getpid()
+                listener_pid is not None and listener_pid == current_pid
             ),
+            socket_states=sorted_states,
+        )
+
+    if bsm_held_socket:
+        return PortConflict(
+            kind="active_listener",
+            pid=current_pid,
+            process_name=_lookup_process_name(current_pid),
+            bsm_server_name=None,
+            owned_by_bsm_process=True,
             socket_states=sorted_states,
         )
 
@@ -402,9 +427,10 @@ async def wait_for_tcp_port_bindable(
                         )
                     if conflict.owned_by_bsm_process:
                         raise ServerStartError(
-                            f"NetherNet TCP signaling port {port} is actively in use "
-                            "by another listener in this BSM process and was not "
-                            f"released within {effective_grace:g}s."
+                            f"NetherNet TCP signaling port {port} is actively held "
+                            "by a socket in this BSM process (such as a plugin "
+                            "listener or open connection) and was not released "
+                            f"within {effective_grace:g}s."
                         ) from error
                     raise ServerStartError(
                         f"NetherNet TCP signaling port {port} is actively in use "

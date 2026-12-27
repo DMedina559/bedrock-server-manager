@@ -83,7 +83,7 @@ async def test_wait_for_tcp_port_bindable_fails_fast_for_bsm_process_listener_pa
     started = time.monotonic()
     try:
         with pytest.raises(
-            ServerStartError, match=f"port {port}.*listener in this BSM process"
+            ServerStartError, match=f"port {port}.*socket in this BSM process"
         ):
             await network.wait_for_tcp_port_bindable(
                 port,
@@ -253,6 +253,28 @@ def test_inspect_tcp_port_conflict_classifies_time_wait_without_listen_as_linger
     conflict = network.inspect_tcp_port_conflict(19132)
     assert conflict.kind == "lingering"
     assert conflict.socket_states == (psutil.CONN_TIME_WAIT,)
+
+
+@pytest.mark.parametrize("status", [psutil.CONN_ESTABLISHED, psutil.CONN_CLOSE_WAIT])
+def test_inspect_tcp_port_conflict_classifies_bsm_held_connection_as_active(
+    monkeypatch, status
+):
+    from types import SimpleNamespace
+
+    fake_conn = SimpleNamespace(
+        laddr=SimpleNamespace(ip="0.0.0.0", port=19132),
+        status=status,
+        pid=os.getpid(),
+    )
+    monkeypatch.setattr(
+        network.psutil, "net_connections", lambda kind="tcp": [fake_conn]
+    )
+
+    conflict = network.inspect_tcp_port_conflict(19132)
+    assert conflict.kind == "active_listener"
+    assert conflict.owned_by_bsm_process is True
+    assert conflict.pid == os.getpid()
+    assert conflict.socket_states == (status,)
 
 
 async def test_wait_for_tcp_port_bindable_fails_fast_on_non_addr_in_use(monkeypatch):
