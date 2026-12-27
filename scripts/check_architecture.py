@@ -120,6 +120,48 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.utils.server",
         ),
     ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.state",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.state",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.scheduler",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.scheduler",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.marketplace",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.marketplace",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.credentials",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.credentials",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.services",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.services",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.web",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.web",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.core",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.core",),
+    ),
     # --- Composed leaf primitives ---
     BoundaryRule(
         module=f"{PACKAGE_NAME}.utils.io",
