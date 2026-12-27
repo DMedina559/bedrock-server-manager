@@ -61,6 +61,21 @@ def test_lifecycle_manager_runs_without_bsm(tmp_path: Path) -> None:
             assert is_application_ready(mgr.phase, state_loaded=True)
             assert events == ["start:storage", "start:events", "start:worker"]
 
+            # Repeated start() and register() while READY are rejected.
+            try:
+                await mgr.start()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected RuntimeError on repeated start()")
+
+            try:
+                mgr.register("late")
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected RuntimeError on register() while READY")
+
             await mgr.stop()
             assert mgr.phase == LifecyclePhase.STOPPED
             assert events == [

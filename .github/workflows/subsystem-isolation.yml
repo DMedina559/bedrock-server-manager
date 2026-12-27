@@ -41,4 +41,4 @@ jobs:
         run: python scripts/check_architecture.py
 
       - name: Run drag-and-drop subsystem extraction tests
-        run: python -m pytest tests/isolation -v
+        run: python -m pytest tests/isolation --confcutdir=tests/isolation -v

@@ -158,6 +158,7 @@ class LifecycleManager:
         self._components: dict[str, LifecycleComponent] = {}
         self._started: list[str] = []
         self._phase: LifecyclePhase = LifecyclePhase.STOPPED
+        self._transition_lock = asyncio.Lock()
 
     @property
     def phase(self) -> LifecyclePhase:
@@ -182,8 +183,17 @@ class LifecycleManager:
     ) -> None:
         """Register a named component and its optional start/stop hooks.
 
+        :raises RuntimeError: When called while the manager is active.
         :raises ValueError: When ``name`` is empty or already registered.
         """
+        if self._phase in {
+            LifecyclePhase.STARTING,
+            LifecyclePhase.READY,
+            LifecyclePhase.STOPPING,
+        }:
+            raise RuntimeError(
+                f"Cannot register component '{name}' while lifecycle is {self._phase.value}"
+            )
         if not name or not name.strip():
             raise ValueError("Component name must be non-empty")
         if name in self._components:
@@ -231,41 +241,57 @@ class LifecycleManager:
 
         If any component fails, already-started components are stopped in
         reverse order before the original exception is re-raised.
+
+        :raises RuntimeError: When called while already starting, ready, or stopping.
         """
-        order = self.resolve_start_order()
-        self._phase = LifecyclePhase.STARTING
-        self._started = []
-        try:
-            for component in order:
-                if component.start is not None:
-                    await run_stage(
-                        f"start:{component.name}",
-                        component.start,
-                        component.start_timeout,
-                        component.grace,
-                        owned_tasks=self.owned_tasks,
-                        diagnostics=self.diagnostics,
-                    )
-                self._started.append(component.name)
-        except BaseException:
-            self._phase = LifecyclePhase.FAILED
-            await self._stop_started(ignore_errors=True)
-            raise
-        self._phase = LifecyclePhase.READY
+        async with self._transition_lock:
+            if self._phase in {
+                LifecyclePhase.STARTING,
+                LifecyclePhase.READY,
+                LifecyclePhase.STOPPING,
+            }:
+                raise RuntimeError(
+                    f"Cannot start lifecycle manager from phase '{self._phase.value}'"
+                )
+            if self._started:
+                raise RuntimeError(
+                    "Cannot start lifecycle manager while previously started components remain active"
+                )
+            order = self.resolve_start_order()
+            self._phase = LifecyclePhase.STARTING
+            self._started = []
+            try:
+                for component in order:
+                    if component.start is not None:
+                        await run_stage(
+                            f"start:{component.name}",
+                            component.start,
+                            component.start_timeout,
+                            component.grace,
+                            owned_tasks=self.owned_tasks,
+                            diagnostics=self.diagnostics,
+                        )
+                    self._started.append(component.name)
+            except BaseException:
+                self._phase = LifecyclePhase.FAILED
+                await self._stop_started(ignore_errors=True)
+                raise
+            self._phase = LifecyclePhase.READY
 
     async def stop(self) -> None:
         """Stop all started components in reverse startup order."""
-        self._phase = LifecyclePhase.STOPPING
-        first_error = await self._stop_started(ignore_errors=False)
-        if first_error is not None:
-            self._phase = LifecyclePhase.FAILED
-            raise first_error
-        self._phase = LifecyclePhase.STOPPED
+        async with self._transition_lock:
+            self._phase = LifecyclePhase.STOPPING
+            first_error = await self._stop_started(ignore_errors=False)
+            if first_error is not None:
+                self._phase = LifecyclePhase.FAILED
+                raise first_error
+            self._phase = LifecyclePhase.STOPPED
 
     async def _stop_started(self, *, ignore_errors: bool) -> BaseException | None:
         first_error: BaseException | None = None
-        while self._started:
-            name = self._started.pop()
+        remaining: list[str] = []
+        for name in reversed(self._started):
             component = self._components[name]
             if component.stop is None:
                 continue
@@ -279,6 +305,8 @@ class LifecycleManager:
                     diagnostics=self.diagnostics,
                 )
             except BaseException as error:
+                remaining.append(name)
                 if not ignore_errors and first_error is None:
                     first_error = error
+        self._started = list(reversed(remaining))
         return first_error

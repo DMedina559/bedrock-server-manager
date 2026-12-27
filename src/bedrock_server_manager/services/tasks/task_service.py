@@ -290,12 +290,26 @@ class TaskManager:
                 log_operation_error(logger, "Task %s failed: %s", task_id, e, error=e)
 
                 formatter = self._error_formatter or get_default_task_error_formatter()
+                error: APIErrorResponse
                 if formatter is not None:
-                    error = formatter(e)
+                    try:
+                        error = formatter(e)
+                    except Exception as fmt_err:
+                        log_operation_error(
+                            logger,
+                            "Task %s error formatter failed: %s",
+                            task_id,
+                            fmt_err,
+                            error=fmt_err,
+                        )
+                        error = APIErrorResponse(
+                            code="internal_error",
+                            message="Task execution failed.",
+                        )
                 else:
                     error = APIErrorResponse(
-                        code=type(e).__name__,
-                        message=str(e) or type(e).__name__,
+                        code="internal_error",
+                        message="Task execution failed.",
                     )
                 await self._update_task(
                     task_id,
