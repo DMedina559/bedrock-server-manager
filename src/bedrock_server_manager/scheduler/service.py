@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -44,8 +44,11 @@ class Scheduler:
         readiness_check: Callable[[], bool] | None = None,
         task_executor: TaskExecutorProtocol | None = None,
         lock_provider: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
+        contention_check: Callable[[str], bool] | None = None,
+        idle_maintenance: Callable[[Any], Awaitable[None]] | None = None,
         target_enumerator: Callable[[], Iterable[str]] | None = None,
         runtime_observer: Callable[[dict[str, Any]], None] | None = None,
+        default_timezone: str = "UTC",
         max_concurrency: int = 4,
         poll_interval_seconds: float = 60,
     ):
@@ -56,8 +59,11 @@ class Scheduler:
         self._readiness_check = readiness_check
         self._task_executor = task_executor
         self._lock_provider = lock_provider
+        self._contention_check = contention_check
+        self._idle_maintenance = idle_maintenance
         self._target_enumerator = target_enumerator
         self._runtime_observer = runtime_observer
+        self._default_timezone = default_timezone
         self.task = None
         self._jobs: dict[str, Any] = {}
         self._active_schedules: set[str] = set()
@@ -228,7 +234,13 @@ class Scheduler:
                 zone = (
                     previous[0]["timezone"]
                     if previous
-                    else self.context.settings.get("general.timezone", "UTC")
+                    else (
+                        self.context.settings.get(
+                            "general.timezone", self._default_timezone
+                        )
+                        if self.context is not None
+                        else self._default_timezone
+                    )
                 )
                 configuration = configuration.model_copy(update={"timezone": zone})
             if previous is None and len(rows) >= 500:
@@ -466,6 +478,11 @@ class Scheduler:
                                     else None
                                 ),
                                 check_contention=definition.requires_server_lock,
+                                is_busy=(
+                                    (lambda _n=name: self._contention_check(_n))
+                                    if self._contention_check is not None
+                                    else None
+                                ),
                             )
                             or performed
                         )
@@ -495,7 +512,10 @@ class Scheduler:
                     )
             if not performed:
                 try:
-                    await server.backups.maintain_backups()
+                    if self._idle_maintenance is not None:
+                        await self._idle_maintenance(server)
+                    elif hasattr(server, "backups"):
+                        await server.backups.maintain_backups()
                 except Exception:
                     logging.getLogger(__name__).warning(
                         "Backup maintenance failed for '%s'.", name, exc_info=True

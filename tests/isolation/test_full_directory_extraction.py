@@ -53,16 +53,24 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
             assert not mgr.is_running()
             assert await read_pid_from_file(str(pid_file)) is None
 
-            # 2. High-volume output (>2 MiB) never blocks with default DEVNULL or on_stdout (SA-09).
+            # 2. High-volume continuous output (>2 MiB with NO newlines) never blocks (SA-09).
             noisy_spec = ProcessSpec(
                 name="noisy-worker",
                 executable=sys.executable,
                 working_directory=TMP_DIR,
-                args=("-c", "import sys; sys.stdout.write(('x' * 1023 + chr(10)) * 2048)"),
+                args=("-c", "import sys; sys.stdout.write('x' * (2 * 1024 * 1024))"),
             )
             noisy_mgr = ProcessManager(noisy_spec)
             await noisy_mgr.start()
             assert await noisy_mgr.wait(timeout=10.0) == 0
+
+            # Explicit PIPE without a callback is rejected.
+            try:
+                await noisy_mgr.start(stdout=asyncio.subprocess.PIPE)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Expected ValueError for PIPE without callback")
 
             captured_bytes = 0
             def _on_out(chunk: bytes) -> None:
@@ -71,7 +79,7 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
 
             await noisy_mgr.start(on_stdout=_on_out)
             assert await noisy_mgr.wait(timeout=10.0) == 0
-            assert captured_bytes == 2048 * 1024
+            assert captured_bytes == 2 * 1024 * 1024
 
             # 3. Failed PID persistence rolls back and reaps the spawned child (SA-10).
             bad_pid_dir = TMP_DIR / "pid_is_a_directory"

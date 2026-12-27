@@ -53,9 +53,24 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
             def __init__(self) -> None:
                 self.runs: list[tuple[str, str, str]] = []
                 self.recovered = False
+                self.entries: dict[str, tuple[dict, dict]] = {}
 
             async def list(self):
-                return []
+                return [(name, dict(cfg), dict(st)) for name, (cfg, st) in self.entries.items()]
+
+            async def mutate(self, name, callback):
+                if name not in self.entries:
+                    return None
+                cfg, st = self.entries[name]
+                result = callback(cfg, st)
+                self.entries[name] = (cfg, st)
+                return result
+
+            async def completed(self, name, slot) -> bool:
+                return any(
+                    r_name == name and r_slot == slot and r_status == "completed"
+                    for r_name, r_slot, r_status in self.runs
+                )
 
             async def recover(self) -> None:
                 self.recovered = True
@@ -139,7 +154,27 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 ("sched-1", "2026-12-26T00:00:00+00:00", "completed"),
             ]
 
-            # 3. Standalone background worker loop starts, recovers, ticks, and shuts down (SA-11).
+            # 3. Standalone background worker loop claims and executes a real pending schedule (SA-11).
+            from datetime import datetime, timezone
+
+            repo.runs.clear()
+            executor.calls.clear()
+            repo.entries["bg-sched"] = (
+                {
+                    "server_name": "worker-1",
+                    "task": "custom:cleanup",
+                    "enabled": True,
+                    "timezone": "UTC",
+                    "cadence": "daily",
+                    "time": "03:00",
+                    "catch_up": False,
+                    "options": {"dry_run": True},
+                },
+                {
+                    "requested_slot": "manual-slot-1",
+                    "completed_slots": [],
+                },
+            )
             runtime_events: list[dict] = []
             ready = False
             bg_scheduler = Scheduler(
@@ -150,6 +185,7 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 target_resolver=lambda name: SimpleNamespace(server_name=name),
                 target_enumerator=lambda: ["worker-1"],
                 readiness_check=lambda: ready,
+                contention_check=lambda _name: False,
                 runtime_observer=runtime_events.append,
                 task_executor=executor,
                 lock_provider=fake_lock,
@@ -159,11 +195,13 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
             await asyncio.sleep(0.05)
             assert not repo.recovered
             ready = True
-            for _ in range(50):
-                if repo.recovered and bg_scheduler.last_tick_at is not None:
+            for _ in range(100):
+                if any(status == "completed" for _, _, status in repo.runs):
                     break
                 await asyncio.sleep(0.02)
             assert repo.recovered
+            assert any(status == "completed" for _, _, status in repo.runs)
+            assert executor.calls == [("custom:cleanup", "worker-1", {"dry_run": True})]
             assert bg_scheduler.check_health()
             await bg_scheduler.shutdown()
             assert runtime_events and runtime_events[-1]["running"] is False

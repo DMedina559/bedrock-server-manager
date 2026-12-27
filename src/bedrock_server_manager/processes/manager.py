@@ -7,42 +7,59 @@ import inspect
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from .process import read_pid_from_file, remove_pid_file_if_exists, write_pid_to_file
 from .spec import ProcessSpec
 
 logger = logging.getLogger(__name__)
 OutputCallback = Callable[[bytes], Any]
+DEFAULT_READ_CHUNK_SIZE = 65_536
+
+
+@dataclass
+class ProcessRuntime:
+    """Per-generation ownership record for a spawned subprocess and its drain tasks."""
+
+    process: asyncio.subprocess.Process
+    generation: str = field(default_factory=lambda: uuid4().hex)
+    drain_tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
 
 class ProcessManager:
     """Manage the lifecycle of a single OS process described by :class:`ProcessSpec`.
 
-    Serializes startup and shutdown transitions, drains piped output streams when
-    callbacks are attached, and rolls back child processes if initialization fails.
+    Serializes startup and shutdown transitions, drains piped output streams in
+    bounded chunks per process generation, and rolls back child processes if
+    initialization fails.
     """
 
     def __init__(self, spec: ProcessSpec) -> None:
         self.spec = spec
-        self._process: asyncio.subprocess.Process | None = None
+        self._runtime: ProcessRuntime | None = None
         self._lock = asyncio.Lock()
-        self._drain_tasks: list[asyncio.Task[None]] = []
 
     @property
     def pid(self) -> int | None:
         """Return the OS process ID when a process has been started."""
-        return self._process.pid if self._process is not None else None
+        return self._runtime.process.pid if self._runtime is not None else None
+
+    @property
+    def generation(self) -> str | None:
+        """Return the active runtime generation token, if any."""
+        return self._runtime.generation if self._runtime is not None else None
 
     @property
     def returncode(self) -> int | None:
         """Return the exit code if the process has terminated, else ``None``."""
-        return self._process.returncode if self._process is not None else None
+        return self._runtime.process.returncode if self._runtime is not None else None
 
     def is_running(self) -> bool:
         """Return ``True`` while the managed child process is still alive."""
-        return self._process is not None and self._process.returncode is None
+        return self._runtime is not None and self._runtime.process.returncode is None
 
     async def _drain_stream(
         self,
@@ -51,7 +68,7 @@ class ProcessManager:
     ) -> None:
         try:
             while True:
-                chunk = await stream.readline()
+                chunk = await stream.read(DEFAULT_READ_CHUNK_SIZE)
                 if not chunk:
                     break
                 try:
@@ -73,16 +90,33 @@ class ProcessManager:
                 exc_info=True,
             )
 
-    async def _finish_drain_tasks(self, *, cancel: bool = False) -> None:
-        tasks = list(self._drain_tasks)
-        self._drain_tasks.clear()
+    async def _finish_drain_tasks(
+        self,
+        runtime: ProcessRuntime,
+        *,
+        cancel: bool = False,
+        timeout: float | None = 2.0,
+    ) -> None:
+        tasks = list(runtime.drain_tasks)
+        runtime.drain_tasks.clear()
         if not tasks:
             return
         if cancel:
             for task in tasks:
                 if not task.done():
                     task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _cleanup_pid_file(self, expected_pid: int | None) -> None:
         if self.spec.pid_file is None:
@@ -134,17 +168,30 @@ class ProcessManager:
 
         Defaults to ``DEVNULL`` for stdout/stderr so high-volume output cannot
         deadlock unread pipes. Provide ``on_stdout``/``on_stderr`` to stream
-        lines asynchronously, or pass explicit file handles / ``None`` (inherit).
+        bounded 64 KiB chunks asynchronously, or pass explicit file handles or
+        ``None`` (inherit). Passing ``PIPE`` without a corresponding callback is
+        rejected to prevent pipe deadlocks.
 
         If PID persistence fails or startup is cancelled, the child process is
         terminated and reaped before the error propagates.
 
         :raises RuntimeError: When the process is already running.
+        :raises ValueError: When ``PIPE`` is passed without a matching output callback.
         """
+        if stdout == asyncio.subprocess.PIPE and on_stdout is None:
+            raise ValueError(
+                "stdout=PIPE requires an on_stdout callback to prevent pipe deadlocks"
+            )
+        if stderr == asyncio.subprocess.PIPE and on_stderr is None:
+            raise ValueError(
+                "stderr=PIPE requires an on_stderr callback to prevent pipe deadlocks"
+            )
+
         async with self._lock:
             if self.is_running():
                 raise RuntimeError(f"Process '{self.spec.name}' is already running")
-            await self._finish_drain_tasks(cancel=True)
+            if self._runtime is not None:
+                await self._finish_drain_tasks(self._runtime, cancel=True)
 
             eff_stdout = asyncio.subprocess.PIPE if on_stdout is not None else stdout
             eff_stderr = asyncio.subprocess.PIPE if on_stderr is not None else stderr
@@ -163,54 +210,55 @@ class ProcessManager:
                 stdout=eff_stdout,
                 stderr=eff_stderr,
             )
+            runtime = ProcessRuntime(process=proc)
             try:
                 if self.spec.pid_file is not None:
                     await write_pid_to_file(str(self.spec.pid_file), proc.pid)
                 if on_stdout is not None and proc.stdout is not None:
-                    self._drain_tasks.append(
+                    runtime.drain_tasks.append(
                         asyncio.create_task(
                             self._drain_stream(proc.stdout, on_stdout),
-                            name=f"process-stdout:{self.spec.name}",
+                            name=f"process-stdout:{self.spec.name}:{runtime.generation[:8]}",
                         )
                     )
                 if on_stderr is not None and proc.stderr is not None:
-                    self._drain_tasks.append(
+                    runtime.drain_tasks.append(
                         asyncio.create_task(
                             self._drain_stream(proc.stderr, on_stderr),
-                            name=f"process-stderr:{self.spec.name}",
+                            name=f"process-stderr:{self.spec.name}:{runtime.generation[:8]}",
                         )
                     )
-                self._process = proc
+                self._runtime = runtime
                 return proc.pid
             except BaseException:
-                await asyncio.shield(self._finish_drain_tasks(cancel=True))
+                await asyncio.shield(self._finish_drain_tasks(runtime, cancel=True))
                 await asyncio.shield(self._terminate_and_reap(proc))
                 await asyncio.shield(self._cleanup_pid_file(proc.pid))
-                self._process = None
+                self._runtime = None
                 raise
 
     async def wait(self, timeout: float | None = None) -> int:
-        """Wait for the managed process to exit and clean up its PID file."""
-        proc = self._process
-        if proc is None:
+        """Wait for the managed process to exit and clean up its generation."""
+        runtime = self._runtime
+        if runtime is None:
             raise RuntimeError(f"Process '{self.spec.name}' has not been started")
         try:
-            code = await asyncio.wait_for(proc.wait(), timeout=timeout)
+            code = await asyncio.wait_for(runtime.process.wait(), timeout=timeout)
         finally:
-            if proc.returncode is not None:
-                await self._finish_drain_tasks(cancel=False)
+            if runtime.process.returncode is not None:
+                await self._finish_drain_tasks(runtime, cancel=False)
                 async with self._lock:
-                    if self._process is proc:
-                        await self._cleanup_pid_file(proc.pid)
+                    if self._runtime is runtime:
+                        await self._cleanup_pid_file(runtime.process.pid)
         return code
 
     async def stop(self, timeout: float = 10.0) -> int | None:
         """Gracefully terminate the process, escalating to ``kill()`` on timeout."""
         async with self._lock:
-            proc = self._process
-            if proc is None:
+            runtime = self._runtime
+            if runtime is None:
                 return None
-            code = await self._terminate_and_reap(proc, timeout=timeout)
-            await self._finish_drain_tasks(cancel=False)
-            await self._cleanup_pid_file(proc.pid)
+            code = await self._terminate_and_reap(runtime.process, timeout=timeout)
+            await self._finish_drain_tasks(runtime, cancel=False, timeout=2.0)
+            await self._cleanup_pid_file(runtime.process.pid)
             return code
