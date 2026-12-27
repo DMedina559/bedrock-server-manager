@@ -349,17 +349,19 @@ def configure_diagnostics(
 
     backup_health_cache: dict[str, tuple[float, Any]] = {}
     backup_health_ttl_seconds = 30.0
-
-    def _invalidate_backup_health(*args: Any, **kwargs: Any) -> None:
-        server_name = kwargs.get("server_name")
-        if not server_name and args and isinstance(args[0], dict):
-            server_name = args[0].get("server_name")
-        if isinstance(server_name, str) and server_name:
-            backup_health_cache.pop(server_name, None)
-        else:
-            backup_health_cache.clear()
+    last_backup_event_id: list[str | None] = [None]
 
     async def backups():
+        if context._events is not None:
+            recent_backup = context._events.diagnostics(
+                EventActivityQuery(name="backup_activity", limit=1)
+            ).recent
+            if recent_backup:
+                latest_id = recent_backup[0].event_id
+                if latest_id != last_backup_event_id[0]:
+                    last_backup_event_id[0] = latest_id
+                    backup_health_cache.clear()
+
         names = list(context.state.servers.servers)[:100]
         active_names = set(names)
         for stale_name in list(backup_health_cache):
@@ -438,14 +440,8 @@ def configure_diagnostics(
         ("scheduler", context.scheduler.diagnostic_snapshot),
     ):
         service.register(name, provider)
-    events_bus = context.events
-    events_bus.diagnostic_recorder = service.record_event
-    events_bus.subscribe(
-        "backup_activity",
-        _invalidate_backup_health,
-        owner="application:diagnostics",
-        observer=True,
-    )
+    if context._events is not None:
+        context._events.diagnostic_recorder = service.record_event
 
     last_health_signature: list[str | None] = [None]
     last_diag_signature: list[str | None] = [None]
