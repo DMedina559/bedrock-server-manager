@@ -1,5 +1,6 @@
 """Wire application-owned providers at the composition boundary."""
 
+import asyncio
 import json
 import os
 import platform
@@ -346,20 +347,73 @@ def configure_diagnostics(
             return MetricsDiagnostics()
         return manager.diagnostic_snapshot()
 
+    backup_health_cache: dict[str, tuple[float, Any]] = {}
+    backup_health_ttl_seconds = 30.0
+
+    def _invalidate_backup_health(*args: Any, **kwargs: Any) -> None:
+        server_name = kwargs.get("server_name")
+        if not server_name and args and isinstance(args[0], dict):
+            server_name = args[0].get("server_name")
+        if isinstance(server_name, str) and server_name:
+            backup_health_cache.pop(server_name, None)
+        else:
+            backup_health_cache.clear()
+
     async def backups():
-        health = []
-        for name in list(context.state.servers.servers)[:100]:
+        names = list(context.state.servers.servers)[:100]
+        active_names = set(names)
+        for stale_name in list(backup_health_cache):
+            if stale_name not in active_names:
+                backup_health_cache.pop(stale_name, None)
+
+        now_mono = time.monotonic()
+        health_by_server: dict[str, Any] = {}
+        to_refresh: list[tuple[str, Any]] = []
+
+        for name in names:
+            cached = backup_health_cache.get(name)
             server = context.get_server(name, require_installation=False)
             if server.operation_lock.locked():
+                if cached is not None:
+                    health_by_server[name] = cached[1]
                 continue
-            try:
-                health.append(await server.backups.backup_health())
-            except Exception as error:
-                service._log_failures.report(
-                    f"backup-health:{name}",
-                    "Failed to check %s: %s",
-                    error,
-                )
+            if (
+                cached is not None
+                and (now_mono - cached[0]) < backup_health_ttl_seconds
+            ):
+                health_by_server[name] = cached[1]
+                continue
+            to_refresh.append((name, server))
+
+        if to_refresh:
+
+            async def _fetch_one(
+                srv_name: str, srv: Any
+            ) -> tuple[str, Any, Exception | None]:
+                try:
+                    return srv_name, await srv.backups.backup_health(), None
+                except Exception as error:
+                    return srv_name, None, error
+
+            results = await asyncio.gather(
+                *(_fetch_one(srv_name, srv) for srv_name, srv in to_refresh)
+            )
+            refreshed_at = time.monotonic()
+            for srv_name, item, error in results:
+                if error is not None:
+                    service._log_failures.report(
+                        f"backup-health:{srv_name}",
+                        "Failed to check %s: %s",
+                        error,
+                    )
+                    cached = backup_health_cache.get(srv_name)
+                    if cached is not None:
+                        health_by_server[srv_name] = cached[1]
+                elif item is not None:
+                    backup_health_cache[srv_name] = (refreshed_at, item)
+                    health_by_server[srv_name] = item
+
+        health = list(health_by_server.values())
         return BackupsDiagnostics(
             servers=len(health),
             archives=sum(h.count for h in health),
@@ -384,8 +438,14 @@ def configure_diagnostics(
         ("scheduler", context.scheduler.diagnostic_snapshot),
     ):
         service.register(name, provider)
-    if context._events is not None:
-        context._events.diagnostic_recorder = service.record_event
+    events_bus = context.events
+    events_bus.diagnostic_recorder = service.record_event
+    events_bus.subscribe(
+        "backup_activity",
+        _invalidate_backup_health,
+        owner="application:diagnostics",
+        observer=True,
+    )
 
     last_health_signature: list[str | None] = [None]
     last_diag_signature: list[str | None] = [None]

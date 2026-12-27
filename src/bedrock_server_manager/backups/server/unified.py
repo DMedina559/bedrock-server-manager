@@ -888,84 +888,82 @@ class UnifiedServerBackups(ManagedBackups):
     async def list_snapshots(self) -> list[BackupSummary]:
         root = Path(self._directory())
 
-        def scan():
+        def _scan_and_build() -> list[BackupSummary]:
             if not root.exists():
                 return []
-            entries = []
+            catalog = self.catalog.load()
+            result: list[BackupSummary] = []
             for path in sorted(root.glob("*.bsmbackup"), reverse=True):
                 if path.is_symlink() or not path.is_file():
                     continue
                 try:
-                    entries.append((path, path.stat()))
+                    metadata_stat = path.stat()
                 except FileNotFoundError:
                     continue
-            return entries
-
-        result = []
-        catalog = await run_in_thread(self.catalog.load)
-        for path, metadata_stat in await run_in_thread(scan):
-            metadata = dict(catalog["archives"].get(path.name, {}))
-            if metadata.get("fingerprint") != [
-                metadata_stat.st_size,
-                metadata_stat.st_mtime_ns,
-            ]:
-                metadata.pop("verification", None)
-            drill = metadata.get("drill")
-            if (
-                drill
-                and drill.get("status") == "passed"
-                and drill.get("fingerprint")
-                != [
+                metadata = dict(catalog["archives"].get(path.name, {}))
+                if metadata.get("fingerprint") != [
                     metadata_stat.st_size,
                     metadata_stat.st_mtime_ns,
-                ]
-            ):
-                metadata.pop("drill", None)
-            try:
-                info = await run_in_thread(header, path)
-                result.append(
-                    BackupSummary(
-                        backup_id=path.name,
-                        filename=path.name,
-                        created_at=metadata.get("created_at"),
-                        drill=metadata.get("drill"),
-                        size=metadata_stat.st_size,
-                        verification=metadata.get("verification", {}),
-                        stage_durations_ms=metadata.get("stage_durations_ms", {}),
-                        pinned=metadata.get("pinned", False),
-                        protected_until=metadata.get("protected_until"),
-                        purpose=metadata.get("purpose"),
-                        copies=metadata.get("copies", {}),
-                        label=metadata.get("label", ""),
-                        notes=metadata.get("notes", ""),
-                        origin=metadata.get("origin", "captured"),
-                        encrypted=info.encrypted,
-                        key_id=info.key_id,
-                        error=metadata.get("metadata_error"),
+                ]:
+                    metadata.pop("verification", None)
+                drill = metadata.get("drill")
+                if (
+                    drill
+                    and drill.get("status") == "passed"
+                    and drill.get("fingerprint")
+                    != [
+                        metadata_stat.st_size,
+                        metadata_stat.st_mtime_ns,
+                    ]
+                ):
+                    metadata.pop("drill", None)
+                try:
+                    info = header(path)
+                    result.append(
+                        BackupSummary(
+                            backup_id=path.name,
+                            filename=path.name,
+                            created_at=metadata.get("created_at"),
+                            drill=metadata.get("drill"),
+                            size=metadata_stat.st_size,
+                            verification=metadata.get("verification", {}),
+                            stage_durations_ms=metadata.get("stage_durations_ms", {}),
+                            pinned=metadata.get("pinned", False),
+                            protected_until=metadata.get("protected_until"),
+                            purpose=metadata.get("purpose"),
+                            copies=metadata.get("copies", {}),
+                            label=metadata.get("label", ""),
+                            notes=metadata.get("notes", ""),
+                            origin=metadata.get("origin", "captured"),
+                            encrypted=info.encrypted,
+                            key_id=info.key_id,
+                            error=metadata.get("metadata_error"),
+                        )
                     )
-                )
-            except BackupRestoreError:
-                result.append(
-                    BackupSummary(
-                        backup_id=path.name,
-                        filename=path.name,
-                        created_at=metadata.get("created_at"),
-                        drill=metadata.get("drill"),
-                        size=metadata_stat.st_size,
-                        encrypted=False,
-                        verification=metadata.get("verification", {}),
-                        stage_durations_ms=metadata.get("stage_durations_ms", {}),
-                        pinned=metadata.get("pinned", False),
-                        protected_until=metadata.get("protected_until"),
-                        purpose=metadata.get("purpose"),
-                        copies=metadata.get("copies", {}),
-                        label=metadata.get("label", ""),
-                        notes=metadata.get("notes", ""),
-                        origin=metadata.get("origin", "captured"),
-                        error="Invalid backup header.",
+                except BackupRestoreError:
+                    result.append(
+                        BackupSummary(
+                            backup_id=path.name,
+                            filename=path.name,
+                            created_at=metadata.get("created_at"),
+                            drill=metadata.get("drill"),
+                            size=metadata_stat.st_size,
+                            encrypted=False,
+                            verification=metadata.get("verification", {}),
+                            stage_durations_ms=metadata.get("stage_durations_ms", {}),
+                            pinned=metadata.get("pinned", False),
+                            protected_until=metadata.get("protected_until"),
+                            purpose=metadata.get("purpose"),
+                            copies=metadata.get("copies", {}),
+                            label=metadata.get("label", ""),
+                            notes=metadata.get("notes", ""),
+                            origin=metadata.get("origin", "captured"),
+                            error="Invalid backup header.",
+                        )
                     )
-                )
-        return result
+            return result
+
+        return await run_in_thread(_scan_and_build)
 
     async def prune_snapshots(self) -> CleanupResult:
         return await self.prune_managed_snapshots()
