@@ -49,3 +49,16 @@ class ScheduleRepositoryProtocol(Protocol):
     ) -> dict[str, List[dict[str, Any]]]: ...
 
     async def recover(self) -> None: ...
+
+
+class TaskExecutorProtocol(Protocol):
+    """Injectable task execution boundary for running scheduled jobs."""
+
+    async def execute(
+        self,
+        task_name: str,
+        target_name: str,
+        *,
+        options: dict[str, Any],
+        execution_context: dict[str, Any] | None = None,
+    ) -> Any: ...

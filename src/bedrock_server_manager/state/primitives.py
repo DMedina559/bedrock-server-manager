@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass, field
-from typing import ClassVar, Dict, Generic, Optional, TypeVar, cast
+from typing import Any, ClassVar, Dict, Generic, Optional, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -127,3 +127,53 @@ class EntityStateMap(Generic[T]):
         key = str(getattr(validated, self._key_field))
         self._items[key] = validated
         self.remove_dirty(key)
+
+
+class StateRegistry:
+    """Generic named registry of entity state stores independent of any application domain."""
+
+    def __init__(self) -> None:
+        self._stores: Dict[str, Any] = {}
+
+    def register(self, name: str, store: Any) -> Any:
+        """Register a named state store and return it.
+
+        :raises ValueError: When ``name`` is empty or already registered.
+        """
+        if not name or not name.strip():
+            raise ValueError("State store name must be non-empty")
+        if name in self._stores:
+            raise ValueError(f"State store '{name}' is already registered")
+        self._stores[name] = store
+        return store
+
+    def get(self, name: str) -> Any:
+        """Return a registered state store by name."""
+        return self._stores[name]
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Names of all registered state stores."""
+        return tuple(self._stores)
+
+    @property
+    def is_dirty(self) -> bool:
+        """Return ``True`` when any registered store reports dirty state."""
+        return any(
+            bool(getattr(store, "is_dirty", False)) for store in self._stores.values()
+        )
+
+    def dirty_stores(self) -> tuple[str, ...]:
+        """Return names of registered stores currently marked dirty."""
+        return tuple(
+            name
+            for name, store in self._stores.items()
+            if bool(getattr(store, "is_dirty", False))
+        )
+
+    def clear_all_dirty(self) -> None:
+        """Clear dirty flags on every registered store that supports ``clear_dirty``."""
+        for store in self._stores.values():
+            clear = getattr(store, "clear_dirty", None)
+            if callable(clear):
+                clear()

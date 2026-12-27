@@ -14,7 +14,7 @@ import weakref
 from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from alembic import command
 from alembic.config import Config
@@ -348,15 +348,24 @@ class Database:
 
             upgraded = False
             if current_rev in self.migration_config.removed_revisions:
-                raise ConfigurationError(
-                    f"Database is at pre-4.0 revision '{current_rev}'. "
-                    "Direct upgrades from pre-4.0 schemas are no longer supported. "
-                    "Upgrade to Bedrock Server Manager 4.0.x first."
-                )
+                if self.migration_config.removed_revision_formatter is not None:
+                    msg = self.migration_config.removed_revision_formatter(
+                        str(current_rev)
+                    )
+                else:
+                    msg = (
+                        f"Database is at pre-4.0 revision '{current_rev}'. "
+                        "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                        "Upgrade to Bedrock Server Manager 4.0.x first."
+                    )
+                raise ConfigurationError(msg)
             if has_sentinel and (not has_version or not current_rev):
                 raise ConfigurationError(
-                    "Existing database is missing Alembic revision metadata. "
-                    "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
+                    self.migration_config.missing_revision_message
+                    or (
+                        "Existing database is missing Alembic revision metadata. "
+                        "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
+                    )
                 )
             if (sentinel is not None and not has_sentinel) or (
                 head_rev and current_rev != head_rev
@@ -367,6 +376,14 @@ class Database:
 
             self.schema_revision = head_rev if upgraded else current_rev
             self._tables_created = True
+
+    async def ensure_metadata_tables(self, metadata: Any) -> None:
+        """Create tables for an arbitrary SQLAlchemy ``MetaData`` without Alembic."""
+        if not self.engine:
+            raise RuntimeError("Database is not initialized. Call initialize() first.")
+        async with self.engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        self._tables_created = True
 
     @asynccontextmanager
     async def session_manager(self) -> AsyncGenerator[AsyncSession, None]:

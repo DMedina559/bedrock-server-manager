@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,8 @@ class MigrationConfig:
     alembic_ini_path: Path | str | None = None
     removed_revisions: frozenset[str] = frozenset()
     sentinel_table: str | None = "users"
+    removed_revision_formatter: Callable[[str], str] | None = None
+    missing_revision_message: str | None = None
 
 
 class StorageDiagnostics(BaseModel):

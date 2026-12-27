@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -20,9 +21,8 @@ if TYPE_CHECKING:
 
 from ..foundation.concurrency import run_in_thread
 from ..foundation.logging import RepeatedFailureReporter
-from .builtin import register_builtin_tasks
 from .engine import occurrences, signature
-from .protocols import ScheduleRepositoryProtocol
+from .protocols import ScheduleRepositoryProtocol, TaskExecutorProtocol
 from .runner import DeferredRun, next_attempt, run_schedule
 from .tasks import TaskRegistry
 
@@ -39,10 +39,16 @@ class Scheduler:
         repository: ScheduleRepositoryProtocol | None = None,
         task_registry: TaskRegistry | None = None,
         register_builtins: bool = True,
+        target_resolver: Callable[[str], Any] | None = None,
+        readiness_check: Callable[[], bool] | None = None,
+        task_executor: TaskExecutorProtocol | None = None,
     ):
         self._log_failures = RepeatedFailureReporter(logging.getLogger(__name__))
         self.context = context
         self._repository = repository
+        self._target_resolver = target_resolver
+        self._readiness_check = readiness_check
+        self._task_executor = task_executor
         self.task = None
         self._jobs: dict[str, Any] = {}
         self._active_schedules: set[str] = set()
@@ -68,8 +74,15 @@ class Scheduler:
             return self._repository
         return self.context.storage.scheduler_repo
 
+    def _resolve_target(self, target_name: str) -> Any:
+        if self._target_resolver is not None:
+            return self._target_resolver(target_name)
+        return self.context.get_server(target_name, require_installation=False)
+
     def _register_builtin_tasks(self) -> None:
         """Register core backup/restore and server management APIs into the scheduler."""
+        from .builtin import register_builtin_tasks
+
         register_builtin_tasks(self)
 
     async def configurations(self, server_name=None):
@@ -93,9 +106,7 @@ class Scheduler:
         now = datetime.now(timezone.utc)
         for name, (config, record) in definitions.items():
             try:
-                self.context.get_server(
-                    config["server_name"], require_installation=False
-                )
+                self._resolve_target(config["server_name"])
                 available = self.tasks.available(config["task"])
             except Exception as error:
                 self._log_failures.report(
@@ -264,9 +275,14 @@ class Scheduler:
         was_active = name in self._active_schedules
         self._active_schedules.add(name)
         try:
-            with self.context.events.operations.scope(
-                "scheduler.run", server_name=server.server_name
-            ) as operation:
+            op_scope = (
+                self.context.events.operations.scope(
+                    "scheduler.run", server_name=server.server_name
+                )
+                if self.context is not None
+                else nullcontext()
+            )
+            with op_scope as operation:
                 await self.repository.run(
                     name,
                     slot,
@@ -301,14 +317,21 @@ class Scheduler:
                         name, slot, run_id=run_id, status="completed"
                     )
                 finally:
-                    if self.context._diagnostics is not None:
+                    if (
+                        self.context is not None
+                        and self.context._diagnostics is not None
+                    ):
                         self.context._diagnostics.record(
                             "scheduler",
                             config["task"],
                             started=started,
                             error=failure,
                             correlation_id=current_correlation_id(),
-                            operation_id=operation.snapshot.operation_id,
+                            operation_id=(
+                                operation.snapshot.operation_id
+                                if operation is not None
+                                else None
+                            ),
                             owner=owner,
                         )
         finally:
@@ -320,7 +343,7 @@ class Scheduler:
         if definition is None:
             raise RuntimeError("Scheduled task handler is unavailable")
 
-        manager = self.context._plugin_manager
+        manager = self.context._plugin_manager if self.context is not None else None
         current = asyncio.current_task()
         tasks = (
             manager.plugin_tasks.setdefault(
@@ -364,15 +387,24 @@ class Scheduler:
                 async with (
                     server.operation_lock
                     if definition.manage_server_lock
+                    and hasattr(server, "operation_lock")
                     else nullcontext()
                 ):
-                    await definition.handler(**kwargs)
+                    if self._task_executor is not None:
+                        await self._task_executor.execute(
+                            config["task"],
+                            server.server_name,
+                            options=options,
+                            execution_context=kwargs.get("execution_context"),
+                        )
+                    else:
+                        await definition.handler(**kwargs)
         finally:
             if current in tasks:
                 tasks.remove(current)
 
     async def _maintain_server(self, name, definitions=None):
-        server = self.context.get_server(name, require_installation=False)
+        server = self._resolve_target(name)
         async with self._slots:
             performed = False
             entries = (
