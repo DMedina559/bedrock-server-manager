@@ -85,7 +85,7 @@ def test_setup_advanced_db(runner, app_context, monkeypatch, tmp_path):
 def test_setup_blocks_when_bsm_running(runner, app_context, monkeypatch):
     """Test setup command is blocked when BSM is running."""
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.check_bsm_offline",
+        "bedrock_server_manager.web.hosting.process.check_bsm_offline",
         lambda *args, **kwargs: (False, 9999),
     )
     result = runner.invoke(setup, obj={"app_context": app_context})

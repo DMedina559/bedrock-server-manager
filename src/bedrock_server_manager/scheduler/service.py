@@ -5,17 +5,25 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from contextlib import nullcontext
+import time
+from collections.abc import Awaitable, Callable, Iterable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from ..error import UserInputError
+from ..foundation import timezones
+from ..foundation.serialization import to_plain_json_data
+from ..foundation.timezones import resolve_timezone, schedule_timezones
 
 if TYPE_CHECKING:
     from ..models.scheduler import ListSchedulesResponse
 
-from ..logging import RepeatedFailureReporter
-from ..utils.threads import run_in_thread
-from .builtin import register_builtin_tasks
+from ..foundation.concurrency import run_in_thread
+from ..foundation.logging import RepeatedFailureReporter
 from .engine import occurrences, signature
+from .protocols import ScheduleRepositoryProtocol, TaskExecutorProtocol
 from .runner import DeferredRun, next_attempt, run_schedule
 from .tasks import TaskRegistry
 
@@ -25,31 +33,71 @@ logger = logging.getLogger(__name__)
 class Scheduler:
     """Manage scheduled server tasks and the background execution loop."""
 
-    def __init__(self, context):
+    def __init__(
+        self,
+        context: Any = None,
+        *,
+        repository: ScheduleRepositoryProtocol | None = None,
+        task_registry: TaskRegistry | None = None,
+        register_builtins: bool = True,
+        target_resolver: Callable[[str], Any] | None = None,
+        readiness_check: Callable[[], bool] | None = None,
+        task_executor: TaskExecutorProtocol | None = None,
+        lock_provider: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
+        contention_check: Callable[[str], bool] | None = None,
+        idle_maintenance: Callable[[Any], Awaitable[None]] | None = None,
+        target_enumerator: Callable[[], Iterable[str]] | None = None,
+        runtime_observer: Callable[[dict[str, Any]], None] | None = None,
+        default_timezone: str = "UTC",
+        max_concurrency: int = 4,
+        poll_interval_seconds: float = 60,
+    ):
         self._log_failures = RepeatedFailureReporter(logging.getLogger(__name__))
         self.context = context
+        self._repository = repository
+        self._target_resolver = target_resolver
+        self._readiness_check = readiness_check
+        self._task_executor = task_executor
+        self._lock_provider = lock_provider
+        self._contention_check = contention_check
+        self._idle_maintenance = idle_maintenance
+        self._target_enumerator = target_enumerator
+        self._runtime_observer = runtime_observer
+        self._default_timezone = default_timezone
         self.task = None
-        self._jobs = {}
+        self._jobs: dict[str, Any] = {}
         self._active_schedules: set[str] = set()
-        self._slots = asyncio.Semaphore(4)
-        self._limit = 4
-        self._interval = 60
+        self._limit = max_concurrency
+        self._slots = asyncio.Semaphore(self._limit)
+        self._interval = poll_interval_seconds
         self._wake = asyncio.Event()
-        self.tasks = TaskRegistry(context)
+        self.tasks = (
+            task_registry if task_registry is not None else TaskRegistry(context)
+        )
         self._handlers = self.tasks.handlers
         self._settings_lock = asyncio.Lock()
         self._migration_lock = asyncio.Lock()
         self.last_tick_at = None
         self._last_tick_monotonic = None
         self.last_error_type = None
-        self._register_builtin_tasks()
+        if register_builtins:
+            self._register_builtin_tasks()
 
     @property
     def repository(self):
+        if self._repository is not None:
+            return self._repository
         return self.context.storage.scheduler_repo
+
+    def _resolve_target(self, target_name: str) -> Any:
+        if self._target_resolver is not None:
+            return self._target_resolver(target_name)
+        return self.context.get_server(target_name, require_installation=False)
 
     def _register_builtin_tasks(self) -> None:
         """Register core backup/restore and server management APIs into the scheduler."""
+        from .builtin import register_builtin_tasks
+
         register_builtin_tasks(self)
 
     async def configurations(self, server_name=None):
@@ -73,9 +121,7 @@ class Scheduler:
         now = datetime.now(timezone.utc)
         for name, (config, record) in definitions.items():
             try:
-                self.context.get_server(
-                    config["server_name"], require_installation=False
-                )
+                self._resolve_target(config["server_name"])
                 available = self.tasks.available(config["task"])
             except Exception as error:
                 self._log_failures.report(
@@ -119,7 +165,6 @@ class Scheduler:
             name for name in list(self._handlers) if self.tasks.available(name)
         ]
         types = sorted(available_handlers)
-        from ..utils.timezones import schedule_timezones, timezone_database_available
 
         return ListSchedulesResponse(
             schedules=entries,
@@ -142,16 +187,13 @@ class Scheduler:
             },
             server_time=datetime.now(timezone.utc).isoformat(),
             host_timezone=datetime.now().astimezone().tzname(),
-            timezone_database_available=timezone_database_available(),
+            timezone_database_available=timezones.timezone_database_available(),
             timezones=await run_in_thread(schedule_timezones),
         )
 
     async def save(self, request):
-        from ..error import UserInputError
 
-        self.context.get_server(
-            request.configuration.server_name, require_installation=False
-        )
+        self._resolve_target(request.configuration.server_name)
         task = request.configuration.task
         options = request.configuration.options
         definition = self.tasks.get_task_definition(task)
@@ -162,8 +204,6 @@ class Scheduler:
                 )
             elif definition.options_model is not None:
                 try:
-                    from ..services.plugin_service import _json_settings
-
                     validated_model = definition.options_model.model_validate_json(
                         json.dumps(options), strict=True
                     )
@@ -172,7 +212,7 @@ class Scheduler:
                             validated_model.model_dump_json(exclude_unset=True)
                         )
                     else:
-                        checked = _json_settings(validated_model)
+                        checked = to_plain_json_data(validated_model)
                 except ValueError as error:
                     raise UserInputError(
                         "Invalid scheduled plugin task options"
@@ -194,7 +234,13 @@ class Scheduler:
                 zone = (
                     previous[0]["timezone"]
                     if previous
-                    else self.context.settings.get("general.timezone", "UTC")
+                    else (
+                        self.context.settings.get(
+                            "general.timezone", self._default_timezone
+                        )
+                        if self.context is not None
+                        else self._default_timezone
+                    )
                 )
                 configuration = configuration.model_copy(update={"timezone": zone})
             if previous is None and len(rows) >= 500:
@@ -223,7 +269,6 @@ class Scheduler:
                     and not previous[1].get("lease")
                 )
             ):
-                from ..error import UserInputError
 
                 raise UserInputError(
                     "Wait for the active schedule run to finish before removing it"
@@ -232,8 +277,6 @@ class Scheduler:
             self._wake.set()
 
     async def execute(self, name, config, server, slot, execution=None):
-        import time
-        from uuid import uuid4
 
         from ..events.bus import current_correlation_id
 
@@ -249,9 +292,14 @@ class Scheduler:
         was_active = name in self._active_schedules
         self._active_schedules.add(name)
         try:
-            with self.context.events.operations.scope(
-                "scheduler.run", server_name=server.server_name
-            ) as operation:
+            op_scope = (
+                self.context.events.operations.scope(
+                    "scheduler.run", server_name=server.server_name
+                )
+                if self.context is not None
+                else nullcontext()
+            )
+            with op_scope as operation:
                 await self.repository.run(
                     name,
                     slot,
@@ -286,14 +334,21 @@ class Scheduler:
                         name, slot, run_id=run_id, status="completed"
                     )
                 finally:
-                    if self.context._diagnostics is not None:
+                    if (
+                        self.context is not None
+                        and self.context._diagnostics is not None
+                    ):
                         self.context._diagnostics.record(
                             "scheduler",
                             config["task"],
                             started=started,
                             error=failure,
                             correlation_id=current_correlation_id(),
-                            operation_id=operation.snapshot.operation_id,
+                            operation_id=(
+                                operation.snapshot.operation_id
+                                if operation is not None
+                                else None
+                            ),
                             owner=owner,
                         )
         finally:
@@ -305,7 +360,7 @@ class Scheduler:
         if definition is None:
             raise RuntimeError("Scheduled task handler is unavailable")
 
-        manager = self.context._plugin_manager
+        manager = self.context._plugin_manager if self.context is not None else None
         current = asyncio.current_task()
         tasks = (
             manager.plugin_tasks.setdefault(
@@ -321,15 +376,13 @@ class Scheduler:
 
             options = dict(config.get("options", {}))
             if definition.options_model is not None:
-                from ..services.plugin_service import _json_settings
-
                 validated = definition.options_model.model_validate_json(
                     json.dumps(options), strict=True
                 )
                 if definition.exclude_unset_options:
                     options = json.loads(validated.model_dump_json(exclude_unset=True))
                 else:
-                    options = _json_settings(validated)
+                    options = to_plain_json_data(validated)
             kwargs: dict[str, Any] = {
                 "server_name": server.server_name,
                 "options": options,
@@ -346,18 +399,36 @@ class Scheduler:
                 if definition.timeout_seconds is not None
                 else nullcontext()
             ):
-                async with (
-                    server.operation_lock
-                    if definition.manage_server_lock
-                    else nullcontext()
-                ):
-                    await definition.handler(**kwargs)
+                lock_cm: Any
+                if definition.manage_server_lock:
+                    if self._lock_provider is not None:
+                        lock_cm = self._lock_provider(server.server_name)
+                    elif hasattr(server, "operation_lock"):
+                        lock_cm = server.operation_lock
+                    else:
+                        raise RuntimeError(
+                            f"Scheduled task '{config['task']}' requires an operation lock, "
+                            f"but target '{server.server_name}' does not provide one and no "
+                            "lock_provider was configured."
+                        )
+                else:
+                    lock_cm = nullcontext()
+                async with lock_cm:
+                    if self._task_executor is not None:
+                        await self._task_executor.execute(
+                            config["task"],
+                            server.server_name,
+                            options=options,
+                            execution_context=kwargs.get("execution_context"),
+                        )
+                    else:
+                        await definition.handler(**kwargs)
         finally:
             if current in tasks:
                 tasks.remove(current)
 
     async def _maintain_server(self, name, definitions=None):
-        server = self.context.get_server(name, require_installation=False)
+        server = self._resolve_target(name)
         async with self._slots:
             performed = False
             entries = (
@@ -370,7 +441,6 @@ class Scheduler:
                     definition = self.tasks.get_task_definition(config["task"])
                     if definition is None:
                         raise ValueError("handler_unavailable")
-                    from ..utils.timezones import resolve_timezone
 
                     await run_in_thread(resolve_timezone, config["timezone"])
 
@@ -408,6 +478,11 @@ class Scheduler:
                                     else None
                                 ),
                                 check_contention=definition.requires_server_lock,
+                                is_busy=(
+                                    (lambda _n=name: self._contention_check(_n))
+                                    if self._contention_check is not None
+                                    else None
+                                ),
                             )
                             or performed
                         )
@@ -437,7 +512,10 @@ class Scheduler:
                     )
             if not performed:
                 try:
-                    await server.backups.maintain_backups()
+                    if self._idle_maintenance is not None:
+                        await self._idle_maintenance(server)
+                    elif hasattr(server, "backups"):
+                        await server.backups.maintain_backups()
                 except Exception:
                     logging.getLogger(__name__).warning(
                         "Backup maintenance failed for '%s'.", name, exc_info=True
@@ -445,9 +523,7 @@ class Scheduler:
 
     async def control(self, request):
         """Explicit controls are revision checked and never replay an active run."""
-        from uuid import uuid4
 
-        from ..error import UserInputError
         from .runner import clear_lease, has_active_lease
 
         async with self._settings_lock:
@@ -467,9 +543,7 @@ class Scheduler:
                 if not self.tasks.available(config["task"]):
                     raise UserInputError("Scheduled task handler is unavailable")
 
-                self.context.get_server(
-                    config["server_name"], require_installation=False
-                )
+                self._resolve_target(config["server_name"])
 
                 def mutate(current, state):
                     if (
@@ -501,22 +575,24 @@ class Scheduler:
                 return
 
     async def diagnostic_snapshot(self):
-        import time
 
         from ..diagnostics.models import PluginValues, SchedulerDiagnostics
-        from ..utils.timezones import timezone_database_available
         from .runner import has_active_lease
 
-        entries = self.context.state.scheduler.records
+        entries = (
+            self.context.state.scheduler.records
+            if self.context is not None
+            else await self.configurations()
+        )
+        known_targets = self._enumerate_targets()
         enabled = [
             (config, state) for config, state in entries.values() if config["enabled"]
         ]
-        from ..utils.timezones import resolve_timezone
 
         def unavailable(config):
             if (
                 not self.tasks.available(config["task"])
-                or config["server_name"] not in self.context.state.servers.servers
+                or config["server_name"] not in known_targets
             ):
                 return True
             try:
@@ -547,7 +623,7 @@ class Scheduler:
                 else None
             ),
             last_error_type=self.last_error_type,
-            timezone_database_available=timezone_database_available(),
+            timezone_database_available=timezones.timezone_database_available(),
         )
 
         # Keep the established metadata wire contract for existing 4.0 clients.
@@ -585,7 +661,6 @@ class Scheduler:
         )
 
     def check_health(self):
-        import time
 
         return (
             self.task is not None
@@ -596,21 +671,57 @@ class Scheduler:
             and self.last_error_type is None
         )
 
+    def _is_ready(self) -> bool:
+        if self._readiness_check is not None:
+            return bool(self._readiness_check())
+        if self.context is not None:
+            from ..services.lifecycle import LifecyclePhase
+
+            return bool(self.context.lifecycle_phase == LifecyclePhase.READY)
+        return True
+
+    def _enumerate_targets(self) -> set[str]:
+        if self._target_enumerator is not None:
+            return set(self._target_enumerator())
+        if self.context is not None:
+            return set(self.context.state.servers.servers)
+        return set()
+
+    def _publish_runtime(self, payload: dict[str, Any]) -> None:
+        if self._runtime_observer is not None:
+            self._runtime_observer(dict(payload))
+        elif self.context is not None:
+            self.context.state.runtime.scheduler = payload
+
+    def _update_active_jobs(self) -> None:
+        if self._runtime_observer is not None:
+            self._runtime_observer(
+                {
+                    "running": self.task is not None and not self.task.done(),
+                    "last_tick_at": self.last_tick_at,
+                    "active_jobs": len(self._jobs),
+                    "last_error_type": self.last_error_type,
+                }
+            )
+        elif self.context is not None:
+            self.context.state.runtime.scheduler["active_jobs"] = len(self._jobs)
+
     def start(self):
         if self.task is None or self.task.done():
-            self._limit = self.context.settings.get(
-                "scheduler.max_concurrent_servers", 4
-            )
-            self._interval = self.context.settings.get(
-                "scheduler.poll_interval_seconds", 60
-            )
+            if self.context is not None:
+                self._limit = self.context.settings.get(
+                    "scheduler.max_concurrent_servers", self._limit
+                )
+                self._interval = self.context.settings.get(
+                    "scheduler.poll_interval_seconds", self._interval
+                )
             self._slots = asyncio.Semaphore(self._limit)
             self.task = asyncio.create_task(self._run(), name="scheduler")
 
     def _finished(self, name, task):
         if self._jobs.get(name) is task:
             self._jobs.pop(name, None)
-        self.context.state.runtime.scheduler["active_jobs"] = len(self._jobs)
+        self._update_active_jobs()
         if not task.cancelled():
             error = task.exception()
             if error is not None:
@@ -619,14 +730,10 @@ class Scheduler:
                 )
 
     async def _run(self):
-        import time
-
-        from ..services.lifecycle import LifecyclePhase
-
         try:
             recovered = False
             while True:
-                if self.context.lifecycle_phase != LifecyclePhase.READY:
+                if not self._is_ready():
                     try:
                         await asyncio.wait_for(self._wake.wait(), timeout=0.1)
                     except TimeoutError:
@@ -640,13 +747,15 @@ class Scheduler:
                 self._last_tick_monotonic = time.monotonic()
                 self.last_error_type = None
                 # Publish runtime observations independently from persistent definitions.
-                self.context.state.runtime.scheduler = {
-                    "running": True,
-                    "last_tick_at": self.last_tick_at,
-                    "active_jobs": len(self._jobs),
-                    "last_error_type": None,
-                }
-                names = set(self.context.state.servers.servers)
+                self._publish_runtime(
+                    {
+                        "running": True,
+                        "last_tick_at": self.last_tick_at,
+                        "active_jobs": len(self._jobs),
+                        "last_error_type": None,
+                    }
+                )
+                names = self._enumerate_targets()
                 for name, task in list(self._jobs.items()):
                     if name not in names:
                         task.cancel()
@@ -665,7 +774,7 @@ class Scheduler:
                         task.add_done_callback(
                             lambda done, name=name: self._finished(name, done)
                         )
-                self.context.state.runtime.scheduler["active_jobs"] = len(self._jobs)
+                self._update_active_jobs()
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=self._interval)
                 except TimeoutError:
@@ -676,12 +785,14 @@ class Scheduler:
             logging.getLogger(__name__).exception("Scheduler loop stopped unexpectedly")
             raise
         finally:
-            self.context.state.runtime.scheduler = {
-                "running": False,
-                "last_tick_at": self.last_tick_at,
-                "active_jobs": 0,
-                "last_error_type": self.last_error_type,
-            }
+            self._publish_runtime(
+                {
+                    "running": False,
+                    "last_tick_at": self.last_tick_at,
+                    "active_jobs": 0,
+                    "last_error_type": self.last_error_type,
+                }
+            )
             tasks = list(self._jobs.values())
             for task in tasks:
                 task.cancel()

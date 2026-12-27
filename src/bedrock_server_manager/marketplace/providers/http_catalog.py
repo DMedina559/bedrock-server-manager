@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 
 from ...error import UserInputError
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
 from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
 from ..http import (
     MAX_CATALOG_RESPONSE_BYTES,

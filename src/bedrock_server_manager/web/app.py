@@ -5,15 +5,16 @@ from starlette.routing import BaseRoute
 
 from ..config import get_installed_version
 from ..context import AppContext
+from ..logging import setup_logging
 from ..models.common import ErrorEnvelope
 from . import routers
-from .access_metadata import configure_access_schema, validate_core_access
-from .access_policy import AccessPolicy
 from .errors import configure_errors
-from .lifespan import application_lifespan
+from .hosting.lifespan import application_lifespan
+from .hosting.runtime import WebRuntime
 from .middleware.configure import DEFAULT_ORIGINS, configure_middleware
 from .openapi_tags import OPENAPI_TAGS
-from .runtime import WebRuntime
+from .security.access_metadata import configure_access_schema, validate_core_access
+from .security.access_policy import AccessPolicy
 from .static import mount_static
 from .swagger import configure_swagger
 
@@ -99,7 +100,10 @@ def create_app(
     across consecutive runtime restart generations and Uvicorn reload workers.
     """
     if app_context is None:
-        from .reload import get_active_worker_exit_hook, load_reload_launch_state
+        from .hosting.reload import (
+            get_active_worker_exit_hook,
+            load_reload_launch_state,
+        )
 
         launch = load_reload_launch_state()
         if launch is not None:
@@ -121,7 +125,6 @@ def create_app(
             if log_level is not None:
                 bcm_config.set_custom_log_level(log_level)
         if configure_logging:
-            from ..logging import setup_logging
 
             setup_logging(
                 force_reconfigure=False,
@@ -139,7 +142,7 @@ def create_app(
         run_async(app_context.load())
         startup_checks(app_context)
         if launch is not None and runtime is None:
-            from .control import ControlFiles
+            from .hosting.control import ControlFiles
 
             runtime = WebRuntime(
                 hosting_mode=launch.hosting_mode,

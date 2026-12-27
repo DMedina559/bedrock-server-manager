@@ -4,15 +4,21 @@
 Includes startup checks, timestamp generation, and interactive prompts.
 """
 
-import asyncio
 import logging
 import os
+import shutil
 import sys
-import time
 from datetime import datetime, timezone
 from typing import Any, List
+from uuid import uuid4
+
+import aiofiles.ospath
 
 from ..error import AppFileNotFoundError, FileOperationError
+from ..foundation.concurrency import (  # noqa: F401
+    ReentrantAsyncLock as ReentrantAsyncLock,
+)
+from ..foundation.concurrency import run_async as run_async  # noqa: F401
 from ..logging import log_operation_error
 
 logger = logging.getLogger(__name__)
@@ -189,7 +195,6 @@ def _migrate_legacy_layout(
                 if os.path.isfile(legacy_log_path):
                     try:
                         if os.path.getsize(legacy_log_path) > 0:
-                            from uuid import uuid4
 
                             mtime = datetime.fromtimestamp(
                                 os.path.getmtime(legacy_log_path), timezone.utc
@@ -201,146 +206,12 @@ def _migrate_legacy_layout(
                             try:
                                 os.replace(legacy_log_path, target_log_path)
                             except PermissionError:
-                                import shutil
 
                                 shutil.copy2(legacy_log_path, target_log_path)
                         else:
                             os.unlink(legacy_log_path)
                     except OSError:
                         pass
-
-
-def run_async(coro):
-    """Run a coroutine from synchronous CLI code.
-
-    The legacy active-loop path blocks its caller and uses another event loop.
-    Async consumers must await their coroutine directly; loop-bound application
-    resources must remain on their owning loop.
-    """
-    import asyncio
-    import concurrent.futures
-
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    else:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            return executor.submit(lambda: asyncio.run(coro)).result()
-
-
-class ReentrantAsyncLock:
-    """A re-entrant lock for asyncio tasks to prevent deadlocks when a task re-enters locked operations."""
-
-    def __init__(self) -> None:
-        self._lock: asyncio.Lock | None = None
-        self._owner: Any = None
-        self._count = 0
-        self._waiting = 0
-        self._created_loop: asyncio.AbstractEventLoop | None = None
-
-    def _get_lock(self) -> asyncio.Lock:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-
-        if self._lock is None:
-            self._lock = asyncio.Lock()
-            self._created_loop = loop
-        elif loop is not None:
-            owner_loop = None
-            if self._owner is not None and hasattr(self._owner, "get_loop"):
-                try:
-                    owner_loop = self._owner.get_loop()
-                except Exception:
-                    pass
-
-            lock_loop = getattr(self._lock, "_loop", None)
-
-            if (
-                self._created_loop is not loop
-                or (self._created_loop is not None and self._created_loop.is_closed())
-                or (
-                    lock_loop is not None
-                    and (lock_loop is not loop or lock_loop.is_closed())
-                )
-                or (
-                    owner_loop is not None
-                    and (owner_loop is not loop or owner_loop.is_closed())
-                )
-            ):
-                self._lock = asyncio.Lock()
-                self._created_loop = loop
-                self._owner = None
-                self._count = 0
-
-        return self._lock
-
-    async def acquire(self, timeout: float | None = None) -> bool:
-        lock = self._get_lock()
-        me = asyncio.current_task()
-        if me is not None and self._owner == me:
-            self._count += 1
-            return True
-
-        started = time.monotonic()
-        contended = lock.locked()
-        if contended:
-            from .progress import report_stage
-
-            logger.debug("Waiting for operation lock (timeout_seconds=%s)", timeout)
-            await report_stage("Waiting for another operation")
-        self._waiting += 1
-        try:
-            if timeout is not None:
-                async with asyncio.timeout(timeout):
-                    await lock.acquire()
-            else:
-                await lock.acquire()
-        except TimeoutError:
-            logger.warning(
-                "Operation lock timed out after %.3f seconds",
-                time.monotonic() - started,
-            )
-            raise
-        finally:
-            self._waiting -= 1
-
-        if contended:
-            logger.debug(
-                "Operation lock acquired after %.3f seconds", time.monotonic() - started
-            )
-        self._owner = me
-        self._count = 1
-        return True
-
-    def release(self) -> None:
-        lock = self._get_lock()
-        me = asyncio.current_task()
-        if me is None or self._owner != me:
-            raise RuntimeError(
-                "Cannot release un-acquired lock or lock owned by another task"
-            )
-        self._count -= 1
-        if self._count == 0:
-            self._owner = None
-            lock.release()
-
-    @property
-    def waiting(self) -> int:
-        return self._waiting
-
-    def locked(self) -> bool:
-        lock = self._get_lock()
-        return bool(lock.locked())
-
-    async def __aenter__(self) -> "ReentrantAsyncLock":
-        await self.acquire()
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        self.release()
 
 
 def get_timestamp() -> str:
@@ -359,9 +230,8 @@ async def list_content_files(
     Internal helper to list files with specified extensions from a sub-folder
     within the global content directory.
     """
-    import aiofiles.ospath
 
-    from ..core.system import find_files
+    from ..processes import find_files
 
     if not content_dir or not await aiofiles.ospath.isdir(content_dir):
         raise AppFileNotFoundError(str(content_dir), "Content directory")

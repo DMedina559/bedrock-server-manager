@@ -7,7 +7,7 @@ import pytest
 from fastapi import APIRouter, FastAPI
 
 from bedrock_server_manager.context import AppContext
-from bedrock_server_manager.plugins.lifespan import RouterLifespan
+from bedrock_server_manager.plugins.host.lifespan import RouterLifespan
 from bedrock_server_manager.services.lifecycle import LifecyclePhase, run_stage
 from bedrock_server_manager.utils.general import startup_checks
 from bedrock_server_manager.web.app import create_web_app
@@ -139,7 +139,7 @@ async def test_server_stop_hooks_run_before_plugins_are_unloaded(
     manager = app_context.plugin_manager
     path = manager.plugin_dirs[0] / "shutdown_order.py"
     path.write_text("""
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 from bedrock_server_manager.plugins import app_event
 class ShutdownOrder(PluginBase):
     version = "1.0.0"
@@ -211,7 +211,7 @@ async def test_hanging_plugin_hook_is_bounded_and_other_cleanup_runs(tmp_path):
     context.plugin_manager.plugin_dirs = [directory]
     (directory / "hanging.py").write_text("""
 import asyncio
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 class Hanging(PluginBase):
     version = "1.0.0"
     author = "Tests"

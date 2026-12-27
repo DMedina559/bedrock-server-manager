@@ -14,7 +14,10 @@ from bedrock_server_manager import (
     PluginScope,
     app_event,
 )
-from bedrock_server_manager.backups.contents import DEFAULT_COMPONENTS, BackupComponents
+from bedrock_server_manager.backups.kernel.contents import (
+    DEFAULT_COMPONENTS,
+    BackupComponents,
+)
 from bedrock_server_manager.logging import log_operation_error
 from bedrock_server_manager.models import CreateSnapshotRequest, SnapshotReuseRequest
 

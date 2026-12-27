@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.datastructures import URL
 
-from bedrock_server_manager.web.origin import browser_origin
+from bedrock_server_manager.web.security.origin import browser_origin
 
 
 def _conn(url: str, *, trusted_proxy: bool = False, forwarded_host: str | None = None):

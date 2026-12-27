@@ -3,6 +3,6 @@
 Core Data Documentation
 =======================
 
-.. automodule:: bedrock_server_manager.core.data
+.. automodule:: bedrock_server_manager.bedrock.data
    :members:
    :member-order: bysource

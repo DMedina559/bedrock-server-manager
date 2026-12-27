@@ -3,7 +3,7 @@
 Resource Monitor Core Documentation
 ===================================
 
-.. autoclass:: bedrock_server_manager.core.system.base.ProcessResourceMonitor
+.. autoclass:: bedrock_server_manager.processes.base.ProcessResourceMonitor
    :members:
    :undoc-members:
    :show-inheritance:

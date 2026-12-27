@@ -1,7 +1,6 @@
 """Serializable contracts shared by API and HTTP domains; no runtime dependencies."""
 
 from collections.abc import Mapping
-from enum import StrEnum
 from functools import lru_cache
 from importlib.resources import files
 from typing import Annotated, ClassVar, Literal, Self
@@ -18,6 +17,11 @@ from pydantic import (
     model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
+
+from ..events.models import DeliveryResult as DeliveryResult
+from ..foundation.revision import StateRevision as StateRevision
+from ..permissions import UserRole as UserRole
+from ..services.lifecycle import LifecyclePhase as LifecyclePhase
 
 NonEmptyStr = Annotated[str, Field(strict=True, min_length=1, pattern=r".*\S.*")]
 _MAX_UINT64 = (1 << 64) - 1
@@ -53,16 +57,7 @@ ServerName = Annotated[
     Field(strict=True, min_length=1, pattern=r"^[a-zA-Z0-9_-]+$", examples=["example"]),
 ]
 ResourceID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
-UserRole = Literal["admin", "moderator", "user"]
 ContentCategory = Literal["worlds", "addons"]
-
-
-class LifecyclePhase(StrEnum):
-    STARTING = "starting"
-    READY = "ready"
-    STOPPING = "stopping"
-    STOPPED = "stopped"
-    FAILED = "failed"
 
 
 def validate_password_size(value: SecretStr) -> SecretStr:
@@ -148,21 +143,6 @@ class DataContract(BaseModel):
         validate_default=True,
         allow_inf_nan=False,
     )
-
-
-class StateRevision(DataContract):
-    """Optional for legacy producers; compare revisions only within an epoch."""
-
-    epoch: str | None = None
-    revision: int | None = Field(default=None, ge=1, le=2**53 - 1)
-
-    @model_validator(mode="after")
-    def validate_revision_pair(self) -> Self:
-        if self.epoch is not None and not self.epoch.strip():
-            raise ValueError("epoch must not be blank")
-        if (self.epoch is None) != (self.revision is None):
-            raise ValueError("epoch and revision must be supplied together")
-        return self
 
 
 class FailureInfo(DataContract):
@@ -259,28 +239,6 @@ class CleanupResult(DataContract):
         if set(self.deleted) & (set(self.retained) | self.failures.keys()):
             raise ValueError("Deleted paths cannot also be retained or failed.")
         return self
-
-
-class DeliveryResult(DataContract):
-    targeted: int = Field(default=0, ge=0)
-    sent: int = Field(default=0, ge=0)
-    unavailable: int = Field(default=0, ge=0)
-    failed: int = Field(default=0, ge=0)
-
-    @model_validator(mode="after")
-    def coherent_counts(self) -> Self:
-        if self.targeted != self.sent + self.unavailable + self.failed:
-            raise ValueError("Every targeted recipient must have an outcome.")
-        return self
-
-    @classmethod
-    def combine(cls, items: list["DeliveryResult"]) -> "DeliveryResult":
-        return cls(
-            **{
-                key: sum(getattr(item, key) for item in items)
-                for key in cls.model_fields
-            }
-        )
 
 
 class BanMutation(DataContract):
@@ -495,6 +453,7 @@ __all__ = [
     "ResourceID",
     "UserRole",
     "ContentCategory",
+    "LifecyclePhase",
     "APIRequest",
     "APIResponse",
     "APIErrorResponse",

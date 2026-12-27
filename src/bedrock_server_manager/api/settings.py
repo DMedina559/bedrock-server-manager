@@ -20,8 +20,8 @@ from ..models.settings import (
     SetGlobalSettingRequest,
     SetGlobalSettingResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import (
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import (
     BLACKLISTED_PATH_SETTINGS,
     GRANTABLE_PATH_SCOPES,
     PluginScope,

@@ -19,9 +19,9 @@ from ..error import (
     ResourceNotFoundError,
 )
 from ..failures import classify_failure
+from ..foundation.concurrency import run_in_thread
 from ..logging import log_operation_error
 from ..models.common import ResourceFailure
-from .threads import run_in_thread
 
 if TYPE_CHECKING:
     from ..context import AppContext

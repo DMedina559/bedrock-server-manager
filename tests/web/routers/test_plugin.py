@@ -256,7 +256,7 @@ async def test_backup_components_share_valid_schema_and_save_from_plugin_form(
     from pathlib import Path
 
     import bedrock_server_manager.plugins.default as bundled
-    from bedrock_server_manager.backups.contents import (
+    from bedrock_server_manager.backups.kernel.contents import (
         COMPONENT_LABELS,
         DEFAULT_COMPONENTS,
     )

@@ -6,6 +6,8 @@ Service managing application setting mutations and read operations.
 import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional, cast
 
+from ..error import UserInputError
+
 if TYPE_CHECKING:
     from ..config.settings import Settings
     from ..db.storage import Storage
@@ -56,7 +58,6 @@ class SettingsService:
         """Updates a setting value in AppState and commits it to storage."""
 
         from ..credentials.jwt import PRIVATE_FIELDS
-        from ..error import UserInputError
 
         if key in {f"web.{name}" for name in PRIVATE_FIELDS} or (
             key == "web"

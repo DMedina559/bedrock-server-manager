@@ -9,11 +9,13 @@ from .config.const import get_installed_version
 if TYPE_CHECKING:
     from . import api as api
     from . import models as models
-    from .backups.contents import DEFAULT_COMPONENTS as DEFAULT_COMPONENTS
-    from .backups.contents import BackupComponents as BackupComponents
-    from .backups.contents import BackupContentSelection as BackupContentSelection
-    from .backups.contents import BackupMode as BackupMode
-    from .backups.contents import SelectableComponent as SelectableComponent
+    from .backups.kernel.contents import DEFAULT_COMPONENTS as DEFAULT_COMPONENTS
+    from .backups.kernel.contents import BackupComponents as BackupComponents
+    from .backups.kernel.contents import (
+        BackupContentSelection as BackupContentSelection,
+    )
+    from .backups.kernel.contents import BackupMode as BackupMode
+    from .backups.kernel.contents import SelectableComponent as SelectableComponent
     from .events import CancellableEvent as CancellableEvent
     from .events import EventActivityQuery as EventActivityQuery
     from .events import EventFilter as EventFilter
@@ -27,33 +29,33 @@ if TYPE_CHECKING:
     from .events import PluginEvent as PluginEvent
     from .models import TaskAcceptedResponse as TaskAcceptedResponse
     from .plugins import PluginBase as PluginBase
-    from .plugins.app_event import app_event as app_event
-    from .plugins.decorators import data_provider as data_provider
-    from .plugins.decorators import diagnostic_provider as diagnostic_provider
-    from .plugins.decorators import scheduled_task as scheduled_task
-    from .plugins.files import PluginFileStat as PluginFileStat
-    from .plugins.scopes import PluginScope as PluginScope
-    from .plugins.settings import ExistingServerName as ExistingServerName
-    from .plugins.task_loop import task_loop as task_loop
-    from .web.access_policy import Permission as Permission
+    from .plugins.host.files import PluginFileStat as PluginFileStat
+    from .plugins.sdk.app_event import app_event as app_event
+    from .plugins.sdk.decorators import data_provider as data_provider
+    from .plugins.sdk.decorators import diagnostic_provider as diagnostic_provider
+    from .plugins.sdk.decorators import scheduled_task as scheduled_task
+    from .plugins.sdk.scopes import PluginScope as PluginScope
+    from .plugins.sdk.settings import ExistingServerName as ExistingServerName
+    from .plugins.sdk.task_loop import task_loop as task_loop
     from .web.deps.auth import get_current_user as get_current_user
     from .web.deps.auth import get_current_user_optional as get_current_user_optional
     from .web.deps.auth import require_permissions as require_permissions
     from .web.schemas import BaseApiResponse as BaseApiResponse
     from .web.schemas import UserResponse as UserResponse
+    from .web.security.access_policy import Permission as Permission
 
 __version__ = get_installed_version()
 _EXPORTS = {
     "PluginBase": ("plugins", "PluginBase"),
-    "PluginFileStat": ("plugins.files", "PluginFileStat"),
-    "PluginScope": ("plugins.scopes", "PluginScope"),
-    "Permission": ("web.access_policy", "Permission"),
+    "PluginFileStat": ("plugins.host.files", "PluginFileStat"),
+    "PluginScope": ("plugins.sdk.scopes", "PluginScope"),
+    "Permission": ("web.security.access_policy", "Permission"),
     "app_event": ("plugins", "app_event"),
     "scheduled_task": ("plugins", "scheduled_task"),
     "diagnostic_provider": ("plugins", "diagnostic_provider"),
     "data_provider": ("plugins", "data_provider"),
     "task_loop": ("plugins", "task_loop"),
-    "ExistingServerName": ("plugins.settings", "ExistingServerName"),
+    "ExistingServerName": ("plugins.sdk.settings", "ExistingServerName"),
     # Event & Operation types for plugins
     "CancellableEvent": ("events", "CancellableEvent"),
     "EventActivityQuery": ("events", "EventActivityQuery"),
@@ -67,11 +69,11 @@ _EXPORTS = {
     "OperationSequence": ("events.operations", "OperationSequence"),
     "OperationSnapshot": ("events.operations", "OperationSnapshot"),
     # Backup content selection types for plugin settings
-    "BackupComponents": ("backups.contents", "BackupComponents"),
-    "BackupContentSelection": ("backups.contents", "BackupContentSelection"),
-    "BackupMode": ("backups.contents", "BackupMode"),
-    "DEFAULT_COMPONENTS": ("backups.contents", "DEFAULT_COMPONENTS"),
-    "SelectableComponent": ("backups.contents", "SelectableComponent"),
+    "BackupComponents": ("backups.kernel.contents", "BackupComponents"),
+    "BackupContentSelection": ("backups.kernel.contents", "BackupContentSelection"),
+    "BackupMode": ("backups.kernel.contents", "BackupMode"),
+    "DEFAULT_COMPONENTS": ("backups.kernel.contents", "DEFAULT_COMPONENTS"),
+    "SelectableComponent": ("backups.kernel.contents", "SelectableComponent"),
     # Web auth dependencies & schemas for plugin FastAPI routers
     "get_current_user": ("web.deps.auth", "get_current_user"),
     "get_current_user_optional": ("web.deps.auth", "get_current_user_optional"),

@@ -3,12 +3,12 @@ from fastapi import APIRouter, Depends, HTTPException, Security
 
 from ...context import AppContext
 from ...models.tasks import TaskSnapshot
-from ..access_metadata import describe_access
-from ..access_policy import Permission
-from ..authorization import current_authorization
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
+from ..security.authorization import current_authorization
 
 router = APIRouter(tags=["Background Tasks"])
 

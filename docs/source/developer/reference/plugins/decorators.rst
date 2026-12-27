@@ -1,6 +1,6 @@
 decorators
 ==========
 
-.. automodule:: bedrock_server_manager.plugins.decorators
+.. automodule:: bedrock_server_manager.plugins.sdk.decorators
    :members:
    :member-order: bysource

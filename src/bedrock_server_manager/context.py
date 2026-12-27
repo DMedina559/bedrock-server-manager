@@ -4,12 +4,21 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import platform
+import time
 from collections.abc import Sequence
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from sqlalchemy import inspect, select
 
+from .error import (
+    AppFileNotFoundError,
+    BSMError,
+    ConfigurationError,
+    ResourceNotFoundError,
+)
 from .services.lifecycle import LifecyclePhase, is_application_ready, run_stage
 
 logger = getLogger(__name__)
@@ -17,9 +26,9 @@ logger = getLogger(__name__)
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop
 
+    from .bedrock.process_manager import BedrockProcessManager
+    from .bedrock.server_instance import BedrockServer
     from .config.settings import Settings
-    from .core.bedrock_process_manager import BedrockProcessManager
-    from .core.bedrock_server import BedrockServer
     from .credentials.service import CredentialsService
     from .db.database import Database
     from .db.storage import Storage
@@ -27,18 +36,18 @@ if TYPE_CHECKING:
     from .events import EventBus
     from .events.operations import OperationService
     from .marketplace.service import MarketplaceService
-    from .plugins.api_bridge import AppAPI
-    from .plugins.plugin_manager import PluginManager
+    from .plugins.bridge.api_bridge import AppAPI
+    from .plugins.host.plugin_manager import PluginManager
+    from .services.auth.user_service import UserService
     from .services.metrics_service import MetricsService, ResourceMonitor
     from .services.plugin_service import PluginService
     from .services.server_service import ServerService
     from .services.settings_service import SettingsService
-    from .services.task_service import TaskManager
-    from .services.user_service import UserService
+    from .services.tasks.task_service import TaskManager
     from .state.app_state import AppState
-    from .web.log_streamer import LogStreamer
-    from .web.runtime import WebRuntime
-    from .web.websocket_manager import ConnectionManager
+    from .web.hosting.runtime import WebRuntime
+    from .web.realtime.log_streamer import LogStreamer
+    from .web.realtime.websocket_manager import ConnectionManager
 
 
 class AppContext:
@@ -190,11 +199,19 @@ class AppContext:
 
         await signing_key(self._settings, create=False)
 
+        from .api import system as system_api
         from .diagnostics.composition import configure_diagnostics
+        from .models.system import GetApplicationHealthRequest
+        from .scheduler import engine as _scheduler_engine  # noqa: F401
 
         if self._diagnostics is not None:
             await self._diagnostics.close()
-        self._diagnostics = configure_diagnostics(self)
+        self._diagnostics = configure_diagnostics(
+            self,
+            health_provider=lambda: system_api.get_application_health(
+                GetApplicationHealthRequest(), app_context=self
+            ),
+        )
         self._storage.diagnostics = self._diagnostics
 
         from .config.splash_text import get_splash_text
@@ -294,7 +311,6 @@ class AppContext:
         *,
         restart_id: str | None = None,
     ) -> None:
-        import time
 
         started = time.monotonic()
         max_concurrent = max(
@@ -417,7 +433,6 @@ class AppContext:
         grace = self.settings.get("lifecycle.cancellation_grace_seconds", 2.0)
 
         async def startup_hooks() -> None:
-            import os
 
             from .config.const import GUARD_VARIABLE
 
@@ -711,7 +726,6 @@ class AppContext:
         if self._db_url is None:
             raw_db_url = self.pre_app_config.get("db_url")
             if not raw_db_url:
-                from .error import ConfigurationError
 
                 raise ConfigurationError("Database URL ('db_url') is not configured.")
             self._db_url = str(raw_db_url)
@@ -728,7 +742,6 @@ class AppContext:
     def log_dir(self) -> str:
         """str: The absolute path to the application's logs directory."""
         if self._log_dir is None:
-            import os
 
             self._log_dir = os.path.join(self.config_dir, "logs")
         return self._log_dir
@@ -794,7 +807,7 @@ class AppContext:
         Lazily loads and returns the API instance.
         """
         if not hasattr(self, "_api") or self._api is None:
-            from .plugins.api_bridge import create_app_api
+            from .plugins.bridge.api_bridge import create_app_api
 
             self._api = create_app_api("CoreAPI", self, is_core=True)
         return self._api
@@ -814,7 +827,6 @@ class AppContext:
     def state(self) -> "AppState":
         """Return the AppState instance."""
         if self._state is None:
-            from .error import BSMError
 
             raise BSMError(
                 "AppContext.state accessed before AppContext.load() was called."
@@ -850,7 +862,6 @@ class AppContext:
     def storage(self) -> "Storage":
         """Return the Storage instance."""
         if self._storage is None:
-            from .error import BSMError
 
             raise BSMError(
                 "AppContext.storage accessed before AppContext.load() was called."
@@ -884,7 +895,7 @@ class AppContext:
             options = (
                 self.settings.get("events", {}) if self._settings is not None else {}
             )
-            from .state.revision import revision_clock
+            from .foundation.revision import revision_clock
 
             self._events = EventBus(
                 EventOptions.model_validate(options),
@@ -905,8 +916,8 @@ class AppContext:
         Lazily loads and returns the PluginManager instance.
         """
         if self._plugin_manager is None:
-            from .plugins.api_bridge import create_app_api
-            from .plugins.plugin_manager import PluginManager
+            from .plugins.bridge.api_bridge import create_app_api
+            from .plugins.host.plugin_manager import PluginManager
 
             self._plugin_manager = PluginManager(
                 state=self.state,
@@ -940,11 +951,15 @@ class AppContext:
         Lazily loads and returns the TaskManager instance.
         """
         if self._task_manager is None:
-            from .services.task_service import TaskManager
+            from .failures import error_response
+            from .services.tasks.task_service import TaskManager
+            from .web.security.authorization import capture_http_task_access
 
             self._task_manager = TaskManager(
                 connection_manager=self.connection_manager,
                 diagnostics=self._diagnostics,
+                access_capture=capture_http_task_access,  # type: ignore[arg-type]
+                error_formatter=error_response,
             )
         return self._task_manager
 
@@ -954,7 +969,7 @@ class AppContext:
         Lazily loads and returns the ConnectionManager instance.
         """
         if self._connection_manager is None:
-            from .web.websocket_manager import ConnectionManager
+            from .web.realtime.websocket_manager import ConnectionManager
 
             self._connection_manager = ConnectionManager(
                 user_provider=self.state.users.get,
@@ -1005,7 +1020,7 @@ class AppContext:
         Lazily loads and returns the LogStreamer instance.
         """
         if self._log_streamer is None:
-            from .web.log_streamer import LogStreamer
+            from .web.realtime.log_streamer import LogStreamer
 
             self._log_streamer = LogStreamer(
                 connection_manager=self.connection_manager,
@@ -1059,7 +1074,7 @@ class AppContext:
     @property
     def trusted_device_service(self):
         if self._trusted_device_service is None:
-            from .services.trusted_device_service import TrustedDeviceService
+            from .services.auth.trusted_device_service import TrustedDeviceService
 
             self._trusted_device_service = TrustedDeviceService(self)
         return self._trusted_device_service
@@ -1067,7 +1082,7 @@ class AppContext:
     @property
     def session_service(self):
         if self._session_service is None:
-            from .services.session_service import SessionService
+            from .services.auth.session_service import SessionService
 
             self._session_service = SessionService(self)
         return self._session_service
@@ -1076,7 +1091,7 @@ class AppContext:
     def access_service(self):
         """Persisted credential and server authorization service."""
         if self._access_service is None:
-            from .services.access_service import AccessService
+            from .services.auth.access_service import AccessService
 
             self._access_service = AccessService(self)
         return self._access_service
@@ -1095,15 +1110,19 @@ class AppContext:
         """Dedicated BSM Marketplace and sources subsystem."""
         if self._marketplace is None:
             from .marketplace.service import MarketplaceService
+            from .services.marketplace_handlers import default_bsm_artifact_handlers
 
-            self._marketplace = MarketplaceService(self)
+            self._marketplace = MarketplaceService(
+                self,
+                artifact_handlers=default_bsm_artifact_handlers(),
+            )
         return self._marketplace
 
     @property
     def user_service(self) -> "UserService":
         """Return the UserService instance."""
         if self._user_service is None:
-            from .services.user_service import UserService
+            from .services.auth.user_service import UserService
 
             self._user_service = UserService(
                 state=self.state,
@@ -1134,7 +1153,7 @@ class AppContext:
         Lazily loads and returns the BedrockProcessManager instance.
         """
         if self._bedrock_process_manager is None:
-            from .core.bedrock_process_manager import BedrockProcessManager
+            from .bedrock.process_manager import BedrockProcessManager
 
             self._bedrock_process_manager = BedrockProcessManager(
                 settings=self.settings,
@@ -1157,7 +1176,6 @@ class AppContext:
         self, server_name: str, *, require_installation: bool = True
     ) -> "BedrockServer":
         """Retrieve a registered server, rejecting invalid and unknown names."""
-        from .error import ResourceNotFoundError
         from .utils.server import core_validate_server_name_format
 
         core_validate_server_name_format(server_name)
@@ -1166,15 +1184,11 @@ class AppContext:
         if not require_installation:
             return self.prepare_server(server_name)
         # Recheck files even for cached handles, since an installation can disappear.
-        import os
-
-        from .error import AppFileNotFoundError
 
         server = self._servers.get(server_name)
         if server is None:
-            import platform
 
-            from .core.server.paths import ServerPaths
+            from .bedrock.server.paths import ServerPaths
 
             paths = ServerPaths(
                 server_name,
@@ -1200,7 +1214,7 @@ class AppContext:
 
     @property
     def player_identity_writer(self):
-        from .core.server.runtime import PlayerIdentityWriter
+        from .bedrock.server.runtime import PlayerIdentityWriter
 
         writer = getattr(self, "_player_identity_writer", None)
         if writer is None:
@@ -1217,7 +1231,7 @@ class AppContext:
         """
         Create a server handle for installation or disk discovery.
         """
-        from .core.bedrock_server import BedrockServer
+        from .bedrock.server_instance import BedrockServer
         from .utils.server import core_validate_server_name_format
 
         core_validate_server_name_format(server_name)

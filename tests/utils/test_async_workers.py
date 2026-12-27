@@ -6,12 +6,12 @@ import threading
 
 import pytest
 
-from bedrock_server_manager.utils.io import temporary_directory
-from bedrock_server_manager.utils.threads import (
+from bedrock_server_manager.foundation.concurrency import (
     copy_stream,
     run_in_thread,
     worker_snapshot,
 )
+from bedrock_server_manager.foundation.io import temporary_directory
 
 
 async def test_cancellation_keeps_worker_owned_until_cleanup_finishes():
@@ -45,7 +45,7 @@ async def test_cancellation_keeps_worker_owned_until_cleanup_finishes():
 
 
 async def test_staging_cleanup_runs_outside_event_loop(tmp_path, monkeypatch):
-    from bedrock_server_manager.utils import io as files
+    from bedrock_server_manager.foundation import io as files
 
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
@@ -95,7 +95,7 @@ def test_copy_checks_cancellation_before_writing_next_chunk():
 
 @pytest.mark.parametrize("helper", ["verify", "hash"])
 async def test_password_work_is_bounded_and_does_not_block_loop(monkeypatch, helper):
-    from bedrock_server_manager.web import auth
+    from bedrock_server_manager.web.security import auth
 
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
@@ -151,7 +151,7 @@ async def test_positional_only_worker_parameter_remains_supported():
 
 
 async def test_cancelled_spool_entry_closes_file_handle(tmp_path):
-    from bedrock_server_manager.backups.spool import CaptureSpool
+    from bedrock_server_manager.backups.kernel.spool import CaptureSpool
 
     loop = asyncio.get_running_loop()
     opened = asyncio.Event()
@@ -183,7 +183,7 @@ async def test_cancelled_spool_entry_closes_file_handle(tmp_path):
 async def test_backup_other_components_forwards_cancellation_event(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
@@ -234,7 +234,7 @@ async def test_cancelled_plugin_import_drains_and_cleans_sys_modules(
         plugin_file = plugin_dir / "slow_import_plugin.py"
         plugin_file.write_text(
             "import _test_cancel_sync\n"
-            "from bedrock_server_manager.plugins.plugin_base import PluginBase\n"
+            "from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase\n"
             "_test_cancel_sync.signal_entered()\n"
             "_test_cancel_sync.release.wait(5)\n"
             "class SlowPlugin(PluginBase):\n"

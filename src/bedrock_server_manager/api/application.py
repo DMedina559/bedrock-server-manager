@@ -2,9 +2,11 @@
 """Provide API functions for application-wide information and actions."""
 
 import logging
+import platform
 
 from ..config import const as config_const
 from ..context import AppContext
+from ..foundation.revision import revision_clock
 from ..models.application import (
     GetAllServersDataRequest,
     GetAllServersDataResponse,
@@ -16,9 +18,8 @@ from ..models.application import (
     UpdateServerStatusesResponse,
 )
 from ..models.common import ServerSummary
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
-from ..state.revision import revision_clock
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils import list_content_files
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,6 @@ def get_system_and_app_info(
     request: GetSystemAndAppInfoRequest, *, app_context: AppContext
 ) -> GetSystemAndAppInfoResponse:
     """Return basic system and application information."""
-    import platform
 
     splash_txt = app_context.splash_txt
     data = {

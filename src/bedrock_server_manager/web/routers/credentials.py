@@ -27,11 +27,11 @@ from ...models.credentials import (
     UpdatePluginCredentialsRequest,
     UpdatePluginCredentialsResponse,
 )
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions, require_recent_session
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 

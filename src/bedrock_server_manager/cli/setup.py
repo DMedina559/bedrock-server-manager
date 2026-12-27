@@ -2,6 +2,7 @@ import logging
 
 import click
 import questionary
+from sqlalchemy.engine.url import make_url
 
 from ..config import bcm_config
 from ..config.const import app_name_title
@@ -68,7 +69,6 @@ def setup(ctx: click.Context):  # noqa: C901
                 ).ask()
             )
             if db_url:
-                from sqlalchemy.engine.url import make_url
 
                 try:
                     safe_url = make_url(db_url).render_as_string(hide_password=True)

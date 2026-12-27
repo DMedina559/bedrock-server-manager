@@ -5,8 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from bedrock_server_manager.utils import io
-from bedrock_server_manager.utils.io import load_json, load_lines, save_json, save_lines
+from bedrock_server_manager.foundation import io
+from bedrock_server_manager.foundation.io import (
+    load_json,
+    load_lines,
+    save_json,
+    save_lines,
+)
 
 
 async def test_atomic_save_round_trip_concurrent_and_failure_preservation(
@@ -64,7 +69,9 @@ async def test_atomic_save_round_trip_concurrent_and_failure_preservation(
             raise OSError("Injected atomic replacement failure")
 
         with monkeypatch.context() as fault:
-            fault.setattr("bedrock_server_manager.utils.io.os.replace", fail_replace)
+            fault.setattr(
+                "bedrock_server_manager.foundation.io.os.replace", fail_replace
+            )
             with pytest.raises(OSError, match="Injected atomic replacement failure"):
                 await save(replacement, str(f_path))
         assert len(observed) == 1 and not observed[0].exists()

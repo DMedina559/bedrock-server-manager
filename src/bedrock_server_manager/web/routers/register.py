@@ -14,15 +14,15 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Security
 from fastapi.responses import JSONResponse
 
 from ...context import AppContext
-from ..access_metadata import describe_access
-from ..access_policy import Permission
-from ..auth import get_password_hash_async
-from ..authorization import PERSONAL_PERMISSIONS, current_authorization
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import BaseApiResponse, GenerateTokenPayload, UserLoginPayload
 from ..schemas import UserResponse as UserSchema
 from ..schemas.base import RegistrationResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
+from ..security.auth import get_password_hash_async
+from ..security.authorization import PERSONAL_PERMISSIONS, current_authorization
 
 # bedrock_server_manager/web/routers/register.py
 

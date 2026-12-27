@@ -176,7 +176,7 @@ async def test_competing_password_updates_have_one_atomic_winner(
 
     from sqlalchemy import select
 
-    import bedrock_server_manager.web.auth as auth
+    import bedrock_server_manager.web.security.auth as auth
     from bedrock_server_manager.db.models import AuthSecurityEvent, User
 
     active = ContextVar("password_test_transaction", default=0)
@@ -252,7 +252,7 @@ async def test_competing_password_updates_have_one_atomic_winner(
 async def test_account_mutations_during_hashing_invalidate_password_commit(
     auth_client, app_context, monkeypatch, mode, mutation
 ):
-    import bedrock_server_manager.web.auth as auth
+    import bedrock_server_manager.web.security.auth as auth
 
     entered, release = asyncio.Event(), asyncio.Event()
     original = auth.get_password_hash_async

@@ -7,13 +7,16 @@ import os
 import platform
 import re
 import sys
-import time
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from typing import Optional
 from uuid import uuid4
 
 from .failures import classify_failure
+from .foundation.logging import (  # noqa: F401
+    RepeatedFailureReporter as RepeatedFailureReporter,
+)
+from .foundation.logging import log_operation_error as _foundation_log_operation_error
 
 DEFAULT_LOG_KEEP = 5
 MAX_LOG_BYTES = 10 * 1024 * 1024
@@ -64,52 +67,13 @@ def log_operation_error(
     Operational failures retain their traceback. Wrapping a reported exception
     preserves its reporting ownership through the exception cause chain.
     """
-    expected = classify_failure(error).expected
-    level = logging.DEBUG if expected else logging.ERROR
-    if not logger.isEnabledFor(level):
-        return
-    current: BaseException | None = error
-    seen: set[int] = set()
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if getattr(current, "_bsm_failure_log_level", 0) >= level:
-            return
-        current = current.__cause__
-    error_text = str(error)
-    if (
-        error_text
-        and error_text not in message
-        and all(arg is not error and arg != error_text for arg in args)
-    ):
-        message = f"{message.rstrip('.')}: %s"
-        args = (*args, error)
-    logger.log(
-        level,
+    _foundation_log_operation_error(
+        logger,
         message,
         *args,
-        exc_info=(type(error), error, error.__traceback__) if not expected else None,
+        error=error,
+        is_expected=lambda err: classify_failure(err).expected,
     )
-    setattr(error, "_bsm_failure_log_level", level)
-
-
-class RepeatedFailureReporter:
-    """Report a retrying background failure once per minute, and its recovery."""
-
-    def __init__(self, logger: logging.Logger | logging.LoggerAdapter):
-        self.logger = logger
-        self.failures: dict[str, tuple[type[Exception], str, float]] = {}
-
-    def report(self, key: str, message: str, error: Exception) -> None:
-        now = time.monotonic()
-        previous = self.failures.get(key)
-        signature = (type(error), str(error))
-        if previous is None or previous[:2] != signature or now - previous[2] >= 60:
-            self.logger.warning(message, key, error, exc_info=True)
-            self.failures[key] = (*signature, now)
-
-    def recover(self, key: str) -> None:
-        if self.failures.pop(key, None) is not None:
-            self.logger.info("Background service recovered: %s.", key)
 
 
 class _TransportFilter(logging.Filter):

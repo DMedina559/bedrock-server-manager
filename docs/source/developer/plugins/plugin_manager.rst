@@ -1,7 +1,7 @@
 Plugin Manager
 =================
 
-.. automodule:: bedrock_server_manager.plugins.plugin_manager
+.. automodule:: bedrock_server_manager.plugins.host.plugin_manager
    :members:
    :undoc-members:
    :show-inheritance:

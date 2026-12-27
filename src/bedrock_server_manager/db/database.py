@@ -9,13 +9,18 @@ creation and lifecycle asynchronously.
 
 import asyncio
 import logging
+import sqlite3
+import weakref
 from contextlib import asynccontextmanager
 from importlib.resources import files
-from typing import AsyncGenerator
+from pathlib import Path
+from typing import Any, AsyncGenerator
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import event, inspect, text
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -25,6 +30,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from ..error import ConfigurationError
+from .protocols import MigrationConfig
 
 logger = logging.getLogger(__name__)
 
@@ -56,17 +62,31 @@ class Database:
     :ivar _tables_created: Flag indicating if tables have been created.
     """
 
-    def __init__(self, db_url: str):
+    def __init__(
+        self,
+        db_url: str,
+        *,
+        migration_config: MigrationConfig | None = None,
+    ):
         """Initialize the Database instance.
 
         :param db_url: The database connection URL.
+        :param migration_config: Optional Alembic configuration override.
         """
         self.db_url = db_url
+        self.migration_config = migration_config or MigrationConfig(
+            removed_revisions=REMOVED_PRE_4_0_REVISIONS
+        )
         self.schema_revision: str | None = None
         self.engine: AsyncEngine | None = None
         self.SessionLocal: async_sessionmaker[AsyncSession] | None = None
         self._tables_created = False
         self._init_lock: asyncio.Lock | None = None
+
+    def _alembic_ini_path(self) -> str:
+        if self.migration_config.alembic_ini_path is not None:
+            return str(self.migration_config.alembic_ini_path)
+        return str(files("bedrock_server_manager").joinpath("db/alembic.ini"))
 
     async def check_health(self) -> bool:
         """Verify a database round trip without changing stored data."""
@@ -108,9 +128,6 @@ class Database:
         connect_args = {}
         if db_url.startswith("sqlite"):
             connect_args["timeout"] = 20.0
-            from pathlib import Path
-
-            from sqlalchemy.engine import make_url
 
             db_file = make_url(self._get_sync_db_url()).database
             if db_file and db_file != ":memory:":
@@ -125,8 +142,6 @@ class Database:
         )
 
         if db_url.startswith("sqlite"):
-            import sqlite3
-            import weakref
 
             wal_configured = False
 
@@ -231,13 +246,11 @@ class Database:
 
     def _run_alembic_upgrade(self) -> None:
         """Runs synchronous Alembic migration command."""
-        from sqlalchemy import create_engine
 
         sync_url = self._get_sync_db_url()
         logging.getLogger("alembic").setLevel(logging.WARNING)
 
-        alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
-        alembic_cfg = Config(str(alembic_ini_path))
+        alembic_cfg = Config(self._alembic_ini_path())
         alembic_cfg.set_main_option("skip_logging_config", "true")
         alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
@@ -257,12 +270,8 @@ class Database:
     def _get_head_revision(self) -> str | None:
         """Return the current head revision from Alembic script directory."""
         try:
-            alembic_ini_path = files("bedrock_server_manager").joinpath(
-                "db/alembic.ini"
-            )
-            alembic_cfg = Config(str(alembic_ini_path))
+            alembic_cfg = Config(self._alembic_ini_path())
             alembic_cfg.set_main_option("skip_logging_config", "true")
-            from alembic.script import ScriptDirectory
 
             script = ScriptDirectory.from_config(alembic_cfg)
             head = script.get_current_head()
@@ -276,13 +285,11 @@ class Database:
 
     def _run_alembic_downgrade(self, revision: str = "-1") -> None:
         """Runs synchronous Alembic downgrade command."""
-        from sqlalchemy import create_engine
 
         sync_url = self._get_sync_db_url()
         logging.getLogger("alembic").setLevel(logging.WARNING)
 
-        alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
-        alembic_cfg = Config(str(alembic_ini_path))
+        alembic_cfg = Config(self._alembic_ini_path())
         alembic_cfg.set_main_option("skip_logging_config", "true")
         alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
@@ -318,44 +325,65 @@ class Database:
 
             assert self.engine is not None
 
+            sentinel = self.migration_config.sentinel_table
+
             def inspect_db_state(conn):
                 inspector = inspect(conn)
-                has_users = inspector.has_table("users")
+                has_sentinel = (
+                    inspector.has_table(sentinel) if sentinel is not None else False
+                )
                 has_version = inspector.has_table("alembic_version")
                 current_rev = None
                 if has_version:
-                    from sqlalchemy import text
-
                     res = conn.execute(text("SELECT version_num FROM alembic_version"))
                     current_rev = res.scalar_one_or_none()
-                return has_users, has_version, current_rev
+                return has_sentinel, has_version, current_rev
 
             async with self.engine.connect() as conn:
-                has_users, has_version, current_rev = await conn.run_sync(
+                has_sentinel, has_version, current_rev = await conn.run_sync(
                     inspect_db_state
                 )
 
             head_rev = self._get_head_revision()
 
             upgraded = False
-            if current_rev in REMOVED_PRE_4_0_REVISIONS:
+            if current_rev in self.migration_config.removed_revisions:
+                if self.migration_config.removed_revision_formatter is not None:
+                    msg = self.migration_config.removed_revision_formatter(
+                        str(current_rev)
+                    )
+                else:
+                    msg = (
+                        f"Database is at pre-4.0 revision '{current_rev}'. "
+                        "Direct upgrades from pre-4.0 schemas are no longer supported. "
+                        "Upgrade to Bedrock Server Manager 4.0.x first."
+                    )
+                raise ConfigurationError(msg)
+            if has_sentinel and (not has_version or not current_rev):
                 raise ConfigurationError(
-                    f"Database is at pre-4.0 revision '{current_rev}'. "
-                    "Direct upgrades from pre-4.0 schemas are no longer supported. "
-                    "Upgrade to Bedrock Server Manager 4.0.x first."
+                    self.migration_config.missing_revision_message
+                    or (
+                        "Existing database is missing Alembic revision metadata. "
+                        "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
+                    )
                 )
-            if has_users and (not has_version or not current_rev):
-                raise ConfigurationError(
-                    "Existing database is missing Alembic revision metadata. "
-                    "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
-                )
-            if not has_users or (head_rev and current_rev != head_rev):
+            if (sentinel is not None and not has_sentinel) or (
+                head_rev and current_rev != head_rev
+            ):
                 logger.info("Auto-upgrading database schema to head...")
                 await asyncio.to_thread(self._run_alembic_upgrade)
                 upgraded = True
 
             self.schema_revision = head_rev if upgraded else current_rev
             self._tables_created = True
+
+    async def ensure_metadata_tables(self, metadata: Any) -> None:
+        """Create tables for an arbitrary SQLAlchemy ``MetaData`` without Alembic."""
+        if not self.engine:
+            raise RuntimeError("Database is not initialized. Call initialize() first.")
+        async with self.engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        self._tables_created = True
 
     @asynccontextmanager
     async def session_manager(self) -> AsyncGenerator[AsyncSession, None]:

@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, Security
 
 from ...events import EventBus
 from ...events.models import EventActivityQuery, EventCatalog, EventDiagnostics
-from ..access_policy import Permission
 from ..deps.auth import require_permissions
 from ..deps.context import get_event_bus
+from ..security.access_policy import Permission
 
 router = APIRouter(
     tags=["Application Events"],

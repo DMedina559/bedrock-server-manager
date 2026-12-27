@@ -1,6 +1,6 @@
 import pytest
 
-from bedrock_server_manager.plugins.plugin_manager import PluginManager
+from bedrock_server_manager.plugins.host.plugin_manager import PluginManager
 
 
 def test_not_singleton(app_context):
@@ -50,7 +50,7 @@ async def test_synchronize_config_with_disk(db, app_context):
 
 async def test_synchronize_config_preserves_app_state(db, app_context):
     """Test disk sync and _load_config do NOT reload or wipe AppState settings or user auth state."""
-    from bedrock_server_manager.web.auth import get_jwt_secret_key
+    from bedrock_server_manager.web.security.auth import get_jwt_secret_key
 
     key_before = await get_jwt_secret_key(app_context.settings)
 
@@ -116,7 +116,7 @@ async def test_reload_plugins(app_context, plugin_factory):
 def test_event_owners_canonical_order():
     from types import SimpleNamespace
 
-    from bedrock_server_manager.plugins.plugin_manager import PluginManager
+    from bedrock_server_manager.plugins.host.plugin_manager import PluginManager
 
     fake_plugin = SimpleNamespace(
         name="My Custom Display Name",
@@ -190,7 +190,7 @@ async def test_event_dispatch_app_context_sanitization(app_context, plugin_facto
 
 async def test_topological_dependency_sorting(app_context):
     """Test inter-plugin dependency resolution sorts in correct topological order."""
-    from bedrock_server_manager.plugins.plugin_base import PluginBase
+    from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
     pm = app_context.plugin_manager
 
@@ -222,7 +222,7 @@ async def test_granular_plugin_lifecycle(db, app_context, tmp_path):
     plugin_dir = pm.plugin_dirs[0]
     plugin_file = plugin_dir / "sample_test_plugin.py"
     plugin_code = """
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 class SampleTestPlugin(PluginBase):
     version = "1.0.0"
@@ -365,7 +365,7 @@ async def test_sync_plugin_loop_unload_waits_for_worker(app_context):
     import threading
     from types import SimpleNamespace
 
-    from bedrock_server_manager.utils.threads import run_in_thread
+    from bedrock_server_manager.foundation.concurrency import run_in_thread
 
     started, released = threading.Event(), threading.Event()
 
@@ -810,8 +810,8 @@ async def test_uninstalled_plugin_prunes_orphaned_settings(app_context, ownershi
 def test_concrete_plugin_initialization_and_version_warning(app_context, caplog):
     import logging
 
-    from bedrock_server_manager.plugins.api_bridge import create_app_api
-    from bedrock_server_manager.plugins.plugin_base import PluginBase
+    from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
+    from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
     class ValidPlugin(PluginBase):
         version = "1.2.3"

@@ -7,11 +7,11 @@ from bedrock_server_manager.error import (
     OperationConflictError,
 )
 from bedrock_server_manager.services.lifecycle import LifecyclePhase
+from bedrock_server_manager.web.hosting.runtime import WebRuntime
 from bedrock_server_manager.web.middleware.auth_body import (
     AUTH_BODY_LIMIT,
     AuthBodyLimit,
 )
-from bedrock_server_manager.web.runtime import WebRuntime
 from bedrock_server_manager.web.static import CachedStaticFiles
 
 

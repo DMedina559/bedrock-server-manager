@@ -3,6 +3,6 @@
 Core Service Documentation
 ==========================
 
-.. automodule:: bedrock_server_manager.core.service
+.. automodule:: bedrock_server_manager.web.hosting.service
    :members:
    :member-order: bysource

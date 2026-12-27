@@ -74,9 +74,7 @@ async def test_list_content_files_and_timestamp(tmp_path, monkeypatch):
     def mock_find_files(*args, **kwargs):
         raise OSError("Permission denied")
 
-    monkeypatch.setattr(
-        "bedrock_server_manager.core.system.find_files", mock_find_files
-    )
+    monkeypatch.setattr("bedrock_server_manager.processes.find_files", mock_find_files)
     with pytest.raises(FileOperationError, match="Error scanning content directory"):
         await list_content_files(str(tmp_path), "worlds", [".mcworld"])
 
@@ -113,7 +111,7 @@ def test_reentrant_async_lock_lifecycle():
 
 
 async def test_progress_scope_nesting_and_noop():
-    from bedrock_server_manager.utils.progress import progress_scope, report_stage
+    from bedrock_server_manager.foundation.progress import progress_scope, report_stage
 
     # No active reporter is a safe no-op
     await report_stage("ignored")
@@ -139,8 +137,8 @@ async def test_progress_scope_nesting_and_noop():
 
 
 async def test_run_async_and_reentrant_lock_timeout():
+    from bedrock_server_manager.foundation.concurrency import run_in_thread
     from bedrock_server_manager.utils.general import run_async
-    from bedrock_server_manager.utils.threads import run_in_thread
 
     async def _sample():
         return "done"

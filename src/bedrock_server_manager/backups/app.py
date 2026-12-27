@@ -14,12 +14,14 @@ import stat
 import tarfile
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
 from securetar import SecureTarArchive, SecureTarHeader
+from sqlalchemy.engine.url import make_url
 
 from ..config.const import get_installed_version
 from ..credentials import (
@@ -39,9 +41,8 @@ from ..db.backup import (
 )
 from ..db.database import Database
 from ..error import BSMError, ConfigurationError
-from ..utils.general import run_async
-from ..web.process import check_bsm_offline
-from .archive import (
+from ..foundation.concurrency import run_async
+from .kernel.archive import (
     ARCHIVE_BUFFER_SIZE,
     COMPRESSION_LEVELS,
     MAX_BYTES,
@@ -55,7 +56,7 @@ from .archive import (
     publish_archive,
     safe_name,
 )
-from .models import (
+from .kernel.models import (
     APP_COMPONENTS,
     APP_PREFIXES,
     AppBackupFile,
@@ -65,7 +66,8 @@ from .models import (
     AppDrillResult,
     BackupHeader,
 )
-from .space import ensure_free_space
+from .kernel.protocols import OfflineChecker, get_default_offline_checker
+from .kernel.space import ensure_free_space
 
 logger = logging.getLogger(__name__)
 
@@ -142,9 +144,33 @@ class AppBackupCatalog:
         self.save(data)
 
 
-def assert_bsm_offline(config_dir: str, data_dir: str, db_url: str) -> None:
+check_bsm_offline: OfflineChecker | None = None
+
+
+def assert_bsm_offline(
+    config_dir: str,
+    data_dir: str,
+    db_url: str,
+    *,
+    offline_checker: OfflineChecker | None = None,
+) -> None:
     """Ensure BSM is offline; raise ApplicationBackupError if running."""
-    res = check_bsm_offline(config_dir, data_dir, db_url)
+    checker = (
+        offline_checker
+        if offline_checker is not None
+        else (
+            check_bsm_offline
+            if check_bsm_offline is not None
+            else get_default_offline_checker()
+        )
+    )
+    if checker is None:
+        raise ApplicationBackupError(
+            "Offline process verification is unavailable; pass an explicit "
+            "offline_checker or register the host offline checker before running "
+            "application backup or restore operations."
+        )
+    res = checker(config_dir, data_dir, db_url)
     if asyncio.iscoroutine(res):
         is_offline, pid = run_async(res)
     else:
@@ -164,7 +190,6 @@ def _compute_sha256(path: Path) -> str:
 def _sqlite_path_from_url(sync_url: str) -> Path | None:
     if not sync_url.startswith("sqlite:"):
         return None
-    from sqlalchemy.engine.url import make_url
 
     db_path = make_url(sync_url).database
     if not db_path or db_path == ":memory:":
@@ -174,7 +199,6 @@ def _sqlite_path_from_url(sync_url: str) -> Path | None:
 
 def _backup_sqlite_file(src_path: Path, dst_path: Path) -> None:
     """Create a WAL-consistent SQLite backup copy using sqlite3.Connection.backup."""
-    from contextlib import closing
 
     with (
         closing(sqlite3.connect(str(src_path))) as src_conn,
@@ -267,9 +291,11 @@ def create_app_backup(
     encrypt: bool = True,
     recovery_key: str | None = None,
     compression: str = "balanced",
+    *,
+    offline_checker: OfflineChecker | None = None,
 ) -> tuple[Path, AppBackupManifest]:
     """Create a complete, offline application backup archive with SecureTar encryption and component parity."""
-    assert_bsm_offline(config_dir, data_dir, db_url)
+    assert_bsm_offline(config_dir, data_dir, db_url, offline_checker=offline_checker)
 
     if components is None:
         selected_components: set[AppComponent] = set(APP_COMPONENTS)
@@ -875,9 +901,11 @@ def restore_app_backup(
     db_url: str,
     components: set[AppComponent] | None = None,
     recovery_key: str | None = None,
+    *,
+    offline_checker: OfflineChecker | None = None,
 ) -> AppBackupManifest:
     """Selectively restore an application backup while BSM is offline."""
-    assert_bsm_offline(config_dir, data_dir, db_url)
+    assert_bsm_offline(config_dir, data_dir, db_url, offline_checker=offline_checker)
 
     hdr = header(archive_path)
     password = resolve_backup_password(config_dir, hdr, recovery_key)

@@ -10,8 +10,8 @@ from typing import Any, Callable, TypeVar, cast, get_type_hints
 from pydantic import BaseModel, ValidationError
 
 from ..error import APIResponseValidationError
+from ..foundation.progress import report_stage
 from ..logging import log_operation_error
-from ..utils.progress import report_stage
 
 F = TypeVar("F", bound=Callable[..., Any])
 

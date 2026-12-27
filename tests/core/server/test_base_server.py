@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from bedrock_server_manager.core.bedrock_server import BedrockServer
+from bedrock_server_manager.bedrock.server_instance import BedrockServer
 from bedrock_server_manager.error import ConfigurationError, MissingArgumentError
 
 

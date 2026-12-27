@@ -169,7 +169,7 @@ async def test_extract_mcworld_rejects_absolute_target_by_default(
 
 
 def test_extract_archive_enforces_actual_decompressed_byte_limit(tmp_path, monkeypatch):
-    from bedrock_server_manager.core import files as core_files
+    from bedrock_server_manager.filesystem import operations as core_files
 
     archive_path = tmp_path / "bomb.zip"
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:

@@ -13,24 +13,24 @@ from fastapi.responses import FileResponse
 from ...api import addon as addon_api
 from ...api import application as app_api
 from ...context import AppContext
-from ...core.files import (
+from ...error import DependencyUnavailableError, UserInputError
+from ...filesystem.operations import (
     _WINDOWS_RESERVED_NAMES,
     FileSizeLimitError,
     atomic_stream_file,
     validate_archive,
 )
-from ...error import DependencyUnavailableError, UserInputError
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...models import (
     ContentCategory,
     ListAvailableAddonsRequest,
     ListAvailableWorldsRequest,
 )
-from ...utils.threads import run_in_thread
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import BaseApiResponse, ContentUploadResponse, UserResponse
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 

@@ -19,8 +19,8 @@ from ..models.diagnostics import (
     GetDiagnosticTraceRequest,
     GetDiagnosticTraceResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 
 @api_method("get_application_diagnostics", required_scope=PluginScope.DIAGNOSTICS_READ)

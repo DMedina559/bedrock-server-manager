@@ -1,6 +1,6 @@
 process
 =======
 
-.. automodule:: bedrock_server_manager.core.server.process
+.. automodule:: bedrock_server_manager.bedrock.server.process
    :members:
    :member-order: bysource

@@ -4,7 +4,7 @@ from pathlib import Path
 import aiofiles.ospath
 import pytest
 
-from bedrock_server_manager.core.server.removal import (
+from bedrock_server_manager.bedrock.server.removal import (
     delete_all_data,
     set_filesystem_permissions,
 )

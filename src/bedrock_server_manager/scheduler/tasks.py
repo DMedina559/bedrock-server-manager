@@ -6,11 +6,12 @@ import inspect
 import logging
 import re
 from dataclasses import dataclass
+from importlib import import_module
 from typing import TYPE_CHECKING, Annotated, Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from ..backups.contents import BackupComponents, BackupMode
+from ..backups.kernel.contents import BackupComponents, BackupMode
 from .runner import DeferredRun
 
 if TYPE_CHECKING:
@@ -158,7 +159,7 @@ class TaskRegistry:
         entry = self._handlers.get(name)
         if entry is None:
             return None
-        if entry.owner != "application":
+        if entry.owner != "application" and self.context is not None:
             try:
                 self.context.events.check_owner(entry.owner, entry.generation)
             except RuntimeError:
@@ -287,10 +288,9 @@ class TaskRegistry:
         failure_message: str | None = None,
     ) -> TaskDefinition:
         """Register an API method to run as a scheduled task."""
-        from importlib import import_module
 
         from ..api.contract import get_contract
-        from ..plugins.api_bridge import _api_methods, _api_registry
+        from ..plugins.bridge.api_bridge import _api_methods, _api_registry
 
         import_module("bedrock_server_manager.api")
 
@@ -348,7 +348,7 @@ class TaskRegistry:
 
         plugin_api_call = None
         if owner.startswith("plugin:"):
-            from ..plugins.api_bridge import create_app_api
+            from ..plugins.bridge.api_bridge import create_app_api
 
             self.context.events.check_owner(owner, generation)
             if resolved_api_name is not None:

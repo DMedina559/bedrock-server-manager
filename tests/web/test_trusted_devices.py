@@ -9,7 +9,7 @@ from jose import jwt
 from sqlalchemy import select, update
 
 from bedrock_server_manager.db.models import LoginSession, TrustedDevice, User
-from bedrock_server_manager.web.trusted_devices import cookie_name
+from bedrock_server_manager.web.security.trusted_devices import cookie_name
 from tests.web.helpers import login as login_request
 
 
@@ -347,7 +347,7 @@ async def test_device_limit_replaces_oldest_without_unbounded_active_grants(
 ):
     from starlette.requests import Request
 
-    from bedrock_server_manager.services.trusted_device_service import (
+    from bedrock_server_manager.services.auth.trusted_device_service import (
         MAX_DEVICES,
         FactorProof,
     )

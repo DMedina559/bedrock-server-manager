@@ -20,7 +20,7 @@ plugin event and websocket delivery path is retained.
 Configuration reads do not register missing servers, and writes require state
 and storage. Restart counters belong to ``BedrockProcessManager``.
 
-.. autoclass:: bedrock_server_manager.core.bedrock_server.BedrockServer
+.. autoclass:: bedrock_server_manager.bedrock.server_instance.BedrockServer
    :members:
    :show-inheritance:
 
@@ -32,7 +32,7 @@ portable ``.bsmbackup`` snapshots with selective restore, verification,
 retention pruning, and persistent recovery journals. Restores require a stopped
 server; API lifecycle handling stops and restarts it when requested.
 
-.. autoclass:: bedrock_server_manager.backups.server.UnifiedServerBackups
+.. autoclass:: bedrock_server_manager.backups.server.unified.UnifiedServerBackups
    :members:
 
 Software operations
@@ -40,8 +40,8 @@ Software operations
 
 Install, update, permission setup, and deletion are standalone operations.
 
-.. automodule:: bedrock_server_manager.core.server.software
+.. automodule:: bedrock_server_manager.bedrock.server.software
    :members: is_update_needed, install_or_update
 
-.. automodule:: bedrock_server_manager.core.server.removal
+.. automodule:: bedrock_server_manager.bedrock.server.removal
    :members: set_filesystem_permissions, delete_all_data

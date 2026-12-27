@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ..error import ServerStartError
 from ..events.operations import report_operation_stage
-from .progress import report_stage
+from ..foundation.progress import report_stage
 
 if TYPE_CHECKING:
     from ..config.settings import Settings

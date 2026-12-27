@@ -6,7 +6,7 @@ from bedrock_server_manager.models.settings import (
     GetGlobalSettingRequest,
     SetCustomGlobalSettingRequest,
 )
-from bedrock_server_manager.plugins.api_bridge import create_app_api
+from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
 
 
 async def test_plugin_api_calls_real_settings_and_persistence(
@@ -122,7 +122,7 @@ async def test_runtime_lifecycle_positional_options_match_protocol(
 async def test_plugin_settings_preserve_falsy_values(app_context, value):
     import logging
 
-    from bedrock_server_manager.plugins.plugin_base import PluginBase
+    from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
     plugin = PluginBase(
         "settings",
@@ -145,7 +145,7 @@ async def test_plugin_task_bridge_runs_actual_server_api(
 ):
     import logging
 
-    from bedrock_server_manager.plugins.plugin_base import PluginBase
+    from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
     class AutostartPlugin(PluginBase):
         permissions = ["servers:lifecycle"]

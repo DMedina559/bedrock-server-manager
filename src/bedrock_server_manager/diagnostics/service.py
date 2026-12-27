@@ -11,9 +11,10 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 from uuid import uuid4
 
+from ..error import DependencyUnavailableError, UserInputError
 from ..events.models import EventActivityQuery, EventDiagnostics, EventSubscriptions
 from ..events.operations import OperationActivity, OperationActivityQuery
-from ..logging import RepeatedFailureReporter
+from ..foundation.logging import RepeatedFailureReporter
 from .activity import (
     RecentOutcomes,
     bound_event_activity,
@@ -21,12 +22,12 @@ from .activity import (
     bound_subscriptions,
 )
 from .health import summarize_health
-from .history import DiagnosticHistoryStore
 from .models import (
     CollectionDiagnostics,
     DiagnosticActivity,
     DiagnosticData,
     DiagnosticEnvironment,
+    DiagnosticFinding,
     DiagnosticIssue,
     DiagnosticOptions,
     DiagnosticRecord,
@@ -42,13 +43,22 @@ from .models import (
     RegistryDiagnostics,
     TasksDiagnostics,
 )
+from .protocols import DiagnosticHistoryProtocol
 from .sampling import HealthSampler
 
 Provider = Callable[[], Coroutine[Any, Any, DiagnosticData]]
+HealthEvaluator = Callable[[DiagnosticSection], list[DiagnosticFinding]]
 
 
 class Diagnostics:
-    def __init__(self, history: DiagnosticHistoryStore, options: DiagnosticOptions):
+    def __init__(
+        self,
+        history: DiagnosticHistoryProtocol,
+        options: DiagnosticOptions,
+        *,
+        app_version: str | None = None,
+        frontend_version: str | None = None,
+    ):
         self.instance_id = uuid4().hex
         self.started_at = time.time()
         self.history = history
@@ -57,17 +67,25 @@ class Diagnostics:
         self.stage_started_at: float | None = None
         self.stage_started_monotonic: float | None = None
         self.stage_timeout_seconds: float | None = None
-        from .. import __version__
+        if app_version is None:
+            from .. import __version__
+
+            resolved_app_version = __version__
+        else:
+            resolved_app_version = app_version
 
         self.environment = DiagnosticEnvironment(
-            backend_version=__version__,
+            backend_version=resolved_app_version,
             python_version=platform.python_version(),
             operating_system=platform.system(),
         )
-        try:
-            self.environment.frontend_version = version("bsm-frontend")
-        except PackageNotFoundError:
-            pass
+        if frontend_version is not None:
+            self.environment.frontend_version = frontend_version
+        else:
+            try:
+                self.environment.frontend_version = version("bsm-frontend")
+            except PackageNotFoundError:
+                pass
         self.event_activity_provider: Callable[
             [EventActivityQuery], EventDiagnostics | None
         ] = lambda query: None
@@ -108,15 +126,33 @@ class Diagnostics:
         self._subscriber_wake: asyncio.Event | None = None
         self.subscriber_notifier: Callable[[], Coroutine[Any, Any, None]] | None = None
         self.subscriber_interval_seconds: float = 3.0
+        self._evaluators: dict[str, tuple[str, HealthEvaluator]] = {}
 
     def register(
-        self, name: str, provider: Provider, *, owner: str = "application"
+        self,
+        name: str,
+        provider: Provider,
+        *,
+        owner: str = "application",
+        evaluator: HealthEvaluator | None = None,
     ) -> None:
         try:
             self._register(name, provider, owner=owner)
+            if evaluator is not None:
+                self._evaluators[name] = (owner, evaluator)
         except ValueError:
             self.provider_rejections += 1
             raise
+
+    def register_evaluator(
+        self,
+        name: str,
+        evaluator: HealthEvaluator,
+        *,
+        owner: str = "application",
+    ) -> None:
+        """Attach a custom health evaluator for a diagnostic section name."""
+        self._evaluators[name] = (owner, evaluator)
 
     def _register(
         self, name: str, provider: Provider, *, owner: str = "application"
@@ -162,6 +198,9 @@ class Diagnostics:
         self._last_snapshot = None
 
     def remove_owner(self, owner: str) -> None:
+        for eval_name, (eval_owner, _) in list(self._evaluators.items()):
+            if eval_owner == owner:
+                del self._evaluators[eval_name]
         for name, (registered, _) in list(self._providers.items()):
             if registered == owner:
                 del self._providers[name]
@@ -280,8 +319,70 @@ class Diagnostics:
             rejected=self.provider_rejections,
         )
 
+    def _summarize(
+        self,
+        sections: list[DiagnosticSection],
+        collection: CollectionDiagnostics,
+    ) -> DiagnosticSummary:
+        base = summarize_health(sections, collection)
+        if not self._evaluators:
+            return base
+        extra_findings: list[DiagnosticFinding] = []
+        for section in sections:
+            entry = self._evaluators.get(section.name)
+            if entry is None:
+                continue
+            eval_owner, evaluator = entry
+            try:
+                produced = evaluator(section)
+                if not isinstance(produced, list) or not all(
+                    isinstance(item, DiagnosticFinding) for item in produced
+                ):
+                    raise TypeError(
+                        "Diagnostic evaluator must return list[DiagnosticFinding]"
+                    )
+                extra_findings.extend(produced)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Diagnostic evaluator for '%s' (owner '%s') failed",
+                    section.name,
+                    eval_owner,
+                    exc_info=True,
+                )
+                extra_findings.append(
+                    DiagnosticFinding(
+                        subsystem=section.name,
+                        owner=eval_owner,
+                        issue=DiagnosticIssue(
+                            code="evaluator_failed",
+                            severity="warning",
+                            message="Diagnostic health evaluator failed.",
+                        ),
+                    )
+                )
+        if not extra_findings:
+            return base
+        combined = [*base.findings, *extra_findings]
+        status = base.status
+        if any(
+            finding.issue.severity in {"error", "critical"}
+            for finding in extra_findings
+        ):
+            status = "unavailable"
+        elif status in {"ok", "unknown"} and any(
+            finding.issue.severity == "warning" for finding in extra_findings
+        ):
+            status = "degraded"
+        return base.model_copy(
+            update={
+                "status": status,
+                "findings": combined[:100],
+                "truncated": base.truncated or len(combined) > 100,
+            }
+        )
+
     def summary(self, sections: list[DiagnosticSection]) -> DiagnosticSummary:
-        return summarize_health(sections, self.collection_snapshot())
+        return self._summarize(sections, self.collection_snapshot())
 
     def _unavailable(
         self, name: str, owner: str, started: float, code: str
@@ -590,7 +691,7 @@ class Diagnostics:
                 )
             result.collection = self.collection_snapshot()
             result.recent = self.recent.snapshot()
-            result.summary = summarize_health(result.sections, result.collection)
+            result.summary = self._summarize(result.sections, result.collection)
             return result
         except Exception as error:
             self.collection.failures += 1
@@ -602,7 +703,6 @@ class Diagnostics:
 
     async def _snapshot(self, subsystem: str | None = None) -> DiagnosticSnapshot:
         if not self.accepting:
-            from ..error import DependencyUnavailableError
 
             raise DependencyUnavailableError("Diagnostics collection is closed")
         if self._lock.locked() and self._last_snapshot is not None:
@@ -632,7 +732,6 @@ class Diagnostics:
                 self._lock.acquire(), timeout=self.options.provider_timeout_seconds * 2
             )
         except TimeoutError as error:
-            from ..error import DependencyUnavailableError
 
             raise DependencyUnavailableError(
                 "Diagnostics collection is busy"
@@ -764,7 +863,6 @@ class Diagnostics:
         self, correlation_id: str, *, limit: int = 100, cursor: str | None = None
     ) -> DiagnosticTrace:
         """Read correlated live and retained metadata without operation inputs."""
-        from ..error import UserInputError
 
         if not correlation_id or len(correlation_id) > 160:
             raise UserInputError(
@@ -877,7 +975,7 @@ class Diagnostics:
             not history.available or not runs.available
         ):
             snapshot.collection.status = "degraded"
-        snapshot.summary = summarize_health(snapshot.sections, snapshot.collection)
+        snapshot.summary = self._summarize(snapshot.sections, snapshot.collection)
         return DiagnosticReport(snapshot=snapshot, history=history, runs=runs)
 
     def start(self) -> None:

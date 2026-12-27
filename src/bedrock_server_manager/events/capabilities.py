@@ -9,6 +9,8 @@ from typing import Any, Callable
 from pydantic import BaseModel
 
 from .bus import EventBus, _callback_identity
+from .models import EventCatalog, EventDefinition
+from .operations import operation_source
 
 
 def create_event_capabilities(
@@ -134,7 +136,6 @@ def create_event_capabilities(
             or len(name) > 160
         ):
             raise ValueError("Plugin operations must use the plugin namespace")
-        from .operations import operation_source
 
         with (
             operation_source(event_owner),
@@ -218,7 +219,6 @@ def create_event_capabilities(
         if action == "observe":
             return typed_listener(*args, observer=True, **kwargs)
         if action == "catalog":
-            from .models import EventCatalog
 
             return EventCatalog(
                 events=[
@@ -307,7 +307,6 @@ def create_event_capabilities(
             bus.unsubscribe(args[0], owner=event_owner)
             return None
         if action == "define":
-            from .models import EventDefinition
 
             name, model = args
             if (

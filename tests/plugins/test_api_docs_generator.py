@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from bedrock_server_manager.plugins.api_bridge import create_app_api
+from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
 
 
 def _load_formatter():

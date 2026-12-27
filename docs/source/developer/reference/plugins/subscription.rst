@@ -1,6 +1,6 @@
 subscription
 ============
 
-.. automodule:: bedrock_server_manager.plugins.subscription
+.. automodule:: bedrock_server_manager.plugins.sdk.subscription
    :members:
    :member-order: bysource

@@ -10,10 +10,21 @@ Key Principles:
 
 from pydantic import BaseModel
 
+from .foundation.errors import CancelledError as _FoundationCancelledError
+from .foundation.errors import ConfigurationError as _FoundationConfigurationError
+from .foundation.errors import ConflictError as _FoundationConflictError
+from .foundation.errors import FileSystemError as _FoundationFileSystemError
+from .foundation.errors import NetworkError as _FoundationNetworkError
+from .foundation.errors import ProcessError as _FoundationProcessError
+from .foundation.errors import ResourceNotFoundError as _FoundationResourceNotFoundError
+from .foundation.errors import StorageError as _FoundationStorageError
+from .foundation.errors import SubsystemError
+from .foundation.errors import ValidationError as _FoundationValidationError
+
 # --- Base Exception ---
 
 
-class BSMError(Exception):
+class BSMError(SubsystemError):
     """Base class for all custom exceptions in this project."""
 
     pass
@@ -22,11 +33,11 @@ class BSMError(Exception):
 # --- Primary Exception Categories ---
 
 
-class APICancelledError(BSMError):
+class APICancelledError(BSMError, _FoundationCancelledError):
     """An API operation was canceled by a plugin before execution."""
 
 
-class FileError(BSMError):
+class FileError(BSMError, _FoundationFileSystemError):
     """Base for errors related to file or directory operations."""
 
     pass
@@ -38,31 +49,31 @@ class ServerError(BSMError):
     pass
 
 
-class ConfigurationError(BSMError):
+class ConfigurationError(BSMError, _FoundationConfigurationError):
     """Base for errors related to configuration files or values."""
 
     pass
 
 
-class StorageError(BSMError):
+class StorageError(BSMError, _FoundationStorageError):
     """Base for errors related to database persistence or storage transactions."""
 
     pass
 
 
-class SystemError(BSMError):
+class SystemError(BSMError, _FoundationProcessError):
     """Base for errors related to interactions with the host operating system."""
 
     pass
 
 
-class NetworkError(BSMError):
+class NetworkError(BSMError, _FoundationNetworkError):
     """Base for errors related to network connectivity."""
 
     pass
 
 
-class UserInputError(BSMError, ValueError):
+class UserInputError(BSMError, _FoundationValidationError):
     """Base for errors caused by invalid user input. Inherits from ``ValueError`` for
     broader compatibility.
     """
@@ -70,11 +81,11 @@ class UserInputError(BSMError, ValueError):
     pass
 
 
-class ResourceNotFoundError(BSMError, LookupError):
+class ResourceNotFoundError(BSMError, _FoundationResourceNotFoundError):
     """A requested domain resource does not exist."""
 
 
-class OperationConflictError(BSMError):
+class OperationConflictError(BSMError, _FoundationConflictError):
     """An operation conflicts with the current domain state."""
 
 

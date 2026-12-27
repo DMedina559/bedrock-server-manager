@@ -5,7 +5,7 @@ from httpx2 import ASGITransport, AsyncClient
 from bedrock_server_manager.context import AppContext
 from bedrock_server_manager.db.models import User as UserModel
 from bedrock_server_manager.error import StorageError
-from bedrock_server_manager.web.auth import create_access_token
+from bedrock_server_manager.web.security.auth import create_access_token
 
 
 async def test_api_login_flows_and_cookies(

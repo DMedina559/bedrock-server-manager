@@ -8,9 +8,12 @@ import pytest
 from click.testing import CliRunner
 
 from bedrock_server_manager.__main__ import create_cli_app
-from bedrock_server_manager.backups.archive import safe_name
+from bedrock_server_manager.backups.kernel.archive import safe_name
 from bedrock_server_manager.error import BackupRestoreError
-from bedrock_server_manager.plugins.files import read_plugin_json, write_plugin_json
+from bedrock_server_manager.plugins.host.files import (
+    read_plugin_json,
+    write_plugin_json,
+)
 
 
 def test_portable_paths_reject_unsafe_names():
@@ -238,7 +241,7 @@ async def test_disk_exhaustion_never_replaces_destination(
 ):
     from collections import namedtuple
 
-    import bedrock_server_manager.backups.server as module
+    import bedrock_server_manager.backups.server.unified as module
 
     server = populated_server
     archive = await server.backups.create_snapshot()
@@ -327,7 +330,7 @@ async def test_periodic_verification_detects_corrupt_archive(populated_server):
 async def test_locked_file_failure_preserves_restore_data(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups.recovery import RestoreJournal
+    from bedrock_server_manager.backups.server.recovery import RestoreJournal
 
     server = populated_server
     snapshot = await server.backups.create_snapshot()
@@ -413,7 +416,7 @@ async def test_safety_archive_preserves_replaced_inactive_world(populated_server
 async def test_safety_metadata_failure_after_commit_reports_restored_data(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups.catalog import BackupCatalog
+    from bedrock_server_manager.backups.server.catalog import BackupCatalog
 
     server = populated_server
     await server.settings.set("backups.verify_after_create", True)
@@ -544,10 +547,11 @@ def test_multithreaded_spool_only_capture_skips_staging_materialization(
 ):
     import hashlib
 
-    from bedrock_server_manager.backups import server as backup_server
-    from bedrock_server_manager.backups.spool import CaptureSpool
+    from bedrock_server_manager.backups.kernel import staging as backup_staging
+    from bedrock_server_manager.backups.kernel.spool import CaptureSpool
+    from bedrock_server_manager.backups.server import unified as backup_server
 
-    monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
+    monkeypatch.setattr(backup_staging, "SMALL_FILE_BUFFER_LIMIT", 4096)
 
     source = tmp_path / "src_world"
     (source / "empty_dir").mkdir(parents=True)
@@ -611,10 +615,11 @@ def test_multithreaded_copy_source_size_limits_truncates_small_and_large_files(
 ):
     import hashlib
 
-    from bedrock_server_manager.backups import server as backup_server
-    from bedrock_server_manager.backups.spool import CaptureSpool
+    from bedrock_server_manager.backups.kernel import staging as backup_staging
+    from bedrock_server_manager.backups.kernel.spool import CaptureSpool
+    from bedrock_server_manager.backups.server import unified as backup_server
 
-    monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
+    monkeypatch.setattr(backup_staging, "SMALL_FILE_BUFFER_LIMIT", 4096)
 
     source = tmp_path / "world"
     source.mkdir()
@@ -667,8 +672,8 @@ def test_multithreaded_copy_source_cancellation_and_error_propagation(
 ):
     import threading
 
-    from bedrock_server_manager.backups import server as backup_server
-    from bedrock_server_manager.backups.spool import CaptureSpool
+    from bedrock_server_manager.backups.kernel.spool import CaptureSpool
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     source = tmp_path / "many"
     source.mkdir()
@@ -716,7 +721,7 @@ def test_multithreaded_copy_source_cancellation_and_error_propagation(
 async def test_snapshot_capture_spools_all_components_without_materializing_contents(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups import server as backup_server
+    from bedrock_server_manager.backups.server import unified as backup_server
 
     server = populated_server
     observed_staging_entries: list[list[Path]] = []
@@ -749,13 +754,13 @@ async def test_general_io_workers_setting_controls_backup_and_restore_concurrenc
 ):
     from pydantic import ValidationError
 
-    from bedrock_server_manager.backups import server as backup_server
-    from bedrock_server_manager.state.settings import GeneralSettings
-    from bedrock_server_manager.utils.io import (
+    from bedrock_server_manager.backups.server import unified as backup_server
+    from bedrock_server_manager.foundation.io import (
         DEFAULT_IO_WORKERS,
         MAX_IO_WORKERS,
         resolve_io_workers,
     )
+    from bedrock_server_manager.state.settings import GeneralSettings
 
     assert GeneralSettings().io_workers == 0
     assert resolve_io_workers(0) == DEFAULT_IO_WORKERS
@@ -818,11 +823,11 @@ async def test_general_io_workers_setting_controls_backup_and_restore_concurrenc
 def test_extract_archive_and_atomic_world_archive_concurrent(tmp_path, workers):
     import zipfile
 
-    from bedrock_server_manager.core.files import (
+    from bedrock_server_manager.filesystem.operations import (
         atomic_world_archive,
         extract_archive,
     )
-    from bedrock_server_manager.utils.io import copy_tree_concurrent
+    from bedrock_server_manager.foundation.io import copy_tree_concurrent
 
     source = tmp_path / "world_src"
     (source / "empty_sub").mkdir(parents=True)
@@ -862,7 +867,7 @@ def test_extract_archive_and_atomic_world_archive_concurrent(tmp_path, workers):
 def test_extract_archive_concurrent_enforces_size_limit_and_bytesio(tmp_path):
     import zipfile
 
-    from bedrock_server_manager.core.files import extract_archive
+    from bedrock_server_manager.filesystem.operations import extract_archive
 
     # In-memory BytesIO ZipFile falls back cleanly to sequential extraction
     buf = io.BytesIO()

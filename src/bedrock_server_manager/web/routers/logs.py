@@ -30,9 +30,6 @@ from ...models.logs import (
     UpdateLoggingConfigRequest,
 )
 from ...utils.server import core_validate_server_name_format
-from ..access_metadata import describe_access
-from ..access_policy import Permission
-from ..authorization import server_collection
 from ..deps import get_app_context
 from ..deps.auth import (
     no_store,
@@ -40,8 +37,11 @@ from ..deps.auth import (
     require_permissions,
     require_recent_interactive,
 )
-from ..log_streamer import LogHistoryPage
+from ..realtime.log_streamer import LogHistoryPage
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
+from ..security.authorization import server_collection
 
 router = APIRouter(
     prefix="/api/logs",

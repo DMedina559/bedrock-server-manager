@@ -1,10 +1,13 @@
 """Transactional scheduler definitions, cursors, and bounded attempt history."""
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
+from ...error import UserInputError
 from ..models import Schedule, ScheduleRun
+from ..protocols import clear_lease, has_active_lease, schedule_activation
 
 
 class SchedulerRepository:
@@ -65,7 +68,6 @@ class SchedulerRepository:
                     )
                 )
             elif row.configuration != config:
-                from ...scheduler.runner import has_active_lease
 
                 row.configuration = config
                 previous_state = dict(row.state)
@@ -80,9 +82,8 @@ class SchedulerRepository:
 
     @staticmethod
     def _activation(config):
-        from ...scheduler.runner import activation
 
-        return activation(config)
+        return schedule_activation(config)
 
     async def mutate(self, name, callback):
         """Serialize cursor transitions with configuration changes and deletion."""
@@ -110,7 +111,6 @@ class SchedulerRepository:
 
     async def histories(self, names, limit=20):
         """Fetch bounded histories in one query, including on SQLite and MySQL."""
-        from sqlalchemy import func
 
         names = list(names)
         if not names:
@@ -160,7 +160,6 @@ class SchedulerRepository:
         return result
 
     async def delete(self, name):
-        from ...scheduler.runner import has_active_lease
 
         async with self._write((name,)) as session:
             row = await session.get(Schedule, name)
@@ -168,7 +167,6 @@ class SchedulerRepository:
                 has_active_lease(row.state)
                 or (row.state.get("status") == "running" and not row.state.get("lease"))
             ):
-                from ...error import UserInputError
 
                 raise UserInputError(
                     "Wait for the active schedule run to finish before removing it"
@@ -192,7 +190,6 @@ class SchedulerRepository:
             row.state = dict(value)
 
     async def run(self, name, slot, *, run_id, status, correlation_id=None, error=None):
-        from datetime import datetime, timezone
 
         stamp = datetime.now(timezone.utc).isoformat()
         async with self._write((name,)) as session:
@@ -298,13 +295,11 @@ class SchedulerRepository:
                 .scalars()
                 .all()
             )
-            from datetime import datetime, timezone
 
             for row in rows:
                 row.status = "interrupted"
                 row.finished_at = datetime.now(timezone.utc).isoformat()
                 row.error = "Application stopped before the task completed."
-            from ...scheduler.runner import clear_lease
 
             schedules = (await session.execute(select(Schedule))).scalars().all()
             for row in schedules:

@@ -70,7 +70,7 @@ async def test_monitor_restarts_crashed_child_and_isolates_failures(
     child.kill()
     await child.wait()
     manager = app_context.bedrock_process_manager
-    from bedrock_server_manager.core.server.process import system_process
+    from bedrock_server_manager.bedrock.server.process import system_process
 
     publishing_pid = asyncio.Event()
     release_pid = asyncio.Event()

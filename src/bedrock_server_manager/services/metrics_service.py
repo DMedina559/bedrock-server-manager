@@ -13,15 +13,15 @@ from typing import TYPE_CHECKING, Any, Callable
 import psutil
 
 from ..diagnostics.models import MetricsDiagnostics
+from ..foundation.concurrency import run_in_thread
+from ..foundation.revision import revision_clock
 from ..logging import RepeatedFailureReporter
 from ..models.system import MetricsSample, MetricsSnapshot, ServerMetrics
-from ..state.revision import revision_clock
-from ..utils.threads import run_in_thread
 
 if TYPE_CHECKING:
+    from ..bedrock.server_instance import BedrockServer
     from ..context import AppContext
-    from ..core.bedrock_server import BedrockServer
-    from ..web.websocket_manager import ConnectionManager
+    from ..web.realtime.websocket_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
 _UNSET = object()

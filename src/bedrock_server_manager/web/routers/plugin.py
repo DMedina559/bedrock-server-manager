@@ -17,7 +17,7 @@ from fastapi import (
 
 from ...api import plugins as plugins_api
 from ...context import AppContext
-from ...core.files import DEFAULT_PLUGIN_UPLOAD_BYTES, FileSizeLimitError
+from ...filesystem.operations import DEFAULT_PLUGIN_UPLOAD_BYTES, FileSizeLimitError
 from ...models import (
     DeletePluginResponse,
     GetPluginSettingsRequest,
@@ -39,16 +39,16 @@ from ...models import (
     TriggerExternalAppEventResponse,
     UpdatePluginSettingsRequest,
 )
-from ...plugins.installer import delete_user_plugin, install_uploaded_plugin
-from ..access_metadata import describe_access
-from ..access_policy import Permission
-from ..authorization import server_collection
+from ...plugins.host.installer import delete_user_plugin, install_uploaded_plugin
 from ..deps import get_app_context
 from ..deps.auth import require_context_permission, require_permissions
 from ..schemas import (
     PluginPagesResponse,
     UserResponse,
 )
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
+from ..security.authorization import server_collection
 
 # bedrock_server_manager/web/routers/plugin.py
 

@@ -6,7 +6,8 @@ import logging
 
 import aiofiles.ospath
 
-from ..backups.models import BackupCreated
+from ..backups.kernel.models import BackupCreated
+from ..backups.server.assurance import cleanup_destination, recovery_drill
 from ..context import AppContext
 from ..error import (
     BackupRestoreError,
@@ -14,6 +15,7 @@ from ..error import (
 )
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
+from ..foundation.progress import report_stage
 from ..models.backup_restore import (
     BackupHealthResponse,
     CleanupBackupDestinationRequest,
@@ -40,8 +42,8 @@ from ..models.backup_restore import (
     SnapshotReuseRequest,
     SnapshotReuseResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 logger = logging.getLogger(__name__)
 
@@ -187,8 +189,8 @@ async def restore_server_snapshot(
     request: RestoreSnapshotRequest, *, app_context: AppContext
 ) -> RestoreSnapshotResponse:
     """Apply a reviewed restore and keep restart failures separate from data recovery."""
-    from ..api.server import start_server, stop_server
     from ..models import StartServerRequest, StopServerRequest
+    from .server import start_server, stop_server
 
     server = app_context.get_server(request.server_name, require_installation=False)
 
@@ -260,7 +262,6 @@ async def delete_server_backup(
     request: DeleteSnapshotRequest, *, app_context: AppContext
 ) -> ManageSnapshotResponse:
     """Delete an unprotected local backup archive for a server."""
-    from ..utils.progress import report_stage
 
     await report_stage("Deleting backup")
     backups = app_context.get_server(
@@ -286,7 +287,6 @@ async def manage_server_snapshot(
         request.server_name, require_installation=False
     ).backups
     key = request.recovery_key.get_secret_value() if request.recovery_key else None
-    from ..utils.progress import report_stage
 
     await report_stage(
         {
@@ -309,7 +309,6 @@ async def manage_server_snapshot(
     elif request.action == "delete":
         await backups.delete_snapshot(request.backup_id)
     elif request.action == "drill":
-        from ..backups.assurance import recovery_drill
 
         await recovery_drill(backups, request.backup_id, key)
     elif request.action == "annotate":
@@ -329,9 +328,10 @@ async def prepare_backup_copy(
     request: PrepareBackupCopyRequest, *, app_context: AppContext
 ) -> PrepareBackupCopyResponse:
     """Install a stopped destination and publish a port-remapped archive for review."""
-    from ..backups.clone import prepare_copy
+    from ..backups.server.clone import prepare_copy
+    from .install import install_new_server
 
-    return await prepare_copy(request, app_context)
+    return await prepare_copy(request, app_context, server_installer=install_new_server)
 
 
 @api_method("can_reuse_server_backup", required_scope=PluginScope.BACKUPS_READ)
@@ -368,7 +368,6 @@ async def cleanup_backup_destination(
     request: CleanupBackupDestinationRequest, *, app_context: AppContext
 ) -> CleanupBackupDestinationResponse:
     """Preview external copy cleanup, or apply an unchanged reviewed plan."""
-    from ..backups.assurance import cleanup_destination
 
     backups = app_context.get_server(
         request.server_name, require_installation=False
@@ -383,7 +382,7 @@ async def download_backup_recovery_report(
     request: ListSnapshotsRequest, *, app_context: AppContext
 ) -> RecoveryReportResponse:
     """Export allowlisted recovery evidence without file paths or secret values."""
-    from ..backups.reports import recovery_report
+    from ..backups.server.reports import recovery_report
 
     server = app_context.get_server(request.server_name, require_installation=False)
     return RecoveryReportResponse(report=await recovery_report(server.backups))

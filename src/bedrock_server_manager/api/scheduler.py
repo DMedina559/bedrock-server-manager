@@ -9,8 +9,8 @@ from ..models.scheduler import (
     ListSchedulesResponse,
     SaveScheduleRequest,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 
 @api_method("list_schedules", required_scope=PluginScope.SCHEDULER_READ)

@@ -1,7 +1,7 @@
 import pytest
 
+from bedrock_server_manager.bedrock.server_instance import BedrockServer
 from bedrock_server_manager.context import AppContext
-from bedrock_server_manager.core.bedrock_server import BedrockServer
 from bedrock_server_manager.state.app_state import AppState
 
 

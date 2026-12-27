@@ -6,7 +6,7 @@ from ...error import DependencyUnavailableError
 from ...failures import classify_failure
 from ...models.common import APIErrorResponse, ErrorEnvelope
 from ...services.lifecycle import LifecyclePhase
-from ..runtime import WebRuntime
+from ..hosting.runtime import WebRuntime
 from .ingress import route_path
 
 _EXEMPT_LIFECYCLE_PATHS = frozenset({"/api/runtime/shutdown", "/api/runtime/restart"})

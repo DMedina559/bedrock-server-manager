@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from bedrock_server_manager.cli.database import database
-from bedrock_server_manager.utils.threads import run_in_thread
+from bedrock_server_manager.foundation.concurrency import run_in_thread
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ async def test_backup_failure_preserves_original_error(
 
 async def test_database_upgrade_blocks_when_bsm_running(invoke_database, monkeypatch):
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.check_bsm_offline",
+        "bedrock_server_manager.web.hosting.process.check_bsm_offline",
         lambda *args, **kwargs: (False, 12345),
     )
     result = await invoke_database("upgrade", "--yes")
@@ -130,7 +130,7 @@ async def test_database_restore_blocks_when_bsm_running(
     backup = tmp_path / "backup.json"
     backup.write_text("{}")
     monkeypatch.setattr(
-        "bedrock_server_manager.web.process.check_bsm_offline",
+        "bedrock_server_manager.web.hosting.process.check_bsm_offline",
         lambda *args, **kwargs: (False, 12345),
     )
     result = await invoke_database("restore", "--input", str(backup))

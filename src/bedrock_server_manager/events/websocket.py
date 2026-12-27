@@ -2,9 +2,8 @@
 
 from typing import Any, Protocol
 
-from ..models.common import DeliveryResult
 from .bus import EventBus
-from .models import EventEnvelope
+from .models import DeliveryResult, EventEnvelope
 
 
 class TopicPublisher(Protocol):

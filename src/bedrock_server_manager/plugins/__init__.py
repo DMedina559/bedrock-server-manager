@@ -1,18 +1,50 @@
-# bedrock_server_manager/plugins/__init__.py
-from ..credentials.generators import GeneratedSecret, generated_secret
-from ..events import CancellableEvent
-from .api_bridge import AppAPI, api_method
-from .app_event import app_event
-from .decorators import (
-    data_provider,
-    diagnostic_provider,
-    scheduled_task,
-)
-from .files import PluginFileStat
-from .plugin_base import PluginBase
-from .plugin_manager import PluginManager
-from .scopes import PluginScope
-from .task_loop import task_loop
+"""Public plugin exports load lazily so importing plugins.sdk does not load plugins.host."""
+
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..credentials.generators import GeneratedSecret as GeneratedSecret
+    from ..credentials.generators import generated_secret as generated_secret
+    from ..events import CancellableEvent as CancellableEvent
+    from .bridge.api_bridge import AppAPI as AppAPI
+    from .bridge.api_bridge import api_method as api_method
+    from .host.files import PluginFileStat as PluginFileStat
+    from .host.plugin_manager import PluginManager as PluginManager
+    from .sdk.app_event import app_event as app_event
+    from .sdk.decorators import data_provider as data_provider
+    from .sdk.decorators import diagnostic_provider as diagnostic_provider
+    from .sdk.decorators import scheduled_task as scheduled_task
+    from .sdk.plugin_base import PluginBase as PluginBase
+    from .sdk.scopes import PluginScope as PluginScope
+    from .sdk.task_loop import task_loop as task_loop
+
+_EXPORTS: dict[str, tuple[str, str]] = {
+    "GeneratedSecret": ("..credentials.generators", "GeneratedSecret"),
+    "generated_secret": ("..credentials.generators", "generated_secret"),
+    "CancellableEvent": ("..events", "CancellableEvent"),
+    "AppAPI": (".bridge.api_bridge", "AppAPI"),
+    "api_method": (".bridge.api_bridge", "api_method"),
+    "PluginFileStat": (".host.files", "PluginFileStat"),
+    "PluginManager": (".host.plugin_manager", "PluginManager"),
+    "app_event": (".sdk.app_event", "app_event"),
+    "data_provider": (".sdk.decorators", "data_provider"),
+    "diagnostic_provider": (".sdk.decorators", "diagnostic_provider"),
+    "scheduled_task": (".sdk.decorators", "scheduled_task"),
+    "PluginBase": (".sdk.plugin_base", "PluginBase"),
+    "PluginScope": (".sdk.scopes", "PluginScope"),
+    "task_loop": (".sdk.task_loop", "task_loop"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name not in _EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = _EXPORTS[name]
+    value = getattr(import_module(module_name, __name__), attr_name)
+    globals()[name] = value
+    return value
+
 
 __all__ = [
     "PluginBase",

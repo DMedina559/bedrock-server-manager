@@ -2,8 +2,8 @@ import pyotp
 from sqlalchemy import update
 
 from bedrock_server_manager.db.models import LoginSession
+from bedrock_server_manager.web.hosting.runtime import WebRunOptions, WebRuntime
 from bedrock_server_manager.web.main import create_server
-from bedrock_server_manager.web.runtime import WebRunOptions, WebRuntime
 
 
 def attach_runtime(app_context, test_app):

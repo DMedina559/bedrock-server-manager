@@ -1953,6 +1953,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
+  "description": "Immutable delivery outcome counts for transport and event observers.",
   "properties": {
     "failed": {
       "default": 0,
@@ -6738,6 +6739,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 
 ```json
 {
+  "description": "Lifecycle phase for an application or managed subsystem.",
   "enum": [
     "starting",
     "ready",
@@ -12647,6 +12649,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
+  "description": "Owned storage write and reload telemetry without querying the database.",
   "properties": {
     "active": {
       "default": 0,

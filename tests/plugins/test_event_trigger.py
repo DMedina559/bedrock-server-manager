@@ -94,7 +94,7 @@ async def test_delayed_plugin_callback_preserves_original_event_revision(
     import asyncio
     import json
 
-    from bedrock_server_manager.state.revision import revision_clock
+    from bedrock_server_manager.foundation.revision import revision_clock
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -164,7 +164,7 @@ class Canceller(PluginBase):
 
 
 async def test_event_subscription_scope_sync_async_and_reentry():
-    from bedrock_server_manager.plugins.subscription import EventSubscriptionScope
+    from bedrock_server_manager.plugins.sdk.subscription import EventSubscriptionScope
 
     cleaned: list[str] = []
 

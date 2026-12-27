@@ -15,12 +15,12 @@ from ...models import (
     GetSystemAndAppInfoResponse,
 )
 from ...services.lifecycle import LifecyclePhase
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
-from ..runtime import WebRuntime
+from ..hosting.runtime import WebRuntime
 from ..schemas import UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 from .runtime import HEALTH_ACCESS, require_health_access
 
 logger = logging.getLogger(__name__)

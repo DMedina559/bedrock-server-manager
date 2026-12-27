@@ -3,7 +3,7 @@
 Miscellaneous Core Documentation
 ================================
 
-.. autofunction:: bedrock_server_manager.core.downloader.prune_old_downloads
+.. autofunction:: bedrock_server_manager.bedrock.downloader.prune_old_downloads
 
 Logging
 -------

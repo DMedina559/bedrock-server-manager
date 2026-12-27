@@ -1,9 +1,10 @@
 import asyncio
 import logging
+from pathlib import Path
 
+from ..bedrock.server.software import install_or_update, is_update_needed
 from ..context import AppContext
-from ..core.server.software import install_or_update, is_update_needed
-from ..error import UserInputError
+from ..error import IncompleteOperationError, UserInputError
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
 from ..models.install import (
@@ -12,8 +13,8 @@ from ..models.install import (
     UpdateServerRequest,
     UpdateServerResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils.preparation import preparation_stage
 from .server import server_lifecycle_manager
 
@@ -33,7 +34,6 @@ async def install_new_server(
     plugin_name: str | None = None,
 ) -> InstallNewServerResponse:
     """Installs a new server instance."""
-    from pathlib import Path
 
     server_name = request.server_name
     target_version = request.target_version
@@ -148,7 +148,6 @@ async def update_server(
                     app_context=app_context,
                 )
             if backup.status != "success":
-                from ..error import IncompleteOperationError
 
                 raise IncompleteOperationError(
                     "Pre-update backup did not complete.", backup

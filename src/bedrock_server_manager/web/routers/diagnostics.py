@@ -19,9 +19,9 @@ from ...models.diagnostics import (
     GetDiagnosticRunsResponse,
     GetDiagnosticTraceResponse,
 )
-from ..access_policy import Permission
 from ..deps.auth import require_permissions
 from ..deps.context import get_app_context
+from ..security.access_policy import Permission
 
 router = APIRouter(
     prefix="/api/diagnostics",

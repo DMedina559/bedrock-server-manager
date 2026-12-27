@@ -10,7 +10,6 @@ from zipfile import ZipFile
 import pytest
 from aiohttp import web
 
-from bedrock_server_manager.core.system import base as system_base
 from bedrock_server_manager.error import InternetConnectivityError, UserInputError
 from bedrock_server_manager.marketplace.credentials import (
     has_source_token,
@@ -31,10 +30,11 @@ from bedrock_server_manager.marketplace.service import (
     DEFAULT_MARKETPLACE_SOURCE_NAME,
     DEFAULT_MARKETPLACE_SOURCE_REPO,
 )
+from bedrock_server_manager.processes import base as system_base
 
 STANDALONE_TEMPLATE = '''"""Sample marketplace plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class MarketSamplePlugin(PluginBase):
@@ -50,7 +50,7 @@ class MarketSamplePlugin(PluginBase):
 
 PACKAGE_INIT_TEMPLATE = '''"""Sample marketplace package plugin."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class MarketPackagePlugin(PluginBase):
@@ -926,7 +926,10 @@ def test_credential_storage_lazy_dir_and_internal_symlink_rejection(tmp_path):
     # Create a real credential and a symlink pointing to it inside the same directory.
     save_source_token(tmp_path, "real_src", "secret-token")
     symlink_path = creds_dir / "alias_src.json"
-    symlink_path.symlink_to(creds_dir / "real_src.json")
+    try:
+        symlink_path.symlink_to(creds_dir / "real_src.json")
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host.")
 
     with pytest.raises(ConfigurationError):
         load_source_token(tmp_path, "alias_src")

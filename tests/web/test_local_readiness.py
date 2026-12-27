@@ -6,9 +6,9 @@ import pytest
 from httpx2 import ASGITransport, AsyncClient
 
 from bedrock_server_manager.config import get_installed_version
-from bedrock_server_manager.web.control import ControlFiles
-from bedrock_server_manager.web.process import WebProcessPaths, read_control
-from bedrock_server_manager.web.runtime import WebRuntime
+from bedrock_server_manager.web.hosting.control import ControlFiles
+from bedrock_server_manager.web.hosting.process import WebProcessPaths, read_control
+from bedrock_server_manager.web.hosting.runtime import WebRuntime
 from tests.web.helpers import attach_runtime
 
 

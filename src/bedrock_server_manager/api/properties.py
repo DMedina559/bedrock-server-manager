@@ -1,3 +1,5 @@
+import aiofiles
+
 from ..context import AppContext
 from ..events import trigger_event
 from ..models.properties import (
@@ -10,8 +12,8 @@ from ..models.properties import (
     ValidatePropertyValueRequest,
     ValidatePropertyValueResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from .server import server_lifecycle_manager
 
 
@@ -20,7 +22,6 @@ async def get_properties(
     request: GetPropertiesRequest, *, app_context: AppContext
 ) -> GetPropertiesResponse:
     """Return the current server properties for a given server."""
-    import aiofiles
 
     server = app_context.get_server(request.server_name)
     properties = await server.properties.get_server_properties()
@@ -38,7 +39,6 @@ async def get_raw_properties(
     request: GetRawPropertiesRequest, *, app_context: AppContext
 ) -> GetRawPropertiesResponse:
     """Read the complete properties document without parsing its keys or comments."""
-    import aiofiles
 
     server = app_context.get_server(request.server_name)
     async with aiofiles.open(
@@ -53,7 +53,7 @@ def validate_property_value(
     request: ValidatePropertyValueRequest,
 ) -> ValidatePropertyValueResponse:
     """Validates a specific server property value before it gets applied."""
-    from ..core.server.properties import (
+    from ..bedrock.server.properties import (
         validate_property_value as _core_validate_property_value,
     )
 
@@ -70,7 +70,7 @@ async def set_properties(
     request: SetPropertiesRequest, *, app_context: AppContext
 ) -> SetPropertiesResponse:
     """Set one or multiple server properties for a given server."""
-    from ..core.server.properties import _validate_properties_payload
+    from ..bedrock.server.properties import _validate_properties_payload
 
     server_name = request.server_name
     properties_to_update = request.properties_to_update

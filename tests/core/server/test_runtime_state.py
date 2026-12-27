@@ -46,7 +46,7 @@ async def test_running_probe_replaces_stale_process_identity(
     server.process._process = SimpleNamespace(pid=111, returncode=0)
     recovered = SimpleNamespace(pid=222)
     monkeypatch.setattr(
-        "bedrock_server_manager.core.server.process.system_process.get_verified_bedrock_process",
+        "bedrock_server_manager.bedrock.server.process.system_process.get_verified_bedrock_process",
         AsyncMock(return_value=recovered),
     )
     assert await server.is_running()
@@ -60,8 +60,8 @@ async def test_running_probe_replaces_stale_process_identity(
 async def test_failed_start_reaps_child_and_closes_handles(
     real_bedrock_server, monkeypatch, failure_type
 ):
-    from bedrock_server_manager.core.system import process
     from bedrock_server_manager.error import ServerStartError
+    from bedrock_server_manager.processes import process
 
     server = real_bedrock_server
     observed = {}

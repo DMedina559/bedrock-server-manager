@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from ..logging import log_operation_error
+from ..foundation.logging import log_operation_error
 from .engine import occurrences, signature
 
 LEASE_TTL_SECONDS = 3600
@@ -112,6 +112,7 @@ async def run_schedule(
     reconcile=None,
     moment=None,
     check_contention=True,
+    is_busy=None,
 ):
     """Claim against the latest definition before invoking any external effect."""
     now = moment or datetime.now(timezone.utc)
@@ -163,19 +164,25 @@ async def run_schedule(
             ]
             return None
         # Claiming is short and transactional. Long work never holds a DB lock.
-        if check_contention and (
-            server.operation_lock.locked() or server.operation_lock.waiting
-        ):
-            record.update(
-                slot=slot,
-                occurrence_at=occurrence.isoformat(),
-                manual=manual,
-                status="deferred",
-                blocked_reason="server_busy",
-                begun=record.get("begun", False) if same else False,
-                attempts=record.get("attempts", 0) if same else 0,
-            )
-            return None
+        if check_contention:
+            if is_busy is not None:
+                busy = bool(is_busy())
+            elif hasattr(server, "operation_lock"):
+                lock = server.operation_lock
+                busy = bool(lock.locked() or getattr(lock, "waiting", False))
+            else:
+                busy = False
+            if busy:
+                record.update(
+                    slot=slot,
+                    occurrence_at=occurrence.isoformat(),
+                    manual=manual,
+                    status="deferred",
+                    blocked_reason="server_busy",
+                    begun=record.get("begun", False) if same else False,
+                    attempts=record.get("attempts", 0) if same else 0,
+                )
+                return None
         attempts = record.get("attempts", 0) if same else 0
         record.update(
             slot=slot,

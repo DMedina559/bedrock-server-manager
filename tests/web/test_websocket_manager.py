@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from bedrock_server_manager.web.realtime.websocket_manager import ConnectionManager
 from bedrock_server_manager.web.schemas import UserResponse
-from bedrock_server_manager.web.websocket_manager import ConnectionManager
 
 
 @pytest.fixture
@@ -153,8 +153,8 @@ async def test_account_change_revokes_socket_before_delivery():
     from unittest.mock import AsyncMock
 
     from bedrock_server_manager.state.models import UserInfoState
+    from bedrock_server_manager.web.realtime.websocket_manager import ConnectionManager
     from bedrock_server_manager.web.schemas.users import UserResponse
-    from bedrock_server_manager.web.websocket_manager import ConnectionManager
 
     user = UserInfoState(id=1, username="owner", role="admin")
     manager = ConnectionManager(user_provider=lambda name: user)
@@ -213,7 +213,7 @@ async def test_stalled_websocket_send_disconnects():
 async def test_each_received_frame_refreshes_once_and_never_reuses_another_frame(
     socket_user, mock_websocket
 ):
-    from bedrock_server_manager.web.authorization import Authorization
+    from bedrock_server_manager.web.security.authorization import Authorization
 
     authorization = Authorization(
         user_id=socket_user.id,

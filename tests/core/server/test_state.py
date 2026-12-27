@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
-from bedrock_server_manager.core.bedrock_server import BedrockServer
+from bedrock_server_manager.bedrock.server_instance import BedrockServer
 from bedrock_server_manager.error import ConfigurationError
 
 

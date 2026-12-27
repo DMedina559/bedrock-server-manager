@@ -7,9 +7,11 @@ import copy
 import json
 from typing import TYPE_CHECKING, Any, Dict, Optional, cast
 
-from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
-from pydantic_core import PydanticUndefined, to_jsonable_python
+from pydantic import BaseModel, JsonValue, ValidationError
+from pydantic_core import PydanticUndefined
 
+from ..error import UserInputError
+from ..plugins.sdk.settings import prune_dropped_fields
 from ..state.models import PluginInfoState
 from ..state.updates import UNSET, PluginUpdate, Unset
 from ..utils.server import valid_server_names
@@ -19,16 +21,7 @@ if TYPE_CHECKING:
     from ..state.app_state import AppState
 
 
-def _json_settings(value):
-    if isinstance(value, SecretStr):
-        return value.get_secret_value()
-    if isinstance(value, BaseModel):
-        return _json_settings(value.model_dump(mode="python"))
-    if isinstance(value, dict):
-        return {key: _json_settings(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_settings(item) for item in value]
-    return to_jsonable_python(value)
+from ..foundation.serialization import to_plain_json_data as _json_settings
 
 
 class PluginService:
@@ -51,7 +44,6 @@ class PluginService:
         storage.custom_settings_validator = self.validate_custom
 
     def _models(self, scope: str) -> dict[str, type[BaseModel]]:
-        from ..error import UserInputError
 
         if scope not in ("plugin", "global", "server"):
             raise UserInputError("Unknown plugin settings scope")
@@ -62,7 +54,6 @@ class PluginService:
         }[scope]
 
     def _server(self, server_name):
-        from ..error import UserInputError
 
         record = self.state.servers.get(server_name) if server_name else None
         if record is None:
@@ -70,7 +61,6 @@ class PluginService:
         return record
 
     def get_settings(self, name: str, scope="plugin", server_name=None) -> dict:
-        from ..error import UserInputError
 
         model = self._models(scope).get(name)
         if scope == "plugin":
@@ -88,7 +78,6 @@ class PluginService:
             raise UserInputError("Plugin settings namespace must contain an object")
         values = copy.deepcopy(raw)
         if model is not None:
-            from ..plugins.settings import prune_dropped_fields
 
             values, _ = prune_dropped_fields(model, values)
             for key, field in model.model_fields.items():
@@ -124,7 +113,6 @@ class PluginService:
     def validate_settings(
         self, name: str, values: dict, scope="plugin", server_name=None
     ) -> dict:
-        from ..error import UserInputError
 
         model = self._models(scope).get(name)
         if model is None:
@@ -156,7 +144,6 @@ class PluginService:
             ) from error
 
     def validate_custom(self, scope, before, after, server_name=None):
-        from ..error import UserInputError
         from ..state.models import json_equal
 
         checked = copy.deepcopy(after)
@@ -178,7 +165,6 @@ class PluginService:
         if scope != "plugin":
             # Validate before entering the normal storage transaction; the boundary
             # validates again against the latest committed namespace.
-            from ..error import UserInputError
 
             if self._models(scope).get(name) is None:
                 raise UserInputError("Plugin does not declare this settings scope")
@@ -289,7 +275,6 @@ class PluginService:
         scope="plugin",
         server_name=None,
     ) -> None:
-        from ..error import UserInputError
 
         if key is None:
             if not isinstance(value, dict):

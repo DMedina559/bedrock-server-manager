@@ -26,7 +26,11 @@ plugin system.
 import asyncio
 import logging
 import os
+from pathlib import Path
 from typing import Optional
+
+import aiofiles.os
+import aiofiles.ospath
 
 from ..context import AppContext
 from ..error import FileOperationError
@@ -41,8 +45,8 @@ from ..models.world import (
     ResetWorldRequest,
     ResetWorldResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils import get_timestamp
 from .server import server_lifecycle_manager
 
@@ -80,7 +84,6 @@ async def export_world(
     server_name = request.server_name
     export_dir = request.export_dir
     if plugin_name is not None and export_dir:
-        from pathlib import Path
 
         content_base = app_context.settings.get("paths.content")
         if not content_base:
@@ -119,7 +122,6 @@ async def export_world(
                 )
             effective_export_dir = os.path.join(content_base_dir, "worlds")
         logger.debug("Initiating world export for '%s'", server_name)
-        import aiofiles.os
 
         await aiofiles.os.makedirs(effective_export_dir, exist_ok=True)
         world_name_str = await server.get_world_name()
@@ -162,7 +164,6 @@ async def import_world(
     selected_file_path = request.selected_file_path
     stop_start_server = request.stop_start_server
     if plugin_name is not None:
-        from pathlib import Path
 
         content_base = app_context.settings.get("paths.content")
         if not content_base:
@@ -197,7 +198,6 @@ async def import_world(
             selected_filename,
             stop_start_server,
         )
-        import aiofiles.ospath
 
         if not await aiofiles.ospath.isfile(selected_file_path):
             raise FileNotFoundError(

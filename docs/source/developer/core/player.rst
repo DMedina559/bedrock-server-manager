@@ -3,6 +3,6 @@
 Core Player Documentation
 =========================
 
-.. automodule:: bedrock_server_manager.core.player
+.. automodule:: bedrock_server_manager.bedrock.player
    :members:
    :member-order: bysource

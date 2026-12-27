@@ -204,14 +204,16 @@ for complete examples, visibility rules, and deadlines.
 
 Use the unified `.bsmbackup` snapshot APIs on `self.api.backup_restore` (`create_server_backup`, `list_server_snapshots`, `plan_server_restore`, and `restore_server_snapshot`) for backup and restore integrations. Legacy backup creation, listing, and restore functions have been removed. Creation returns a compact receipt with included components, file count, size, encryption status, and warnings. Use `inspect_server_backup` to retrieve the full manifest and file inventory.
 
-Use the shared validated `BackupComponents` type instead of copying component names into a plugin:
+Use the shared validated `BackupComponents` type from the top-level public SDK surface instead of copying component names or importing internal subpackages into a plugin:
 
 ```python
 from pydantic import BaseModel, Field
-from bedrock_server_manager.backups.contents import BackupComponents, DEFAULT_COMPONENTS
+from bedrock_server_manager import BackupComponents, DEFAULT_COMPONENTS
 
 class PluginSettings(BaseModel):
     components: BackupComponents = Field(default_factory=lambda: list(DEFAULT_COMPONENTS))
 ```
+
+Prefer top-level `from bedrock_server_manager import ...` exports (`PluginBase`, `PluginScope`, `Permission`, `BackupComponents`, `DEFAULT_COMPONENTS`, `app_event`, `scheduled_task`, `diagnostic_provider`, `data_provider`, `task_loop`, `ExistingServerName`) over internal submodule paths (`plugins.sdk.*`, `backups.kernel.*`, `web.security.*`) so plugins remain insulated from backend subpackage reorganizations.
 
 `BackupComponents` rejects empty lists, duplicates and unsupported names. Its JSON Schema carries labels and defaults for checkbox editors. The same type is used by backup creation requests and global settings. `BackupContentSelection` provides a standalone Pydantic model with `mode` and `components` for validating selected-content preferences. Full-directory creation uses `mode="full"`; `server_directory` is only an archive/restore component.

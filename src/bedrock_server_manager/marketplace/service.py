@@ -10,31 +10,35 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
-from .. import __version__ as BSM_VERSION
-from ..core.files import (
-    DEFAULT_PLUGIN_UPLOAD_BYTES,
-    DEFAULT_THEME_UPLOAD_BYTES,
-)
-from ..core.system import base as system_base
-from ..core.themes import (
-    get_themes_dir,
-    install_theme_stream,
-    list_installed_custom_themes,
-)
 from ..error import (
     InternetConnectivityError,
     OperationConflictError,
     ResourceNotFoundError,
     UserInputError,
 )
-from ..plugins.installer import install_uploaded_plugin
-from ..utils.threads import run_in_thread
+from ..filesystem.operations import (
+    DEFAULT_PLUGIN_UPLOAD_BYTES,
+    DEFAULT_THEME_UPLOAD_BYTES,
+)
+from ..foundation.concurrency import run_in_thread
+from ..processes import base as system_base
 from .credentials import (
     delete_source_token,
     load_source_token,
     save_source_token,
+)
+from .helpers import (  # noqa: F401
+    DEFAULT_CATALOG_CACHE_TTL_SECONDS,
+    DEFAULT_MARKETPLACE_SOURCE_NAME,
+    DEFAULT_MARKETPLACE_SOURCE_REPO,
+    MAX_CONCURRENT_SOURCE_SYNCS,
+    _as_utc,
+    _credential_scope_key,
+    _installation_to_dict,
+    _is_default_source,
+    _source_matches_snapshot,
+    _source_to_dict,
 )
 from .models import (
     CatalogPluginEntry,
@@ -43,103 +47,30 @@ from .models import (
     SourceSnapshot,
     SourceType,
 )
-from .providers import (
-    GitHubSourceProvider,
-    HttpCatalogSourceProvider,
-    LocalSourceProvider,
-    MarketplaceSourceProvider,
+from .protocols import (
+    ArtifactHandlerProtocol,
+    ConnectivityChecker,
+    MarketplaceHostProtocol,
+    SourceCredentialStoreProtocol,
 )
+from .providers.base import MarketplaceSourceProvider
 from .security import is_update_available, is_version_compatible, validate_git_ref
 
 if TYPE_CHECKING:
-    from ..context import AppContext
     from ..db.models import MarketplaceInstallation, MarketplaceSource
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CATALOG_CACHE_TTL_SECONDS = 900  # 15 minutes
-MAX_CONCURRENT_SOURCE_SYNCS = 4
-DEFAULT_MARKETPLACE_SOURCE_NAME = "BSM Marketplace"
-DEFAULT_MARKETPLACE_SOURCE_REPO = "DMedina559/bsm-market"
 
+class _DefaultSourceCredentialStore:
+    def load_token(self, config_dir: str, source_id: str) -> str | None:
+        return load_source_token(config_dir, source_id)
 
-def _is_default_source(source: "MarketplaceSource | SourceSnapshot") -> bool:
-    """Return True when ``source`` is the built-in official BSM Marketplace catalog."""
-    return (
-        source.source_type == "github"
-        and source.location.strip().lower() == DEFAULT_MARKETPLACE_SOURCE_REPO.lower()
-    )
+    def save_token(self, config_dir: str, source_id: str, token: str) -> None:
+        save_source_token(config_dir, source_id, token)
 
-
-def _source_matches_snapshot(
-    current: "MarketplaceSource | None", snapshot: SourceSnapshot
-) -> bool:
-    """Return True when ``current`` still refers to the same source target as ``snapshot``."""
-    return (
-        current is not None
-        and current.source_type == snapshot.source_type
-        and current.mode == snapshot.mode
-        and current.location == snapshot.location
-    )
-
-
-def _as_utc(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _credential_scope_key(
-    source_type: str, location: str
-) -> str | tuple[str, str, int] | None:
-    """Return the security boundary key to which a source's auth token is bound."""
-    if source_type == "github":
-        return location.strip().lower()
-    if source_type == "http_catalog":
-        parsed = urlparse(location.strip())
-        scheme = parsed.scheme.lower()
-        host = (parsed.hostname or "").lower().rstrip(".")
-        port = parsed.port or (443 if scheme == "https" else 80)
-        return (scheme, host, port)
-    return None
-
-
-def _source_to_dict(source: "MarketplaceSource") -> dict[str, Any]:
-    cached = source.cached_catalog if isinstance(source.cached_catalog, list) else []
-    synced = _as_utc(source.last_synced_at)
-    return {
-        "id": source.id,
-        "name": source.name,
-        "source_type": source.source_type,
-        "mode": source.mode,
-        "location": source.location,
-        "ref": source.ref,
-        "enabled": bool(source.enabled),
-        "is_default": _is_default_source(source),
-        "allow_insecure": bool(getattr(source, "allow_insecure", False)),
-        "has_credentials": bool(source.has_credentials),
-        "plugin_count": len(cached),
-        "last_synced_at": synced.isoformat() if synced else None,
-        "last_error": source.last_error,
-    }
-
-
-def _installation_to_dict(inst: "MarketplaceInstallation") -> dict[str, Any]:
-    installed_at = _as_utc(inst.installed_at)
-    updated_at = _as_utc(inst.updated_at)
-    return {
-        "plugin_name": inst.plugin_name,
-        "source_id": inst.source_id,
-        "source_name": inst.source_name,
-        "source_plugin_id": inst.source_plugin_id,
-        "installed_version": inst.installed_version,
-        "installed_ref": inst.installed_ref,
-        "sha256": inst.sha256,
-        "installed_at": installed_at.isoformat() if installed_at else None,
-        "updated_at": updated_at.isoformat() if updated_at else None,
-    }
+    def delete_token(self, config_dir: str, source_id: str) -> None:
+        delete_source_token(config_dir, source_id)
 
 
 class MarketplaceService:
@@ -147,23 +78,49 @@ class MarketplaceService:
 
     def __init__(
         self,
-        app_context: "AppContext",
+        app_context: MarketplaceHostProtocol,
         *,
         providers: dict[str, MarketplaceSourceProvider] | None = None,
         cache_ttl_seconds: int = DEFAULT_CATALOG_CACHE_TTL_SECONDS,
+        app_version: str | None = None,
+        connectivity_check: ConnectivityChecker | None = None,
+        credential_store: SourceCredentialStoreProtocol | None = None,
+        artifact_handlers: dict[str, ArtifactHandlerProtocol] | None = None,
     ):
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
+        if app_version is not None:
+            self.app_version = app_version
+        else:
+            from .. import __version__ as bsm_version
+
+            self.app_version = bsm_version
+        self._connectivity_check = connectivity_check
+        self._credential_store: SourceCredentialStoreProtocol = (
+            credential_store
+            if credential_store is not None
+            else _DefaultSourceCredentialStore()
+        )
+        self._artifact_handlers: dict[str, ArtifactHandlerProtocol] = (
+            dict(artifact_handlers) if artifact_handlers is not None else {}
+        )
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
         self._plugin_install_lock = asyncio.Lock()
+        self._handler_locks: dict[str, asyncio.Lock] = {}
         self._seed_lock = asyncio.Lock()
         self._default_source_checked = False
         if providers is not None:
             for provider in providers.values():
                 self.register_provider(provider)
         else:
+            from .providers import (
+                GitHubSourceProvider,
+                HttpCatalogSourceProvider,
+                LocalSourceProvider,
+            )
+
             self.register_provider(LocalSourceProvider())
             self.register_provider(GitHubSourceProvider())
             self.register_provider(HttpCatalogSourceProvider())
@@ -177,6 +134,101 @@ class MarketplaceService:
     def plugin_lock(self) -> asyncio.Lock:
         """Shared lock serializing plugin installs, uploads, deletes, and provenance updates."""
         return self._plugin_install_lock
+
+    def register_handler(self, kind: str, handler: ArtifactHandlerProtocol) -> None:
+        """Register an artifact handler for ``kind`` (e.g. ``plugin``, ``theme``, or custom)."""
+        normalized = kind.strip().lower()
+        if not normalized:
+            raise UserInputError("Artifact handler kind must be non-empty.")
+        self._artifact_handlers[normalized] = handler
+
+    def get_handler(self, kind: str) -> ArtifactHandlerProtocol | None:
+        """Return the registered artifact handler for ``kind``, if any."""
+        return self._artifact_handlers.get(kind.strip().lower())
+
+    @property
+    def registered_kinds(self) -> tuple[str, ...]:
+        """Return all artifact kinds registered on this marketplace instance."""
+        return tuple(self._artifact_handlers)
+
+    def _handler_lock(self, kind: str) -> asyncio.Lock:
+        normalized = kind.strip().lower()
+        if normalized == "theme":
+            return self._theme_install_lock
+        if normalized == "plugin":
+            return self._plugin_install_lock
+        lock = self._handler_locks.get(normalized)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._handler_locks[normalized] = lock
+        return lock
+
+    def validate_item_id(self, kind: str, item_id: str) -> str:
+        """Validate ``item_id`` using the registered handler for ``kind``."""
+        handler = self.get_handler(kind)
+        if handler is not None:
+            return handler.validate_id(item_id)
+        from .catalog import validate_item_id as _default_validate_item_id
+
+        normalized = kind.strip().lower()
+        if normalized not in ("plugin", "theme"):
+            raise UserInputError(f"Unsupported artifact kind '{kind}'.")
+        return _default_validate_item_id(item_id, normalized)
+
+    def parse_catalog_manifest(
+        self,
+        payload: Any,
+        *,
+        default_kind: str = "plugin",
+        extra_sections: tuple[tuple[str, str], ...] = (),
+    ) -> list[dict[str, Any]]:
+        """Parse and validate a catalog manifest across built-in and registered custom kinds."""
+        from .catalog import extract_extensible_manifest_items
+
+        parsed: list[dict[str, Any]] = []
+        for raw, section_kind in extract_extensible_manifest_items(
+            payload, default_kind=default_kind, extra_sections=extra_sections
+        ):
+            item_kind = str(raw.get("kind") or section_kind).strip().lower()
+            raw_id = str(raw.get("id") or raw.get("plugin_id") or "").strip()
+            validated_id = self.validate_item_id(item_kind, raw_id)
+            parsed.append({**raw, "id": validated_id, "kind": item_kind})
+        return parsed
+
+    async def list_installed_for_kind(self, kind: str) -> Any:
+        """List installed artifacts for any registered ``kind``."""
+        handler = self.get_handler(kind)
+        if handler is None:
+            raise OperationConflictError(
+                f"No artifact handler is registered for kind '{kind}'."
+            )
+        return await handler.list_installed(self.app_context)
+
+    async def install_artifact(
+        self,
+        kind: str,
+        *,
+        item_id: str,
+        artifact_path: Path,
+        filename: str,
+        overwrite: bool = False,
+        max_bytes: int = DEFAULT_PLUGIN_UPLOAD_BYTES,
+    ) -> Any:
+        """Validate and install a staged artifact through the handler registered for ``kind``."""
+        handler = self.get_handler(kind)
+        if handler is None:
+            raise OperationConflictError(
+                f"No artifact handler is registered for kind '{kind}'."
+            )
+        handler.validate_id(item_id)
+        async with self._handler_lock(kind):
+            return await handler.install(
+                host=self.app_context,
+                artifact_path=artifact_path,
+                filename=filename,
+                overwrite=overwrite,
+                max_bytes=max_bytes,
+            )
 
     def _source_lock(self, source_id: str) -> asyncio.Lock:
         lock = self._source_locks.get(source_id)
@@ -200,7 +252,15 @@ class MarketplaceService:
 
     @property
     def _config_dir(self) -> str:
-        return self.app_context.settings.config_dir
+        return str(self.app_context.settings.config_dir)
+
+    async def _check_connectivity(self) -> None:
+        if self._connectivity_check is not None:
+            ok = await self._connectivity_check()
+            if not ok:
+                raise InternetConnectivityError("Internet connectivity check failed.")
+            return
+        await system_base.check_internet_connectivity()
 
     def _requires_internet(
         self, source_type: str, *, allow_insecure: bool = False
@@ -221,7 +281,7 @@ class MarketplaceService:
         """Probe internet connectivity before remote marketplace operations."""
         if not self._requires_internet(source_type, allow_insecure=allow_insecure):
             return
-        await system_base.check_internet_connectivity()
+        await self._check_connectivity()
 
     async def ensure_default_source(self) -> bool:
         """Ensure the built-in ``DMedina559/bsm-market`` source exists unless disabled in settings."""
@@ -397,7 +457,10 @@ class MarketplaceService:
         if has_token and cleaned_token is not None:
             try:
                 await run_in_thread(
-                    save_source_token, self._config_dir, source_id, cleaned_token
+                    self._credential_store.save_token,
+                    self._config_dir,
+                    source_id,
+                    cleaned_token,
                 )
             except BaseException:
                 # Roll back DB row if private credential write fails.
@@ -523,15 +586,18 @@ class MarketplaceService:
             token_changed = clear_token or cleaned_token is not None
             if token_changed:
                 previous_token = await run_in_thread(
-                    load_source_token, self._config_dir, source_id
+                    self._credential_store.load_token, self._config_dir, source_id
                 )
                 if clear_token:
                     await run_in_thread(
-                        delete_source_token, self._config_dir, source_id
+                        self._credential_store.delete_token, self._config_dir, source_id
                     )
                 elif cleaned_token is not None:
                     await run_in_thread(
-                        save_source_token, self._config_dir, source_id, cleaned_token
+                        self._credential_store.save_token,
+                        self._config_dir,
+                        source_id,
+                        cleaned_token,
                     )
 
             try:
@@ -616,14 +682,16 @@ class MarketplaceService:
                     try:
                         if previous_token is not None:
                             await run_in_thread(
-                                save_source_token,
+                                self._credential_store.save_token,
                                 self._config_dir,
                                 source_id,
                                 previous_token,
                             )
                         else:
                             await run_in_thread(
-                                delete_source_token, self._config_dir, source_id
+                                self._credential_store.delete_token,
+                                self._config_dir,
+                                source_id,
                             )
                     except Exception:
                         logger.exception(
@@ -655,7 +723,9 @@ class MarketplaceService:
                     f"Marketplace source '{source_id}' not found."
                 )
             try:
-                await run_in_thread(delete_source_token, self._config_dir, source_id)
+                await run_in_thread(
+                    self._credential_store.delete_token, self._config_dir, source_id
+                )
             except Exception:
                 logger.warning(
                     "Deleted marketplace source '%s' from DB but failed to remove token file.",
@@ -701,7 +771,9 @@ class MarketplaceService:
                 )
             provider = self.get_provider(source_snapshot.source_type)
 
-            token = await run_in_thread(load_source_token, self._config_dir, source_id)
+            token = await run_in_thread(
+                self._credential_store.load_token, self._config_dir, source_id
+            )
             now = datetime.now(timezone.utc)
             try:
                 if not _skip_connectivity_check:
@@ -768,7 +840,7 @@ class MarketplaceService:
         internet_error: str | None = None
         if enabled_remote:
             try:
-                await system_base.check_internet_connectivity()
+                await self._check_connectivity()
             except InternetConnectivityError as error:
                 internet_error = str(error) or "No internet connectivity."
                 logger.warning(
@@ -873,7 +945,7 @@ class MarketplaceService:
                 internet_error: str | None = None
                 if stale_remote:
                     try:
-                        await system_base.check_internet_connectivity()
+                        await self._check_connectivity()
                     except InternetConnectivityError as error:
                         internet_error = str(error) or "No internet connectivity."
                         logger.warning(
@@ -935,10 +1007,19 @@ class MarketplaceService:
                     (row.source_id, row_kind, row.source_plugin_id)
                 ] = row
 
-        discovered_plugins = self.app_context.plugin_manager.plugin_config
-        themes_dir_raw = self.app_context.settings.get("paths.themes")
-        installed_themes = await run_in_thread(
-            list_installed_custom_themes, themes_dir_raw
+        plugin_handler = self._artifact_handlers.get("plugin")
+        discovered_plugins = (
+            await plugin_handler.list_installed(self.app_context)
+            if plugin_handler is not None
+            else getattr(
+                getattr(self.app_context, "plugin_manager", None), "plugin_config", {}
+            )
+        )
+        theme_handler = self._artifact_handlers.get("theme")
+        installed_themes = (
+            await theme_handler.list_installed(self.app_context)
+            if theme_handler is not None
+            else {}
         )
         search_lower = search.strip().lower() if search and search.strip() else None
 
@@ -1048,7 +1129,9 @@ class MarketplaceService:
                         available_ref=entry.ref,
                     )
                 )
-                compatible = is_version_compatible(BSM_VERSION, entry.min_bsm_version)
+                compatible = is_version_compatible(
+                    self.app_version, entry.min_bsm_version
+                )
 
                 items.append(
                     {
@@ -1086,7 +1169,7 @@ class MarketplaceService:
                 )
 
         return {
-            "bsm_version": BSM_VERSION,
+            "bsm_version": self.app_version,
             "sources": source_summaries,
             "plugins": items,
         }
@@ -1151,7 +1234,7 @@ class MarketplaceService:
                     source_snapshot = SourceSnapshot.from_orm(source)
             if source_snapshot is not None:
                 token = await run_in_thread(
-                    load_source_token, self._config_dir, source_id
+                    self._credential_store.load_token, self._config_dir, source_id
                 )
         if source_snapshot is None:
             raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")
@@ -1170,11 +1253,11 @@ class MarketplaceService:
             await authorize_kind(target_entry.kind)
 
         if not force and not is_version_compatible(
-            BSM_VERSION, target_entry.min_bsm_version
+            self.app_version, target_entry.min_bsm_version
         ):
             raise UserInputError(
                 f"Item '{plugin_id}' requires BSM >= {target_entry.min_bsm_version} "
-                f"(current: {BSM_VERSION}). Pass force=true to install anyway."
+                f"(current: {self.app_version}). Pass force=true to install anyway."
             )
 
         provider = self.get_provider(source_snapshot.source_type)
@@ -1205,24 +1288,20 @@ class MarketplaceService:
                 max_bytes=max_bytes,
             )
             if target_entry.kind == "theme":
-                themes_dir = get_themes_dir(self.app_context.settings)
-
-                def _install_theme() -> str:
-                    with artifact.path.open("rb") as fh:
-                        installed_name, _, _ = install_theme_stream(
-                            themes_dir,
-                            fh,
-                            artifact.filename,
-                            overwrite=overwrite,
-                            max_bytes=max_bytes,
-                        )
-                    return installed_name
+                theme_handler = self._artifact_handlers.get("theme")
+                if theme_handler is None:
+                    raise OperationConflictError(
+                        "No theme artifact handler is registered for this marketplace."
+                    )
 
                 async with self._theme_install_lock:
-                    try:
-                        theme_name = await run_in_thread(_install_theme)
-                    except FileExistsError as error:
-                        raise OperationConflictError(str(error)) from error
+                    theme_name = await theme_handler.install(
+                        host=self.app_context,
+                        artifact_path=artifact.path,
+                        filename=artifact.filename,
+                        overwrite=overwrite,
+                        max_bytes=max_bytes,
+                    )
                     recorded_source_name = source_snapshot.name
                     async with self.app_context.storage.write_lock:
                         async with self.app_context.storage.transaction() as session:
@@ -1269,18 +1348,19 @@ class MarketplaceService:
                 }
 
             recorded_source_name = source_snapshot.name
+            plugin_handler = self._artifact_handlers.get("plugin")
+            if plugin_handler is None:
+                raise OperationConflictError(
+                    "No plugin artifact handler is registered for this marketplace."
+                )
             async with self._plugin_install_lock:
-                try:
-                    with artifact.path.open("rb") as fh:
-                        upload_result = await install_uploaded_plugin(
-                            self.app_context.plugin_manager,
-                            fh,
-                            artifact.filename,
-                            overwrite=overwrite,
-                            max_bytes=max_bytes,
-                        )
-                except FileExistsError as error:
-                    raise OperationConflictError(str(error)) from error
+                upload_result = await plugin_handler.install(
+                    host=self.app_context,
+                    artifact_path=artifact.path,
+                    filename=artifact.filename,
+                    overwrite=overwrite,
+                    max_bytes=max_bytes,
+                )
 
                 async with self.app_context.storage.write_lock:
                     async with self.app_context.storage.transaction() as session:

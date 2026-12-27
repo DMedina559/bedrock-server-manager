@@ -4,6 +4,7 @@
 import asyncio
 import logging
 import os
+from pathlib import Path
 from typing import Awaitable, Callable, TypeVar
 
 import aiofiles.ospath
@@ -36,8 +37,8 @@ from ..models.addon import (
     UpdateSubpackResponse,
 )
 from ..models.common import FailureInfo
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 from ..utils import list_content_files
 from .server import server_lifecycle_manager
 
@@ -185,7 +186,6 @@ async def import_addon(
     plugin_name: str | None = None,
 ) -> ImportAddonResponse:
     """Installs one or more addons to a specified Bedrock server in a single batch."""
-    from pathlib import Path
 
     server_name = request.server_name
     addon_file_paths = list(request.addon_file_paths)

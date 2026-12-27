@@ -12,14 +12,6 @@ from fastapi import (
 )
 
 from ...context import AppContext
-from ..access_metadata import describe_access
-from ..access_policy import ROLE_GRANTS, Permission, policy_for
-from ..authorization import (
-    NON_DELEGATABLE,
-    current_authorization,
-    read_only_preview,
-    server_collection,
-)
 from ..deps import get_app_context
 from ..deps.auth import no_store, require_permissions, require_recent_session
 from ..schemas import BaseApiResponse, UserResponse
@@ -34,6 +26,14 @@ from ..schemas.access import (
     IntegrationTokenInfo,
     SetAccountPermissions,
     SetServerAccess,
+)
+from ..security.access_metadata import describe_access
+from ..security.access_policy import ROLE_GRANTS, Permission, policy_for
+from ..security.authorization import (
+    NON_DELEGATABLE,
+    current_authorization,
+    read_only_preview,
+    server_collection,
 )
 
 router = APIRouter(tags=["Access Management"], dependencies=[Depends(no_store)])

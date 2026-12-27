@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from bedrock_server_manager.backups.assurance import (
+from bedrock_server_manager.backups.server.assurance import (
     cleanup_destination,
     maintain_assurance,
     recovery_drill,

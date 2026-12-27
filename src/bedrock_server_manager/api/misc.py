@@ -8,22 +8,23 @@ to be thread-safe.
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Optional
 
+from ..bedrock.downloader import prune_old_downloads
 from ..context import AppContext
-from ..core.downloader import prune_old_downloads
 from ..error import (
     IncompleteOperationError,
     UserInputError,
 )
 from ..events import trigger_event
+from ..foundation.concurrency import ReentrantAsyncLock
 from ..models.misc import (
     PruneDownloadCacheRequest,
     PruneDownloadCacheResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
-from ..utils.general import ReentrantAsyncLock
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,6 @@ async def prune_download_cache(
     download_dir = request.download_dir
     keep_count = request.keep_count
     if plugin_name is not None:
-        from pathlib import Path
 
         if app_context is None:
             raise PermissionError(

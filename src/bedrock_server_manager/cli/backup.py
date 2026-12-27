@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
@@ -19,8 +22,15 @@ from ..backups.app import (
     list_app_backups,
     restore_app_backup,
 )
-from ..backups.models import APP_COMPONENTS, AppComponent, AppDrillResult, BackupHeader
+from ..backups.kernel.models import (
+    APP_COMPONENTS,
+    AppComponent,
+    AppDrillResult,
+    BackupHeader,
+)
 from ..context import AppContext
+from ..error import BSMError
+from ..web.hosting import process as _web_process  # noqa: F401
 
 
 def _resolve_context_paths(ctx: click.Context) -> tuple[str, str, str]:
@@ -193,7 +203,6 @@ def _interactive_create(config_dir: str, data_dir: str, db_url: str) -> None:
     try:
         out_path = Path(output_dir_str)
         if out_path.is_dir() or not out_path.suffix:
-            from datetime import datetime, timezone
 
             ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             target_file: Path | None = out_path / f"bsm_app_backup_{ts}.bsmappbackup"
@@ -782,12 +791,9 @@ def _recovery_password_prompt(enabled: bool) -> str | None:
 )
 def extract_backup_cmd(archive: Path, destination: Path, recovery_key: bool):
     """Validate and extract a backup archive directly into a new DESTINATION directory."""
-    import os
-    import tempfile
 
-    from ..backups.archive import unpack
+    from ..backups.kernel.archive import unpack
     from ..credentials import private_directory
-    from ..error import BSMError
 
     if destination.exists():
         raise click.ClickException("Destination must not already exist.")

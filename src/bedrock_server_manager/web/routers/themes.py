@@ -18,20 +18,20 @@ from fastapi import (
 )
 
 from ...context import AppContext
-from ...core.files import (
+from ...filesystem.operations import (
     DEFAULT_THEME_UPLOAD_BYTES,
     FileSizeLimitError,
     resolve_contained_path,
 )
-from ...core.themes import (
+from ..themes import (
     STANDARD_THEMES,
     THEME_NAME_PATTERN,
     install_theme_stream,
     normalize_theme_filename,
     validate_theme_css,
 )
-from ...core.themes import get_themes_dir as _get_themes_dir_from_settings
-from ...core.themes import validate_theme_stem as _validate_theme_stem
+from ..themes import get_themes_dir as _get_themes_dir_from_settings
+from ..themes import validate_theme_stem as _validate_theme_stem
 
 __all__ = [
     "STANDARD_THEMES",
@@ -41,11 +41,9 @@ __all__ = [
     "validate_theme_css",
 ]
 from ...error import UserInputError
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...state.updates import AccountPatch
-from ...utils.threads import run_in_thread
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import (
@@ -54,6 +52,8 @@ from ..schemas import (
     ThemeUploadResponse,
     UserResponse,
 )
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
 

@@ -16,10 +16,8 @@ from fastapi import (
 from fastapi.security import APIKeyHeader, SecurityScopes
 
 from ...error import DependencyUnavailableError
-from ..access_metadata import describe_access
-from ..access_policy import Permission
 from ..deps.auth import get_current_user_optional, require_permissions
-from ..runtime import (
+from ..hosting.runtime import (
     RestartRateLimitError,
     RestartRequest,
     RestartResponse,
@@ -28,6 +26,8 @@ from ..runtime import (
     ShutdownResponse,
     WebRuntime,
 )
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
 
 router = APIRouter(prefix="/api/runtime", tags=["Runtime"])
 HEALTH_PERMISSION = Permission.HEALTH_READ

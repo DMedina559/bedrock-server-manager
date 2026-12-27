@@ -33,13 +33,13 @@ from ...models import (
     TaskAcceptedResponse,
     UpdateServerRequest,
 )
-from ..access_metadata import describe_access
-from ..access_policy import Permission
-from ..authorization import current_authorization, server_collection
 from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions, require_recent_interactive
 from ..deps.server import validate_server_registered
 from ..schemas import BaseApiResponse, UserResponse
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
+from ..security.authorization import current_authorization, server_collection
 
 # bedrock_server_manager/web/routers/server_actions.py
 

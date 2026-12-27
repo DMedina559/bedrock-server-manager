@@ -195,7 +195,8 @@ async def test_registration_peer_throttling_and_post_protection(
 ):
     """Verify peer throttling limits validation probes and protects POST from hashing/consuming."""
     monkeypatch.setattr(
-        "bedrock_server_manager.services.session_service.time.time", lambda: 2000000000
+        "bedrock_server_manager.services.auth.session_service.time.time",
+        lambda: 2000000000,
     )
     await app_context.settings.set("security.auth_peer_attempts", 10)
     token = await app_context.user_service.create_registration_token("user")

@@ -13,7 +13,7 @@ from bedrock_server_manager.api.contract import get_contract
 from bedrock_server_manager.models import APIRequest, APIResponse
 from bedrock_server_manager.models.settings import SetGlobalSettingRequest
 from bedrock_server_manager.models.web import CreateWebUiServiceRequest
-from bedrock_server_manager.plugins.api_bridge import create_app_api
+from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
 
 
 def operations():

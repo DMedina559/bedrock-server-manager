@@ -15,7 +15,6 @@ import questionary
 from ..api import web as web_api
 from ..config.const import WEB_SERVICE_WINDOWS_NAME_INTERNAL
 from ..context import AppContext
-from ..core.system.base import can_manage_services
 from ..error import BSMError, MissingArgumentError
 from ..models import (
     ActionResponse,
@@ -25,6 +24,7 @@ from ..models import (
     GetWebUiServiceStatusRequest,
     RemoveWebUiServiceRequest,
 )
+from ..processes.base import can_manage_services
 from .utils import handle_api_response as _handle_api_response
 
 logger = logging.getLogger(__name__)
@@ -453,7 +453,7 @@ def status_web_service_cli(ctx: click.Context, system_flag: bool):
 
 # --- Windows Service Support ---
 if platform.system() == "Windows":
-    from ..web.windows_service import PYWIN32_AVAILABLE, WebServerWindowsService
+    from ..web.hosting.windows_service import PYWIN32_AVAILABLE, WebServerWindowsService
 
     if PYWIN32_AVAILABLE:
         import servicemanager

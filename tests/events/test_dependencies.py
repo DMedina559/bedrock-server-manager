@@ -15,8 +15,8 @@ from bedrock_server_manager.events import (
     PlayerSnapshot,
     trigger_event,
 )
+from bedrock_server_manager.events.builtin.player import publish_player_snapshot
 from bedrock_server_manager.events.models import EventDelivery
-from bedrock_server_manager.events.player import publish_player_snapshot
 from bedrock_server_manager.models.common import DeliveryResult
 
 
@@ -173,7 +173,7 @@ for name in ("bedrock_server_manager.api", "bedrock_server_manager.plugins", "be
     assert name not in sys.modules, name
 from bedrock_server_manager import PluginBase, app_event, task_loop
 assert callable(app_event) and callable(task_loop)
-from bedrock_server_manager.plugins.api_bridge import create_app_api
+from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
 assert create_app_api("example", None).list_available_apis()
 """
     result = subprocess.run(

@@ -12,7 +12,6 @@ from bedrock_server_manager.api.web import (
     remove_web_ui_service,
 )
 from bedrock_server_manager.context import AppContext
-from bedrock_server_manager.core import service
 from bedrock_server_manager.error import BSMError, DependencyUnavailableError
 from bedrock_server_manager.models import (
     CreateWebUiServiceRequest,
@@ -21,6 +20,7 @@ from bedrock_server_manager.models import (
     GetWebUiServiceStatusRequest,
     RemoveWebUiServiceRequest,
 )
+from bedrock_server_manager.web.hosting import service
 
 
 def test_web_ui_service_api_operations(app_context: AppContext, monkeypatch):
@@ -28,28 +28,28 @@ def test_web_ui_service_api_operations(app_context: AppContext, monkeypatch):
     with patch("bedrock_server_manager.api.web.can_manage_services", return_value=True):
         with (
             patch(
-                "bedrock_server_manager.core.service.create_web_service_file"
+                "bedrock_server_manager.web.hosting.service.create_web_service_file"
             ) as mock_create,
             patch(
-                "bedrock_server_manager.core.service.enable_web_service"
+                "bedrock_server_manager.web.hosting.service.enable_web_service"
             ) as mock_enable,
             patch(
-                "bedrock_server_manager.core.service.disable_web_service"
+                "bedrock_server_manager.web.hosting.service.disable_web_service"
             ) as mock_disable,
             patch(
-                "bedrock_server_manager.core.service.remove_web_service_file",
+                "bedrock_server_manager.web.hosting.service.remove_web_service_file",
                 return_value=True,
             ) as mock_remove,
             patch(
-                "bedrock_server_manager.core.service.check_web_service_exists",
+                "bedrock_server_manager.web.hosting.service.check_web_service_exists",
                 return_value=True,
             ),
             patch(
-                "bedrock_server_manager.core.service.is_web_service_active",
+                "bedrock_server_manager.web.hosting.service.is_web_service_active",
                 return_value=True,
             ),
             patch(
-                "bedrock_server_manager.core.service.is_web_service_enabled",
+                "bedrock_server_manager.web.hosting.service.is_web_service_enabled",
                 return_value=False,
             ),
         ):

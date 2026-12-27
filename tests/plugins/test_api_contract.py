@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from bedrock_server_manager.api.contract import APIResponseValidationError
 from bedrock_server_manager.events import trigger_event
 from bedrock_server_manager.models import APIRequest, APIResponse
-from bedrock_server_manager.plugins.api_bridge import (
+from bedrock_server_manager.plugins.bridge.api_bridge import (
     _api_registry,
     api_method,
     create_app_api,

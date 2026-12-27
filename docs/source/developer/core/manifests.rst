@@ -3,6 +3,6 @@
 Core Manifests Documentation
 ============================
 
-.. automodule:: bedrock_server_manager.core.manifests
+.. automodule:: bedrock_server_manager.bedrock.manifests
    :members:
    :member-order: bysource

@@ -41,7 +41,7 @@ class DemoCredentialsPlugin(PluginBase):
 
 NO_CREDENTIAL_PLUGIN_CODE = '''"""Plugin without credentials_model."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class PlainPlugin(PluginBase):
@@ -50,7 +50,7 @@ class PlainPlugin(PluginBase):
 
 INVALID_CREDENTIAL_MODEL_CODE = '''"""Plugin with an invalid credentials_model."""
 
-from bedrock_server_manager.plugins.plugin_base import PluginBase
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
 
 
 class BrokenCredsPlugin(PluginBase):

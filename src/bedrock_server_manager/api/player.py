@@ -3,8 +3,8 @@
 
 import logging
 
+from ..bedrock.player import discover_and_store_players
 from ..context import AppContext
-from ..core.player import discover_and_store_players
 from ..error import BSMError
 from ..events import trigger_event
 from ..models.common import FailureInfo, PlayerInfo
@@ -20,8 +20,8 @@ from ..models.player import (
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
 
 logger = logging.getLogger(__name__)
 

@@ -92,7 +92,7 @@ async def test_missing_encryption_key_does_not_publish(populated_server):
 async def test_restore_failure_rolls_back_every_selected_file(
     populated_server, monkeypatch
 ):
-    from bedrock_server_manager.backups.recovery import RestoreJournal
+    from bedrock_server_manager.backups.server.recovery import RestoreJournal
 
     server = populated_server
     root = Path(server.paths.server_dir)
@@ -121,7 +121,7 @@ async def test_restore_failure_rolls_back_every_selected_file(
 async def test_interrupted_restore_recovers_before_server_start(
     populated_server, tmp_path
 ):
-    from bedrock_server_manager.backups.recovery import RestoreJournal
+    from bedrock_server_manager.backups.server.recovery import RestoreJournal
 
     server = populated_server
     properties = Path(server.paths.server_properties_path)
@@ -143,7 +143,7 @@ async def test_interrupted_restore_recovers_before_server_start(
 async def test_committed_restore_recovery_preserves_new_files(
     populated_server, tmp_path
 ):
-    from bedrock_server_manager.backups.recovery import RestoreJournal
+    from bedrock_server_manager.backups.server.recovery import RestoreJournal
 
     server = populated_server
     journal = RestoreJournal(server)

@@ -4,11 +4,14 @@ import json
 import os
 import platform
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__
+from ..events.models import EventActivityQuery
 from ..events.operations import OperationActivityQuery
-from ..state.revision import revision_clock
+from ..foundation.concurrency import worker_snapshot
+from ..foundation.revision import revision_clock
 from .history import DiagnosticHistoryStore
 from .models import (
     BackupsDiagnostics,
@@ -64,7 +67,11 @@ def _normalized_signature(payload: Any) -> str:
     )
 
 
-def configure_diagnostics(context: "AppContext") -> Diagnostics:
+def configure_diagnostics(
+    context: "AppContext",
+    *,
+    health_provider: Callable[[], Awaitable[Any]] | None = None,
+) -> Diagnostics:
     """Compose metadata providers without eagerly initializing runtime services."""
     options = DiagnosticOptions.model_validate(context.settings.get("diagnostics", {}))
     service = Diagnostics(DiagnosticHistoryStore(context.db, options), options)
@@ -96,7 +103,6 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
             if context._web_runtime is not None
             else None
         )
-        from ..utils.threads import worker_snapshot
 
         workers = worker_snapshot()
         return RuntimeDiagnostics(
@@ -167,7 +173,6 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
         return context.storage.diagnostic_snapshot()
 
     async def events():
-        from ..events.models import EventActivityQuery
 
         bus = context._events
         if bus is None:
@@ -194,7 +199,6 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
         manager = context._plugin_manager
         if manager is None:
             raise RuntimeError("Plugins not initialized")
-        from ..events.models import EventActivityQuery
 
         activity = context.events.diagnostics(EventActivityQuery(limit=1))
         owned = (
@@ -434,14 +438,9 @@ def configure_diagnostics(context: "AppContext") -> Diagnostics:
                     error,
                 )
 
-        if has_health:
-            from ..api import system as system_api
-            from ..models.system import GetApplicationHealthRequest
-
+        if has_health and health_provider is not None:
             try:
-                health_data = await system_api.get_application_health(
-                    GetApplicationHealthRequest(), app_context=context
-                )
+                health_data = await health_provider()
                 health_payload = health_data.model_dump(mode="json")
                 health_sig = _normalized_signature(health_payload)
                 changed = last_health_signature[0] != health_sig

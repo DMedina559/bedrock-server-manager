@@ -3,9 +3,15 @@
 from starlette.formparsers import MultiPartException
 from starlette.responses import JSONResponse
 
-from ...core.files import DEFAULT_CONTENT_UPLOAD_BYTES as DEFAULT_CONTENT_UPLOAD_BYTES
-from ...core.files import DEFAULT_PLUGIN_UPLOAD_BYTES as DEFAULT_PLUGIN_UPLOAD_BYTES
-from ...core.files import DEFAULT_THEME_UPLOAD_BYTES as DEFAULT_THEME_UPLOAD_BYTES
+from ...filesystem.operations import (
+    DEFAULT_CONTENT_UPLOAD_BYTES as DEFAULT_CONTENT_UPLOAD_BYTES,
+)
+from ...filesystem.operations import (
+    DEFAULT_PLUGIN_UPLOAD_BYTES as DEFAULT_PLUGIN_UPLOAD_BYTES,
+)
+from ...filesystem.operations import (
+    DEFAULT_THEME_UPLOAD_BYTES as DEFAULT_THEME_UPLOAD_BYTES,
+)
 from ...models.common import APIErrorResponse, ErrorEnvelope
 from .ingress import route_path
 

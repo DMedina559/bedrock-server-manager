@@ -6,23 +6,26 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any, Dict
 
+import aiofiles.ospath
 from pydantic import ValidationError
 
+from ..bedrock.server.removal import delete_all_data
 from ..config import API_COMMAND_BLACKLIST
 from ..context import AppContext
-from ..core.server.removal import delete_all_data
-from ..core.system import remove_pid_file_if_exists
 from ..error import (
     BlockedCommandError,
     BSMError,
     ConfigParseError,
     MissingArgumentError,
     ServerError,
+    ServerProcessError,
     ServerRunningError,
     UserInputError,
 )
 from ..events import trigger_event
 from ..events.operations import OperationName, report_operation_stage, track_operation
+from ..foundation.concurrency import run_in_thread
+from ..foundation.revision import revision_clock
 from ..logging import log_operation_error
 from ..models.logs import WaitForServerLogRequest, WaitForServerLogResponse
 from ..models.process import GetServerProcessRequest, GetServerProcessResponse
@@ -54,10 +57,9 @@ from ..models.server import (
     UpdateServerPlayerStatsRequest,
     UpdateServerPlayerStatsResponse,
 )
-from ..plugins.api_bridge import api_method
-from ..plugins.scopes import PluginScope
-from ..state.revision import revision_clock
-from ..utils.threads import run_in_thread
+from ..plugins.bridge.api_bridge import api_method
+from ..plugins.sdk.scopes import PluginScope
+from ..processes import remove_pid_file_if_exists
 
 logger = logging.getLogger(__name__)
 
@@ -317,7 +319,6 @@ async def stop_server(
             # A failed stop may leave a live process: retain its PID file.
             if stopped:
                 try:
-                    import aiofiles.ospath
 
                     pid_file_path = server.get_pid_file_path()
                     if await aiofiles.ospath.isfile(pid_file_path):
@@ -653,7 +654,6 @@ async def wait_for_server_log(
     plugin_name: str | None = None,
 ) -> WaitForServerLogResponse:
     """Wait for owned live output, bounded and cancelled with its plugin owner."""
-    from ..error import ServerProcessError
 
     run = app_context.get_server(request.server_name).process.run
     if run is None:

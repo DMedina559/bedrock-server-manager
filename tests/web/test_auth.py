@@ -3,7 +3,7 @@ import datetime
 from pathlib import Path
 
 from bedrock_server_manager.db.models import User
-from bedrock_server_manager.web.auth import (
+from bedrock_server_manager.web.security.auth import (
     authenticate_user,
     create_access_token,
     get_jwt_secret_key,

@@ -4,9 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, Securi
 
 from ...context import AppContext
 from ...db.models import User
-from ..access_metadata import describe_access
-from ..access_policy import Permission
-from ..authorization import current_authorization
 from ..deps import get_app_context
 from ..deps.auth import no_store, require_permissions, require_recent_session
 from ..schemas import BaseApiResponse, UserResponse
@@ -29,7 +26,15 @@ from ..schemas.security import (
     VerifyPasskeyAssertion,
     VerifySecurity,
 )
-from ..trusted_devices import clear_device, cookie_name, deliver_device, device_token
+from ..security.access_metadata import describe_access
+from ..security.access_policy import Permission
+from ..security.authorization import current_authorization
+from ..security.trusted_devices import (
+    clear_device,
+    cookie_name,
+    deliver_device,
+    device_token,
+)
 
 router = APIRouter(tags=["Account Security"], dependencies=[Depends(no_store)])
 

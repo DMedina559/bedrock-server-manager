@@ -3,7 +3,7 @@
 System Process Core Documentation
 =================================
 
-.. automodule:: bedrock_server_manager.core.system.process
+.. automodule:: bedrock_server_manager.processes.process
    :members:
    :undoc-members:
    :exclude-members: PSUTIL_AVAILABLE

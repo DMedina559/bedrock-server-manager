@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 from bsm_test_utils import RouteBehavior
 
-from bedrock_server_manager.context import AppContext
-from bedrock_server_manager.core.downloader import (
+from bedrock_server_manager.bedrock.downloader import (
     BedrockDownloader,
     prune_old_downloads,
 )
+from bedrock_server_manager.context import AppContext
 from bedrock_server_manager.error import InternetConnectivityError
 
 
@@ -186,7 +186,7 @@ async def test_downloader_extract_server_files_fresh_and_update(
 async def test_cancel_install_rolls_back_files_before_returning(
     app_context, tmp_path, dummy_server_zip, monkeypatch
 ):
-    from bedrock_server_manager.core.files import FileTransaction
+    from bedrock_server_manager.filesystem.operations import FileTransaction
 
     target = tmp_path / "cancel-install"
     target.mkdir()
@@ -231,7 +231,7 @@ async def test_cancel_install_rolls_back_files_before_returning(
     ],
 )
 def test_normalize_custom_zip_filename_accepts_safe_names(filename):
-    from bedrock_server_manager.core.downloader import normalize_custom_zip_filename
+    from bedrock_server_manager.bedrock.downloader import normalize_custom_zip_filename
 
     assert normalize_custom_zip_filename(filename) == filename
 
@@ -255,7 +255,7 @@ def test_normalize_custom_zip_filename_accepts_safe_names(filename):
     ],
 )
 def test_normalize_custom_zip_filename_rejects_unsafe_names(filename):
-    from bedrock_server_manager.core.downloader import normalize_custom_zip_filename
+    from bedrock_server_manager.bedrock.downloader import normalize_custom_zip_filename
     from bedrock_server_manager.error import UserInputError
 
     with pytest.raises(UserInputError):
@@ -272,13 +272,13 @@ def test_normalize_custom_zip_filename_rejects_unsafe_names(filename):
     ],
 )
 def test_parse_custom_zip_version(filename, expected):
-    from bedrock_server_manager.core.downloader import parse_custom_zip_version
+    from bedrock_server_manager.bedrock.downloader import parse_custom_zip_version
 
     assert parse_custom_zip_version(filename) == expected
 
 
 def test_validate_custom_server_zip_checks_structure_and_integrity(tmp_path: Path):
-    from bedrock_server_manager.core.downloader import validate_custom_server_zip
+    from bedrock_server_manager.bedrock.downloader import validate_custom_server_zip
     from bedrock_server_manager.error import UserInputError
 
     def _write_zip(name: str, entries: dict[str, bytes]) -> Path:
@@ -351,8 +351,8 @@ def test_atomic_stream_file_overwrite_flag_and_symlinks(tmp_path):
     import io
     import os
 
-    from bedrock_server_manager.core.files import atomic_stream_file
     from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.filesystem.operations import atomic_stream_file
 
     target = tmp_path / "archive.zip"
     written = atomic_stream_file(io.BytesIO(b"first"), target, overwrite=False)
