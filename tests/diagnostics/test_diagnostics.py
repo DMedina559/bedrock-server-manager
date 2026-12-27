@@ -531,3 +531,69 @@ async def test_diagnostic_notifier_ignores_volatile_fields_and_detects_detail_ch
     await service.notifier(changed_detail, "tick")
     assert len(broadcasts) == 1
     assert broadcasts[0][0] == "diagnostics"
+
+
+async def test_backups_diagnostics_reuses_cache_while_server_locked_and_invalidates_on_activity(
+    app_context, monkeypatch
+):
+    from bedrock_server_manager.backups.kernel.models import BackupHealth
+
+    await app_context.server_service.register_or_update_server("srv_with_backup")
+    await app_context.server_service.register_or_update_server("srv_without_backup")
+
+    srv_with = app_context.get_server("srv_with_backup", require_installation=False)
+    srv_without = app_context.get_server(
+        "srv_without_backup", require_installation=False
+    )
+
+    with_calls = 0
+    without_count = 0
+
+    async def _health_with():
+        nonlocal with_calls
+        with_calls += 1
+        return BackupHealth(count=2, total_bytes=2048, verification_interval_hours=0)
+
+    async def _health_without():
+        return BackupHealth(
+            count=without_count,
+            total_bytes=without_count * 512,
+            verification_interval_hours=0,
+        )
+
+    monkeypatch.setattr(srv_with.backups, "backup_health", _health_with)
+    monkeypatch.setattr(srv_without.backups, "backup_health", _health_without)
+
+    # Initial snapshot sees 2 servers, 1 without backup -> degraded (backup_missing)
+    snap1 = await app_context.diagnostics.snapshot("backups")
+    sec1 = next(s for s in snap1.sections if s.name == "backups")
+    assert sec1.status == "degraded"
+    assert sec1.data.servers == 2
+    assert sec1.data.without_backup == 1
+    assert with_calls == 1
+
+    # While srv_with_backup holds operation_lock, cached health is reused (no flip to ok)
+    async with srv_with.operation_lock:
+        snap2 = await app_context.diagnostics.snapshot("backups")
+        sec2 = next(s for s in snap2.sections if s.name == "backups")
+        assert sec2.status == "degraded"
+        assert sec2.data.servers == 2
+        assert sec2.data.without_backup == 1
+        assert with_calls == 1
+
+    # Emitting backup_activity invalidates the affected server's cached health immediately
+    without_count = 1
+    await app_context.events.emit(
+        "backup_activity",
+        {
+            "server_name": "srv_without_backup",
+            "backup_id": "new.bsmbackup",
+            "action": "capture",
+            "status": "completed",
+        },
+    )
+    snap3 = await app_context.diagnostics.snapshot("backups")
+    sec3 = next(s for s in snap3.sections if s.name == "backups")
+    assert sec3.status == "ok"
+    assert sec3.data.servers == 2
+    assert sec3.data.without_backup == 0

@@ -1817,3 +1817,113 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
     # Existing stale provenance must be cleared (not left pointing to v1.0.0 or the retargeted source).
     installations = await app_context.marketplace.list_installations()
     assert "retarget_plug" not in installations
+
+
+async def test_marketplace_upgrade_repairs_plugin_with_import_error_and_preserves_settings(
+    admin_auth_client, app_context, tmp_path
+):
+    """Marketplace still advertises and applies updates for installed plugins in ERROR state."""
+    plugin_template = '''"""Repairable marketplace plugin."""
+
+from pydantic import BaseModel
+from bedrock_server_manager.plugins.sdk.plugin_base import PluginBase
+
+
+class OwnCfg(BaseModel):
+    theme: str = "default"
+
+
+class RepairMarketPlugin(PluginBase):
+    """Repairable marketplace plugin."""
+
+    name = "Repair Market"
+    version = "{version}"
+    author = "BSM Dev"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
+    settings_model = OwnCfg
+    global_settings_model = OwnCfg
+    server_settings_model = OwnCfg
+
+    def on_load(self):
+        pass
+'''
+    local_dir = tmp_path / "repair_source"
+    local_dir.mkdir()
+    (local_dir / "repair_plug.py").write_text(
+        plugin_template.format(version="1.0.0"), encoding="utf-8"
+    )
+
+    created = await admin_auth_client.post(
+        "/api/marketplace/sources",
+        json={
+            "name": "Repair Source",
+            "source_type": "local",
+            "mode": "catalog",
+            "location": str(local_dir),
+            "sync_immediately": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    source_id = created.json()["source"]["id"]
+
+    # Install v1.0.0, enable it, and save plugin/global/server settings
+    inst = await admin_auth_client.post(
+        "/api/marketplace/install",
+        json={"source_id": source_id, "plugin_id": "repair_plug", "enable": True},
+    )
+    assert inst.status_code == 200, inst.text
+    assert inst.json()["enabled"] is True
+
+    await app_context.server_service.register_or_update_server("srv_market_repair")
+    loaded_plugin = app_context.plugin_manager.get_plugin("repair_plug")
+    assert loaded_plugin is not None
+    await loaded_plugin.set_plugin_settings({"theme": "dark"}, scope="plugin")
+    await loaded_plugin.set_plugin_settings({"theme": "global_dark"}, scope="global")
+    await loaded_plugin.set_plugin_settings(
+        {"theme": "server_dark"}, scope="server", server_name="srv_market_repair"
+    )
+
+    # Simulate an incompatible/broken import on disk (e.g., after a BSM refactor)
+    installed_path = app_context.plugin_manager.user_plugin_dir / "repair_plug.py"
+    installed_path.write_text(
+        "from bedrock_server_manager.removed_legacy_module import BrokenImport\n",
+        encoding="utf-8",
+    )
+    await app_context.plugin_manager.reload()
+
+    # GET /api/plugins still shows the plugin as installed, enabled, and in ERROR state
+    statuses = await admin_auth_client.get("/api/plugins")
+    assert statuses.status_code == 200
+    plug_info = statuses.json()["plugins"]["repair_plug"]
+    assert plug_info["status"] == "ERROR"
+    assert plug_info["enabled"] is True
+    assert plug_info["version"] == "1.0.0"
+
+    # Publish fixed v1.1.0 in the marketplace source and sync
+    (local_dir / "repair_plug.py").write_text(
+        plugin_template.format(version="1.1.0"), encoding="utf-8"
+    )
+    synced = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    assert synced.status_code == 200, synced.text
+
+    # Marketplace catalog must still report installed=True and update_available=True
+    catalog = await admin_auth_client.get("/api/marketplace/catalog")
+    assert catalog.status_code == 200
+    items = {p["plugin_id"]: p for p in catalog.json()["plugins"]}
+    assert items["repair_plug"]["installed"] is True
+    assert items["repair_plug"]["installed_version"] == "1.0.0"
+    assert items["repair_plug"]["update_available"] is True
+
+    # Upgrade repairs the plugin, preserves enabled=True, loads it, and keeps all settings
+    upgraded = await admin_auth_client.post("/api/marketplace/repair_plug/upgrade")
+    assert upgraded.status_code == 200, upgraded.text
+    assert upgraded.json()["version"] == "1.1.0"
+    assert upgraded.json()["enabled"] is True
+    assert app_context.plugin_manager.get_plugin_status("repair_plug") == "LOADED"
+    assert app_context.state.settings.plugin_settings["repair_plug"] == {
+        "theme": "dark"
+    }
+    assert app_context.state.settings.custom["repair_plug"] == {"theme": "global_dark"}
+    assert app_context.state.servers.get("srv_market_repair").custom["repair_plug"] == {
+        "theme": "server_dark"
+    }

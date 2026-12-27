@@ -203,6 +203,7 @@ class PluginManager:
 
         # Cache of discovered plugin classes to avoid executing modules twice on startup
         self._discovered_classes: Dict[str, Type[PluginBase]] = {}
+        self._discovery_failed_plugins: Set[str] = set()
         self._plugin_sources: Dict[str, str] = {}
         self._plugin_overrides_builtin: Set[str] = set()
         self._plugin_types: Dict[str, str] = {}
@@ -785,11 +786,69 @@ class PluginManager:
                     for updated_cfg in updated_servers.values():
                         self.state.servers.publish(updated_cfg)
 
+    def _record_discovery_failure(
+        self,
+        plugin_name: str,
+        *,
+        version: str | None = None,
+        clear_permissions: bool = False,
+    ) -> None:
+        """Preserve config and mark a discovered plugin as ERROR when import or validation fails."""
+        existing = self.plugin_config.get(plugin_name)
+        if existing is None:
+            config: Dict[str, Any] = {
+                "enabled": plugin_name in DEFAULT_ENABLED_PLUGINS,
+                "description": "",
+                "version": version or "",
+                "author": "",
+                "permissions": [],
+            }
+            self.plugin_config[plugin_name] = config
+        elif isinstance(existing, bool):
+            config = {
+                "enabled": existing,
+                "description": "",
+                "version": version or "",
+                "author": "",
+                "permissions": [],
+            }
+            self.plugin_config[plugin_name] = config
+        else:
+            config = existing
+            config.setdefault("enabled", plugin_name in DEFAULT_ENABLED_PLUGINS)
+            config.setdefault("description", "")
+            config.setdefault("author", "")
+            config.setdefault("permissions", [])
+            if version and not config.get("version"):
+                config["version"] = version
+            else:
+                config.setdefault("version", "")
+
+        if clear_permissions:
+            config["permissions"] = []
+
+        self._discovered_classes.pop(plugin_name, None)
+        if self.settings_models is not None:
+            self.settings_models.pop(plugin_name, None)
+            self.global_settings_models.pop(plugin_name, None)
+            self.server_settings_models.pop(plugin_name, None)
+            self.credentials_models.pop(plugin_name, None)
+
+        runtime_record = self._runtime_records.get(plugin_name)
+        already_discovery_errored = (
+            plugin_name in self._discovery_failed_plugins
+            and runtime_record is not None
+            and runtime_record.status == "ERROR"
+        )
+        self._discovery_failed_plugins.add(plugin_name)
+        if not already_discovery_errored:
+            self._set_runtime_status(plugin_name, "ERROR")
+
     async def _synchronize_config_with_disk(self) -> None:
         """Synchronizes the in-memory plugin configuration with the actual plugin files on disk."""
         self.plugin_config = await self._load_config()
         self._discovered_classes.clear()
-        valid_plugin_names: Set[str] = set()
+        discovered_plugin_names: Set[str] = set()
 
         def _scan_dir(directory: Path) -> List[Tuple[Path, Optional[str]]]:
             found: List[Tuple[Path, Optional[str]]] = []
@@ -882,6 +941,7 @@ class PluginManager:
         try:
             for path, override_name, source_kind, overrides_builtin in found_paths:
                 p_name = override_name if override_name else path.stem
+                discovered_plugin_names.add(p_name)
                 self._plugin_sources[p_name] = source_kind
                 if overrides_builtin:
                     self._plugin_overrides_builtin.add(p_name)
@@ -891,77 +951,84 @@ class PluginManager:
                 p_class = await run_in_thread(
                     self._get_plugin_class_from_path, path, override_name
                 )
-                if p_class:
-                    version = getattr(p_class, "version", None)
-                    if version and version != "N/A":
-                        try:
-                            permissions = sorted(
-                                plugin_permissions(p_class, validate_known=True)
-                            )
-                        except (TypeError, ValueError) as error:
-                            logger.error(
-                                "Invalid permissions for plugin '%s': %s", p_name, error
-                            )
-                            valid_plugin_names.add(p_name)
-                            existing_config = self.plugin_config.get(p_name)
-                            if not isinstance(existing_config, dict):
-                                existing_config = {
-                                    "enabled": bool(existing_config),
-                                    "version": str(version),
-                                }
-                                self.plugin_config[p_name] = existing_config
-                            existing_config["permissions"] = []
-                            self._discovered_classes.pop(p_name, None)
-                            self._set_runtime_status(p_name, "ERROR")
-                            continue
-                        self._discovered_classes[p_name] = p_class
-                        if not self._register_settings_models(p_name, p_class):
-                            valid_plugin_names.add(p_name)
-                            self._discovered_classes.pop(p_name, None)
-                            self._set_runtime_status(p_name, "ERROR")
-                            continue
-                        valid_plugin_names.add(p_name)
-                        description = (
-                            p_class.__doc__.strip()
-                            if p_class.__doc__
-                            else str(getattr(p_class, "description", "") or "").strip()
-                        )
-                        author = getattr(p_class, "author", "N/A")
-                        existing = self.plugin_config.get(p_name)
-                        enabled_val = (
-                            p_name in DEFAULT_ENABLED_PLUGINS
-                            if existing is None
-                            else (
-                                existing
-                                if isinstance(existing, bool)
-                                else existing.get("enabled", False)
-                            )
-                        )
-                        status_val = self.get_plugin_status(p_name)
-                        if status_val == "UNKNOWN":
-                            status_val = "DISABLED" if not enabled_val else "UNLOADED"
+                if not p_class:
+                    self._record_discovery_failure(p_name)
+                    continue
 
-                        if existing is None or isinstance(existing, bool):
-                            self.plugin_config[p_name] = {
-                                "enabled": enabled_val,
-                                "description": description,
-                                "version": str(version),
-                                "author": author,
-                                "permissions": permissions,
-                            }
-                        else:
-                            existing["description"] = description
-                            existing["version"] = str(version)
-                            existing["author"] = author
-                            existing["enabled"] = enabled_val
-                            existing["permissions"] = permissions
-                        self._set_runtime_status(p_name, status_val)
+                version = getattr(p_class, "version", None)
+                if not version or version == "N/A":
+                    logger.error(
+                        "Plugin '%s' is missing a valid 'version' attribute.",
+                        p_name,
+                    )
+                    self._record_discovery_failure(p_name)
+                    continue
+
+                try:
+                    permissions = sorted(
+                        plugin_permissions(p_class, validate_known=True)
+                    )
+                except (TypeError, ValueError) as error:
+                    logger.error(
+                        "Invalid permissions for plugin '%s': %s", p_name, error
+                    )
+                    self._record_discovery_failure(
+                        p_name, version=str(version), clear_permissions=True
+                    )
+                    continue
+
+                if not self._register_settings_models(p_name, p_class):
+                    self._record_discovery_failure(p_name, version=str(version))
+                    continue
+
+                self._discovered_classes[p_name] = p_class
+                was_discovery_failed = p_name in self._discovery_failed_plugins
+                self._discovery_failed_plugins.discard(p_name)
+                description = (
+                    p_class.__doc__.strip()
+                    if p_class.__doc__
+                    else str(getattr(p_class, "description", "") or "").strip()
+                )
+                author = getattr(p_class, "author", "N/A")
+                existing = self.plugin_config.get(p_name)
+                enabled_val = (
+                    p_name in DEFAULT_ENABLED_PLUGINS
+                    if existing is None
+                    else (
+                        existing
+                        if isinstance(existing, bool)
+                        else existing.get("enabled", False)
+                    )
+                )
+                status_val = self.get_plugin_status(p_name)
+                if status_val == "UNKNOWN" or (
+                    was_discovery_failed and status_val == "ERROR"
+                ):
+                    status_val = "DISABLED" if not enabled_val else "UNLOADED"
+
+                if existing is None or isinstance(existing, bool):
+                    self.plugin_config[p_name] = {
+                        "enabled": enabled_val,
+                        "description": description,
+                        "version": str(version),
+                        "author": author,
+                        "permissions": permissions,
+                    }
+                else:
+                    existing["description"] = description
+                    existing["version"] = str(version)
+                    existing["author"] = author
+                    existing["enabled"] = enabled_val
+                    existing["permissions"] = permissions
+                self._set_runtime_status(p_name, status_val)
 
             plugins_to_remove = [
-                p for p in self.plugin_config if p not in valid_plugin_names
+                p for p in self.plugin_config if p not in discovered_plugin_names
             ]
             for plugin_name in plugins_to_remove:
                 del self.plugin_config[plugin_name]
+                self._runtime_records.pop(plugin_name, None)
+                self._discovery_failed_plugins.discard(plugin_name)
                 if self.settings_models is not None:
                     self.settings_models.pop(plugin_name, None)
                     self.global_settings_models.pop(plugin_name, None)
@@ -970,7 +1037,7 @@ class PluginManager:
 
             await self._save_config()
             await self._reconcile_plugin_settings(
-                valid_plugin_names=valid_plugin_names,
+                valid_plugin_names=discovered_plugin_names,
                 removed_plugin_names=set(plugins_to_remove),
             )
         except BaseException:
@@ -1919,9 +1986,10 @@ class PluginManager:
             self.plugin_config[plugin_name]["enabled"] = False
             await self._save_config()
 
-            if unload_immediately:
+            if unload_immediately and self.get_plugin(plugin_name) is not None:
                 unloaded = await self.unload_plugin_by_name(plugin_name)
                 if not unloaded:
                     return False
-            self._set_runtime_status(plugin_name, "DISABLED")
+            if plugin_name not in self._discovery_failed_plugins:
+                self._set_runtime_status(plugin_name, "DISABLED")
             return True

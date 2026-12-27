@@ -419,6 +419,8 @@ async def install_uploaded_plugin(
                     backed_up.append((backup_dest, entry))
 
                 shutil.move(str(staged_artifact), str(installed_target))
+                plugin_manager._runtime_records.pop(plugin_name, None)
+                plugin_manager._discovery_failed_plugins.discard(plugin_name)
                 await plugin_manager._synchronize_config_with_disk()
 
                 if was_enabled:
@@ -439,6 +441,8 @@ async def install_uploaded_plugin(
                         shutil.move(str(backup_dest), str(original))
                 _clear_plugin_modules(plugin_name)
                 try:
+                    plugin_manager._runtime_records.pop(plugin_name, None)
+                    plugin_manager._discovery_failed_plugins.discard(plugin_name)
                     await plugin_manager._synchronize_config_with_disk()
                     if was_enabled and was_loaded:
                         await plugin_manager.load_plugin_by_name(plugin_name)
