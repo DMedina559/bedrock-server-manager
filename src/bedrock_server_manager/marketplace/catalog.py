@@ -11,6 +11,8 @@ from ..error import UserInputError
 from .models import CatalogPluginEntry, ItemKind
 
 MAX_CATALOG_ENTRIES = 1_000
+_KIND_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_GENERIC_ITEM_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _THEME_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _STANDARD_THEMES_LOWER = frozenset(
     {
@@ -66,6 +68,30 @@ def _validate_plugin_id(name: str) -> str:
     return name
 
 
+def normalize_item_kind(raw_kind: Any, default_kind: ItemKind = "plugin") -> ItemKind:
+    """Normalize and validate an artifact ``kind`` string."""
+    candidate = str(raw_kind or default_kind).strip().lower() or default_kind
+    if _KIND_PATTERN.fullmatch(candidate) is None:
+        raise UserInputError(
+            f"Invalid marketplace item kind '{candidate}'. "
+            "Must start with a lowercase letter and use only letters, digits, '_' or '-'."
+        )
+    return candidate
+
+
+def _validate_generic_item_id(item_id: str, kind: str) -> str:
+    if not item_id or _GENERIC_ITEM_ID_PATTERN.fullmatch(item_id) is None:
+        raise UserInputError(
+            f"Invalid {kind} identifier '{item_id}'. "
+            "Must be 1-64 characters using letters, digits, '_' or '-'."
+        )
+    if item_id.lower() in _WINDOWS_RESERVED_NAMES:
+        raise UserInputError(
+            f"Item identifier '{item_id}' is reserved and cannot be used."
+        )
+    return item_id
+
+
 def validate_item_id(
     item_id: str,
     kind: str,
@@ -77,43 +103,23 @@ def validate_item_id(
         return validator(item_id)
     if kind == "theme":
         return _validate_theme_id(item_id)
-    return _validate_plugin_id(item_id)
+    if kind == "plugin":
+        return _validate_plugin_id(item_id)
+    return _validate_generic_item_id(item_id, kind)
 
 
 def extract_manifest_items(
     payload: Any,
     *,
     default_kind: ItemKind = "plugin",
+    extra_sections: tuple[tuple[str, str], ...] = (),
 ) -> list[tuple[dict[str, Any], ItemKind]]:
-    """Normalize a BSM catalog or manifest JSON payload into ``(raw_item, default_kind)`` pairs."""
-    if isinstance(payload, list):
-        return [(item, default_kind) for item in payload if isinstance(item, dict)]
-
-    if isinstance(payload, dict):
-        has_collection_key = any(
-            key in payload for key in ("items", "plugins", "themes")
-        )
-        if has_collection_key:
-            collected: list[tuple[dict[str, Any], ItemKind]] = []
-            for key, key_default_kind in (
-                ("items", default_kind),
-                ("plugins", "plugin"),
-                ("themes", "theme"),
-            ):
-                section = payload.get(key)
-                if section is None:
-                    continue
-                if not isinstance(section, list):
-                    raise UserInputError(
-                        f"Catalog manifest key '{key}' must be a JSON list."
-                    )
-                for item in section:
-                    if isinstance(item, dict):
-                        collected.append((item, key_default_kind))
-            return collected
-        return [(payload, default_kind)]
-
-    raise UserInputError("Catalog manifest must be a JSON object or list.")
+    """Normalize a catalog or manifest JSON payload into ``(raw_item, default_kind)`` pairs."""
+    return extract_extensible_manifest_items(
+        payload,
+        default_kind=default_kind,
+        extra_sections=extra_sections,
+    )
 
 
 def extract_extensible_manifest_items(

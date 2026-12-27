@@ -20,7 +20,12 @@ from ...plugins.host.installer import (
     validate_plugin_identifier,
 )
 from ...plugins.sdk.scopes import PluginScope
-from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
+from ..catalog import (
+    deduplicate_entries,
+    extract_manifest_items,
+    normalize_item_kind,
+    validate_item_id,
+)
 from ..models import (
     ArtifactType,
     CatalogPluginEntry,
@@ -274,8 +279,7 @@ def _parse_manifest_entry(
     default_artifact: str | None = None,
     default_kind: ItemKind = "plugin",
 ) -> CatalogPluginEntry:
-    kind_raw = str(raw.get("kind") or default_kind).strip().lower()
-    kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
+    kind = normalize_item_kind(raw.get("kind"), default_kind)
     plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
     if not plugin_id:
         raise UserInputError("Manifest entry is missing 'id' / 'plugin_id'.")

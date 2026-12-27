@@ -13,7 +13,8 @@ from .security import sanitize_external_url
 
 SourceType = Literal["local", "github", "http_catalog"]
 SourceMode = Literal["catalog", "repo"]
-ItemKind = Literal["plugin", "theme"]
+ItemKind = str
+DEFAULT_ITEM_KINDS: tuple[str, ...] = ("plugin", "theme")
 ArtifactType = Literal["py", "zip", "directory", "css"]
 
 MAX_DESCRIPTION_CHARS = 4_000

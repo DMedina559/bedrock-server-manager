@@ -1001,7 +1001,9 @@ class MarketplaceService:
         for row in installations_list:
             if row.source_id:
                 row_kind: ItemKind = (
-                    "theme" if row.plugin_name.startswith("theme:") else "plugin"
+                    row.plugin_name.split(":", 1)[0]
+                    if ":" in row.plugin_name
+                    else "plugin"
                 )
                 installations_by_source_key[
                     (row.source_id, row_kind, row.source_plugin_id)
@@ -1341,6 +1343,58 @@ class MarketplaceService:
                     "permissions": [],
                     "enabled": True,
                     "message": f"Installed theme '{theme_name}' v{target_entry.version}.",
+                    "source_id": source_snapshot.id,
+                    "source_name": recorded_source_name,
+                    "source_plugin_id": target_entry.plugin_id,
+                    "sha256": artifact.sha256,
+                }
+
+            if target_entry.kind not in {"plugin", "theme"}:
+                custom_result = await self.install_artifact(
+                    target_entry.kind,
+                    item_id=target_entry.plugin_id,
+                    artifact_path=artifact.path,
+                    filename=artifact.filename,
+                    overwrite=overwrite,
+                    max_bytes=max_bytes,
+                )
+                installed_id = str(
+                    custom_result.get("item_id")
+                    or custom_result.get("plugin_name")
+                    or target_entry.plugin_id
+                )
+                recorded_source_name = source_snapshot.name
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        repo = self.app_context.storage.marketplace_repo
+                        current_source = await repo.get_source(
+                            session, source_snapshot.id
+                        )
+                        if _source_matches_snapshot(current_source, source_snapshot):
+                            assert current_source is not None
+                            recorded_source_name = current_source.name
+                            await repo.upsert_installation(
+                                session,
+                                plugin_name=f"{target_entry.kind}:{installed_id}",
+                                source_id=source_snapshot.id,
+                                source_name=recorded_source_name,
+                                source_plugin_id=target_entry.plugin_id,
+                                installed_version=target_entry.version,
+                                installed_ref=artifact.resolved_ref,
+                                sha256=artifact.sha256,
+                            )
+                        else:
+                            await repo.delete_installation(
+                                session, f"{target_entry.kind}:{installed_id}"
+                            )
+                return {
+                    **custom_result,
+                    "status": "success",
+                    "kind": target_entry.kind,
+                    "plugin_name": installed_id,
+                    "version": target_entry.version,
+                    "author": target_entry.author,
+                    "description": target_entry.description,
                     "source_id": source_snapshot.id,
                     "source_name": recorded_source_name,
                     "source_plugin_id": target_entry.plugin_id,
