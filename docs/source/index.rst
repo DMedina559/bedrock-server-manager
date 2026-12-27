@@ -83,6 +83,7 @@ documentation matching your installed release.
    :caption: Backend contributors and Python reference
 
    developer/overview.md
+   developer/subsystems.md
    developer/development.md
    developer/events.md
    developer/storage.md

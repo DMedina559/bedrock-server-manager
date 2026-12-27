@@ -72,25 +72,46 @@ class ServerSettingsExport(Record):
     custom: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-class BackupFile(Record):
+class ArchiveFile(Record):
+    """Host-agnostic file entry recorded inside an archive manifest."""
+
     path: str
-    component: Component
     size: int = Field(ge=0)
     executable: bool = False
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
-class BackupManifest(Record):
+class ArchiveManifest(Record):
+    """Host-agnostic archive manifest base shared by standalone and BSM backups."""
+
+    backup_id: UUID
+    created_at: datetime
+    capture_started_at: datetime
+    capture_finished_at: datetime
+    directories: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class GenericArchiveManifest(ArchiveManifest):
+    """Portable archive manifest for non-BSM consumers without Minecraft fields."""
+
+    format: str = "archive"
+    format_version: int = 1
+    files: list[ArchiveFile] = Field(default_factory=list)
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class BackupFile(ArchiveFile):
+    component: Component
+
+
+class BackupManifest(ArchiveManifest):
     source_platform: str | None = None
     source_architecture: str | None = None
     mode: BackupMode | None = None
     selected_components: list[Component] | None = None
     format: Literal["bsmbackup"] = "bsmbackup"
     format_version: Literal[1] = 1
-    backup_id: UUID
-    created_at: datetime
-    capture_started_at: datetime
-    capture_finished_at: datetime
     bsm_version: str
     bedrock_version: str
     source_server: str
@@ -101,8 +122,6 @@ class BackupManifest(Record):
     )
     components: dict[Component, Literal["included", "absent"]]
     files: list[BackupFile]
-    directories: list[str] = Field(default_factory=list)
-    warnings: list[str] = Field(default_factory=list)
 
 
 class AppBackupFile(Record):

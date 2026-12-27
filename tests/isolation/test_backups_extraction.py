@@ -29,8 +29,10 @@ def test_backups_kernel_full_directory_extraction(tmp_path: Path) -> None:
         )
         from vendored_app.backups.kernel.models import (
             BASE_COMPONENTS,
+            ArchiveFile,
             BackupFile,
             BackupManifest,
+            GenericArchiveManifest,
         )
         from vendored_app.backups.kernel.staging import sync_tree
         from vendored_app.error import BackupRestoreError
@@ -138,5 +140,47 @@ def test_backups_kernel_full_directory_extraction(tmp_path: Path) -> None:
 
         assert DEFAULT_COMPONENTS
         assert BackupComponents is not None
+
+        # Verify host-agnostic GenericArchiveManifest full encrypted round trip
+        generic_staging = TMP_DIR / "generic_staging"
+        (generic_staging / "data").mkdir(parents=True)
+        generic_file = generic_staging / "data" / "hello.txt"
+        generic_file.write_text("generic payload", encoding="utf-8")
+        generic_manifest = GenericArchiveManifest(
+            backup_id=uuid4(),
+            created_at=now,
+            capture_started_at=now,
+            capture_finished_at=now,
+            directories=["data"],
+            files=[
+                ArchiveFile(
+                    path="data/hello.txt",
+                    size=generic_file.stat().st_size,
+                    sha256=digest(generic_file),
+                )
+            ],
+            metadata={"app": "custom-host", "env": "prod"},
+        )
+        generic_archive = TMP_DIR / "generic.archive"
+        write_archive(
+            generic_staging,
+            generic_archive,
+            generic_manifest,
+            password=password,
+            key_id="generic-key-1",
+        )
+        generic_restore = TMP_DIR / "generic_restored"
+        restored_generic = unpack(
+            generic_archive,
+            generic_restore,
+            password=password,
+            materialize=True,
+            manifest_model=GenericArchiveManifest,
+        )
+        assert isinstance(restored_generic, GenericArchiveManifest)
+        assert restored_generic.metadata["app"] == "custom-host"
+        assert (generic_restore / "data" / "hello.txt").read_text(
+            encoding="utf-8"
+        ) == "generic payload"
         """,
     )

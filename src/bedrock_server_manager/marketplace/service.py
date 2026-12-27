@@ -899,12 +899,17 @@ class MarketplaceService:
             )
             return {row.plugin_name: _installation_to_dict(row) for row in rows}
 
+    @staticmethod
+    def _installation_record_key(kind: ItemKind, item_id: str) -> str:
+        return item_id if kind == "plugin" else f"{kind}:{item_id}"
+
     async def get_marketplace_catalog(
         self,
         *,
         source_id: str | None = None,
         search: str | None = None,
         kind: ItemKind | None = None,
+        allowed_kinds: frozenset[str] | None = None,
         refresh: bool = False,
     ) -> dict[str, Any]:
         """Return aggregated marketplace items enriched with install/update state."""
@@ -1001,7 +1006,9 @@ class MarketplaceService:
         for row in installations_list:
             if row.source_id:
                 row_kind: ItemKind = (
-                    "theme" if row.plugin_name.startswith("theme:") else "plugin"
+                    row.plugin_name.split(":", 1)[0]
+                    if ":" in row.plugin_name
+                    else "plugin"
                 )
                 installations_by_source_key[
                     (row.source_id, row_kind, row.source_plugin_id)
@@ -1040,6 +1047,8 @@ class MarketplaceService:
                 except Exception:
                     continue
 
+                if allowed_kinds is not None and entry.kind not in allowed_kinds:
+                    continue
                 if kind is not None and entry.kind != kind:
                     continue
 
@@ -1073,6 +1082,49 @@ class MarketplaceService:
                     is_installed = resolved_theme_name in installed_themes
                     installed_enabled = is_installed
                     installed_version = inst.installed_version if inst else None
+                    has_settings = False
+                    has_credentials = False
+                elif entry.kind != "plugin":
+                    record_key = self._installation_record_key(
+                        entry.kind, entry.plugin_id
+                    )
+                    inst = installations.get(
+                        record_key
+                    ) or installations_by_source_key.get(
+                        (src.id, entry.kind, entry.plugin_id)
+                    )
+                    prefix = f"{entry.kind}:"
+                    resolved_item_id = (
+                        inst.plugin_name[len(prefix) :]
+                        if inst is not None and inst.plugin_name.startswith(prefix)
+                        else entry.plugin_id
+                    )
+                    handler = self._artifact_handlers.get(entry.kind)
+                    installed_map = (
+                        await handler.list_installed(self.app_context)
+                        if handler is not None
+                        else {}
+                    )
+                    if isinstance(installed_map, dict):
+                        installed_cfg = installed_map.get(resolved_item_id)
+                        is_installed = installed_cfg is not None
+                        installed_enabled = bool(
+                            installed_cfg.get("enabled", True)
+                            if isinstance(installed_cfg, dict)
+                            else installed_cfg
+                        )
+                        installed_version = (
+                            inst.installed_version if inst else None
+                        ) or (
+                            str(installed_cfg.get("version"))
+                            if isinstance(installed_cfg, dict)
+                            and installed_cfg.get("version")
+                            else None
+                        )
+                    else:
+                        is_installed = resolved_item_id in installed_map
+                        installed_enabled = is_installed
+                        installed_version = inst.installed_version if inst else None
                     has_settings = False
                     has_credentials = False
                 else:
@@ -1347,6 +1399,83 @@ class MarketplaceService:
                     "sha256": artifact.sha256,
                 }
 
+            if target_entry.kind not in {"plugin", "theme"}:
+                custom_result = await self.install_artifact(
+                    target_entry.kind,
+                    item_id=target_entry.plugin_id,
+                    artifact_path=artifact.path,
+                    filename=artifact.filename,
+                    overwrite=overwrite,
+                    max_bytes=max_bytes,
+                )
+                if isinstance(custom_result, dict):
+                    result_payload = dict(custom_result)
+                    installed_id = str(
+                        custom_result.get("item_id")
+                        or custom_result.get("plugin_name")
+                        or target_entry.plugin_id
+                    )
+                elif hasattr(custom_result, "model_dump"):
+                    result_payload = custom_result.model_dump(mode="json")
+                    installed_id = str(
+                        result_payload.get("item_id")
+                        or result_payload.get("plugin_name")
+                        or target_entry.plugin_id
+                    )
+                elif isinstance(custom_result, str) and custom_result.strip():
+                    result_payload = {"item_id": custom_result.strip()}
+                    installed_id = custom_result.strip()
+                else:
+                    result_payload = {}
+                    installed_id = str(
+                        getattr(custom_result, "item_id", None)
+                        or getattr(custom_result, "plugin_name", None)
+                        or target_entry.plugin_id
+                    )
+                recorded_source_name = source_snapshot.name
+                async with self.app_context.storage.write_lock:
+                    async with self.app_context.storage.transaction() as session:
+                        repo = self.app_context.storage.marketplace_repo
+                        current_source = await repo.get_source(
+                            session, source_snapshot.id
+                        )
+                        if _source_matches_snapshot(current_source, source_snapshot):
+                            assert current_source is not None
+                            recorded_source_name = current_source.name
+                            await repo.upsert_installation(
+                                session,
+                                plugin_name=self._installation_record_key(
+                                    target_entry.kind, installed_id
+                                ),
+                                source_id=source_snapshot.id,
+                                source_name=recorded_source_name,
+                                source_plugin_id=target_entry.plugin_id,
+                                installed_version=target_entry.version,
+                                installed_ref=artifact.resolved_ref,
+                                sha256=artifact.sha256,
+                            )
+                        else:
+                            await repo.delete_installation(
+                                session,
+                                self._installation_record_key(
+                                    target_entry.kind, installed_id
+                                ),
+                            )
+                return {
+                    **result_payload,
+                    "status": "success",
+                    "kind": target_entry.kind,
+                    "item_id": installed_id,
+                    "plugin_name": installed_id,
+                    "version": target_entry.version,
+                    "author": target_entry.author,
+                    "description": target_entry.description,
+                    "source_id": source_snapshot.id,
+                    "source_name": recorded_source_name,
+                    "source_plugin_id": target_entry.plugin_id,
+                    "sha256": artifact.sha256,
+                }
+
             recorded_source_name = source_snapshot.name
             plugin_handler = self._artifact_handlers.get("plugin")
             if plugin_handler is None:
@@ -1427,26 +1556,30 @@ class MarketplaceService:
         resolved_kind: ItemKind = kind or "plugin"
         async with self.app_context.storage.transaction() as session:
             repo = self.app_context.storage.marketplace_repo
-            if kind == "theme":
-                inst = await repo.get_installation(session, f"theme:{plugin_name}")
-            elif kind == "plugin":
-                inst = await repo.get_installation(session, plugin_name)
-            else:
-                plugin_inst = await repo.get_installation(session, plugin_name)
-                theme_inst = await repo.get_installation(
-                    session, f"theme:{plugin_name}"
+            if kind is not None:
+                inst = await repo.get_installation(
+                    session, self._installation_record_key(kind, plugin_name)
                 )
-                if plugin_inst is not None and theme_inst is not None:
-                    raise UserInputError(
-                        f"Both a plugin and a theme named '{plugin_name}' are tracked. "
-                        "Specify 'kind' ('plugin' or 'theme') to upgrade."
+            else:
+                candidate_kinds = list(
+                    dict.fromkeys(("plugin", "theme", *self._artifact_handlers.keys()))
+                )
+                matches: list[tuple[ItemKind, "MarketplaceInstallation"]] = []
+                for candidate_kind in candidate_kinds:
+                    found = await repo.get_installation(
+                        session,
+                        self._installation_record_key(candidate_kind, plugin_name),
                     )
-                if plugin_inst is not None:
-                    inst = plugin_inst
-                    resolved_kind = "plugin"
-                elif theme_inst is not None:
-                    inst = theme_inst
-                    resolved_kind = "theme"
+                    if found is not None:
+                        matches.append((candidate_kind, found))
+                if len(matches) > 1:
+                    matched_kinds = ", ".join(f"'{k}'" for k, _ in matches)
+                    raise UserInputError(
+                        f"Multiple tracked items named '{plugin_name}' exist ({matched_kinds}). "
+                        "Specify 'kind' to upgrade."
+                    )
+                if len(matches) == 1:
+                    resolved_kind, inst = matches[0]
                 else:
                     inst = None
         if inst is None:

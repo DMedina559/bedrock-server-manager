@@ -20,7 +20,12 @@ from ...plugins.host.installer import (
     MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
     validate_plugin_identifier,
 )
-from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
+from ..catalog import (
+    deduplicate_entries,
+    extract_manifest_items,
+    normalize_item_kind,
+    validate_item_id,
+)
 from ..http import (
     MAX_CATALOG_RESPONSE_BYTES,
     create_validated_session,
@@ -127,8 +132,7 @@ def _parse_github_manifest_items(
 ) -> list[CatalogPluginEntry]:
     entries: list[CatalogPluginEntry] = []
     for raw, default_kind in raw_pairs:
-        kind_raw = str(raw.get("kind") or default_kind).strip().lower()
-        kind: ItemKind = "theme" if kind_raw == "theme" else "plugin"
+        kind = normalize_item_kind(raw.get("kind"), default_kind)
         plugin_id = str(raw.get("plugin_id") or raw.get("id") or "").strip()
         if not plugin_id:
             continue

@@ -299,6 +299,32 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
             assert not retry_host.plugins and not retry_host.pending_cleanup
             retry_host.close()
 
+            # Standalone GenericPluginLoader.close() purges imported modules so the
+            # namespace can be reclaimed immediately.
+            from vendored_app.plugins.host.generic_host import GenericPluginLoader
+
+            loader_a = GenericPluginLoader(module_namespace="loader_reclaim_test")
+            loader_a.load_plugin_class("alpha", plugins_dir / "alpha.py")
+            assert "loader_reclaim_test" in sys.modules
+            assert "loader_reclaim_test.alpha" in sys.modules
+            loader_a.close()
+            assert "loader_reclaim_test" not in sys.modules
+            assert "loader_reclaim_test.alpha" not in sys.modules
+            loader_b = GenericPluginLoader(module_namespace="loader_reclaim_test")
+            loader_b.load_plugin_class("alpha", plugins_dir / "alpha.py")
+            for closed_call in (
+                lambda: loader_a.purge_all_modules(),
+                lambda: loader_a.purge_plugin_modules("alpha"),
+            ):
+                try:
+                    closed_call()
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("Expected RuntimeError purging on closed loader")
+            assert "loader_reclaim_test.alpha" in sys.modules
+            loader_b.close()
+
         asyncio.run(run_host())
         """,
     )

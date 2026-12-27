@@ -13,7 +13,7 @@ import types
 import weakref
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 from uuid import uuid4
 
 from ..sdk.generic import GenericPluginBase
@@ -31,38 +31,31 @@ def _release_namespace(namespace: str) -> None:
         _CLAIMED_NAMESPACES.discard(namespace)
 
 
-class GenericPluginHost(Generic[HostAPI]):
-    """Discover, dependency-order, load, and unload :class:`GenericPluginBase` plugins.
-
-    Each host instance claims an exclusive ``sys.modules`` namespace, serializes
-    load/unload transitions, preserves plugin ownership across interrupted or
-    failed unloads for safe retry, invalidates plugin-scoped bytecode caches on
-    unload, and rolls back partially activated plugins on startup failure.
-    """
+class GenericPluginLoader:
+    """Shared plugin discovery, namespace ownership, dynamic import, and bytecode cleanup."""
 
     def __init__(
         self,
         *,
-        api_factory: Callable[[str], HostAPI],
-        logger_factory: Callable[[str], logging.Logger] | None = None,
         module_namespace: str | None = None,
-        hook_timeout: float | None = 30.0,
+        exclusive_namespace: bool = True,
     ) -> None:
-        self._api_factory = api_factory
-        self._logger_factory = logger_factory or (
-            lambda name: logging.getLogger(f"plugin.{name}")
-        )
-        self._hook_timeout = hook_timeout
-        self._module_namespace = self._claim_namespace(module_namespace)
-        self._finalizer = weakref.finalize(
-            self, _release_namespace, self._module_namespace
-        )
-        self.plugins: dict[str, GenericPluginBase[HostAPI]] = {}
-        self._load_order: list[str] = []
-        self._states: dict[str, PluginLifecycleState] = {}
+        self._exclusive_namespace = exclusive_namespace
+        if exclusive_namespace:
+            self._module_namespace = self._claim_namespace(module_namespace)
+            self._finalizer: weakref.finalize | None = weakref.finalize(
+                self, _release_namespace, self._module_namespace
+            )
+        else:
+            normalized = (module_namespace or "bsm_plugins").strip()
+            if not normalized or not normalized.isidentifier():
+                raise ValueError(
+                    f"Plugin module_namespace must be a valid Python identifier: {module_namespace!r}"
+                )
+            self._module_namespace = normalized
+            self._finalizer = None
         self._plugin_paths: dict[str, Path] = {}
         self._imported_plugins: set[str] = set()
-        self._lock = asyncio.Lock()
         self._closed = False
 
     @staticmethod
@@ -91,52 +84,27 @@ class GenericPluginHost(Generic[HostAPI]):
 
     def _ensure_open(self) -> None:
         if self._closed:
-            raise RuntimeError("GenericPluginHost is closed")
+            raise RuntimeError(f"{type(self).__name__} is closed")
 
     def close(self) -> None:
-        """Release the claimed module namespace once no plugins remain active.
-
-        Closing is idempotent. Once closed, loading or unloading plugins on this
-        host instance raises :class:`RuntimeError`.
-
-        :raises RuntimeError: When plugins are still loaded or pending cleanup.
-        """
+        """Purge exclusively owned modules and release the claimed namespace (idempotent)."""
         if self._closed:
             return
-        if self.plugins or self._load_order or self.pending_cleanup:
-            raise RuntimeError(
-                "Cannot close GenericPluginHost while plugins are still loaded or pending cleanup"
-            )
+        if self._exclusive_namespace:
+            self.purge_all_modules(preserve_root=False)
         self._closed = True
-        if self._finalizer.alive:
+        if self._finalizer is not None and self._finalizer.alive:
             self._finalizer()
 
     @property
     def closed(self) -> bool:
-        """Whether this host has been closed and released its namespace."""
+        """Whether this loader has been closed and released its namespace."""
         return self._closed
 
     @property
     def module_namespace(self) -> str:
-        """Exclusive ``sys.modules`` namespace owned by this host instance."""
+        """``sys.modules`` namespace used by this loader."""
         return self._module_namespace
-
-    @property
-    def load_order(self) -> tuple[str, ...]:
-        """Plugin names currently tracked, in dependency order."""
-        return tuple(self._load_order)
-
-    @property
-    def plugin_states(self) -> dict[str, PluginLifecycleState]:
-        """Copy of current lifecycle states for all tracked plugins."""
-        return dict(self._states)
-
-    @property
-    def pending_cleanup(self) -> tuple[str, ...]:
-        """Names of plugins whose unload was interrupted or failed and need retry."""
-        return tuple(
-            name for name, state in self._states.items() if state == "pending_cleanup"
-        )
 
     @staticmethod
     def _invalidate_source_bytecode(entry_path: Path) -> None:
@@ -157,7 +125,9 @@ class GenericPluginHost(Generic[HostAPI]):
             except Exception:
                 logger.debug("Could not remove bytecode cache for %s", py_file)
 
-    def _purge_plugin_modules(self, name: str) -> None:
+    def purge_plugin_modules(self, name: str) -> None:
+        """Remove a plugin's imported modules, submodules, and ``.pyc`` caches."""
+        self._ensure_open()
         prefix = f"{self._module_namespace}.{name}"
         dot_prefix = f"{prefix}."
         for key in list(sys.modules):
@@ -168,14 +138,24 @@ class GenericPluginHost(Generic[HostAPI]):
             self._invalidate_source_bytecode(entry_path)
         self._imported_plugins.discard(name)
 
-    def _purge_all_imported_modules(self) -> None:
+    def purge_all_modules(self, *, preserve_root: bool = False) -> None:
+        """Remove all imported plugin modules and caches under this loader's namespace."""
+        self._ensure_open()
         for name in list(self._imported_plugins):
-            self._purge_plugin_modules(name)
+            self.purge_plugin_modules(name)
         prefix = f"{self._module_namespace}."
         for key in list(sys.modules):
-            if key == self._module_namespace or key.startswith(prefix):
+            if (not preserve_root and key == self._module_namespace) or key.startswith(
+                prefix
+            ):
                 sys.modules.pop(key, None)
         importlib.invalidate_caches()
+
+    def _purge_plugin_modules(self, name: str) -> None:
+        self.purge_plugin_modules(name)
+
+    def _purge_all_imported_modules(self, *, preserve_root: bool = False) -> None:
+        self.purge_all_modules(preserve_root=preserve_root)
 
     def discover(self, directories: Iterable[Path]) -> dict[str, Path]:
         """Discover standalone ``.py`` and package plugins across ``directories``."""
@@ -194,10 +174,18 @@ class GenericPluginHost(Generic[HostAPI]):
         return found
 
     def load_plugin_class(
-        self, name: str, entry_path: Path
-    ) -> type[GenericPluginBase[HostAPI]]:
-        """Import ``entry_path`` and return its concrete ``GenericPluginBase`` subclass."""
+        self,
+        name: str,
+        entry_path: Path,
+        *,
+        base_class: type[GenericPluginBase[Any]] = GenericPluginBase,
+        cancellation_event: threading.Event | None = None,
+        require_defined_in_module: bool = True,
+    ) -> type[GenericPluginBase[Any]]:
+        """Import ``entry_path`` and return its concrete ``base_class`` subclass."""
         self._ensure_open()
+        if cancellation_event is not None and cancellation_event.is_set():
+            raise InterruptedError("Plugin import cancelled")
         if self._module_namespace not in sys.modules:
             ns_pkg = types.ModuleType(self._module_namespace)
             ns_pkg.__path__ = []
@@ -212,11 +200,15 @@ class GenericPluginHost(Generic[HostAPI]):
         if spec is None or spec.loader is None:
             raise ImportError(f"Could not create module spec for plugin '{name}'")
         module = importlib.util.module_from_spec(spec)
+        if cancellation_event is not None and cancellation_event.is_set():
+            raise InterruptedError("Plugin import cancelled")
         sys.modules[module_name] = module
         self._imported_plugins.add(name)
         self._plugin_paths[name] = entry_path
         try:
             spec.loader.exec_module(module)
+            if cancellation_event is not None and cancellation_event.is_set():
+                raise InterruptedError("Plugin import cancelled")
         except BaseException:
             self._purge_plugin_modules(name)
             raise
@@ -224,18 +216,18 @@ class GenericPluginHost(Generic[HostAPI]):
         for obj in vars(module).values():
             if (
                 inspect.isclass(obj)
-                and issubclass(obj, GenericPluginBase)
-                and obj is not GenericPluginBase
-                and obj.__module__ == module_name
+                and issubclass(obj, base_class)
+                and obj is not base_class
+                and (not require_defined_in_module or obj.__module__ == module_name)
             ):
                 return obj
         self._purge_plugin_modules(name)
         raise ValueError(
-            f"Plugin module '{name}' does not define a GenericPluginBase subclass"
+            f"Plugin module '{name}' does not define a {base_class.__name__} subclass"
         )
 
     def resolve_load_order(
-        self, classes: Mapping[str, type[GenericPluginBase[HostAPI]]]
+        self, classes: Mapping[str, type[GenericPluginBase[Any]]]
     ) -> list[str]:
         """Topologically order plugins by ``dependencies`` and ``optional_dependencies``.
 
@@ -266,6 +258,72 @@ class GenericPluginHost(Generic[HostAPI]):
         for plugin_name in classes:
             visit(plugin_name)
         return order
+
+
+class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
+    """Discover, dependency-order, load, and unload :class:`GenericPluginBase` plugins.
+
+    Each host instance claims an exclusive ``sys.modules`` namespace, serializes
+    load/unload transitions, preserves plugin ownership across interrupted or
+    failed unloads for safe retry, invalidates plugin-scoped bytecode caches on
+    unload, and rolls back partially activated plugins on startup failure.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_factory: Callable[[str], HostAPI],
+        logger_factory: Callable[[str], logging.Logger] | None = None,
+        module_namespace: str | None = None,
+        hook_timeout: float | None = 30.0,
+        exclusive_namespace: bool = True,
+    ) -> None:
+        super().__init__(
+            module_namespace=module_namespace,
+            exclusive_namespace=exclusive_namespace,
+        )
+        self._api_factory = api_factory
+        self._logger_factory = logger_factory or (
+            lambda name: logging.getLogger(f"plugin.{name}")
+        )
+        self._hook_timeout = hook_timeout
+        self.plugins: dict[str, GenericPluginBase[HostAPI]] = {}
+        self._load_order: list[str] = []
+        self._states: dict[str, PluginLifecycleState] = {}
+        self._lock = asyncio.Lock()
+
+    def close(self) -> None:
+        """Release the claimed module namespace once no plugins remain active.
+
+        Closing is idempotent. Once closed, loading or unloading plugins on this
+        host instance raises :class:`RuntimeError`.
+
+        :raises RuntimeError: When plugins are still loaded or pending cleanup.
+        """
+        if self._closed:
+            return
+        if self.plugins or self._load_order or self.pending_cleanup:
+            raise RuntimeError(
+                "Cannot close GenericPluginHost while plugins are still loaded or pending cleanup"
+            )
+        super().close()
+
+    @property
+    def load_order(self) -> tuple[str, ...]:
+        """Plugin names currently tracked, in dependency order."""
+        return tuple(self._load_order)
+
+    @property
+    def plugin_states(self) -> dict[str, PluginLifecycleState]:
+        """Copy of current lifecycle states for all tracked plugins."""
+        return dict(self._states)
+
+    @property
+    def pending_cleanup(self) -> tuple[str, ...]:
+        """Names of plugins whose unload was interrupted or failed and need retry."""
+        return tuple(
+            name for name, state in self._states.items() if state == "pending_cleanup"
+        )
 
     async def _invoke_hook(self, hook: Callable[[], object]) -> None:
         result = hook()
