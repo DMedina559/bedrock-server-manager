@@ -63,6 +63,7 @@ class GenericPluginHost(Generic[HostAPI]):
         self._plugin_paths: dict[str, Path] = {}
         self._imported_plugins: set[str] = set()
         self._lock = asyncio.Lock()
+        self._closed = False
 
     @staticmethod
     def _claim_namespace(requested: str | None) -> str:
@@ -88,17 +89,32 @@ class GenericPluginHost(Generic[HostAPI]):
             _CLAIMED_NAMESPACES.add(normalized)
             return normalized
 
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("GenericPluginHost is closed")
+
     def close(self) -> None:
         """Release the claimed module namespace once no plugins remain active.
 
+        Closing is idempotent. Once closed, loading or unloading plugins on this
+        host instance raises :class:`RuntimeError`.
+
         :raises RuntimeError: When plugins are still loaded or pending cleanup.
         """
-        if self.plugins or self._load_order:
+        if self._closed:
+            return
+        if self.plugins or self._load_order or self.pending_cleanup:
             raise RuntimeError(
                 "Cannot close GenericPluginHost while plugins are still loaded or pending cleanup"
             )
+        self._closed = True
         if self._finalizer.alive:
             self._finalizer()
+
+    @property
+    def closed(self) -> bool:
+        """Whether this host has been closed and released its namespace."""
+        return self._closed
 
     @property
     def module_namespace(self) -> str:
@@ -124,7 +140,7 @@ class GenericPluginHost(Generic[HostAPI]):
 
     @staticmethod
     def _invalidate_source_bytecode(entry_path: Path) -> None:
-        """Remove cached ``.pyc`` bytecode for a standalone file or package tree (SA-28)."""
+        """Remove cached ``.pyc`` bytecode for a standalone file or package tree."""
         targets: list[Path] = []
         if entry_path.name == "__init__.py":
             pkg_dir = entry_path.parent
@@ -181,6 +197,7 @@ class GenericPluginHost(Generic[HostAPI]):
         self, name: str, entry_path: Path
     ) -> type[GenericPluginBase[HostAPI]]:
         """Import ``entry_path`` and return its concrete ``GenericPluginBase`` subclass."""
+        self._ensure_open()
         if self._module_namespace not in sys.modules:
             ns_pkg = types.ModuleType(self._module_namespace)
             ns_pkg.__path__ = []
@@ -261,9 +278,10 @@ class GenericPluginHost(Generic[HostAPI]):
     async def load_all(self, directories: Iterable[Path]) -> list[str]:
         """Discover, order, instantiate, and load all plugins in ``directories``.
 
-        :raises RuntimeError: When plugins are already loaded or pending cleanup.
+        :raises RuntimeError: When the host is closed or plugins are already loaded or pending cleanup.
         """
         async with self._lock:
+            self._ensure_open()
             if self.plugins or self._load_order or self.pending_cleanup:
                 raise RuntimeError(
                     "Plugins are already loaded or pending cleanup; call unload_all() first"
@@ -281,7 +299,7 @@ class GenericPluginHost(Generic[HostAPI]):
                     instance = cls(
                         name, self._api_factory(name), self._logger_factory(name)
                     )
-                    # Register ownership BEFORE on_load() so partial activation rolls back (SA-22).
+                    # Register ownership before on_load() so partial activation rolls back.
                     self.plugins[name] = instance
                     self._load_order.append(name)
                     self._states[name] = "loading"
@@ -299,9 +317,11 @@ class GenericPluginHost(Generic[HostAPI]):
         """Unload all loaded or pending-cleanup plugins in reverse load order.
 
         Ownership is retained for any plugin whose ``on_unload()`` is cancelled
-        or fails so a subsequent ``unload_all()`` can retry cleanup (SA-27).
+        or fails, and reverse-order teardown stops so its dependencies stay
+        available until a subsequent ``unload_all()`` retries cleanup.
         """
         async with self._lock:
+            self._ensure_open()
             await self._unload_unlocked(raise_on_error=True)
 
     async def _unload_unlocked(self, *, raise_on_error: bool) -> None:
@@ -315,7 +335,7 @@ class GenericPluginHost(Generic[HostAPI]):
                     try:
                         await self._invoke_hook(on_unload)
                     except asyncio.CancelledError:
-                        # Preserve ownership so a retry can finish cleanup (SA-27).
+                        # Preserve ownership so a retry can finish cleanup.
                         self._states[name] = "pending_cleanup"
                         raise
                     except Exception as error:
@@ -325,7 +345,8 @@ class GenericPluginHost(Generic[HostAPI]):
                         )
                         if raise_on_error and first_error is None:
                             first_error = error
-                        continue
+                        # Stop teardown so dependencies remain loaded for retry.
+                        break
             # Cleanup succeeded: release ownership and purge modules + bytecode.
             self.plugins.pop(name, None)
             if name in self._load_order:

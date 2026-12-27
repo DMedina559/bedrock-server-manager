@@ -223,12 +223,81 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
             else:
                 raise AssertionError("Expected ValueError on colliding module_namespace")
             ns_host_a.close()
-            # After close(), the namespace can be reclaimed cleanly.
+            assert ns_host_a.closed is True
+            # Closed host must reject further loading/unloading so it cannot
+            # interfere with a subsequent host claiming the same namespace.
             ns_host_b = GenericPluginHost(
                 api_factory=lambda _n: CustomHostAPI([]),
                 module_namespace="shared_custom_ns",
             )
+            await ns_host_b.load_all([plugins_dir])
+            try:
+                await ns_host_a.load_all([plugins_dir])
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected RuntimeError when loading on a closed host")
+            try:
+                await ns_host_a.unload_all()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected RuntimeError when unloading on a closed host")
+            assert f"{ns_host_b.module_namespace}.alpha" in sys.modules
+            await ns_host_b.unload_all()
             ns_host_b.close()
+
+            # Failed dependent cleanup must stop teardown so its dependencies remain
+            # loaded and available for retry.
+            retry_dir = TMP_DIR / "retry_dep_plugins"
+            retry_dir.mkdir()
+            retry_state = {"fail_once": True, "alpha_active": False, "log": []}
+
+            class RetryAPI:
+                def __init__(self) -> None:
+                    self.state = retry_state
+
+            (retry_dir / "alpha.py").write_text(
+                "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+                "class Alpha(GenericPluginBase):\n"
+                "    version = '1.0.0'\n"
+                "    def on_load(self): self.api.state['alpha_active'] = True\n"
+                "    def on_unload(self):\n"
+                "        self.api.state['alpha_active'] = False\n"
+                "        self.api.state['log'].append('unload:alpha')\n",
+                encoding="utf-8",
+            )
+            (retry_dir / "beta.py").write_text(
+                "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+                "class Beta(GenericPluginBase):\n"
+                "    version = '1.0.0'\n"
+                "    dependencies = ['alpha']\n"
+                "    def on_unload(self):\n"
+                "        assert self.api.state['alpha_active'], 'alpha unloaded prematurely'\n"
+                "        if self.api.state['fail_once']:\n"
+                "            self.api.state['fail_once'] = False\n"
+                "            raise RuntimeError('transient cleanup failure')\n"
+                "        self.api.state['log'].append('unload:beta')\n",
+                encoding="utf-8",
+            )
+            retry_host = GenericPluginHost(api_factory=lambda _n: RetryAPI())
+            await retry_host.load_all([retry_dir])
+            try:
+                await retry_host.unload_all()
+            except RuntimeError as exc:
+                assert "transient cleanup failure" in str(exc)
+            else:
+                raise AssertionError("Expected RuntimeError on first beta unload")
+            # alpha must still be loaded while beta is pending_cleanup.
+            assert retry_state["alpha_active"] is True
+            assert retry_host.pending_cleanup == ("beta",)
+            assert "alpha" in retry_host.plugins and "beta" in retry_host.plugins
+            # Retrying unload_all() succeeds because alpha is still active.
+            await retry_host.unload_all()
+            assert retry_state["alpha_active"] is False
+            assert retry_state["log"] == ["unload:beta", "unload:alpha"]
+            assert not retry_host.plugins and not retry_host.pending_cleanup
+            retry_host.close()
 
         asyncio.run(run_host())
         """,
