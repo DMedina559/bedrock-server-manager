@@ -7,7 +7,7 @@ from pydantic import JsonValue
 from ..backups.server.unified import UnifiedServerBackups
 from ..error import ConfigParseError, UserInputError
 from .data import PlayerRecord, SummaryRecord
-from .server.addon import ServerAddons
+from .server.addons import ServerAddons
 from .server.allowlist import ServerAllowlist
 from .server.configuration import ServerConfiguration
 from .server.installation import ServerInstallation

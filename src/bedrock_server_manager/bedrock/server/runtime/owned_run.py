@@ -11,14 +11,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, AsyncIterator, Callable
 from uuid import uuid4
 
-from ...error import BackupRestoreError, SendCommandError, ServerProcessError
-from ...events.builtin.player import PlayerSnapshot, publish_player_snapshot
-from ...foundation.concurrency import run_in_thread
-from ...logging import RepeatedFailureReporter
+from ....error import BackupRestoreError, SendCommandError, ServerProcessError
+from ....events.builtin.player import PlayerSnapshot, publish_player_snapshot
+from ....foundation.concurrency import run_in_thread
+from ....foundation.logging import RepeatedFailureReporter
+from .commands import kick_command, validate_command
 
 if TYPE_CHECKING:
-    from ...db.storage import Storage
-    from ..server_instance import BedrockServer
+    from ...server_instance import BedrockServer
 
 logger = logging.getLogger(__name__)
 _PREFIX = re.compile(r"^(?:\[[^\]\r\n]{0,120}\]\s*)*")
@@ -30,94 +30,6 @@ _SAVE = re.compile(
     r"^(?:Data saved\. Files are now ready to be copied\.|Data the world is saved:?)\s*(.*)$",
     re.I,
 )
-
-
-def validate_command(command: str) -> bytes:
-    if not command or not command.strip():
-        raise SendCommandError("Command cannot be empty.")
-    if any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "\u2028\u2029" for c in command):
-        raise SendCommandError(
-            "Console commands must be a single line without control characters."
-        )
-    try:
-        data = command.encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise SendCommandError("Command must contain valid UTF-8 text.") from error
-    if len(data) > 64 * 1024:
-        raise SendCommandError("Console command exceeds 64 KiB.")
-    return data + b"\n"
-
-
-def kick_command(name: str, reason: str) -> str:
-    # Bedrock uses double-quoted arguments, not shell escaping.
-    validate_command(name)
-    validate_command(reason)
-    quoted = name.replace("\\", "\\\\").replace('"', '\\"')
-    return f'kick "{quoted}" {reason}'
-
-
-class PlayerIdentityWriter:
-    """Application-owned pending identities survive individual BDS run shutdown."""
-
-    def __init__(self, storage: "Storage") -> None:
-        self.storage = storage
-        self.pending: dict[str, str] = {}
-        self._wake = asyncio.Event()
-        self._task: asyncio.Task | None = None
-        self._closing = False
-        self.last_error: str | None = None
-        self._failures = RepeatedFailureReporter(logger)
-
-    def submit(self, name: str, xuid: str) -> None:
-        if self._closing:
-            raise ServerProcessError("Identity writer is shutting down.")
-        if xuid not in self.pending and len(self.pending) >= 4096:
-            raise ServerProcessError(
-                "Pending identity capacity exhausted; consult persisted server output."
-            )
-        self.pending[xuid] = name
-        self._wake.set()
-        if self._task is None or self._task.done():
-            self._task = asyncio.create_task(self._work(), name="player-identities")
-
-    async def flush(self) -> None:
-        batch = dict(list(self.pending.items())[:256])
-        if not batch:
-            return
-        await self.storage.save_players(
-            [{"xuid": xuid, "name": name} for xuid, name in batch.items()]
-        )
-        for xuid, name in batch.items():
-            if self.pending.get(xuid) == name:
-                self.pending.pop(xuid, None)
-        self.last_error = None
-
-    async def _work(self) -> None:
-        while not self._closing:
-            await self._wake.wait()
-            self._wake.clear()
-            while self.pending and not self._closing:
-                try:
-                    await self.flush()
-                    self._failures.recover("player identity persistence")
-                except Exception as error:
-                    self.last_error = type(error).__name__
-                    self._failures.report(
-                        "player identity persistence",
-                        "Player identity persistence unavailable (%s): %s; retaining pending records.",
-                        error,
-                    )
-                    await asyncio.sleep(1)
-                else:
-                    await asyncio.sleep(0)
-
-    async def shutdown(self) -> None:
-        self._closing = True
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-        while self.pending:
-            await self.flush()  # Failure propagates; dependencies must remain available.
 
 
 @dataclass(frozen=True)

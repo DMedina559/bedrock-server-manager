@@ -244,7 +244,7 @@ async def test_import_addon_mixed_preflight_and_uninstall_write_failure(
 ):
     import os
 
-    from bedrock_server_manager.bedrock.server import addon as addon_core
+    from bedrock_server_manager.bedrock.server.addons import manager as addon_core
 
     name = populated_server.server_name
     valid_file = tmp_path / "good.mcpack"
