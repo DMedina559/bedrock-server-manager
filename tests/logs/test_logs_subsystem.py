@@ -58,7 +58,11 @@ def test_inventory_and_resolve_rejects_traversal_and_symlinks(tmp_path):
 
     (log_dir / "ignore.txt").write_text("not a log\n", encoding="utf-8")
     escape_link = log_dir / "escape.log"
-    escape_link.symlink_to(outside)
+    symlink_created = True
+    try:
+        escape_link.symlink_to(outside)
+    except OSError:
+        symlink_created = False
 
     files = list_app_log_files(log_dir, active_path=active)
     assert [f.filename for f in files] == [active.name, rotated.name, older.name]
@@ -69,8 +73,9 @@ def test_inventory_and_resolve_rejects_traversal_and_symlinks(tmp_path):
     assert resolve_log_file(log_dir, "app", active.name) == active.resolve()
     with pytest.raises(ValueError):
         resolve_log_file(log_dir, "app", "../outside.log")
-    with pytest.raises(ValueError):
-        resolve_log_file(log_dir, "app", "escape.log")
+    if symlink_created:
+        with pytest.raises(ValueError):
+            resolve_log_file(log_dir, "app", "escape.log")
     with pytest.raises(FileNotFoundError):
         resolve_log_file(log_dir, "app", "missing.log")
 

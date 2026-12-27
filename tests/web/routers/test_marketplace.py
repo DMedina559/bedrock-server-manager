@@ -926,7 +926,10 @@ def test_credential_storage_lazy_dir_and_internal_symlink_rejection(tmp_path):
     # Create a real credential and a symlink pointing to it inside the same directory.
     save_source_token(tmp_path, "real_src", "secret-token")
     symlink_path = creds_dir / "alias_src.json"
-    symlink_path.symlink_to(creds_dir / "real_src.json")
+    try:
+        symlink_path.symlink_to(creds_dir / "real_src.json")
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host.")
 
     with pytest.raises(ConfigurationError):
         load_source_token(tmp_path, "alias_src")

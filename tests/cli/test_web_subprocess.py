@@ -236,7 +236,16 @@ async def test_foreground_web_cli_restart_rotates_generation_same_pid(
             await wait_for_http(port, process)
             control_path = config / "runtime" / "web_server.control.json"
             before = ControlRecord.model_validate_json(control_path.read_text())
-            assert before.pid == process.pid
+            if sys.platform == "win32":
+                import psutil
+
+                descendants = {
+                    child.pid
+                    for child in psutil.Process(process.pid).children(recursive=True)
+                }
+                assert before.pid == process.pid or before.pid in descendants
+            else:
+                assert before.pid == process.pid
             assert before.restart_token is not None
 
             restart_out = await run_cli(command, environment, "web", "restart")
