@@ -28,7 +28,7 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
             safe = resolve_contained_path(TMP_DIR, "work/sub.txt")
             assert safe == (TMP_DIR / "work" / "sub.txt").resolve()
 
-            # Spawn and gracefully stop a real subprocess via ProcessManager + ProcessSpec.
+            # 1. Concurrent starts are serialized; only one succeeds and no orphan leaks (SA-08).
             pid_file = TMP_DIR / "worker.pid"
             spec = ProcessSpec(
                 name="demo-worker",
@@ -39,15 +39,59 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
                 guard_variable="DEMO_GUARD",
             )
             mgr = ProcessManager(spec)
-            pid = await mgr.start()
-            assert pid > 0
+            results = await asyncio.gather(
+                mgr.start(), mgr.start(), return_exceptions=True
+            )
+            pids = [r for r in results if isinstance(r, int)]
+            errors = [r for r in results if isinstance(r, RuntimeError)]
+            assert len(pids) == 1 and len(errors) == 1
             assert mgr.is_running()
-            assert await read_pid_from_file(str(pid_file)) == pid
+            assert await read_pid_from_file(str(pid_file)) == pids[0]
 
             code = await mgr.stop(timeout=5.0)
             assert code is not None
             assert not mgr.is_running()
             assert await read_pid_from_file(str(pid_file)) is None
+
+            # 2. High-volume output (>2 MiB) never blocks with default DEVNULL or on_stdout (SA-09).
+            noisy_spec = ProcessSpec(
+                name="noisy-worker",
+                executable=sys.executable,
+                working_directory=TMP_DIR,
+                args=("-c", "import sys; sys.stdout.write(('x' * 1023 + chr(10)) * 2048)"),
+            )
+            noisy_mgr = ProcessManager(noisy_spec)
+            await noisy_mgr.start()
+            assert await noisy_mgr.wait(timeout=10.0) == 0
+
+            captured_bytes = 0
+            def _on_out(chunk: bytes) -> None:
+                nonlocal captured_bytes
+                captured_bytes += len(chunk)
+
+            await noisy_mgr.start(on_stdout=_on_out)
+            assert await noisy_mgr.wait(timeout=10.0) == 0
+            assert captured_bytes == 2048 * 1024
+
+            # 3. Failed PID persistence rolls back and reaps the spawned child (SA-10).
+            bad_pid_dir = TMP_DIR / "pid_is_a_directory"
+            bad_pid_dir.mkdir()
+            bad_spec = ProcessSpec(
+                name="rollback-worker",
+                executable=sys.executable,
+                working_directory=TMP_DIR,
+                pid_file=bad_pid_dir,
+                args=("-c", "import time; time.sleep(30)"),
+            )
+            bad_mgr = ProcessManager(bad_spec)
+            try:
+                await bad_mgr.start()
+            except Exception:
+                pass
+            else:
+                raise AssertionError("Expected PID persistence error")
+            assert not bad_mgr.is_running()
+            assert bad_mgr.pid is None
 
         asyncio.run(main())
         """,
