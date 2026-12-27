@@ -80,6 +80,12 @@ class Violation:
 RULES: tuple[BoundaryRule, ...] = (
     # --- Pure zero-dependency leaf primitives ---
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.foundation",
+        layer="leaf",
+        allowed_prefixes=(),
+        check_submodules=True,
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.error",
         layer="leaf",
         allowed_prefixes=(),
@@ -253,6 +259,8 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.marketplace",
             f"{PACKAGE_NAME}.scheduler",
             f"{PACKAGE_NAME}.diagnostics.history",
+            f"{PACKAGE_NAME}.logging",
+            f"{PACKAGE_NAME}.failures",
         ),
     ),
     BoundaryRule(
@@ -278,6 +286,8 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.backups",
             f"{PACKAGE_NAME}.marketplace",
             f"{PACKAGE_NAME}.diagnostics",
+            f"{PACKAGE_NAME}.logging",
+            f"{PACKAGE_NAME}.failures",
         ),
     ),
     BoundaryRule(
@@ -366,6 +376,7 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.marketplace",
             f"{PACKAGE_NAME}.scheduler",
             f"{PACKAGE_NAME}.diagnostics.service",
+            f"{PACKAGE_NAME}.logging",
         ),
     ),
     # --- Plugin runtime core ---
@@ -584,6 +595,8 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.scheduler",
             f"{PACKAGE_NAME}.marketplace",
             f"{PACKAGE_NAME}.models",
+            f"{PACKAGE_NAME}.logging",
+            f"{PACKAGE_NAME}.failures",
         ),
     ),
     BoundaryRule(

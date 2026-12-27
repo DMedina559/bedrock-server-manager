@@ -12,7 +12,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from ...diagnostics.models import TransportDiagnostics
 from ...events.models import DeliveryResult
-from ...logging import log_operation_error
+from ...foundation.logging import log_operation_error
 from ...state.models import UserInfoState
 from ..schemas import UserResponse
 from ..schemas.websocket import json_payload

@@ -14,7 +14,7 @@ from uuid import uuid4
 from ..error import DependencyUnavailableError, UserInputError
 from ..events.models import EventActivityQuery, EventDiagnostics, EventSubscriptions
 from ..events.operations import OperationActivity, OperationActivityQuery
-from ..logging import RepeatedFailureReporter
+from ..foundation.logging import RepeatedFailureReporter
 from .activity import (
     RecentOutcomes,
     bound_event_activity,

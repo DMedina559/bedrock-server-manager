@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from ..logging import log_operation_error
+from ..foundation.logging import log_operation_error
 from .engine import occurrences, signature
 
 LEASE_TTL_SECONDS = 3600

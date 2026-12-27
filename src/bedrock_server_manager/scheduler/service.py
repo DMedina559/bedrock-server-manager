@@ -18,7 +18,7 @@ from ..utils.timezones import resolve_timezone, schedule_timezones
 if TYPE_CHECKING:
     from ..models.scheduler import ListSchedulesResponse
 
-from ..logging import RepeatedFailureReporter
+from ..foundation.logging import RepeatedFailureReporter
 from ..utils.threads import run_in_thread
 from .builtin import register_builtin_tasks
 from .engine import occurrences, signature

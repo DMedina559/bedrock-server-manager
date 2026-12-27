@@ -26,7 +26,7 @@ from ...error import (
 from ...events.bus import correlation_scope, current_correlation_id
 from ...events.operations import detached_operations
 from ...failures import error_response
-from ...logging import log_operation_error
+from ...foundation.logging import log_operation_error
 from ...models.tasks import TaskSnapshot, TaskState
 from ...state.revision import StateRevision, revision_clock
 from ...utils.progress import progress_scope
