@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         set_server_folder_permissions,
     )
     from .base import is_server_running as is_bedrock_server_running
+    from .manager import ProcessManager
     from .process import (
         GuardedProcess,
         ProcessRecoveryState,
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     "GuardedProcess": (".process", "GuardedProcess"),
+    "ProcessManager": (".manager", "ProcessManager"),
     "ProcessRecoveryState": (".process", "ProcessRecoveryState"),
     "ProcessResourceMonitor": (".base", "ProcessResourceMonitor"),
     "ProcessSpec": (".spec", "ProcessSpec"),
@@ -64,6 +66,7 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "GuardedProcess",
+    "ProcessManager",
     "ProcessRecoveryState",
     "ProcessResourceMonitor",
     "ProcessSpec",

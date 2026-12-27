@@ -22,13 +22,26 @@ SRC_ROOT = REPO_ROOT / "src" / "bedrock_server_manager"
 def vendor_files(
     tmp_path: Path,
     *,
-    files: Sequence[str],
+    files: Sequence[str] = (),
+    directories: Sequence[str] = (),
     package_name: str = "vendored_app",
 ) -> Path:
-    """Copy selected source files into ``tmp_path / package_name`` verbatim."""
+    """Copy selected source files and/or full package directories verbatim."""
     pkg_root = tmp_path / package_name
     pkg_root.mkdir(parents=True, exist_ok=True)
     (pkg_root / "__init__.py").write_text("", encoding="utf-8")
+
+    for rel_dir in directories:
+        src_dir = SRC_ROOT / rel_dir
+        if not src_dir.is_dir():
+            raise FileNotFoundError(f"Subsystem directory not found: {src_dir}")
+        dst_dir = pkg_root / rel_dir
+        shutil.copytree(
+            src_dir,
+            dst_dir,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            dirs_exist_ok=True,
+        )
 
     for rel in files:
         src = SRC_ROOT / rel
@@ -52,17 +65,20 @@ def vendor_files(
 def run_vendored(
     tmp_path: Path,
     *,
-    files: Sequence[str],
+    files: Sequence[str] = (),
+    directories: Sequence[str] = (),
     script: str,
     package_name: str = "vendored_app",
     timeout: float = 30.0,
 ) -> subprocess.CompletedProcess[str]:
-    """Vendor ``files`` into an isolated package and execute ``script`` in a subprocess.
+    """Vendor ``files``/``directories`` into an isolated package and execute ``script`` in a subprocess.
 
     Raises ``AssertionError`` with captured stdout/stderr if the subprocess exits
     non-zero or attempts to import ``bedrock_server_manager``.
     """
-    vendor_files(tmp_path, files=files, package_name=package_name)
+    vendor_files(
+        tmp_path, files=files, directories=directories, package_name=package_name
+    )
 
     repo_src = str((REPO_ROOT / "src").resolve())
     bootstrap = textwrap.dedent(f"""

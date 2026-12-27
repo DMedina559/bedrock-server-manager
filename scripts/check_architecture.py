@@ -208,6 +208,14 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.processes.manager",
+        layer="foundation",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.processes.process",
+            f"{PACKAGE_NAME}.processes.spec",
+        ),
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.processes.process",
         layer="foundation",
         allowed_prefixes=(
