@@ -19,8 +19,8 @@ from ..logging import RepeatedFailureReporter
 from ..models.system import MetricsSample, MetricsSnapshot, ServerMetrics
 
 if TYPE_CHECKING:
+    from ..bedrock.server_instance import BedrockServer
     from ..context import AppContext
-    from ..core.bedrock_server import BedrockServer
     from ..web.realtime.websocket_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)

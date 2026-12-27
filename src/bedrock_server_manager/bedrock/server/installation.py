@@ -9,7 +9,7 @@ import aiofiles.ospath
 from ...error import AppFileNotFoundError
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerInstallation:

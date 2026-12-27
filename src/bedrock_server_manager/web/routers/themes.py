@@ -18,20 +18,20 @@ from fastapi import (
 )
 
 from ...context import AppContext
-from ...core.themes import (
+from ...filesystem.operations import (
+    DEFAULT_THEME_UPLOAD_BYTES,
+    FileSizeLimitError,
+    resolve_contained_path,
+)
+from ..themes import (
     STANDARD_THEMES,
     THEME_NAME_PATTERN,
     install_theme_stream,
     normalize_theme_filename,
     validate_theme_css,
 )
-from ...core.themes import get_themes_dir as _get_themes_dir_from_settings
-from ...core.themes import validate_theme_stem as _validate_theme_stem
-from ...filesystem.operations import (
-    DEFAULT_THEME_UPLOAD_BYTES,
-    FileSizeLimitError,
-    resolve_contained_path,
-)
+from ..themes import get_themes_dir as _get_themes_dir_from_settings
+from ..themes import validate_theme_stem as _validate_theme_stem
 
 __all__ = [
     "STANDARD_THEMES",

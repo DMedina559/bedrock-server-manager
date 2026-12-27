@@ -158,10 +158,10 @@ RULES: tuple[BoundaryRule, ...] = (
         allow_type_checking_prefixes=(f"{PACKAGE_NAME}.web",),
     ),
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.core",
+        module=f"{PACKAGE_NAME}.bedrock",
         layer="leaf-package-init",
         allowed_prefixes=(),
-        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.core",),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.bedrock",),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.models",
@@ -317,7 +317,13 @@ RULES: tuple[BoundaryRule, ...] = (
         forbid_prefixes=(
             f"{PACKAGE_NAME}.context",
             f"{PACKAGE_NAME}.api",
-            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.web.app",
+            f"{PACKAGE_NAME}.web.routers",
+            f"{PACKAGE_NAME}.web.security",
+            f"{PACKAGE_NAME}.web.hosting",
+            f"{PACKAGE_NAME}.web.realtime",
+            f"{PACKAGE_NAME}.web.middleware",
+            f"{PACKAGE_NAME}.web.schemas",
             f"{PACKAGE_NAME}.cli",
             f"{PACKAGE_NAME}.services",
             f"{PACKAGE_NAME}.backups",

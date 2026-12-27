@@ -11,8 +11,8 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from ..bedrock.downloader import prune_old_downloads
 from ..context import AppContext
-from ..core.downloader import prune_old_downloads
 from ..error import (
     IncompleteOperationError,
     UserInputError,

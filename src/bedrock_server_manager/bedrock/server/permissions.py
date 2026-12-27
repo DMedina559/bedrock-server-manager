@@ -17,7 +17,7 @@ from ...logging import log_operation_error
 from ..data import PERMISSIONS
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerPermissions:

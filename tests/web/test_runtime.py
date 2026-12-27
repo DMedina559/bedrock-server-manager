@@ -110,7 +110,7 @@ def test_service_stop_before_attach_is_retained():
 
 
 def test_systemd_web_unit_uses_clean_exit_policy(app_context, systemd):
-    from bedrock_server_manager.core.service import create_web_service_file
+    from bedrock_server_manager.web.hosting.service import create_web_service_file
 
     create_web_service_file(app_context.data_dir)
     content = systemd.path().read_text()

@@ -19,7 +19,7 @@ from ...processes import base as system_base
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 async def set_filesystem_permissions(server: "BedrockServer") -> None:

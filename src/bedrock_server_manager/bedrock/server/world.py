@@ -34,7 +34,7 @@ from ...logging import log_operation_error
 from ...processes import base as system_base
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerWorlds:

@@ -32,7 +32,7 @@ from .runtime import OwnedBDSRun, validate_command
 if TYPE_CHECKING:
     import psutil
 
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerProcess:

@@ -86,7 +86,7 @@ from .catalog import ManagedBackups, now
 from .recovery import RestoreJournal, apply_settings, settings_export
 
 if TYPE_CHECKING:
-    from ...core.bedrock_server import BedrockServer
+    from ...bedrock.server_instance import BedrockServer
 
 
 class UnifiedServerBackups(ManagedBackups):

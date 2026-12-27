@@ -1,6 +1,6 @@
 installation
 ============
 
-.. automodule:: bedrock_server_manager.core.server.installation
+.. automodule:: bedrock_server_manager.bedrock.server.installation
    :members:
    :member-order: bysource

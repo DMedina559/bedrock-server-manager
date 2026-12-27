@@ -18,7 +18,7 @@ from ...logging import RepeatedFailureReporter
 
 if TYPE_CHECKING:
     from ...db.storage import Storage
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 logger = logging.getLogger(__name__)
 _PREFIX = re.compile(r"^(?:\[[^\]\r\n]{0,120}\]\s*)*")

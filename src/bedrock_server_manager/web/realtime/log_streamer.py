@@ -14,7 +14,7 @@ from ...processes import find_files
 from .websocket_manager import ConnectionManager
 
 if TYPE_CHECKING:
-    from ...core.bedrock_server import BedrockServer
+    from ...bedrock.server_instance import BedrockServer
 
 logger = logging.getLogger(__name__)
 

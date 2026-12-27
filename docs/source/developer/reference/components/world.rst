@@ -1,6 +1,6 @@
 world
 =====
 
-.. automodule:: bedrock_server_manager.core.server.world
+.. automodule:: bedrock_server_manager.bedrock.server.world
    :members:
    :member-order: bysource

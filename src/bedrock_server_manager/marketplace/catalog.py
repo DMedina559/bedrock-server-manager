@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.themes import validate_theme_stem
 from ..error import UserInputError
 from ..plugins.host.installer import validate_plugin_identifier
+from ..web.themes import validate_theme_stem
 from .models import CatalogPluginEntry, ItemKind
 
 MAX_CATALOG_ENTRIES = 1_000

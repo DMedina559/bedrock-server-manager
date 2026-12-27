@@ -7,7 +7,7 @@ import aiofiles.ospath
 
 if TYPE_CHECKING:
     from ..db.storage import Storage
-    from .bedrock_server import BedrockServer
+    from .server_instance import BedrockServer
 
 from ..error import (
     AppFileNotFoundError,

@@ -39,7 +39,7 @@ async def test_stale_probe_cannot_replace_newly_started_child(
 ):
     from pathlib import Path
 
-    from bedrock_server_manager.core.server import process as module
+    from bedrock_server_manager.bedrock.server import process as module
 
     server = real_bedrock_server
     entered, release = asyncio.Event(), asyncio.Event()
@@ -89,7 +89,7 @@ async def test_start_rollback_retains_spawned_child_when_shared_handle_is_lost(
 ):
     from pathlib import Path
 
-    from bedrock_server_manager.core.server import process as module
+    from bedrock_server_manager.bedrock.server import process as module
 
     server = real_bedrock_server
     observed = {}
@@ -183,7 +183,7 @@ async def test_start_bypasses_negative_discovery_cache(
 ):
     from pathlib import Path
 
-    from bedrock_server_manager.core.bedrock_server import BedrockServer
+    from bedrock_server_manager.bedrock.server_instance import BedrockServer
 
     owner = real_bedrock_server
     observer = BedrockServer(

@@ -3,8 +3,8 @@
 
 import logging
 
+from ..bedrock.player import discover_and_store_players
 from ..context import AppContext
-from ..core.player import discover_and_store_players
 from ..error import BSMError
 from ..events import trigger_event
 from ..models.common import FailureInfo, PlayerInfo

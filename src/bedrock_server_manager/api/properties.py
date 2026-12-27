@@ -53,7 +53,7 @@ def validate_property_value(
     request: ValidatePropertyValueRequest,
 ) -> ValidatePropertyValueResponse:
     """Validates a specific server property value before it gets applied."""
-    from ..core.server.properties import (
+    from ..bedrock.server.properties import (
         validate_property_value as _core_validate_property_value,
     )
 
@@ -70,7 +70,7 @@ async def set_properties(
     request: SetPropertiesRequest, *, app_context: AppContext
 ) -> SetPropertiesResponse:
     """Set one or multiple server properties for a given server."""
-    from ..core.server.properties import _validate_properties_payload
+    from ..bedrock.server.properties import _validate_properties_payload
 
     server_name = request.server_name
     properties_to_update = request.properties_to_update

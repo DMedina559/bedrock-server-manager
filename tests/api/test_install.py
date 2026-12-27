@@ -102,7 +102,7 @@ async def test_cancellation_after_file_commit_keeps_version_metadata_consistent(
 ):
     import asyncio
 
-    from bedrock_server_manager.core.server.software import install_or_update
+    from bedrock_server_manager.bedrock.server.software import install_or_update
 
     async def needs_update(*args, **kwargs):
         return True
@@ -113,10 +113,10 @@ async def test_cancellation_after_file_commit_keeps_version_metadata_consistent(
         raise asyncio.CancelledError
 
     monkeypatch.setattr(
-        "bedrock_server_manager.core.server.software.is_update_needed", needs_update
+        "bedrock_server_manager.bedrock.server.software.is_update_needed", needs_update
     )
     monkeypatch.setattr(
-        "bedrock_server_manager.core.downloader.BedrockDownloader.full_server_setup",
+        "bedrock_server_manager.bedrock.downloader.BedrockDownloader.full_server_setup",
         committed_then_cancelled,
     )
     with pytest.raises(asyncio.CancelledError):

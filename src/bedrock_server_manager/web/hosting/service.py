@@ -15,13 +15,13 @@ import subprocess
 import sys
 from typing import Optional
 
-from ..config.const import (
+from ...config.const import (
     WEB_SERVICE_SYSTEMD_NAME,
     WEB_SERVICE_WINDOWS_DISPLAY_NAME,
     WEB_SERVICE_WINDOWS_NAME_INTERNAL,
     app_name_title,
 )
-from ..error import (
+from ...error import (
     AppFileNotFoundError,
     CommandNotFoundError,
     DependencyUnavailableError,
@@ -30,12 +30,12 @@ from ..error import (
     PermissionsError,
     SystemError,
 )
-from ..logging import log_operation_error
+from ...logging import log_operation_error
 
 if platform.system() == "Linux":
-    from ..processes import linux as system_linux_utils
+    from ...processes import linux as system_linux_utils
 elif platform.system() == "Windows":
-    from ..processes import windows as system_windows_utils
+    from ...processes import windows as system_windows_utils
 
 logger = logging.getLogger(__name__)
 

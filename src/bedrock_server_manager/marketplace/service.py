@@ -12,11 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__ as BSM_VERSION
-from ..core.themes import (
-    get_themes_dir,
-    install_theme_stream,
-    list_installed_custom_themes,
-)
 from ..error import (
     InternetConnectivityError,
     OperationConflictError,
@@ -30,6 +25,11 @@ from ..filesystem.operations import (
 from ..foundation.concurrency import run_in_thread
 from ..plugins.host.installer import install_uploaded_plugin
 from ..processes import base as system_base
+from ..web.themes import (
+    get_themes_dir,
+    install_theme_stream,
+    list_installed_custom_themes,
+)
 from .credentials import (
     delete_source_token,
     load_source_token,

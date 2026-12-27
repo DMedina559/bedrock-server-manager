@@ -20,7 +20,7 @@ from ...models.properties import (
 )
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 logger = logging.getLogger(__name__)
 

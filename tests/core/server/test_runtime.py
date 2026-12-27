@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from bedrock_server_manager.core.server.runtime import (
+from bedrock_server_manager.bedrock.server.runtime import (
     OwnedBDSRun,
     PlayerIdentityWriter,
     validate_command,
@@ -205,7 +205,7 @@ async def test_native_pipe_flood_drains_before_exit_and_preserves_raw_history(tm
 async def test_delayed_metrics_cannot_resurrect_exited_run(
     real_bedrock_server, monkeypatch
 ):
-    from bedrock_server_manager.core.server import process as module
+    from bedrock_server_manager.bedrock.server import process as module
 
     server = real_bedrock_server
     await server.start()
@@ -446,7 +446,7 @@ async def test_ban_refresh_failure_updates_diagnostics(tmp_path):
 
 
 async def test_drain_stops_active_run_before_releasing_ownership():
-    from bedrock_server_manager.core.server.process import ServerProcess
+    from bedrock_server_manager.bedrock.server.process import ServerProcess
 
     server = make_server()
     process = ServerProcess(server)
@@ -466,7 +466,7 @@ async def test_drain_stops_active_run_before_releasing_ownership():
 async def test_survivor_stop_finishes_despite_repeated_caller_cancellation():
     import psutil
 
-    from bedrock_server_manager.core.server.process import ServerProcess
+    from bedrock_server_manager.bedrock.server.process import ServerProcess
 
     server = make_server()
     server.operation_lock = asyncio.Lock()

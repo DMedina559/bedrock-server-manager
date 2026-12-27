@@ -13,7 +13,7 @@ from ...services.server_service import ServerService
 from ...state.models import ServerConfigState
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerConfiguration:

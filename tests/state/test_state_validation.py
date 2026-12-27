@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from bedrock_server_manager.api.contract import APIResponseValidationError
 from bedrock_server_manager.api.settings import get_all_global_settings
-from bedrock_server_manager.core.data import ALLOWLIST, PERMISSIONS, ManifestRecord
+from bedrock_server_manager.bedrock.data import ALLOWLIST, PERMISSIONS, ManifestRecord
 from bedrock_server_manager.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.services.auth.user_service import UserService
 from bedrock_server_manager.services.plugin_service import PluginService

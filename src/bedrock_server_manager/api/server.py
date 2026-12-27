@@ -9,9 +9,9 @@ from typing import Any, Dict
 import aiofiles.ospath
 from pydantic import ValidationError
 
+from ..bedrock.server.removal import delete_all_data
 from ..config import API_COMMAND_BLACKLIST
 from ..context import AppContext
-from ..core.server.removal import delete_all_data
 from ..error import (
     BlockedCommandError,
     BSMError,

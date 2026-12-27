@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from bedrock_server_manager.core.server import software
-from bedrock_server_manager.core.server.software import is_update_needed
+from bedrock_server_manager.bedrock.server import software
+from bedrock_server_manager.bedrock.server.software import is_update_needed
 from bedrock_server_manager.error import NetworkError
 
 

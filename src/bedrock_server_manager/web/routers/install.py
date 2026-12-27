@@ -19,12 +19,12 @@ from fastapi import (
 from ...api import install as install_api
 from ...api import misc as misc_api
 from ...api import server as server_api
-from ...context import AppContext
-from ...core.downloader import (
+from ...bedrock.downloader import (
     normalize_custom_zip_filename,
     parse_custom_zip_version,
     validate_custom_server_zip,
 )
+from ...context import AppContext
 from ...error import BSMError
 from ...filesystem.operations import (
     FileSizeLimitError,

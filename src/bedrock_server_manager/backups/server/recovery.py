@@ -16,7 +16,7 @@ from ..kernel.models import PACK_COMPONENTS, ServerSettingsExport
 from ..kernel.staging import sync_tree as sync_tree  # noqa: F401
 
 if TYPE_CHECKING:
-    from ...core.bedrock_server import BedrockServer
+    from ...bedrock.server_instance import BedrockServer
 
 
 def remove(path: Path) -> None:

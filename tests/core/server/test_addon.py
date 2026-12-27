@@ -12,7 +12,7 @@ from bsm_test_utils import (
 )
 from pydantic import ValidationError
 
-from bedrock_server_manager.core.data import SubpackRecord
+from bedrock_server_manager.bedrock.data import SubpackRecord
 from bedrock_server_manager.error import ConfigParseError
 from bedrock_server_manager.models.addon import ListInstalledAddonsResponse
 

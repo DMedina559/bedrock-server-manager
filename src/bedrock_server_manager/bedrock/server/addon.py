@@ -41,7 +41,7 @@ from ...models.common import FailureInfo
 from ..manifests import PackManifest
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerAddons:

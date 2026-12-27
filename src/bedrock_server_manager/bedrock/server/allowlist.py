@@ -15,7 +15,7 @@ from ...foundation.io import load_json, save_json
 from ..data import ALLOWLIST
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 class ServerAllowlist:

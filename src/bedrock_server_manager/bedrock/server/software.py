@@ -18,7 +18,7 @@ from .removal import set_filesystem_permissions
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ..bedrock_server import BedrockServer
+    from ..server_instance import BedrockServer
 
 
 async def is_update_needed(

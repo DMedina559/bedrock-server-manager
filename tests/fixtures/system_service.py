@@ -5,8 +5,8 @@ import pytest
 
 import bedrock_server_manager.cli.service as service_cli
 from bedrock_server_manager.config.const import WEB_SERVICE_SYSTEMD_NAME
-from bedrock_server_manager.core import service as service_core
 from bedrock_server_manager.processes import linux
+from bedrock_server_manager.web.hosting import service as service_core
 
 
 @pytest.fixture

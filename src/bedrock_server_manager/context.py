@@ -26,9 +26,9 @@ logger = getLogger(__name__)
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop
 
+    from .bedrock.process_manager import BedrockProcessManager
+    from .bedrock.server_instance import BedrockServer
     from .config.settings import Settings
-    from .core.bedrock_process_manager import BedrockProcessManager
-    from .core.bedrock_server import BedrockServer
     from .credentials.service import CredentialsService
     from .db.database import Database
     from .db.storage import Storage
@@ -1147,7 +1147,7 @@ class AppContext:
         Lazily loads and returns the BedrockProcessManager instance.
         """
         if self._bedrock_process_manager is None:
-            from .core.bedrock_process_manager import BedrockProcessManager
+            from .bedrock.process_manager import BedrockProcessManager
 
             self._bedrock_process_manager = BedrockProcessManager(
                 settings=self.settings,
@@ -1182,7 +1182,7 @@ class AppContext:
         server = self._servers.get(server_name)
         if server is None:
 
-            from .core.server.paths import ServerPaths
+            from .bedrock.server.paths import ServerPaths
 
             paths = ServerPaths(
                 server_name,
@@ -1208,7 +1208,7 @@ class AppContext:
 
     @property
     def player_identity_writer(self):
-        from .core.server.runtime import PlayerIdentityWriter
+        from .bedrock.server.runtime import PlayerIdentityWriter
 
         writer = getattr(self, "_player_identity_writer", None)
         if writer is None:
@@ -1225,7 +1225,7 @@ class AppContext:
         """
         Create a server handle for installation or disk discovery.
         """
-        from .core.bedrock_server import BedrockServer
+        from .bedrock.server_instance import BedrockServer
         from .utils.server import core_validate_server_name_format
 
         core_validate_server_name_format(server_name)

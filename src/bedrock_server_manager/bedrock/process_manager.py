@@ -17,7 +17,7 @@ from ..logging import RepeatedFailureReporter, log_operation_error
 if TYPE_CHECKING:
     from ..config.settings import Settings
     from ..state.models import RuntimeState
-    from .bedrock_server import BedrockServer
+    from .server_instance import BedrockServer
 
 
 class BedrockProcessManager:

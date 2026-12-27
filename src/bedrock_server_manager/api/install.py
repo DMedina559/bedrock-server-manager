@@ -2,8 +2,8 @@ import asyncio
 import logging
 from pathlib import Path
 
+from ..bedrock.server.software import install_or_update, is_update_needed
 from ..context import AppContext
-from ..core.server.software import install_or_update, is_update_needed
 from ..error import IncompleteOperationError, UserInputError
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
