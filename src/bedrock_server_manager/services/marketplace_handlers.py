@@ -7,16 +7,23 @@ from typing import Any
 
 from ..error import OperationConflictError
 from ..foundation.concurrency import run_in_thread
-from ..plugins.host.installer import install_uploaded_plugin
+from ..plugins.host.installer import (
+    install_uploaded_plugin,
+    validate_plugin_identifier,
+)
 from ..web.themes import (
     get_themes_dir,
     install_theme_stream,
     list_installed_custom_themes,
+    validate_theme_stem,
 )
 
 
 class BSMThemeArtifactHandler:
     """Install and list custom CSS themes for BSM's marketplace."""
+
+    def validate_id(self, item_id: str) -> str:
+        return validate_theme_stem(item_id)
 
     async def install(
         self,
@@ -52,6 +59,9 @@ class BSMThemeArtifactHandler:
 
 class BSMPluginArtifactHandler:
     """Install and list BSM plugins for BSM's marketplace."""
+
+    def validate_id(self, item_id: str) -> str:
+        return validate_plugin_identifier(item_id)
 
     async def install(
         self,

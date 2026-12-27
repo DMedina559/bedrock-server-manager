@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import keyword
 import re
+from collections.abc import Callable
 from typing import Any
 
 from ..error import UserInputError
@@ -34,9 +35,7 @@ _WINDOWS_RESERVED_NAMES = frozenset(
         *(f"lpt{i}" for i in range(1, 10)),
     }
 )
-_RESERVED_PLUGIN_NAMES = frozenset(
-    {"__init__", "__pycache__", "bedrock_server_manager"}
-)
+_RESERVED_PLUGIN_NAMES = frozenset({"public", "shared", "private", "credentials"})
 
 
 def _validate_theme_id(stem: str) -> str:
@@ -67,8 +66,15 @@ def _validate_plugin_id(name: str) -> str:
     return name
 
 
-def validate_item_id(item_id: str, kind: ItemKind) -> str:
+def validate_item_id(
+    item_id: str,
+    kind: ItemKind,
+    *,
+    validator: Callable[[str], str] | None = None,
+) -> str:
     """Validate a marketplace item identifier according to its ``kind``."""
+    if validator is not None:
+        return validator(item_id)
     if kind == "theme":
         return _validate_theme_id(item_id)
     return _validate_plugin_id(item_id)

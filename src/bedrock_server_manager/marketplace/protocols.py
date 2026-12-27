@@ -8,7 +8,9 @@ from typing import Any, Protocol
 
 
 class ArtifactHandlerProtocol(Protocol):
-    """Install and inspect downloaded marketplace artifacts for one item kind."""
+    """Install, validate, and inspect downloaded marketplace artifacts for one item kind."""
+
+    def validate_id(self, item_id: str) -> str: ...
 
     async def install(
         self,

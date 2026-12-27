@@ -129,6 +129,17 @@ class MarketplaceService:
         """Shared lock serializing plugin installs, uploads, deletes, and provenance updates."""
         return self._plugin_install_lock
 
+    def register_handler(self, kind: str, handler: ArtifactHandlerProtocol) -> None:
+        """Register an artifact handler for ``kind`` (e.g. ``plugin``, ``theme``, or custom)."""
+        normalized = kind.strip().lower()
+        if not normalized:
+            raise UserInputError("Artifact handler kind must be non-empty.")
+        self._artifact_handlers[normalized] = handler
+
+    def get_handler(self, kind: str) -> ArtifactHandlerProtocol | None:
+        """Return the registered artifact handler for ``kind``, if any."""
+        return self._artifact_handlers.get(kind.strip().lower())
+
     def _source_lock(self, source_id: str) -> asyncio.Lock:
         lock = self._source_locks.get(source_id)
         if lock is None:
