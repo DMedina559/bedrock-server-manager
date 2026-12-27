@@ -8,24 +8,36 @@ import importlib.util
 import inspect
 import logging
 import sys
+import threading
 import types
+import weakref
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 from uuid import uuid4
 
 from ..sdk.generic import GenericPluginBase
 
 HostAPI = TypeVar("HostAPI")
+PluginLifecycleState = Literal["loading", "loaded", "unloading", "pending_cleanup"]
 logger = logging.getLogger(__name__)
+
+_NAMESPACE_LOCK = threading.Lock()
+_CLAIMED_NAMESPACES: set[str] = set()
+
+
+def _release_namespace(namespace: str) -> None:
+    with _NAMESPACE_LOCK:
+        _CLAIMED_NAMESPACES.discard(namespace)
 
 
 class GenericPluginHost(Generic[HostAPI]):
     """Discover, dependency-order, load, and unload :class:`GenericPluginBase` plugins.
 
-    Each host instance owns an isolated ``sys.modules`` namespace, serializes
-    load/unload transitions, rolls back partially activated plugins and imported
-    modules on failure, and purges package submodules on unload.
+    Each host instance claims an exclusive ``sys.modules`` namespace, serializes
+    load/unload transitions, preserves plugin ownership across interrupted or
+    failed unloads for safe retry, invalidates plugin-scoped bytecode caches on
+    unload, and rolls back partially activated plugins on startup failure.
     """
 
     def __init__(
@@ -34,30 +46,100 @@ class GenericPluginHost(Generic[HostAPI]):
         api_factory: Callable[[str], HostAPI],
         logger_factory: Callable[[str], logging.Logger] | None = None,
         module_namespace: str | None = None,
+        hook_timeout: float | None = 30.0,
     ) -> None:
         self._api_factory = api_factory
         self._logger_factory = logger_factory or (
             lambda name: logging.getLogger(f"plugin.{name}")
         )
-        self._module_namespace = (
-            module_namespace
-            if module_namespace is not None
-            else f"bsm_vendored_plugins_{uuid4().hex[:12]}"
+        self._hook_timeout = hook_timeout
+        self._module_namespace = self._claim_namespace(module_namespace)
+        self._finalizer = weakref.finalize(
+            self, _release_namespace, self._module_namespace
         )
         self.plugins: dict[str, GenericPluginBase[HostAPI]] = {}
         self._load_order: list[str] = []
+        self._states: dict[str, PluginLifecycleState] = {}
+        self._plugin_paths: dict[str, Path] = {}
         self._imported_plugins: set[str] = set()
         self._lock = asyncio.Lock()
 
+    @staticmethod
+    def _claim_namespace(requested: str | None) -> str:
+        with _NAMESPACE_LOCK:
+            if requested is None:
+                while True:
+                    candidate = f"bsm_vendored_plugins_{uuid4().hex[:12]}"
+                    if (
+                        candidate not in _CLAIMED_NAMESPACES
+                        and candidate not in sys.modules
+                    ):
+                        _CLAIMED_NAMESPACES.add(candidate)
+                        return candidate
+            normalized = requested.strip()
+            if not normalized or not normalized.isidentifier():
+                raise ValueError(
+                    f"Plugin module_namespace must be a valid Python identifier: {requested!r}"
+                )
+            if normalized in _CLAIMED_NAMESPACES or normalized in sys.modules:
+                raise ValueError(
+                    f"Plugin module_namespace '{normalized}' is already in use"
+                )
+            _CLAIMED_NAMESPACES.add(normalized)
+            return normalized
+
+    def close(self) -> None:
+        """Release the claimed module namespace once no plugins remain active.
+
+        :raises RuntimeError: When plugins are still loaded or pending cleanup.
+        """
+        if self.plugins or self._load_order:
+            raise RuntimeError(
+                "Cannot close GenericPluginHost while plugins are still loaded or pending cleanup"
+            )
+        if self._finalizer.alive:
+            self._finalizer()
+
     @property
     def module_namespace(self) -> str:
-        """Isolated ``sys.modules`` namespace owned by this host instance."""
+        """Exclusive ``sys.modules`` namespace owned by this host instance."""
         return self._module_namespace
 
     @property
     def load_order(self) -> tuple[str, ...]:
-        """Plugin names currently loaded, in dependency order."""
+        """Plugin names currently tracked, in dependency order."""
         return tuple(self._load_order)
+
+    @property
+    def plugin_states(self) -> dict[str, PluginLifecycleState]:
+        """Copy of current lifecycle states for all tracked plugins."""
+        return dict(self._states)
+
+    @property
+    def pending_cleanup(self) -> tuple[str, ...]:
+        """Names of plugins whose unload was interrupted or failed and need retry."""
+        return tuple(
+            name for name, state in self._states.items() if state == "pending_cleanup"
+        )
+
+    @staticmethod
+    def _invalidate_source_bytecode(entry_path: Path) -> None:
+        """Remove cached ``.pyc`` bytecode for a standalone file or package tree (SA-28)."""
+        targets: list[Path] = []
+        if entry_path.name == "__init__.py":
+            pkg_dir = entry_path.parent
+            if pkg_dir.is_dir():
+                targets.extend(pkg_dir.rglob("*.py"))
+        elif entry_path.is_file():
+            targets.append(entry_path)
+
+        for py_file in targets:
+            try:
+                pyc = Path(importlib.util.cache_from_source(str(py_file)))
+                if pyc.is_file():
+                    pyc.unlink(missing_ok=True)
+            except Exception:
+                logger.debug("Could not remove bytecode cache for %s", py_file)
 
     def _purge_plugin_modules(self, name: str) -> None:
         prefix = f"{self._module_namespace}.{name}"
@@ -65,6 +147,9 @@ class GenericPluginHost(Generic[HostAPI]):
         for key in list(sys.modules):
             if key == prefix or key.startswith(dot_prefix):
                 sys.modules.pop(key, None)
+        entry_path = self._plugin_paths.pop(name, None)
+        if entry_path is not None:
+            self._invalidate_source_bytecode(entry_path)
         self._imported_plugins.discard(name)
 
     def _purge_all_imported_modules(self) -> None:
@@ -112,6 +197,7 @@ class GenericPluginHost(Generic[HostAPI]):
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
         self._imported_plugins.add(name)
+        self._plugin_paths[name] = entry_path
         try:
             spec.loader.exec_module(module)
         except BaseException:
@@ -164,15 +250,23 @@ class GenericPluginHost(Generic[HostAPI]):
             visit(plugin_name)
         return order
 
+    async def _invoke_hook(self, hook: Callable[[], object]) -> None:
+        result = hook()
+        if inspect.isawaitable(result):
+            if self._hook_timeout is not None:
+                await asyncio.wait_for(result, timeout=self._hook_timeout)
+            else:
+                await result
+
     async def load_all(self, directories: Iterable[Path]) -> list[str]:
         """Discover, order, instantiate, and load all plugins in ``directories``.
 
-        :raises RuntimeError: When plugins are already loaded on this host instance.
+        :raises RuntimeError: When plugins are already loaded or pending cleanup.
         """
         async with self._lock:
-            if self.plugins or self._load_order:
+            if self.plugins or self._load_order or self.pending_cleanup:
                 raise RuntimeError(
-                    "Plugins are already loaded; call unload_all() before loading again"
+                    "Plugins are already loaded or pending cleanup; call unload_all() first"
                 )
             loaded: list[str] = []
             try:
@@ -190,36 +284,59 @@ class GenericPluginHost(Generic[HostAPI]):
                     # Register ownership BEFORE on_load() so partial activation rolls back (SA-22).
                     self.plugins[name] = instance
                     self._load_order.append(name)
+                    self._states[name] = "loading"
                     on_load = getattr(instance, "on_load", None)
                     if callable(on_load):
-                        result = on_load()
-                        if inspect.isawaitable(result):
-                            await result
+                        await self._invoke_hook(on_load)
+                    self._states[name] = "loaded"
                     loaded.append(name)
             except BaseException:
-                await self._unload_unlocked()
+                await self._unload_unlocked(raise_on_error=False)
                 raise
             return loaded
 
     async def unload_all(self) -> None:
-        """Unload all loaded plugins in reverse load order and purge their modules."""
-        async with self._lock:
-            await self._unload_unlocked()
+        """Unload all loaded or pending-cleanup plugins in reverse load order.
 
-    async def _unload_unlocked(self) -> None:
-        while self._load_order:
-            name = self._load_order.pop()
-            instance = self.plugins.pop(name, None)
+        Ownership is retained for any plugin whose ``on_unload()`` is cancelled
+        or fails so a subsequent ``unload_all()`` can retry cleanup (SA-27).
+        """
+        async with self._lock:
+            await self._unload_unlocked(raise_on_error=True)
+
+    async def _unload_unlocked(self, *, raise_on_error: bool) -> None:
+        first_error: Exception | None = None
+        for name in list(reversed(self._load_order)):
+            instance = self.plugins.get(name)
+            self._states[name] = "unloading"
             if instance is not None:
                 on_unload = getattr(instance, "on_unload", None)
                 if callable(on_unload):
                     try:
-                        result = on_unload()
-                        if inspect.isawaitable(result):
-                            await result
-                    except Exception:
+                        await self._invoke_hook(on_unload)
+                    except asyncio.CancelledError:
+                        # Preserve ownership so a retry can finish cleanup (SA-27).
+                        self._states[name] = "pending_cleanup"
+                        raise
+                    except Exception as error:
+                        self._states[name] = "pending_cleanup"
                         logger.warning(
                             "Plugin '%s' on_unload failed", name, exc_info=True
                         )
+                        if raise_on_error and first_error is None:
+                            first_error = error
+                        continue
+            # Cleanup succeeded: release ownership and purge modules + bytecode.
+            self.plugins.pop(name, None)
+            if name in self._load_order:
+                self._load_order.remove(name)
+            self._states.pop(name, None)
             self._purge_plugin_modules(name)
-        self._purge_all_imported_modules()
+
+        if not self._load_order and not self.plugins:
+            self._purge_all_imported_modules()
+        else:
+            importlib.invalidate_caches()
+
+        if first_error is not None:
+            raise first_error

@@ -132,11 +132,14 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
             assert fail_events == ["load:alpha", "load:beta", "unload:beta", "unload:alpha"]
             assert not any(k.startswith(fail_host.module_namespace) for k in sys.modules)
 
-            # SA-23: package plugin reload purges cached submodules.
+            # SA-23 & SA-28: package reload purges submodules AND stale bytecode even with unchanged size & mtime.
+            import os
+
             pkg_dir = TMP_DIR / "pkg_plugins"
             pkg = pkg_dir / "mypkg"
             pkg.mkdir(parents=True)
-            (pkg / "helper.py").write_text("VALUE = 'first'\n", encoding="utf-8")
+            helper_file = pkg / "helper.py"
+            helper_file.write_text("VALUE = 'first'\n", encoding="utf-8")
             (pkg / "__init__.py").write_text(
                 "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
                 "from . import helper\n"
@@ -149,11 +152,83 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
             pkg_host = GenericPluginHost(api_factory=lambda _n: CustomHostAPI(pkg_events))
             await pkg_host.load_all([pkg_dir])
             assert pkg_events == ["first"]
+            orig_stat = helper_file.stat()
             await pkg_host.unload_all()
-            (pkg / "helper.py").write_text("VALUE = 'second-reloaded'\n", encoding="utf-8")
+            # Same byte length ('first' -> 'other') AND identical mtime!
+            helper_file.write_text("VALUE = 'other'\n", encoding="utf-8")
+            os.utime(helper_file, (orig_stat.st_atime, orig_stat.st_mtime))
             await pkg_host.load_all([pkg_dir])
-            assert pkg_events == ["first", "second-reloaded"]
+            assert pkg_events == ["first", "other"]
             await pkg_host.unload_all()
+
+            # SA-27: cancelled unload_all() retains ownership as pending_cleanup and retries cleanly.
+            cancel_dir = TMP_DIR / "cancel_plugins"
+            cancel_dir.mkdir()
+            unload_started = asyncio.Event()
+            unload_allow = asyncio.Event()
+            cancel_events: list[str] = []
+
+            class CancelAPI:
+                def __init__(self) -> None:
+                    self.started = unload_started
+                    self.allow = unload_allow
+                    self.log = cancel_events
+
+            (cancel_dir / "alpha.py").write_text(
+                "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+                "class Alpha(GenericPluginBase):\n"
+                "    version = '1.0.0'\n"
+                "    def on_unload(self): self.api.log.append('unload:alpha')\n",
+                encoding="utf-8",
+            )
+            (cancel_dir / "beta.py").write_text(
+                "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+                "class Beta(GenericPluginBase):\n"
+                "    version = '1.0.0'\n"
+                "    dependencies = ['alpha']\n"
+                "    async def on_unload(self):\n"
+                "        self.api.started.set()\n"
+                "        await self.api.allow.wait()\n"
+                "        self.api.log.append('unload:beta')\n",
+                encoding="utf-8",
+            )
+            cancel_host = GenericPluginHost(api_factory=lambda _n: CancelAPI())
+            await cancel_host.load_all([cancel_dir])
+            unload_task = asyncio.create_task(cancel_host.unload_all())
+            await unload_started.wait()
+            unload_task.cancel()
+            try:
+                await unload_task
+            except asyncio.CancelledError:
+                pass
+            assert cancel_host.pending_cleanup == ("beta",)
+            assert "beta" in cancel_host.plugins and "alpha" in cancel_host.plugins
+            unload_allow.set()
+            await cancel_host.unload_all()
+            assert cancel_events == ["unload:beta", "unload:alpha"]
+            assert not cancel_host.plugins and not cancel_host.pending_cleanup
+
+            # SA-29: explicit duplicate module_namespace is rejected.
+            ns_host_a = GenericPluginHost(
+                api_factory=lambda _n: CustomHostAPI([]),
+                module_namespace="shared_custom_ns",
+            )
+            try:
+                GenericPluginHost(
+                    api_factory=lambda _n: CustomHostAPI([]),
+                    module_namespace="shared_custom_ns",
+                )
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Expected ValueError on colliding module_namespace")
+            ns_host_a.close()
+            # After close(), the namespace can be reclaimed cleanly.
+            ns_host_b = GenericPluginHost(
+                api_factory=lambda _n: CustomHostAPI([]),
+                module_namespace="shared_custom_ns",
+            )
+            ns_host_b.close()
 
         asyncio.run(run_host())
         """,
