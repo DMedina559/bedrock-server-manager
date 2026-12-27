@@ -832,3 +832,106 @@ def test_concrete_plugin_initialization_and_version_warning(app_context, caplog)
     no_ver = VersionlessPlugin("no_version_plugin", no_ver_api, logger)
     assert no_ver.version == "N/A"
     assert "missing a 'version' attribute" in caplog.text
+
+
+async def test_import_failure_preserves_config_settings_and_recovers_on_repair(
+    app_context, plugin_factory
+):
+    """Import failures keep plugin config/settings intact, mark ERROR, and recover when fixed."""
+    pm = app_context.plugin_manager
+    valid_v1 = """
+from pydantic import BaseModel
+from bedrock_server_manager import PluginBase, app_event
+
+class OwnCfg(BaseModel):
+    mode: str = "safe"
+
+class ScopedCfg(BaseModel):
+    flag: bool = False
+
+class RepairablePlugin(PluginBase):
+    version = "1.0.0"
+    author = "BSM Tester"
+    permissions = ["settings:read", "settings:manage", "servers:read", "servers:configure"]
+    settings_model = OwnCfg
+    global_settings_model = ScopedCfg
+    server_settings_model = ScopedCfg
+
+    def on_load(self):
+        self.called = True
+
+    @app_event("repairable:ping")
+    async def on_ping(self, *args, **kwargs):
+        self.called = True
+"""
+    plugin = await plugin_factory("repairable", valid_v1)
+    await pm._synchronize_config_with_disk()
+    await app_context.server_service.register_or_update_server("srv_repair")
+    await plugin.set_plugin_settings({"mode": "custom"}, scope="plugin")
+    await plugin.set_plugin_settings({"flag": True}, scope="global")
+    await plugin.set_plugin_settings(
+        {"flag": True}, scope="server", server_name="srv_repair"
+    )
+
+    plugin_path = pm.plugin_dirs[0] / "repairable.py"
+    # Break the plugin with an outdated / missing import
+    plugin_path.write_text(
+        "from bedrock_server_manager.nonexistent_module import MissingSymbol\n",
+        encoding="utf-8",
+    )
+
+    await pm.reload()
+    # Repeated disk syncs (e.g., GET /api/plugins) must not drop config or settings
+    await pm._synchronize_config_with_disk()
+
+    assert "repairable" in pm.plugin_config
+    assert pm.plugin_config["repairable"]["enabled"] is True
+    assert pm.plugin_config["repairable"]["version"] == "1.0.0"
+    assert pm.plugin_config["repairable"]["author"] == "BSM Tester"
+    assert pm.get_plugin_status("repairable") == "ERROR"
+    assert pm.get_plugin("repairable") is None
+    assert "repairable" not in pm._discovered_classes
+    assert pm.get_granted_permissions("repairable") is None
+    assert pm.events.events_for_owner("plugin:repairable") == []
+
+    # All plugin, global, and per-server settings must survive import failure
+    assert app_context.state.settings.plugin_settings["repairable"] == {
+        "mode": "custom"
+    }
+    assert app_context.state.settings.custom["repairable"] == {"flag": True}
+    assert app_context.state.servers.get("srv_repair").custom["repairable"] == {
+        "flag": True
+    }
+
+    # Disabling a broken plugin persists enabled=False without failing
+    disabled = await pm.disable_plugin("repairable", unload_immediately=True)
+    assert disabled is True
+    assert pm.plugin_config["repairable"]["enabled"] is False
+    assert pm.get_plugin_status("repairable") == "ERROR"
+
+    # Repairing the file while disabled clears ERROR -> DISABLED and keeps settings
+    valid_v2 = valid_v1.replace('version = "1.0.0"', 'version = "1.1.0"')
+    plugin_path.write_text(valid_v2, encoding="utf-8")
+    await pm._synchronize_config_with_disk()
+    assert pm.get_plugin_status("repairable") == "DISABLED"
+    assert pm.plugin_config["repairable"]["version"] == "1.1.0"
+
+    # Re-enabling loads cleanly with preserved settings
+    assert await pm.enable_plugin("repairable", load_immediately=True) is True
+    assert pm.get_plugin_status("repairable") == "LOADED"
+    repaired = pm.get_plugin("repairable")
+    assert repaired is not None
+    assert await repaired.get_plugin_settings(scope="plugin") == {"mode": "custom"}
+    assert await repaired.get_plugin_settings(scope="global") == {"flag": True}
+    assert await repaired.get_plugin_settings(
+        scope="server", server_name="srv_repair"
+    ) == {"flag": True}
+
+    # Actually deleting the plugin artifact from disk prunes config and settings
+    await pm.unload_plugin_by_name("repairable")
+    plugin_path.unlink()
+    await pm._synchronize_config_with_disk()
+    assert "repairable" not in pm.plugin_config
+    assert "repairable" not in app_context.state.settings.plugin_settings
+    assert "repairable" not in app_context.state.settings.custom
+    assert "repairable" not in app_context.state.servers.get("srv_repair").custom
