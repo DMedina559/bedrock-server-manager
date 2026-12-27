@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -44,6 +44,10 @@ class Scheduler:
         readiness_check: Callable[[], bool] | None = None,
         task_executor: TaskExecutorProtocol | None = None,
         lock_provider: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
+        target_enumerator: Callable[[], Iterable[str]] | None = None,
+        runtime_observer: Callable[[dict[str, Any]], None] | None = None,
+        max_concurrency: int = 4,
+        poll_interval_seconds: float = 60,
     ):
         self._log_failures = RepeatedFailureReporter(logging.getLogger(__name__))
         self.context = context
@@ -52,12 +56,14 @@ class Scheduler:
         self._readiness_check = readiness_check
         self._task_executor = task_executor
         self._lock_provider = lock_provider
+        self._target_enumerator = target_enumerator
+        self._runtime_observer = runtime_observer
         self.task = None
         self._jobs: dict[str, Any] = {}
         self._active_schedules: set[str] = set()
-        self._slots = asyncio.Semaphore(4)
-        self._limit = 4
-        self._interval = 60
+        self._limit = max_concurrency
+        self._slots = asyncio.Semaphore(self._limit)
+        self._interval = poll_interval_seconds
         self._wake = asyncio.Event()
         self.tasks = (
             task_registry if task_registry is not None else TaskRegistry(context)
@@ -640,21 +646,57 @@ class Scheduler:
             and self.last_error_type is None
         )
 
+    def _is_ready(self) -> bool:
+        if self._readiness_check is not None:
+            return bool(self._readiness_check())
+        if self.context is not None:
+            from ..services.lifecycle import LifecyclePhase
+
+            return bool(self.context.lifecycle_phase == LifecyclePhase.READY)
+        return True
+
+    def _enumerate_targets(self) -> set[str]:
+        if self._target_enumerator is not None:
+            return set(self._target_enumerator())
+        if self.context is not None:
+            return set(self.context.state.servers.servers)
+        return set()
+
+    def _publish_runtime(self, payload: dict[str, Any]) -> None:
+        if self._runtime_observer is not None:
+            self._runtime_observer(dict(payload))
+        elif self.context is not None:
+            self.context.state.runtime.scheduler = payload
+
+    def _update_active_jobs(self) -> None:
+        if self._runtime_observer is not None:
+            self._runtime_observer(
+                {
+                    "running": self.task is not None and not self.task.done(),
+                    "last_tick_at": self.last_tick_at,
+                    "active_jobs": len(self._jobs),
+                    "last_error_type": self.last_error_type,
+                }
+            )
+        elif self.context is not None:
+            self.context.state.runtime.scheduler["active_jobs"] = len(self._jobs)
+
     def start(self):
         if self.task is None or self.task.done():
-            self._limit = self.context.settings.get(
-                "scheduler.max_concurrent_servers", 4
-            )
-            self._interval = self.context.settings.get(
-                "scheduler.poll_interval_seconds", 60
-            )
+            if self.context is not None:
+                self._limit = self.context.settings.get(
+                    "scheduler.max_concurrent_servers", self._limit
+                )
+                self._interval = self.context.settings.get(
+                    "scheduler.poll_interval_seconds", self._interval
+                )
             self._slots = asyncio.Semaphore(self._limit)
             self.task = asyncio.create_task(self._run(), name="scheduler")
 
     def _finished(self, name, task):
         if self._jobs.get(name) is task:
             self._jobs.pop(name, None)
-        self.context.state.runtime.scheduler["active_jobs"] = len(self._jobs)
+        self._update_active_jobs()
         if not task.cancelled():
             error = task.exception()
             if error is not None:
@@ -663,13 +705,10 @@ class Scheduler:
                 )
 
     async def _run(self):
-
-        from ..services.lifecycle import LifecyclePhase
-
         try:
             recovered = False
             while True:
-                if self.context.lifecycle_phase != LifecyclePhase.READY:
+                if not self._is_ready():
                     try:
                         await asyncio.wait_for(self._wake.wait(), timeout=0.1)
                     except TimeoutError:
@@ -683,13 +722,15 @@ class Scheduler:
                 self._last_tick_monotonic = time.monotonic()
                 self.last_error_type = None
                 # Publish runtime observations independently from persistent definitions.
-                self.context.state.runtime.scheduler = {
-                    "running": True,
-                    "last_tick_at": self.last_tick_at,
-                    "active_jobs": len(self._jobs),
-                    "last_error_type": None,
-                }
-                names = set(self.context.state.servers.servers)
+                self._publish_runtime(
+                    {
+                        "running": True,
+                        "last_tick_at": self.last_tick_at,
+                        "active_jobs": len(self._jobs),
+                        "last_error_type": None,
+                    }
+                )
+                names = self._enumerate_targets()
                 for name, task in list(self._jobs.items()):
                     if name not in names:
                         task.cancel()
@@ -708,7 +749,7 @@ class Scheduler:
                         task.add_done_callback(
                             lambda done, name=name: self._finished(name, done)
                         )
-                self.context.state.runtime.scheduler["active_jobs"] = len(self._jobs)
+                self._update_active_jobs()
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=self._interval)
                 except TimeoutError:
@@ -719,12 +760,14 @@ class Scheduler:
             logging.getLogger(__name__).exception("Scheduler loop stopped unexpectedly")
             raise
         finally:
-            self.context.state.runtime.scheduler = {
-                "running": False,
-                "last_tick_at": self.last_tick_at,
-                "active_jobs": 0,
-                "last_error_type": self.last_error_type,
-            }
+            self._publish_runtime(
+                {
+                    "running": False,
+                    "last_tick_at": self.last_tick_at,
+                    "active_jobs": 0,
+                    "last_error_type": self.last_error_type,
+                }
+            )
             tasks = list(self._jobs.values())
             for task in tasks:
                 task.cancel()

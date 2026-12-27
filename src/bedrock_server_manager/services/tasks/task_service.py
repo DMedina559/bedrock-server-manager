@@ -293,7 +293,12 @@ class TaskManager:
                 error: APIErrorResponse
                 if formatter is not None:
                     try:
-                        error = formatter(e)
+                        formatted = formatter(e)
+                        if not isinstance(formatted, APIErrorResponse):
+                            raise TypeError(
+                                "Task error formatter must return APIErrorResponse"
+                            )
+                        error = formatted
                     except Exception as fmt_err:
                         log_operation_error(
                             logger,

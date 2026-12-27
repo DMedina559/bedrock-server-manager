@@ -86,8 +86,28 @@ def test_task_manager_failure_handling_runs_without_bsm(tmp_path: Path) -> None:
             assert snap2.error is not None
             assert snap2.error.code == "internal_error"
 
+            # 3. Formatter returning None (malformed result) must also fall back safely (SA-13).
+            mgr3 = TaskManager(
+                connection_manager=None,
+                max_workers=2,
+                error_formatter=lambda _err: None,
+            )
+            task_id3 = await mgr3.run_task(explode, username="carol")
+            for _ in range(100):
+                snap3 = await mgr3.get_task(task_id3)
+                if snap3 is not None and snap3.status not in {"queued", "running"}:
+                    break
+                await asyncio.sleep(0.01)
+
+            snap3 = await mgr3.get_task(task_id3)
+            assert snap3 is not None
+            assert snap3.status == "failed"
+            assert snap3.error is not None
+            assert snap3.error.code == "internal_error"
+
             await mgr.shutdown()
             await mgr2.shutdown()
+            await mgr3.shutdown()
 
         asyncio.run(main())
         """,

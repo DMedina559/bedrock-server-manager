@@ -52,9 +52,13 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
         class _FakeRepo:
             def __init__(self) -> None:
                 self.runs: list[tuple[str, str, str]] = []
+                self.recovered = False
 
             async def list(self):
                 return []
+
+            async def recover(self) -> None:
+                self.recovered = True
 
             async def run(self, name, slot, *, run_id, status, correlation_id=None, error=None):
                 self.runs.append((name, slot, status))
@@ -134,6 +138,35 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 ("sched-1", "2026-12-26T00:00:00+00:00", "running"),
                 ("sched-1", "2026-12-26T00:00:00+00:00", "completed"),
             ]
+
+            # 3. Standalone background worker loop starts, recovers, ticks, and shuts down (SA-11).
+            runtime_events: list[dict] = []
+            ready = False
+            bg_scheduler = Scheduler(
+                context=None,
+                repository=repo,
+                task_registry=registry,
+                register_builtins=False,
+                target_resolver=lambda name: SimpleNamespace(server_name=name),
+                target_enumerator=lambda: ["worker-1"],
+                readiness_check=lambda: ready,
+                runtime_observer=runtime_events.append,
+                task_executor=executor,
+                lock_provider=fake_lock,
+                poll_interval_seconds=0.05,
+            )
+            bg_scheduler.start()
+            await asyncio.sleep(0.05)
+            assert not repo.recovered
+            ready = True
+            for _ in range(50):
+                if repo.recovered and bg_scheduler.last_tick_at is not None:
+                    break
+                await asyncio.sleep(0.02)
+            assert repo.recovered
+            assert bg_scheduler.check_health()
+            await bg_scheduler.shutdown()
+            assert runtime_events and runtime_events[-1]["running"] is False
 
         asyncio.run(main())
         """,
