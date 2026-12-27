@@ -1,7 +1,6 @@
 """Serializable contracts shared by API and HTTP domains; no runtime dependencies."""
 
 from collections.abc import Mapping
-from enum import StrEnum
 from functools import lru_cache
 from importlib.resources import files
 from typing import Annotated, ClassVar, Literal, Self
@@ -21,6 +20,7 @@ from pydantic.json_schema import JsonSchemaValue
 
 from ..events.models import DeliveryResult as DeliveryResult
 from ..permissions import UserRole as UserRole
+from ..services.lifecycle import LifecyclePhase as LifecyclePhase
 from ..state.revision import StateRevision as StateRevision
 
 NonEmptyStr = Annotated[str, Field(strict=True, min_length=1, pattern=r".*\S.*")]
@@ -58,14 +58,6 @@ ServerName = Annotated[
 ]
 ResourceID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 ContentCategory = Literal["worlds", "addons"]
-
-
-class LifecyclePhase(StrEnum):
-    STARTING = "starting"
-    READY = "ready"
-    STOPPING = "stopping"
-    STOPPED = "stopped"
-    FAILED = "failed"
 
 
 def validate_password_size(value: SecretStr) -> SecretStr:
@@ -461,6 +453,7 @@ __all__ = [
     "ResourceID",
     "UserRole",
     "ContentCategory",
+    "LifecyclePhase",
     "APIRequest",
     "APIResponse",
     "APIErrorResponse",

@@ -115,6 +115,16 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="leaf",
         allowed_prefixes=(),
     ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.services.lifecycle",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.logs.reader",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
     # utils/__init__.py must remain lazy (PEP 562 __getattr__) so importing
     # utils.threads never eagerly loads domain helpers at runtime.
     BoundaryRule(
