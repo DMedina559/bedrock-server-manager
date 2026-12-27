@@ -168,9 +168,8 @@ async def run_schedule(
             if is_busy is not None:
                 busy = bool(is_busy())
             elif hasattr(server, "operation_lock"):
-                busy = bool(
-                    server.operation_lock.locked() or server.operation_lock.waiting
-                )
+                lock = server.operation_lock
+                busy = bool(lock.locked() or getattr(lock, "waiting", False))
             else:
                 busy = False
             if busy:

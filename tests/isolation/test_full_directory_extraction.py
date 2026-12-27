@@ -81,7 +81,7 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
             assert await noisy_mgr.wait(timeout=10.0) == 0
             assert captured_bytes == 2 * 1024 * 1024
 
-            # 3. Failed PID persistence rolls back and reaps the spawned child (SA-10).
+            # 3. Failed PID persistence rolls back cleanly even with high-volume stdout (SA-10, SA-17).
             bad_pid_dir = TMP_DIR / "pid_is_a_directory"
             bad_pid_dir.mkdir()
             bad_spec = ProcessSpec(
@@ -89,17 +89,39 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
                 executable=sys.executable,
                 working_directory=TMP_DIR,
                 pid_file=bad_pid_dir,
-                args=("-c", "import time; time.sleep(30)"),
+                args=("-c", "import sys, time; sys.stdout.write('x' * (2 * 1024 * 1024)); sys.stdout.flush(); time.sleep(30)"),
             )
             bad_mgr = ProcessManager(bad_spec)
             try:
-                await bad_mgr.start()
+                await asyncio.wait_for(
+                    bad_mgr.start(on_stdout=lambda _chunk: None), timeout=5.0
+                )
             except Exception:
                 pass
             else:
                 raise AssertionError("Expected PID persistence error")
             assert not bad_mgr.is_running()
             assert bad_mgr.pid is None
+
+            # 4. A blocked output callback cannot prevent stop() from completing within its deadline (SA-16).
+            blocker = asyncio.Event()
+
+            async def _stalled_callback(_chunk: bytes) -> None:
+                await blocker.wait()
+
+            stalled_spec = ProcessSpec(
+                name="stalled-cb-worker",
+                executable=sys.executable,
+                working_directory=TMP_DIR,
+                args=("-c", "import sys, time; sys.stdout.write('hello' + chr(10)); sys.stdout.flush(); time.sleep(30)"),
+            )
+            stalled_mgr = ProcessManager(stalled_spec)
+            await stalled_mgr.start(on_stdout=_stalled_callback)
+            await asyncio.sleep(0.05)
+            code = await asyncio.wait_for(stalled_mgr.stop(timeout=0.2), timeout=2.0)
+            assert code is not None
+            assert not stalled_mgr.is_running()
+            blocker.set()
 
         asyncio.run(main())
         """,

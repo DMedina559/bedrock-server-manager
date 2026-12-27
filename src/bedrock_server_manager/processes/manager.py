@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import logging
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,22 +102,22 @@ class ProcessManager:
         runtime.drain_tasks.clear()
         if not tasks:
             return
+        grace = 0.25 if timeout is None else max(0.05, min(0.25, timeout))
         if cancel:
             for task in tasks:
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.wait(tasks, timeout=grace)
             return
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=timeout,
-            )
-        except TimeoutError:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        wait_budget = 2.0 if timeout is None else max(0.0, timeout)
+        if wait_budget > 0:
+            _, pending = await asyncio.wait(tasks, timeout=wait_budget)
+        else:
+            pending = {task for task in tasks if not task.done()}
+        if pending:
+            for task in pending:
+                task.cancel()
+            await asyncio.wait(pending, timeout=grace)
 
     async def _cleanup_pid_file(self, expected_pid: int | None) -> None:
         if self.spec.pid_file is None:
@@ -212,8 +213,8 @@ class ProcessManager:
             )
             runtime = ProcessRuntime(process=proc)
             try:
-                if self.spec.pid_file is not None:
-                    await write_pid_to_file(str(self.spec.pid_file), proc.pid)
+                # Attach stream drainers immediately so high-volume child output
+                # cannot block pipes while PID persistence runs or rolls back (SA-17).
                 if on_stdout is not None and proc.stdout is not None:
                     runtime.drain_tasks.append(
                         asyncio.create_task(
@@ -228,11 +229,16 @@ class ProcessManager:
                             name=f"process-stderr:{self.spec.name}:{runtime.generation[:8]}",
                         )
                     )
+                if self.spec.pid_file is not None:
+                    await write_pid_to_file(str(self.spec.pid_file), proc.pid)
                 self._runtime = runtime
                 return proc.pid
             except BaseException:
-                await asyncio.shield(self._finish_drain_tasks(runtime, cancel=True))
+                # Terminate & reap while drain tasks remain active, then stop drainers.
                 await asyncio.shield(self._terminate_and_reap(proc))
+                await asyncio.shield(
+                    self._finish_drain_tasks(runtime, cancel=True, timeout=0.25)
+                )
                 await asyncio.shield(self._cleanup_pid_file(proc.pid))
                 self._runtime = None
                 raise
@@ -253,12 +259,16 @@ class ProcessManager:
         return code
 
     async def stop(self, timeout: float = 10.0) -> int | None:
-        """Gracefully terminate the process, escalating to ``kill()`` on timeout."""
+        """Gracefully terminate the process within ``timeout`` total seconds."""
         async with self._lock:
             runtime = self._runtime
             if runtime is None:
                 return None
+            deadline = time.monotonic() + max(0.0, timeout)
             code = await self._terminate_and_reap(runtime.process, timeout=timeout)
-            await self._finish_drain_tasks(runtime, cancel=False, timeout=2.0)
+            remaining = max(0.0, deadline - time.monotonic())
+            await self._finish_drain_tasks(
+                runtime, cancel=(remaining == 0.0), timeout=min(remaining, 2.0)
+            )
             await self._cleanup_pid_file(runtime.process.pid)
             return code

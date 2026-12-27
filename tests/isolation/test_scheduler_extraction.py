@@ -154,7 +154,7 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 ("sched-1", "2026-12-26T00:00:00+00:00", "completed"),
             ]
 
-            # 3. Standalone background worker loop claims and executes a real pending schedule (SA-11).
+            # 3. Standalone background worker loop claims and executes a real pending schedule (SA-11, SA-18).
             from datetime import datetime, timezone
 
             repo.runs.clear()
@@ -177,18 +177,20 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
             )
             runtime_events: list[dict] = []
             ready = False
+            # Target uses a standard asyncio.Lock (no BSM-specific .waiting attribute) (SA-18).
+            std_target = SimpleNamespace(
+                server_name="worker-1", operation_lock=asyncio.Lock()
+            )
             bg_scheduler = Scheduler(
                 context=None,
                 repository=repo,
                 task_registry=registry,
                 register_builtins=False,
-                target_resolver=lambda name: SimpleNamespace(server_name=name),
+                target_resolver=lambda _name: std_target,
                 target_enumerator=lambda: ["worker-1"],
                 readiness_check=lambda: ready,
-                contention_check=lambda _name: False,
                 runtime_observer=runtime_events.append,
                 task_executor=executor,
-                lock_provider=fake_lock,
                 poll_interval_seconds=0.05,
             )
             bg_scheduler.start()
