@@ -335,13 +335,8 @@ class OperationService:
                 )
             )
             with self._lock:
-                if not frames:
-                    if len(self._active) >= self.max_sequences:
-
-                        raise OperationConflictError(
-                            "Operation sequence capacity reached"
-                        )
-                    self._active[sequence.sequence_id] = sequence
+                if not frames and len(self._active) >= self.max_sequences:
+                    raise OperationConflictError("Operation sequence capacity reached")
                 conflict = self._conflict_policy.find_conflict(
                     (item.snapshot for item in self._running.values()),
                     name=name,
@@ -349,13 +344,12 @@ class OperationService:
                     sequence_id=sequence.sequence_id,
                 )
                 if conflict is not None:
-                    if not frames:
-                        self._active.pop(sequence.sequence_id, None)
-
                     raise OperationConflictError(
                         f"Server '{server_name}' already has an active {conflict.name} "
                         f"operation ({conflict.operation_id}); retry when it finishes."
                     )
+                if not frames:
+                    self._active[sequence.sequence_id] = sequence
                 self._running[identifier] = handle
             token = _frames.set(_frames.get() + (_Frame(self, sequence, handle),))
             status = "finished"

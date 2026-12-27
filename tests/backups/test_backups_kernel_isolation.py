@@ -39,3 +39,20 @@ async def test_capture_spool_records_bytes_independently(tmp_path: Path) -> None
         spool.flush()
         assert target in spool.entries
     assert spool_file.exists()
+
+
+def test_app_backup_offline_guard_fails_closed_without_checker(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import pytest
+
+    from bedrock_server_manager.backups import app as app_backups
+    from bedrock_server_manager.backups.kernel import protocols as backup_protocols
+
+    monkeypatch.setattr(app_backups, "check_bsm_offline", None)
+    monkeypatch.setattr(backup_protocols, "_default_offline_checker", None)
+
+    with pytest.raises(app_backups.ApplicationBackupError, match="unavailable"):
+        app_backups.assert_bsm_offline(
+            str(tmp_path), str(tmp_path), "sqlite:///:memory:"
+        )

@@ -89,3 +89,26 @@ def test_operation_service_uses_injected_conflict_policy() -> None:
             with pytest.raises(OperationConflictError):
                 with service.scope("custom.deploy", server_name="node-a"):
                     pass
+
+
+def test_operation_service_does_not_leak_sequence_when_policy_raises() -> None:
+    class _ExplodingPolicy:
+        def __init__(self) -> None:
+            self.should_fail = True
+
+        def find_conflict(self, running, *, name, server_name, sequence_id):
+            if self.should_fail:
+                raise RuntimeError("policy failure")
+            return None
+
+    policy = _ExplodingPolicy()
+    service = OperationService(max_sequences=1, conflict_policy=policy)
+
+    with pytest.raises(RuntimeError, match="policy failure"):
+        with service.scope("custom.deploy", server_name="node-a"):
+            pass
+
+    assert service.activity().active_sequences == 0
+    policy.should_fail = False
+    with service.scope("custom.deploy", server_name="node-a"):
+        assert service.activity().active_sequences == 1

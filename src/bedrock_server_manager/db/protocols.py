@@ -23,7 +23,11 @@ class MigrationConfig:
 class StorageDiagnostics(BaseModel):
     """Owned storage write and reload telemetry without querying the database."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        allow_inf_nan=False,
+        revalidate_instances="always",
+    )
 
     kind: Literal["storage"] = "storage"
     attempts: int = 0

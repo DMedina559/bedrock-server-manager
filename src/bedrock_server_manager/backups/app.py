@@ -165,7 +165,11 @@ def assert_bsm_offline(
         )
     )
     if checker is None:
-        return
+        raise ApplicationBackupError(
+            "Offline process verification is unavailable; pass an explicit "
+            "offline_checker or register the host offline checker before running "
+            "application backup or restore operations."
+        )
     res = checker(config_dir, data_dir, db_url)
     if asyncio.iscoroutine(res):
         is_offline, pid = run_async(res)
@@ -287,9 +291,11 @@ def create_app_backup(
     encrypt: bool = True,
     recovery_key: str | None = None,
     compression: str = "balanced",
+    *,
+    offline_checker: OfflineChecker | None = None,
 ) -> tuple[Path, AppBackupManifest]:
     """Create a complete, offline application backup archive with SecureTar encryption and component parity."""
-    assert_bsm_offline(config_dir, data_dir, db_url)
+    assert_bsm_offline(config_dir, data_dir, db_url, offline_checker=offline_checker)
 
     if components is None:
         selected_components: set[AppComponent] = set(APP_COMPONENTS)
@@ -895,9 +901,11 @@ def restore_app_backup(
     db_url: str,
     components: set[AppComponent] | None = None,
     recovery_key: str | None = None,
+    *,
+    offline_checker: OfflineChecker | None = None,
 ) -> AppBackupManifest:
     """Selectively restore an application backup while BSM is offline."""
-    assert_bsm_offline(config_dir, data_dir, db_url)
+    assert_bsm_offline(config_dir, data_dir, db_url, offline_checker=offline_checker)
 
     hdr = header(archive_path)
     password = resolve_backup_password(config_dir, hdr, recovery_key)

@@ -47,3 +47,9 @@ def test_schedule_lease_helpers_and_storage_diagnostics() -> None:
     diag = StorageDiagnostics(attempts=2, successes=2)
     assert diag.kind == "storage"
     assert diag.successes == 2
+
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        StorageDiagnostics(last_duration_ms=float("nan"))
