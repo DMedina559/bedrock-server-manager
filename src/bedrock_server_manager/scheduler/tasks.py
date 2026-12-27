@@ -159,7 +159,7 @@ class TaskRegistry:
         entry = self._handlers.get(name)
         if entry is None:
             return None
-        if entry.owner != "application":
+        if entry.owner != "application" and self.context is not None:
             try:
                 self.context.events.check_owner(entry.owner, entry.generation)
             except RuntimeError:

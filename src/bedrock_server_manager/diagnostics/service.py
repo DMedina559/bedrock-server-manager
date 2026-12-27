@@ -332,7 +332,7 @@ class Diagnostics:
             for finding in extra_findings
         ):
             status = "unavailable"
-        elif status == "ok" and any(
+        elif status in {"ok", "unknown"} and any(
             finding.issue.severity == "warning" for finding in extra_findings
         ):
             status = "degraded"

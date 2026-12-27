@@ -8,7 +8,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any, Literal
 from uuid import uuid4
 
-from ..logging import RepeatedFailureReporter
+from ..foundation.logging import RepeatedFailureReporter
 from .models import CollectionDiagnostics, DiagnosticHealthSample, DiagnosticSnapshot
 
 logger = logging.getLogger(__name__)
