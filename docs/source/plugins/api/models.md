@@ -629,9 +629,9 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   },
   "required": [
     "path",
-    "component",
     "size",
-    "sha256"
+    "sha256",
+    "component"
   ],
   "title": "BackupFile",
   "type": "object"
