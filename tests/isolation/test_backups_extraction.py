@@ -29,8 +29,10 @@ def test_backups_kernel_full_directory_extraction(tmp_path: Path) -> None:
         )
         from vendored_app.backups.kernel.models import (
             BASE_COMPONENTS,
+            ArchiveFile,
             BackupFile,
             BackupManifest,
+            GenericArchiveManifest,
         )
         from vendored_app.backups.kernel.staging import sync_tree
         from vendored_app.error import BackupRestoreError
@@ -138,5 +140,24 @@ def test_backups_kernel_full_directory_extraction(tmp_path: Path) -> None:
 
         assert DEFAULT_COMPONENTS
         assert BackupComponents is not None
+
+        # Verify host-agnostic GenericArchiveManifest without Minecraft fields
+        generic_manifest = GenericArchiveManifest(
+            backup_id=uuid4(),
+            created_at=now,
+            capture_started_at=now,
+            capture_finished_at=now,
+            directories=["data"],
+            files=[
+                ArchiveFile(
+                    path="data/hello.txt",
+                    size=sample.stat().st_size,
+                    sha256=digest(sample),
+                )
+            ],
+            metadata={"app": "custom-host", "env": "prod"},
+        )
+        assert generic_manifest.metadata["app"] == "custom-host"
+        assert isinstance(manifest, type(generic_manifest).__mro__[1])
         """,
     )
