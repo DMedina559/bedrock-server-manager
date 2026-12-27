@@ -68,7 +68,7 @@ def _validate_plugin_id(name: str) -> str:
 
 def validate_item_id(
     item_id: str,
-    kind: ItemKind,
+    kind: str,
     *,
     validator: Callable[[str], str] | None = None,
 ) -> str:
@@ -85,11 +85,7 @@ def extract_manifest_items(
     *,
     default_kind: ItemKind = "plugin",
 ) -> list[tuple[dict[str, Any], ItemKind]]:
-    """Normalize a catalog or manifest JSON payload into ``(raw_item, default_kind)`` pairs.
-
-    Supports top-level lists, objects containing any combination of ``items``,
-    ``plugins``, and ``themes`` arrays, or a single-item ``plugin.json`` object.
-    """
+    """Normalize a BSM catalog or manifest JSON payload into ``(raw_item, default_kind)`` pairs."""
     if isinstance(payload, list):
         return [(item, default_kind) for item in payload if isinstance(item, dict)]
 
@@ -120,6 +116,43 @@ def extract_manifest_items(
     raise UserInputError("Catalog manifest must be a JSON object or list.")
 
 
+def extract_extensible_manifest_items(
+    payload: Any,
+    *,
+    default_kind: str = "plugin",
+    extra_sections: tuple[tuple[str, str], ...] = (),
+) -> list[tuple[dict[str, Any], str]]:
+    """Normalize a catalog payload supporting both built-in and custom ``extra_sections``."""
+    if isinstance(payload, list):
+        return [(item, default_kind) for item in payload if isinstance(item, dict)]
+
+    if isinstance(payload, dict):
+        section_specs: tuple[tuple[str, str], ...] = (
+            ("items", default_kind),
+            ("plugins", "plugin"),
+            ("themes", "theme"),
+            *extra_sections,
+        )
+        has_collection_key = any(key in payload for key, _ in section_specs)
+        if has_collection_key:
+            collected: list[tuple[dict[str, Any], str]] = []
+            for key, key_default_kind in section_specs:
+                section = payload.get(key)
+                if section is None:
+                    continue
+                if not isinstance(section, list):
+                    raise UserInputError(
+                        f"Catalog manifest key '{key}' must be a JSON list."
+                    )
+                for item in section:
+                    if isinstance(item, dict):
+                        collected.append((item, key_default_kind))
+            return collected
+        return [(payload, default_kind)]
+
+    raise UserInputError("Catalog manifest must be a JSON object or list.")
+
+
 def deduplicate_entries(
     entries: list[CatalogPluginEntry],
     *,
@@ -127,7 +160,7 @@ def deduplicate_entries(
 ) -> list[CatalogPluginEntry]:
     """Deduplicate catalog entries by ``(kind, plugin_id)`` and enforce an upper bound."""
     deduped: list[CatalogPluginEntry] = []
-    seen: set[tuple[ItemKind, str]] = set()
+    seen: set[tuple[str, str]] = set()
     for entry in entries:
         key = (entry.kind, entry.plugin_id)
         if key in seen:

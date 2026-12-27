@@ -579,7 +579,12 @@ class Scheduler:
         from ..diagnostics.models import PluginValues, SchedulerDiagnostics
         from .runner import has_active_lease
 
-        entries = self.context.state.scheduler.records
+        entries = (
+            self.context.state.scheduler.records
+            if self.context is not None
+            else await self.configurations()
+        )
+        known_targets = self._enumerate_targets()
         enabled = [
             (config, state) for config, state in entries.values() if config["enabled"]
         ]
@@ -587,7 +592,7 @@ class Scheduler:
         def unavailable(config):
             if (
                 not self.tasks.available(config["task"])
-                or config["server_name"] not in self.context.state.servers.servers
+                or config["server_name"] not in known_targets
             ):
                 return True
             try:

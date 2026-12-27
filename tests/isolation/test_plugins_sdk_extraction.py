@@ -12,6 +12,7 @@ PLUGIN_SDK_FILES = (
     "plugins/sdk/settings.py",
     "plugins/sdk/subscription.py",
     "plugins/sdk/task_loop.py",
+    "plugins/host/generic_host.py",
 )
 
 
@@ -19,14 +20,19 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
     run_vendored(
         tmp_path,
         files=PLUGIN_SDK_FILES,
-        script="""
+        script=r"""
+        import asyncio
         import logging
         from pydantic import BaseModel
 
+        from vendored_app.plugins.host.generic_host import GenericPluginHost
         from vendored_app.plugins.sdk.decorators import scheduled_task
         from vendored_app.plugins.sdk.generic import GenericPluginBase
 
         class CustomHostAPI:
+            def __init__(self, log: list[str]) -> None:
+                self.log = log
+
             def greet(self, who: str) -> str:
                 return f"hello {who}"
 
@@ -42,9 +48,42 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
             async def on_ping(self) -> str:
                 return self.api.greet("world")
 
-        plugin = SamplePlugin("sample", CustomHostAPI(), logging.getLogger("sample"))
+        plugin = SamplePlugin("sample", CustomHostAPI([]), logging.getLogger("sample"))
         assert plugin.name == "Sample"
         assert plugin.api.greet("vendored") == "hello vendored"
         assert hasattr(plugin.on_ping, "_scheduled_task_configs")
+
+        # Full GenericPluginHost discovery, dependency ordering, load, and reverse unload.
+        plugins_dir = TMP_DIR / "ext_plugins"
+        plugins_dir.mkdir()
+        (plugins_dir / "alpha.py").write_text(
+            "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+            "class AlphaPlugin(GenericPluginBase):\n"
+            "    version = '1.0.0'\n"
+            "    def on_load(self): self.api.log.append('load:alpha')\n"
+            "    def on_unload(self): self.api.log.append('unload:alpha')\n",
+            encoding="utf-8",
+        )
+        (plugins_dir / "beta.py").write_text(
+            "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+            "class BetaPlugin(GenericPluginBase):\n"
+            "    version = '1.0.0'\n"
+            "    dependencies = ['alpha']\n"
+            "    async def on_load(self): self.api.log.append('load:beta')\n"
+            "    async def on_unload(self): self.api.log.append('unload:beta')\n",
+            encoding="utf-8",
+        )
+
+        async def run_host() -> None:
+            events: list[str] = []
+            host = GenericPluginHost(api_factory=lambda _name: CustomHostAPI(events))
+            loaded = await host.load_all([plugins_dir])
+            assert loaded == ["alpha", "beta"]
+            assert events == ["load:alpha", "load:beta"]
+            await host.unload_all()
+            assert events == ["load:alpha", "load:beta", "unload:beta", "unload:alpha"]
+            assert not host.plugins
+
+        asyncio.run(run_host())
         """,
     )

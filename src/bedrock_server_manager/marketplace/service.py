@@ -173,7 +173,27 @@ class MarketplaceService:
         normalized = kind.strip().lower()
         if normalized not in ("plugin", "theme"):
             raise UserInputError(f"Unsupported artifact kind '{kind}'.")
-        return _default_validate_item_id(item_id, normalized)  # type: ignore[arg-type]
+        return _default_validate_item_id(item_id, normalized)
+
+    def parse_catalog_manifest(
+        self,
+        payload: Any,
+        *,
+        default_kind: str = "plugin",
+        extra_sections: tuple[tuple[str, str], ...] = (),
+    ) -> list[dict[str, Any]]:
+        """Parse and validate a catalog manifest across built-in and registered custom kinds."""
+        from .catalog import extract_extensible_manifest_items
+
+        parsed: list[dict[str, Any]] = []
+        for raw, section_kind in extract_extensible_manifest_items(
+            payload, default_kind=default_kind, extra_sections=extra_sections
+        ):
+            item_kind = str(raw.get("kind") or section_kind).strip().lower()
+            raw_id = str(raw.get("id") or raw.get("plugin_id") or "").strip()
+            validated_id = self.validate_item_id(item_kind, raw_id)
+            parsed.append({**raw, "id": validated_id, "kind": item_kind})
+        return parsed
 
     async def list_installed_for_kind(self, kind: str) -> Any:
         """List installed artifacts for any registered ``kind``."""

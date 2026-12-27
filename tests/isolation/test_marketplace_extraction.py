@@ -104,6 +104,15 @@ def test_marketplace_custom_artifact_handler_runs_without_bsm(tmp_path: Path) ->
             assert result == {"filename": "starter.tpl", "size": 14}
             assert await svc.list_installed_for_kind("template") == {"starter.tpl": "hello template"}
 
+            # Parse and validate a remote-style catalog manifest containing custom kinds.
+            catalog_items = svc.parse_catalog_manifest(
+                {"templates": [{"id": "tpl_modern", "name": "Modern Template", "version": "1.0.0"}]},
+                extra_sections=(("templates", "template"),),
+            )
+            assert len(catalog_items) == 1
+            assert catalog_items[0]["id"] == "tpl_modern"
+            assert catalog_items[0]["kind"] == "template"
+
         asyncio.run(main())
         """,
     )

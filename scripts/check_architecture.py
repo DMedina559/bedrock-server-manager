@@ -462,6 +462,11 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.plugins.host.generic_host",
+        layer="engine",
+        allowed_prefixes=(f"{PACKAGE_NAME}.plugins.sdk.generic",),
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.plugins.sdk.decorators",
         layer="leaf",
         allowed_prefixes=(),
