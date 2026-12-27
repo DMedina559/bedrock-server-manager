@@ -2,16 +2,22 @@
 
 import asyncio
 import errno
+import logging
+import os
 import socket
+import time
 
+import psutil
 import pytest
 
 from bedrock_server_manager.bedrock.server import network
 from bedrock_server_manager.error import ServerStartError
+from bedrock_server_manager.foundation.progress import progress_scope
+from bedrock_server_manager.state.models import RuntimeState
 
 
 def _reserve_ephemeral_tcp_port() -> tuple[socket.socket, int]:
-    """Bind an ephemeral TCP port on IPv4 loopback/wildcard and return ``(sock, port)``."""
+    """Bind an ephemeral TCP port on IPv4 wildcard and return ``(sock, port)``."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("0.0.0.0", 0))
     sock.listen(1)
@@ -51,7 +57,7 @@ async def test_wait_for_tcp_port_bindable_succeeds_immediately_when_free():
     assert elapsed < 1.0
 
 
-async def test_wait_for_tcp_port_bindable_waits_until_socket_released():
+async def test_wait_for_tcp_port_bindable_waits_for_plugin_handoff_within_grace():
     holder, port = _reserve_ephemeral_tcp_port()
 
     async def release_later() -> None:
@@ -61,7 +67,10 @@ async def test_wait_for_tcp_port_bindable_waits_until_socket_released():
     releaser = asyncio.create_task(release_later())
     try:
         elapsed = await network.wait_for_tcp_port_bindable(
-            port, timeout=2.0, poll_interval=0.03
+            port,
+            timeout=5.0,
+            poll_interval=0.03,
+            active_listener_grace=1.5,
         )
         assert elapsed >= 0.1
     finally:
@@ -69,13 +78,153 @@ async def test_wait_for_tcp_port_bindable_waits_until_socket_released():
         await releaser
 
 
-async def test_wait_for_tcp_port_bindable_times_out_with_clear_error():
+async def test_wait_for_tcp_port_bindable_fails_fast_for_bsm_process_listener_past_grace():
     holder, port = _reserve_ephemeral_tcp_port()
+    started = time.monotonic()
     try:
-        with pytest.raises(ServerStartError, match=f"port {port}"):
+        with pytest.raises(
+            ServerStartError, match=f"port {port}.*listener in this BSM process"
+        ):
             await network.wait_for_tcp_port_bindable(
-                port, timeout=0.12, poll_interval=0.03
+                port,
+                timeout=30.0,
+                poll_interval=0.03,
+                active_listener_grace=0.12,
             )
+        assert time.monotonic() - started < 2.0
+    finally:
+        holder.close()
+
+
+async def test_wait_for_tcp_port_bindable_fails_immediately_for_other_bsm_server():
+    holder, port = _reserve_ephemeral_tcp_port()
+    started = time.monotonic()
+    try:
+        with pytest.raises(
+            ServerStartError,
+            match=f"port {port} is already in use by server 'other_world'",
+        ):
+            await network.wait_for_tcp_port_bindable(
+                port,
+                timeout=30.0,
+                poll_interval=0.05,
+                active_listener_grace=2.0,
+                bsm_server_pids=lambda: {os.getpid(): "other_world"},
+            )
+        assert time.monotonic() - started < 0.5
+    finally:
+        holder.close()
+
+
+async def test_wait_for_tcp_port_bindable_external_listener_hides_pid_in_error_and_logs(
+    monkeypatch, caplog
+):
+    port = 19199
+
+    def raise_in_use(_port: int) -> None:
+        raise OSError(errno.EADDRINUSE, "Address already in use")
+
+    def fake_inspect(_port: int, *, bsm_server_pids=None) -> network.PortConflict:
+        return network.PortConflict(
+            kind="active_listener",
+            pid=424242,
+            process_name="secret-daemon",
+            bsm_server_name=None,
+            owned_by_bsm_process=False,
+            socket_states=("LISTEN",),
+        )
+
+    monkeypatch.setattr(network, "probe_tcp_port_bindable", raise_in_use)
+    monkeypatch.setattr(network, "inspect_tcp_port_conflict", fake_inspect)
+
+    test_logger = logging.getLogger("test.nethernet.external")
+    started = time.monotonic()
+    with caplog.at_level(logging.ERROR, logger="test.nethernet.external"):
+        with pytest.raises(ServerStartError) as exc_info:
+            await network.wait_for_tcp_port_bindable(
+                port,
+                timeout=30.0,
+                poll_interval=0.03,
+                active_listener_grace=0.1,
+                logger=test_logger,
+            )
+    assert time.monotonic() - started < 2.0
+    error_message = str(exc_info.value)
+    assert f"port {port} is actively in use by another process" in error_message
+    assert "424242" not in error_message
+    assert "secret-daemon" not in error_message
+    assert any(
+        "secret-daemon" in record.message and "424242" in record.message
+        for record in caplog.records
+    )
+
+
+async def test_wait_for_tcp_port_bindable_lingering_waits_full_timeout(monkeypatch):
+    port = 19200
+    calls = 0
+
+    def raise_in_use(_port: int) -> None:
+        nonlocal calls
+        calls += 1
+        raise OSError(errno.EADDRINUSE, "Address already in use")
+
+    def fake_inspect(_port: int, *, bsm_server_pids=None) -> network.PortConflict:
+        return network.PortConflict(kind="lingering", socket_states=("TIME_WAIT",))
+
+    monkeypatch.setattr(network, "probe_tcp_port_bindable", raise_in_use)
+    monkeypatch.setattr(network, "inspect_tcp_port_conflict", fake_inspect)
+
+    started = time.monotonic()
+    with pytest.raises(ServerStartError, match=f"Timed out after 0.25s.*port {port}"):
+        await network.wait_for_tcp_port_bindable(
+            port,
+            timeout=0.25,
+            poll_interval=0.03,
+            active_listener_grace=0.05,
+        )
+    assert time.monotonic() - started >= 0.2
+    assert calls >= 2
+
+
+async def test_wait_for_tcp_port_bindable_emits_wait_state_transitions(monkeypatch):
+    port = 19201
+    attempts = 0
+    states: list[bool] = []
+
+    def fail_twice_then_succeed(_port: int) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            raise OSError(errno.EADDRINUSE, "Address already in use")
+
+    def fake_inspect(_port: int, *, bsm_server_pids=None) -> network.PortConflict:
+        return network.PortConflict(kind="lingering", socket_states=("TIME_WAIT",))
+
+    monkeypatch.setattr(network, "probe_tcp_port_bindable", fail_twice_then_succeed)
+    monkeypatch.setattr(network, "inspect_tcp_port_conflict", fake_inspect)
+
+    await network.wait_for_tcp_port_bindable(
+        port,
+        timeout=2.0,
+        poll_interval=0.02,
+        on_wait_state=states.append,
+    )
+    assert states == [True, False]
+
+
+def test_inspect_tcp_port_conflict_detects_active_listener_when_psutil_denied(
+    monkeypatch,
+):
+    holder, port = _reserve_ephemeral_tcp_port()
+
+    def deny_connections(*args, **kwargs):
+        raise psutil.AccessDenied()
+
+    monkeypatch.setattr(network.psutil, "net_connections", deny_connections)
+    try:
+        conflict = network.inspect_tcp_port_conflict(port)
+        assert conflict.kind == "active_listener"
+        assert conflict.pid is None
     finally:
         holder.close()
 
@@ -105,7 +254,9 @@ async def test_wait_for_tcp_port_bindable_respects_cancellation():
     holder, port = _reserve_ephemeral_tcp_port()
     try:
         task = asyncio.create_task(
-            network.wait_for_tcp_port_bindable(port, timeout=10.0, poll_interval=0.05)
+            network.wait_for_tcp_port_bindable(
+                port, timeout=10.0, poll_interval=0.05, active_listener_grace=5.0
+            )
         )
         await asyncio.sleep(0.08)
         task.cancel()
@@ -134,21 +285,53 @@ def test_probe_tcp_port_bindable_falls_back_to_ipv4_when_ipv6_unsupported(monkey
     assert attempted_families == [socket.AF_INET6, socket.AF_INET]
 
 
-async def test_server_start_waits_for_nethernet_tcp_port_release(real_bedrock_server):
+def test_claim_nethernet_port_blocks_same_runtime_and_isolates_other_runtimes():
+    runtime_a = RuntimeState()
+    runtime_b = RuntimeState()
+
+    with network.claim_nethernet_port(runtime_a, 19132, "test"):
+        with pytest.raises(
+            ServerStartError,
+            match="port 19132 is already being started by server 'test'",
+        ):
+            with network.claim_nethernet_port(runtime_a, 19132, "Test_2"):
+                pass
+        with network.claim_nethernet_port(runtime_b, 19132, "Test_2"):
+            pass
+
+    # Claim is released after exiting the context manager.
+    with network.claim_nethernet_port(runtime_a, 19132, "Test_2"):
+        pass
+
+
+async def test_server_start_waits_for_nethernet_tcp_port_release_and_reports_stage(
+    real_bedrock_server,
+):
     server = real_bedrock_server
     holder, port = _reserve_ephemeral_tcp_port()
     await server.properties.set_server_property("transport", "nethernet")
     await server.properties.set_server_property("server-port", str(port))
     await server.settings.set("lifecycle.nethernet_port_wait_timeout_seconds", 3.0)
 
-    start_task = asyncio.create_task(server.start())
+    stages: list[str] = []
+
+    async def capture_stage(message: str) -> None:
+        stages.append(message)
+
+    async def run_start() -> None:
+        with progress_scope(capture_stage):
+            await server.start()
+
+    start_task = asyncio.create_task(run_start())
     try:
         await asyncio.sleep(0.15)
         assert not start_task.done()
         assert server.process._process is None
+        assert any(f"port {port}" in stage for stage in stages)
         holder.close()
         await asyncio.wait_for(start_task, timeout=5.0)
         assert await server.is_running()
+        assert stages[-1] == "Starting server..."
     finally:
         holder.close()
         if not start_task.done():
@@ -156,6 +339,27 @@ async def test_server_start_waits_for_nethernet_tcp_port_release(real_bedrock_se
             await asyncio.gather(start_task, return_exceptions=True)
         if await server.is_running():
             await server.stop()
+
+
+async def test_server_start_fails_fast_when_same_port_claimed_by_sibling_server(
+    real_bedrock_server,
+):
+    server = real_bedrock_server
+    port = _get_free_tcp_port()
+    await server.properties.set_server_property("transport", "nethernet")
+    await server.properties.set_server_property("server-port", str(port))
+    await server.settings.set("lifecycle.nethernet_port_wait_timeout_seconds", 30.0)
+
+    started = time.monotonic()
+    with network.claim_nethernet_port(server._runtime_state, port, "sibling_server"):
+        with pytest.raises(
+            ServerStartError,
+            match=f"port {port} is already being started by server 'sibling_server'",
+        ):
+            await server.start()
+    assert time.monotonic() - started < 1.0
+    assert not await server.is_running()
+    assert server.configuration.snapshot().status == "ERROR"
 
 
 async def test_server_start_fails_cleanly_when_nethernet_port_stays_busy(
