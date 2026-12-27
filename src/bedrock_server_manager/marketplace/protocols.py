@@ -3,7 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Protocol
+
+
+class ArtifactHandlerProtocol(Protocol):
+    """Install and inspect downloaded marketplace artifacts for one item kind."""
+
+    async def install(
+        self,
+        *,
+        host: Any,
+        artifact_path: Path,
+        filename: str,
+        overwrite: bool,
+        max_bytes: int,
+    ) -> Any: ...
+
+    async def list_installed(self, host: Any) -> Any: ...
 
 
 class MarketplaceHostProtocol(Protocol):

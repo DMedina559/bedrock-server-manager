@@ -2,15 +2,13 @@
 """Plugin base class and extension hooks."""
 
 import json
-from abc import ABC
 from logging import Logger
-from pathlib import Path
-from typing import Any, ClassVar, List, cast
+from typing import Any, cast
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from ...error import UserInputError
-from ...logging import log_operation_error
+from ...foundation.logging import log_operation_error
 from ...models import (
     GetGlobalSettingRequest,
     GetPluginSettingRequest,
@@ -24,10 +22,11 @@ from ...models import (
     SetServerCustomValueResponse,
 )
 from ..bridge.api_bridge import AppAPI
+from .generic import GenericPluginBase
 from .settings import prune_dropped_fields
 
 
-class PluginBase(ABC):
+class PluginBase(GenericPluginBase[AppAPI]):
     """Base class for plugins with a version, scoped API and logger.
 
     Declare event handlers with ``@app_event``, periodic tasks with ``@task_loop``,
@@ -46,44 +45,12 @@ class PluginBase(ABC):
     # If not defined by a subclass, it will default to "N/A" during instantiation,
     # but the PluginManager's synchronization step enforces its presence for a plugin
     # to be considered valid and loadable.
-    settings_model: ClassVar[type[BaseModel] | None] = None
-    global_settings_model: ClassVar[type[BaseModel] | None] = None
-    server_settings_model: ClassVar[type[BaseModel] | None] = None
-    credentials_model: ClassVar[type[BaseModel] | None] = None
-
-    name: str = "N/A"  # Optional class attribute for a friendly display name.
-    version: str = "N/A"  # Default placeholder, should be overridden.
-    author: str = "N/A"  # Optional class attribute for plugin author information.
-    description: str = ""  # Optional class attribute for plugin description.
-    license: str = (
-        ""  # Optional SPDX license identifier (e.g., "MIT", "AGPL-3.0-or-later").
-    )
-    dependencies: List[str] = (
-        []
-    )  # Optional list of required plugin names (strings) to load before this plugin.
-    optional_dependencies: List[str] = (
-        []
-    )  # Optional list of optional plugin names (strings) to load before this plugin, if they are enabled.
-
-    # Standardized declarative extension attributes:
-    permissions: ClassVar[list[str]] = []
-    router: Any = None
-    routers: List[Any] = []
-    static_mounts: List[tuple[str, "Path", str]] = []
-    http_permissions: List[tuple[str, str, list[str]]] = []
-    scheduled_apis: List[dict[str, Any]] = []
-
     def __init__(self, plugin_name: str, api: AppAPI, logger: Logger):
         """Bind this plugin to its name, scoped API and logger."""
-        # Use class property name if provided, else fallback to module name
-        self._plugin_id: str = plugin_name
-        class_name = getattr(self.__class__, "name", "N/A")
-        self.name: str = class_name if class_name != "N/A" else plugin_name
+        super().__init__(plugin_name, api, logger)
         from .scopes import normalize_permissions
 
         self._capability_permissions = normalize_permissions(self.permissions)
-        self.api: AppAPI = api
-        self.logger: Logger = logger
 
         # Retrieve the version from the class attribute of the concrete plugin.
         # This ensures that `self.version` reflects the version defined by the

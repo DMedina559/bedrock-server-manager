@@ -329,13 +329,7 @@ RULES: tuple[BoundaryRule, ...] = (
         forbid_prefixes=(
             f"{PACKAGE_NAME}.context",
             f"{PACKAGE_NAME}.api",
-            f"{PACKAGE_NAME}.web.app",
-            f"{PACKAGE_NAME}.web.routers",
-            f"{PACKAGE_NAME}.web.security",
-            f"{PACKAGE_NAME}.web.hosting",
-            f"{PACKAGE_NAME}.web.realtime",
-            f"{PACKAGE_NAME}.web.middleware",
-            f"{PACKAGE_NAME}.web.schemas",
+            f"{PACKAGE_NAME}.web",
             f"{PACKAGE_NAME}.cli",
             f"{PACKAGE_NAME}.services",
             f"{PACKAGE_NAME}.backups",
@@ -343,6 +337,25 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.diagnostics",
         ),
         check_submodules=True,
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.marketplace.service",
+        layer="engine",
+        forbid_prefixes=(
+            *HOST_LAYERS,
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.backups",
+            f"{PACKAGE_NAME}.scheduler",
+            f"{PACKAGE_NAME}.diagnostics",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.marketplace.catalog",
+        layer="engine",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.marketplace.models",
+        ),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.marketplace.models",
@@ -432,6 +445,11 @@ RULES: tuple[BoundaryRule, ...] = (
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.plugins.host.discovery",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.plugins.sdk.generic",
         layer="leaf",
         allowed_prefixes=(),
     ),

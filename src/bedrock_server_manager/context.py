@@ -1110,8 +1110,12 @@ class AppContext:
         """Dedicated BSM Marketplace and sources subsystem."""
         if self._marketplace is None:
             from .marketplace.service import MarketplaceService
+            from .services.marketplace_handlers import default_bsm_artifact_handlers
 
-            self._marketplace = MarketplaceService(self)
+            self._marketplace = MarketplaceService(
+                self,
+                artifact_handlers=default_bsm_artifact_handlers(),
+            )
         return self._marketplace
 
     @property

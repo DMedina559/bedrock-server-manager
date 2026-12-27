@@ -2,21 +2,76 @@
 
 from __future__ import annotations
 
+import keyword
+import re
 from typing import Any
 
 from ..error import UserInputError
-from ..plugins.host.installer import validate_plugin_identifier
-from ..web.themes import validate_theme_stem
 from .models import CatalogPluginEntry, ItemKind
 
 MAX_CATALOG_ENTRIES = 1_000
+_THEME_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_STANDARD_THEMES_LOWER = frozenset(
+    {
+        "default",
+        "light",
+        "gradient",
+        "black",
+        "red",
+        "green",
+        "blue",
+        "yellow",
+        "pink",
+    }
+)
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+_RESERVED_PLUGIN_NAMES = frozenset(
+    {"__init__", "__pycache__", "bedrock_server_manager"}
+)
+
+
+def _validate_theme_id(stem: str) -> str:
+    if not stem or _THEME_NAME_PATTERN.fullmatch(stem) is None:
+        raise UserInputError(
+            "Theme name must be 1-64 characters using letters, digits, '_' or '-'."
+        )
+    lower = stem.lower()
+    if lower in _STANDARD_THEMES_LOWER or lower in _WINDOWS_RESERVED_NAMES:
+        raise UserInputError(f"Theme name '{stem}' is reserved and cannot be used.")
+    return stem
+
+
+def _validate_plugin_id(name: str) -> str:
+    if not name or len(name) > 64:
+        raise UserInputError("Plugin name must be between 1 and 64 characters long.")
+    if (
+        name.startswith(("_", "."))
+        or not name.isidentifier()
+        or keyword.iskeyword(name)
+    ):
+        raise UserInputError(
+            f"Invalid plugin name '{name}'. Must be a valid Python identifier not starting with '_'."
+        )
+    lower = name.lower()
+    if lower in _RESERVED_PLUGIN_NAMES or lower in _WINDOWS_RESERVED_NAMES:
+        raise UserInputError(f"Plugin name '{name}' is reserved and cannot be used.")
+    return name
 
 
 def validate_item_id(item_id: str, kind: ItemKind) -> str:
     """Validate a marketplace item identifier according to its ``kind``."""
     if kind == "theme":
-        return validate_theme_stem(item_id)
-    return validate_plugin_identifier(item_id)
+        return _validate_theme_id(item_id)
+    return _validate_plugin_id(item_id)
 
 
 def extract_manifest_items(

@@ -23,13 +23,7 @@ from ..filesystem.operations import (
     DEFAULT_THEME_UPLOAD_BYTES,
 )
 from ..foundation.concurrency import run_in_thread
-from ..plugins.host.installer import install_uploaded_plugin
 from ..processes import base as system_base
-from ..web.themes import (
-    get_themes_dir,
-    install_theme_stream,
-    list_installed_custom_themes,
-)
 from .credentials import (
     delete_source_token,
     load_source_token,
@@ -55,6 +49,7 @@ from .models import (
     SourceType,
 )
 from .protocols import (
+    ArtifactHandlerProtocol,
     ConnectivityChecker,
     MarketplaceHostProtocol,
     SourceCredentialStoreProtocol,
@@ -96,6 +91,7 @@ class MarketplaceService:
         app_version: str | None = None,
         connectivity_check: ConnectivityChecker | None = None,
         credential_store: SourceCredentialStoreProtocol | None = None,
+        artifact_handlers: dict[str, ArtifactHandlerProtocol] | None = None,
     ):
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
@@ -105,6 +101,9 @@ class MarketplaceService:
             credential_store
             if credential_store is not None
             else _DefaultSourceCredentialStore()
+        )
+        self._artifact_handlers: dict[str, ArtifactHandlerProtocol] = (
+            dict(artifact_handlers) if artifact_handlers is not None else {}
         )
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
@@ -907,10 +906,19 @@ class MarketplaceService:
                     (row.source_id, row_kind, row.source_plugin_id)
                 ] = row
 
-        discovered_plugins = self.app_context.plugin_manager.plugin_config
-        themes_dir_raw = self.app_context.settings.get("paths.themes")
-        installed_themes = await run_in_thread(
-            list_installed_custom_themes, themes_dir_raw
+        plugin_handler = self._artifact_handlers.get("plugin")
+        discovered_plugins = (
+            await plugin_handler.list_installed(self.app_context)
+            if plugin_handler is not None
+            else getattr(
+                getattr(self.app_context, "plugin_manager", None), "plugin_config", {}
+            )
+        )
+        theme_handler = self._artifact_handlers.get("theme")
+        installed_themes = (
+            await theme_handler.list_installed(self.app_context)
+            if theme_handler is not None
+            else {}
         )
         search_lower = search.strip().lower() if search and search.strip() else None
 
@@ -1179,24 +1187,20 @@ class MarketplaceService:
                 max_bytes=max_bytes,
             )
             if target_entry.kind == "theme":
-                themes_dir = get_themes_dir(self.app_context.settings)
-
-                def _install_theme() -> str:
-                    with artifact.path.open("rb") as fh:
-                        installed_name, _, _ = install_theme_stream(
-                            themes_dir,
-                            fh,
-                            artifact.filename,
-                            overwrite=overwrite,
-                            max_bytes=max_bytes,
-                        )
-                    return installed_name
+                theme_handler = self._artifact_handlers.get("theme")
+                if theme_handler is None:
+                    raise OperationConflictError(
+                        "No theme artifact handler is registered for this marketplace."
+                    )
 
                 async with self._theme_install_lock:
-                    try:
-                        theme_name = await run_in_thread(_install_theme)
-                    except FileExistsError as error:
-                        raise OperationConflictError(str(error)) from error
+                    theme_name = await theme_handler.install(
+                        host=self.app_context,
+                        artifact_path=artifact.path,
+                        filename=artifact.filename,
+                        overwrite=overwrite,
+                        max_bytes=max_bytes,
+                    )
                     recorded_source_name = source_snapshot.name
                     async with self.app_context.storage.write_lock:
                         async with self.app_context.storage.transaction() as session:
@@ -1243,18 +1247,19 @@ class MarketplaceService:
                 }
 
             recorded_source_name = source_snapshot.name
+            plugin_handler = self._artifact_handlers.get("plugin")
+            if plugin_handler is None:
+                raise OperationConflictError(
+                    "No plugin artifact handler is registered for this marketplace."
+                )
             async with self._plugin_install_lock:
-                try:
-                    with artifact.path.open("rb") as fh:
-                        upload_result = await install_uploaded_plugin(
-                            self.app_context.plugin_manager,
-                            fh,
-                            artifact.filename,
-                            overwrite=overwrite,
-                            max_bytes=max_bytes,
-                        )
-                except FileExistsError as error:
-                    raise OperationConflictError(str(error)) from error
+                upload_result = await plugin_handler.install(
+                    host=self.app_context,
+                    artifact_path=artifact.path,
+                    filename=artifact.filename,
+                    overwrite=overwrite,
+                    max_bytes=max_bytes,
+                )
 
                 async with self.app_context.storage.write_lock:
                     async with self.app_context.storage.transaction() as session:
