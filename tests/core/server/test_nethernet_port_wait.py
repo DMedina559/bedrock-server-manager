@@ -4,6 +4,7 @@ import asyncio
 import errno
 import logging
 import os
+import platform
 import socket
 import time
 
@@ -212,6 +213,10 @@ async def test_wait_for_tcp_port_bindable_emits_wait_state_transitions(monkeypat
     assert states == [True, False]
 
 
+@pytest.mark.skipif(
+    platform.system() == "Windows",
+    reason="POSIX SO_REUSEADDR fallback is intentionally disabled on Windows",
+)
 def test_inspect_tcp_port_conflict_detects_active_listener_when_psutil_denied(
     monkeypatch,
 ):
@@ -227,6 +232,20 @@ def test_inspect_tcp_port_conflict_detects_active_listener_when_psutil_denied(
         assert conflict.pid is None
     finally:
         holder.close()
+
+
+def test_inspect_tcp_port_conflict_returns_lingering_on_windows_when_psutil_denied(
+    monkeypatch,
+):
+    def deny_connections(*args, **kwargs):
+        raise psutil.AccessDenied()
+
+    monkeypatch.setattr(network.psutil, "net_connections", deny_connections)
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+
+    conflict = network.inspect_tcp_port_conflict(19132)
+    assert conflict.kind == "lingering"
+    assert conflict.pid is None
 
 
 def test_inspect_tcp_port_conflict_classifies_time_wait_without_listen_as_lingering(
