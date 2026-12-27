@@ -51,3 +51,29 @@ async def test_plugin_event_and_operation_apis_run_without_app_context() -> None
     assert events.current() is None
     assert ops.current() is None
     assert len(calls) == 2
+
+
+def test_importing_plugin_sdk_does_not_load_host_bridge_api_or_web() -> None:
+    import subprocess
+    import sys
+
+    script = """
+import sys
+import bedrock_server_manager.plugins.sdk.decorators
+import bedrock_server_manager.plugins.sdk.settings
+for forbidden in (
+    "bedrock_server_manager.plugins.host",
+    "bedrock_server_manager.plugins.host.plugin_manager",
+    "bedrock_server_manager.plugins.bridge.api_bridge",
+    "bedrock_server_manager.api",
+    "bedrock_server_manager.web",
+):
+    assert forbidden not in sys.modules, f"unexpectedly loaded: {forbidden}"
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr

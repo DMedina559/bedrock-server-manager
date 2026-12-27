@@ -1,17 +1,15 @@
-"""Injectable persistence and execution protocols for the scheduler subsystem."""
+"""Injectable persistence protocols for the scheduler subsystem."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, List, Protocol
 
 
 class ScheduleRepositoryProtocol(Protocol):
     """Durable schedule state and run-history storage boundary."""
 
     async def list(self) -> list[tuple[str, dict[str, Any], dict[str, Any]]]: ...
-
-    async def get(self, name: str) -> tuple[dict[str, Any], dict[str, Any]] | None: ...
 
     async def save(
         self,
@@ -31,6 +29,8 @@ class ScheduleRepositoryProtocol(Protocol):
 
     async def completed(self, name: str, slot: str) -> bool: ...
 
+    async def state(self, name: str, value: dict[str, Any] | None = None) -> Any: ...
+
     async def run(
         self,
         name: str,
@@ -42,16 +42,10 @@ class ScheduleRepositoryProtocol(Protocol):
         error: str | None = None,
     ) -> None: ...
 
+    async def history(self, name: str, limit: int = 20) -> List[dict[str, Any]]: ...
 
-class TaskExecutorProtocol(Protocol):
-    """Execution boundary for invoking a registered scheduled task."""
+    async def histories(
+        self, names: Any, limit: int = 20
+    ) -> dict[str, List[dict[str, Any]]]: ...
 
-    def available(self, task_name: str) -> bool: ...
-
-    async def execute(
-        self,
-        task_name: str,
-        *,
-        server_name: str,
-        options: dict[str, Any],
-    ) -> Any: ...
+    async def recover(self) -> None: ...

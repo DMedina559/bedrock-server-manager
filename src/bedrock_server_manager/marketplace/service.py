@@ -54,7 +54,11 @@ from .models import (
     SourceSnapshot,
     SourceType,
 )
-from .protocols import ConnectivityChecker, MarketplaceHostProtocol
+from .protocols import (
+    ConnectivityChecker,
+    MarketplaceHostProtocol,
+    SourceCredentialStoreProtocol,
+)
 from .providers import (
     GitHubSourceProvider,
     HttpCatalogSourceProvider,
@@ -69,6 +73,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class _DefaultSourceCredentialStore:
+    def load_token(self, config_dir: str, source_id: str) -> str | None:
+        return load_source_token(config_dir, source_id)
+
+    def save_token(self, config_dir: str, source_id: str, token: str) -> None:
+        save_source_token(config_dir, source_id, token)
+
+    def delete_token(self, config_dir: str, source_id: str) -> None:
+        delete_source_token(config_dir, source_id)
+
+
 class MarketplaceService:
     """Manage BSM Marketplace sources, cached catalogs, and item installs/upgrades."""
 
@@ -80,11 +95,17 @@ class MarketplaceService:
         cache_ttl_seconds: int = DEFAULT_CATALOG_CACHE_TTL_SECONDS,
         app_version: str | None = None,
         connectivity_check: ConnectivityChecker | None = None,
+        credential_store: SourceCredentialStoreProtocol | None = None,
     ):
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
         self.app_version = app_version if app_version is not None else BSM_VERSION
         self._connectivity_check = connectivity_check
+        self._credential_store: SourceCredentialStoreProtocol = (
+            credential_store
+            if credential_store is not None
+            else _DefaultSourceCredentialStore()
+        )
         self._providers: dict[str, MarketplaceSourceProvider] = {}
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
@@ -336,7 +357,10 @@ class MarketplaceService:
         if has_token and cleaned_token is not None:
             try:
                 await run_in_thread(
-                    save_source_token, self._config_dir, source_id, cleaned_token
+                    self._credential_store.save_token,
+                    self._config_dir,
+                    source_id,
+                    cleaned_token,
                 )
             except BaseException:
                 # Roll back DB row if private credential write fails.
@@ -462,15 +486,18 @@ class MarketplaceService:
             token_changed = clear_token or cleaned_token is not None
             if token_changed:
                 previous_token = await run_in_thread(
-                    load_source_token, self._config_dir, source_id
+                    self._credential_store.load_token, self._config_dir, source_id
                 )
                 if clear_token:
                     await run_in_thread(
-                        delete_source_token, self._config_dir, source_id
+                        self._credential_store.delete_token, self._config_dir, source_id
                     )
                 elif cleaned_token is not None:
                     await run_in_thread(
-                        save_source_token, self._config_dir, source_id, cleaned_token
+                        self._credential_store.save_token,
+                        self._config_dir,
+                        source_id,
+                        cleaned_token,
                     )
 
             try:
@@ -555,14 +582,16 @@ class MarketplaceService:
                     try:
                         if previous_token is not None:
                             await run_in_thread(
-                                save_source_token,
+                                self._credential_store.save_token,
                                 self._config_dir,
                                 source_id,
                                 previous_token,
                             )
                         else:
                             await run_in_thread(
-                                delete_source_token, self._config_dir, source_id
+                                self._credential_store.delete_token,
+                                self._config_dir,
+                                source_id,
                             )
                     except Exception:
                         logger.exception(
@@ -594,7 +623,9 @@ class MarketplaceService:
                     f"Marketplace source '{source_id}' not found."
                 )
             try:
-                await run_in_thread(delete_source_token, self._config_dir, source_id)
+                await run_in_thread(
+                    self._credential_store.delete_token, self._config_dir, source_id
+                )
             except Exception:
                 logger.warning(
                     "Deleted marketplace source '%s' from DB but failed to remove token file.",
@@ -640,7 +671,9 @@ class MarketplaceService:
                 )
             provider = self.get_provider(source_snapshot.source_type)
 
-            token = await run_in_thread(load_source_token, self._config_dir, source_id)
+            token = await run_in_thread(
+                self._credential_store.load_token, self._config_dir, source_id
+            )
             now = datetime.now(timezone.utc)
             try:
                 if not _skip_connectivity_check:
@@ -1092,7 +1125,7 @@ class MarketplaceService:
                     source_snapshot = SourceSnapshot.from_orm(source)
             if source_snapshot is not None:
                 token = await run_in_thread(
-                    load_source_token, self._config_dir, source_id
+                    self._credential_store.load_token, self._config_dir, source_id
                 )
         if source_snapshot is None:
             raise ResourceNotFoundError(f"Marketplace source '{source_id}' not found.")

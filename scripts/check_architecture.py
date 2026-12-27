@@ -328,6 +328,16 @@ RULES: tuple[BoundaryRule, ...] = (
     ),
     # --- Plugin runtime core ---
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.plugins",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(
+            f"{PACKAGE_NAME}.credentials.generators",
+            f"{PACKAGE_NAME}.events",
+            f"{PACKAGE_NAME}.plugins",
+        ),
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.plugins.host.protocols",
         layer="leaf",
         allowed_prefixes=(),
