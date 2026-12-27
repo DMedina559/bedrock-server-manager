@@ -13,7 +13,7 @@ import types
 import weakref
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 from uuid import uuid4
 
 from ..sdk.generic import GenericPluginBase
@@ -47,16 +47,27 @@ class GenericPluginHost(Generic[HostAPI]):
         logger_factory: Callable[[str], logging.Logger] | None = None,
         module_namespace: str | None = None,
         hook_timeout: float | None = 30.0,
+        exclusive_namespace: bool = True,
     ) -> None:
         self._api_factory = api_factory
         self._logger_factory = logger_factory or (
             lambda name: logging.getLogger(f"plugin.{name}")
         )
         self._hook_timeout = hook_timeout
-        self._module_namespace = self._claim_namespace(module_namespace)
-        self._finalizer = weakref.finalize(
-            self, _release_namespace, self._module_namespace
-        )
+        self._exclusive_namespace = exclusive_namespace
+        if exclusive_namespace:
+            self._module_namespace = self._claim_namespace(module_namespace)
+            self._finalizer: weakref.finalize | None = weakref.finalize(
+                self, _release_namespace, self._module_namespace
+            )
+        else:
+            normalized = (module_namespace or "bsm_plugins").strip()
+            if not normalized or not normalized.isidentifier():
+                raise ValueError(
+                    f"Plugin module_namespace must be a valid Python identifier: {module_namespace!r}"
+                )
+            self._module_namespace = normalized
+            self._finalizer = None
         self.plugins: dict[str, GenericPluginBase[HostAPI]] = {}
         self._load_order: list[str] = []
         self._states: dict[str, PluginLifecycleState] = {}
@@ -108,7 +119,7 @@ class GenericPluginHost(Generic[HostAPI]):
                 "Cannot close GenericPluginHost while plugins are still loaded or pending cleanup"
             )
         self._closed = True
-        if self._finalizer.alive:
+        if self._finalizer is not None and self._finalizer.alive:
             self._finalizer()
 
     @property
@@ -168,12 +179,14 @@ class GenericPluginHost(Generic[HostAPI]):
             self._invalidate_source_bytecode(entry_path)
         self._imported_plugins.discard(name)
 
-    def _purge_all_imported_modules(self) -> None:
+    def _purge_all_imported_modules(self, *, preserve_root: bool = False) -> None:
         for name in list(self._imported_plugins):
             self._purge_plugin_modules(name)
         prefix = f"{self._module_namespace}."
         for key in list(sys.modules):
-            if key == self._module_namespace or key.startswith(prefix):
+            if (not preserve_root and key == self._module_namespace) or key.startswith(
+                prefix
+            ):
                 sys.modules.pop(key, None)
         importlib.invalidate_caches()
 
@@ -194,10 +207,18 @@ class GenericPluginHost(Generic[HostAPI]):
         return found
 
     def load_plugin_class(
-        self, name: str, entry_path: Path
+        self,
+        name: str,
+        entry_path: Path,
+        *,
+        base_class: type[GenericPluginBase[Any]] = GenericPluginBase,
+        cancellation_event: threading.Event | None = None,
+        require_defined_in_module: bool = True,
     ) -> type[GenericPluginBase[HostAPI]]:
-        """Import ``entry_path`` and return its concrete ``GenericPluginBase`` subclass."""
+        """Import ``entry_path`` and return its concrete ``base_class`` subclass."""
         self._ensure_open()
+        if cancellation_event is not None and cancellation_event.is_set():
+            raise InterruptedError("Plugin import cancelled")
         if self._module_namespace not in sys.modules:
             ns_pkg = types.ModuleType(self._module_namespace)
             ns_pkg.__path__ = []
@@ -212,11 +233,15 @@ class GenericPluginHost(Generic[HostAPI]):
         if spec is None or spec.loader is None:
             raise ImportError(f"Could not create module spec for plugin '{name}'")
         module = importlib.util.module_from_spec(spec)
+        if cancellation_event is not None and cancellation_event.is_set():
+            raise InterruptedError("Plugin import cancelled")
         sys.modules[module_name] = module
         self._imported_plugins.add(name)
         self._plugin_paths[name] = entry_path
         try:
             spec.loader.exec_module(module)
+            if cancellation_event is not None and cancellation_event.is_set():
+                raise InterruptedError("Plugin import cancelled")
         except BaseException:
             self._purge_plugin_modules(name)
             raise
@@ -224,14 +249,14 @@ class GenericPluginHost(Generic[HostAPI]):
         for obj in vars(module).values():
             if (
                 inspect.isclass(obj)
-                and issubclass(obj, GenericPluginBase)
-                and obj is not GenericPluginBase
-                and obj.__module__ == module_name
+                and issubclass(obj, base_class)
+                and obj is not base_class
+                and (not require_defined_in_module or obj.__module__ == module_name)
             ):
                 return obj
         self._purge_plugin_modules(name)
         raise ValueError(
-            f"Plugin module '{name}' does not define a GenericPluginBase subclass"
+            f"Plugin module '{name}' does not define a {base_class.__name__} subclass"
         )
 
     def resolve_load_order(

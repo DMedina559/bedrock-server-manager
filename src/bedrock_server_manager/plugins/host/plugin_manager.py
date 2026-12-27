@@ -6,7 +6,6 @@ This module is central to the plugin architecture of the Bedrock Server Manager.
 
 import asyncio
 import copy
-import importlib.util
 import inspect
 import logging
 import sys
@@ -60,6 +59,7 @@ from ..sdk.scopes import (
 )
 from ..sdk.settings import prune_dropped_fields
 from .discovery import sort_plugin_dependencies
+from .generic_host import GenericPluginHost
 from .lifespan import RouterLifespan
 from .protocols import PluginRouteValidator
 from .runtime import PluginRuntime, PluginStatus
@@ -68,7 +68,7 @@ from .web_extensions import validate_static_mounts, validate_web_routers
 logger = logging.getLogger(__name__)
 
 
-class PluginManager:
+class PluginManager(GenericPluginHost["AppAPI"]):
     """Manage the discovery, loading, configuration, and lifecycle of all plugins."""
 
     def _register_settings_models(self, name, plugin_class):
@@ -157,19 +157,23 @@ class PluginManager:
         self.plugin_dirs: List[Path] = [user_plugin_dir, default_plugin_dir]
         logger.debug("Plugin directories configured: %s", self.plugin_dirs)
 
-        self._lifecycle_lock = ReentrantAsyncLock()
-        self._shutdown_started = False
-        self.plugin_config: Dict[str, Dict[str, Any]] = {}
-        self._runtime_records: dict[str, PluginRuntime] = {}
-        self.plugins: List[PluginBase] = []
-        self._pending_plugins: dict[str, PluginBase] = {}
-        self._draining_plugins: dict[str, set[str]] = {}
-        self._granted_permissions: dict[str, frozenset[str]] = {}
-
         self.events = events if events is not None else EventBus()
         self.api_factory = api_factory or (
             lambda name: create_app_api(name, None, events=self.events)
         )
+        super().__init__(
+            api_factory=self.api_factory,
+            module_namespace="bsm_plugins",
+            exclusive_namespace=False,
+        )
+        self._lifecycle_lock = ReentrantAsyncLock()
+        self._shutdown_started = False
+        self.plugin_config: Dict[str, Dict[str, Any]] = {}
+        self._runtime_records: dict[str, PluginRuntime] = {}
+        self.plugins: List[PluginBase] = []  # type: ignore[assignment]
+        self._pending_plugins: dict[str, PluginBase] = {}
+        self._draining_plugins: dict[str, set[str]] = {}
+        self._granted_permissions: dict[str, frozenset[str]] = {}
         self.settings_models = settings_models if settings_models is not None else {}
         self.global_settings_models = (
             global_settings_models if global_settings_models is not None else {}
@@ -366,8 +370,7 @@ class PluginManager:
             if plugin_name_override
             else (path.parent.name if path.name == "__init__.py" else path.stem)
         )
-        full_module_name = f"bsm_plugins.{plugin_name}"
-        is_package = path.name == "__init__.py"
+        full_module_name = f"{self._module_namespace}.{plugin_name}"
 
         # Return cached class if module was already loaded
         if full_module_name in sys.modules:
@@ -380,48 +383,20 @@ class PluginManager:
                 ):
                     return obj
 
-        existing_modules = set(sys.modules)
-
-        def _cleanup_imported_modules() -> None:
-            sys.modules.pop(full_module_name, None)
-            prefix = f"{full_module_name}."
-            for mod_name in list(sys.modules):
-                if mod_name.startswith(prefix) and mod_name not in existing_modules:
-                    sys.modules.pop(mod_name, None)
-
         try:
-            submodule_locations = [str(path.parent)] if is_package else None
-
-            spec = importlib.util.spec_from_file_location(
-                full_module_name,
+            loaded_cls = self.load_plugin_class(
+                plugin_name,
                 path,
-                submodule_search_locations=submodule_locations,
+                base_class=PluginBase,
+                cancellation_event=cancellation_event,
+                require_defined_in_module=False,
             )
-            if spec is None or spec.loader is None:
-                raise ImportError(f"Could not create spec for '{full_module_name}'")
-
-            module = importlib.util.module_from_spec(spec)
-            check_cancellation(cancellation_event)
-
-            sys.modules[full_module_name] = module
-            spec.loader.exec_module(module)
-            check_cancellation(cancellation_event)
-
-            for _, obj in inspect.getmembers(module):
-                if (
-                    inspect.isclass(obj)
-                    and issubclass(obj, PluginBase)
-                    and obj is not PluginBase
-                ):
-                    return obj
-
-            logger.warning("No PluginBase subclass found in '%s'.", path)
-            _cleanup_imported_modules()
+            return loaded_cls  # type: ignore[return-value]
         except InterruptedError:
-            _cleanup_imported_modules()
             raise
+        except ValueError:
+            logger.warning("No PluginBase subclass found in '%s'.", path)
         except BaseException as e:
-            _cleanup_imported_modules()
             if not isinstance(e, Exception):
                 raise
             log_operation_error(
@@ -1189,10 +1164,8 @@ class PluginManager:
                 self.events.remove_owner(f"plugin:{owner}")
             self._discovered_classes.clear()
 
-            # Purge every module and submodule registered under bsm_plugins (preserve the root package)
-            for name in list(sys.modules.keys()):
-                if name.startswith("bsm_plugins."):
-                    del sys.modules[name]
+            # Purge every module, submodule, and bytecode cache under bsm_plugins (preserve root)
+            self._purge_all_imported_modules(preserve_root=True)
             if errors:
                 raise ExceptionGroup("Plugin cleanup failed", errors)
 
@@ -1760,12 +1733,7 @@ class PluginManager:
                 cm.unregister_plugin_providers(plugin_name)
 
             self._granted_permissions.pop(plugin_key, None)
-            full_module_name = f"bsm_plugins.{plugin_key}"
-            for mod_name in list(sys.modules):
-                if mod_name == full_module_name or mod_name.startswith(
-                    f"{full_module_name}."
-                ):
-                    sys.modules.pop(mod_name, None)
+            self._purge_plugin_modules(plugin_key)
 
             if plugin_key in self.plugin_config:
                 self._set_runtime_status(plugin_key, "UNLOADED")
@@ -1885,7 +1853,7 @@ class PluginManager:
                     await self.unload_plugin_by_name(plugin_name)
                 else:
                     self.events.remove_owner(f"plugin:{plugin_name}")
-                    sys.modules.pop(f"bsm_plugins.{plugin_name}", None)
+                    self._purge_plugin_modules(plugin_name)
                 if not isinstance(e, Exception):
                     raise
                 log_operation_error(
