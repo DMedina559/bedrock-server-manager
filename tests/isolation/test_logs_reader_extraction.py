@@ -22,7 +22,7 @@ def test_logs_reader_runs_without_bsm(tmp_path: Path) -> None:
             log_file = TMP_DIR / "app.log"
             lines = [f"line-{i:03d} status={'ERROR' if i % 10 == 0 else 'OK'}" for i in range(60)]
             full_text = "\\n".join(lines) + "\\n"
-            log_file.write_text(full_text, encoding="utf-8")
+            log_file.write_text(full_text, encoding="utf-8", newline="\\n")
 
             # Paginate backwards in small chunks and reconstruct the full file.
             chunks: list[str] = []

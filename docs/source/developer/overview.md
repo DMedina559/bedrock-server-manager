@@ -30,19 +30,19 @@ Run `python scripts/check_architecture.py` to verify declared layer boundaries l
 |---|---|---|---|
 | Foundation | `foundation/` | None | `pydantic`, `tzdata` |
 | Filesystem | `filesystem/` | `foundation/`, `error.py` | `pydantic` |
-| Credentials primitives | `credentials/{storage,generators}.py` | `foundation/errors.py`, `error.py` | `cryptography`, `pydantic` |
+| Credentials primitives | `credentials/{storage,generators}.py` | `foundation/errors.py`, `error.py` | `cryptography`, `pydantic`, `pywin32` (Windows) |
 | Processes | `processes/{spec,process,manager}.py` | `foundation/`, `error.py` | `aiofiles`, `psutil` |
 | Log reader | `logs/reader.py` | None | `aiofiles` |
 | Lifecycle | `services/lifecycle.py` | None | Stdlib only |
 | State primitives | `state/primitives.py` | `foundation/revision.py` | `pydantic` |
 | Events & operations | `events/{bus,operations,registry,models,protocols}.py` | `foundation/errors.py`, `error.py` | `pydantic` |
-| Database engine | `db/{database,protocols}.py` | `foundation/errors.py`, `error.py` | `sqlalchemy`, `aiosqlite`, `alembic`, `pydantic` |
+| Database engine | `db/{database,protocols}.py` | `foundation/errors.py`, `error.py` | `sqlalchemy[asyncio]`, `aiosqlite`, `alembic`, `pydantic` |
 | Diagnostics | `diagnostics/{service,health,models,protocols}.py` | `foundation/`, `events/`, `db/protocols.py`, `error.py` | `pydantic` |
 | Background tasks | `services/tasks/{task_service,protocols}.py` | `foundation/`, `events/`, `models/{common,tasks}.py` | `pydantic` |
 | Scheduler | `scheduler/{service,runner,engine,tasks,protocols}.py` | `foundation/`, `events/`, `backups/kernel/{contents,protocols}.py`, `error.py` | `pydantic`, `tzdata` |
 | Marketplace | `marketplace/{service,catalog,models,protocols,security}.py` | `foundation/`, `filesystem/`, `credentials/storage.py`, `processes/`, `error.py` | `aiohttp`, `aiofiles`, `packaging`, `pydantic` |
 | Plugin SDK & generic host | `plugins/sdk/generic.py`, `plugins/host/generic_host.py` | None | `pydantic` |
-| Backup archive kernel | `backups/kernel/` | `foundation/`, `credentials/`, `error.py` | `securetar`, `cryptography`, `pydantic` |
+| Backup archive kernel | `backups/kernel/` | `foundation/`, `credentials/`, `error.py` | `securetar`, `cryptography`, `pydantic`, `pywin32` (Windows) |
 
 ## Maintain documentation
 
