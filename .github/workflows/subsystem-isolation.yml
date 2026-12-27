@@ -35,7 +35,7 @@ jobs:
       - name: Install minimal runtime dependencies (without installing BSM)
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pydantic aiofiles aiohttp packaging cryptography tzdata sqlalchemy aiosqlite alembic psutil
+          pip install pytest pydantic aiofiles aiohttp packaging cryptography tzdata sqlalchemy aiosqlite alembic psutil "securetar>=2026.10.0,<2027"
 
       - name: Check architecture boundaries
         run: python scripts/check_architecture.py
