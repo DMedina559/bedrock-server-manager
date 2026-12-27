@@ -1408,11 +1408,30 @@ class MarketplaceService:
                     overwrite=overwrite,
                     max_bytes=max_bytes,
                 )
-                installed_id = str(
-                    custom_result.get("item_id")
-                    or custom_result.get("plugin_name")
-                    or target_entry.plugin_id
-                )
+                if isinstance(custom_result, dict):
+                    result_payload = dict(custom_result)
+                    installed_id = str(
+                        custom_result.get("item_id")
+                        or custom_result.get("plugin_name")
+                        or target_entry.plugin_id
+                    )
+                elif hasattr(custom_result, "model_dump"):
+                    result_payload = custom_result.model_dump(mode="json")
+                    installed_id = str(
+                        result_payload.get("item_id")
+                        or result_payload.get("plugin_name")
+                        or target_entry.plugin_id
+                    )
+                elif isinstance(custom_result, str) and custom_result.strip():
+                    result_payload = {"item_id": custom_result.strip()}
+                    installed_id = custom_result.strip()
+                else:
+                    result_payload = {}
+                    installed_id = str(
+                        getattr(custom_result, "item_id", None)
+                        or getattr(custom_result, "plugin_name", None)
+                        or target_entry.plugin_id
+                    )
                 recorded_source_name = source_snapshot.name
                 async with self.app_context.storage.write_lock:
                     async with self.app_context.storage.transaction() as session:
@@ -1425,7 +1444,9 @@ class MarketplaceService:
                             recorded_source_name = current_source.name
                             await repo.upsert_installation(
                                 session,
-                                plugin_name=f"{target_entry.kind}:{installed_id}",
+                                plugin_name=self._installation_record_key(
+                                    target_entry.kind, installed_id
+                                ),
                                 source_id=source_snapshot.id,
                                 source_name=recorded_source_name,
                                 source_plugin_id=target_entry.plugin_id,
@@ -1435,12 +1456,16 @@ class MarketplaceService:
                             )
                         else:
                             await repo.delete_installation(
-                                session, f"{target_entry.kind}:{installed_id}"
+                                session,
+                                self._installation_record_key(
+                                    target_entry.kind, installed_id
+                                ),
                             )
                 return {
-                    **custom_result,
+                    **result_payload,
                     "status": "success",
                     "kind": target_entry.kind,
+                    "item_id": installed_id,
                     "plugin_name": installed_id,
                     "version": target_entry.version,
                     "author": target_entry.author,

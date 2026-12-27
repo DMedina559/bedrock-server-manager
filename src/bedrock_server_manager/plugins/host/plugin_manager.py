@@ -1164,7 +1164,7 @@ class PluginManager:
             self._discovered_classes.clear()
 
             # Purge every module, submodule, and bytecode cache under bsm_plugins (preserve root)
-            self._loader._purge_all_imported_modules(preserve_root=True)
+            self._loader.purge_all_modules(preserve_root=True)
             if errors:
                 raise ExceptionGroup("Plugin cleanup failed", errors)
 
@@ -1732,7 +1732,7 @@ class PluginManager:
                 cm.unregister_plugin_providers(plugin_name)
 
             self._granted_permissions.pop(plugin_key, None)
-            self._loader._purge_plugin_modules(plugin_key)
+            self._loader.purge_plugin_modules(plugin_key)
 
             if plugin_key in self.plugin_config:
                 self._set_runtime_status(plugin_key, "UNLOADED")
@@ -1852,7 +1852,7 @@ class PluginManager:
                     await self.unload_plugin_by_name(plugin_name)
                 else:
                     self.events.remove_owner(f"plugin:{plugin_name}")
-                    self._loader._purge_plugin_modules(plugin_name)
+                    self._loader.purge_plugin_modules(plugin_name)
                 if not isinstance(e, Exception):
                     raise
                 log_operation_error(

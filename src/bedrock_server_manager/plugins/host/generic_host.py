@@ -87,10 +87,12 @@ class GenericPluginLoader:
             raise RuntimeError(f"{type(self).__name__} is closed")
 
     def close(self) -> None:
-        """Release the claimed module namespace (idempotent)."""
+        """Purge exclusively owned modules and release the claimed namespace (idempotent)."""
         if self._closed:
             return
         self._closed = True
+        if self._exclusive_namespace:
+            self.purge_all_modules(preserve_root=False)
         if self._finalizer is not None and self._finalizer.alive:
             self._finalizer()
 
@@ -123,7 +125,8 @@ class GenericPluginLoader:
             except Exception:
                 logger.debug("Could not remove bytecode cache for %s", py_file)
 
-    def _purge_plugin_modules(self, name: str) -> None:
+    def purge_plugin_modules(self, name: str) -> None:
+        """Remove a plugin's imported modules, submodules, and ``.pyc`` caches."""
         prefix = f"{self._module_namespace}.{name}"
         dot_prefix = f"{prefix}."
         for key in list(sys.modules):
@@ -134,9 +137,10 @@ class GenericPluginLoader:
             self._invalidate_source_bytecode(entry_path)
         self._imported_plugins.discard(name)
 
-    def _purge_all_imported_modules(self, *, preserve_root: bool = False) -> None:
+    def purge_all_modules(self, *, preserve_root: bool = False) -> None:
+        """Remove all imported plugin modules and caches under this loader's namespace."""
         for name in list(self._imported_plugins):
-            self._purge_plugin_modules(name)
+            self.purge_plugin_modules(name)
         prefix = f"{self._module_namespace}."
         for key in list(sys.modules):
             if (not preserve_root and key == self._module_namespace) or key.startswith(
@@ -144,6 +148,12 @@ class GenericPluginLoader:
             ):
                 sys.modules.pop(key, None)
         importlib.invalidate_caches()
+
+    def _purge_plugin_modules(self, name: str) -> None:
+        self.purge_plugin_modules(name)
+
+    def _purge_all_imported_modules(self, *, preserve_root: bool = False) -> None:
+        self.purge_all_modules(preserve_root=preserve_root)
 
     def discover(self, directories: Iterable[Path]) -> dict[str, Path]:
         """Discover standalone ``.py`` and package plugins across ``directories``."""
