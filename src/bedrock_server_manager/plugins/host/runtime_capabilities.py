@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from pydantic import SecretStr
 
 from ...error import UserInputError
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
 from .files import plugin_path, read_plugin_content, write_plugin_content
 
 if TYPE_CHECKING:

@@ -30,7 +30,7 @@ from ..backups.kernel.contents import (
 from ..diagnostics.models import DiagnosticOptions
 from ..error import ConfigurationError
 from ..events.models import EventOptions
-from ..utils.timezones import resolve_timezone
+from ..foundation.timezones import resolve_timezone
 from .models import json_equal
 
 logger = logging.getLogger(__name__)

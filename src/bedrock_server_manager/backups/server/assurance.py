@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from ...error import BackupRestoreError
-from ...utils.progress import report_stage
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
+from ...foundation.progress import report_stage
 from ..kernel.archive import digest, safe_name
 from ..kernel.models import DestinationCleanupPlan
 from ..kernel.protocols import get_default_schedule_status_provider

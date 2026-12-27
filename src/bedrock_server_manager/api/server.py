@@ -25,6 +25,8 @@ from ..error import (
 )
 from ..events import trigger_event
 from ..events.operations import OperationName, report_operation_stage, track_operation
+from ..foundation.concurrency import run_in_thread
+from ..foundation.revision import revision_clock
 from ..logging import log_operation_error
 from ..models.logs import WaitForServerLogRequest, WaitForServerLogResponse
 from ..models.process import GetServerProcessRequest, GetServerProcessResponse
@@ -58,8 +60,6 @@ from ..models.server import (
 )
 from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
-from ..state.revision import revision_clock
-from ..utils.threads import run_in_thread
 
 logger = logging.getLogger(__name__)
 

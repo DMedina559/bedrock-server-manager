@@ -7,6 +7,8 @@ import time
 
 from ..config import get_installed_version
 from ..context import AppContext
+from ..foundation import timezones
+from ..foundation.revision import revision_clock
 from ..logging import RepeatedFailureReporter
 from ..models.system import (
     GetApplicationHealthRequest,
@@ -21,8 +23,6 @@ from ..models.system import (
 )
 from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
-from ..state.revision import revision_clock
-from ..utils import timezones
 
 logger = logging.getLogger(__name__)
 _health_failures = RepeatedFailureReporter(logger)

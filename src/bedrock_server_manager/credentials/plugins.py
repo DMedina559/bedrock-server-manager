@@ -21,7 +21,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from ..error import ConfigurationError, UserInputError
-from ..utils.threads import run_in_thread
+from ..foundation.concurrency import run_in_thread
 from .generators import GeneratedSecret, extract_generated_secret_spec
 from .protocols import get_plugin_file_storage
 

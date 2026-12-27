@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from ...state.app_state import AppState
 
 from ...error import ConfigurationError, MissingArgumentError
+from ...foundation.concurrency import ReentrantAsyncLock
 from ...state.models import RuntimeState
-from ...utils.threads import ReentrantAsyncLock
 
 
 class ServerResources:

@@ -15,6 +15,7 @@ from ..error import (
 )
 from ..events import trigger_event
 from ..events.operations import OperationName, track_operation
+from ..foundation.progress import report_stage
 from ..models.backup_restore import (
     BackupHealthResponse,
     CleanupBackupDestinationRequest,
@@ -43,7 +44,6 @@ from ..models.backup_restore import (
 )
 from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
-from ..utils.progress import report_stage
 
 logger = logging.getLogger(__name__)
 

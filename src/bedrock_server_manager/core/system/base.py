@@ -17,7 +17,7 @@ import aiofiles
 import aiofiles.ospath
 import aiohttp
 
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
 
 try:
     import psutil

@@ -7,12 +7,12 @@ from typing import ClassVar
 
 import pytest
 
+from bedrock_server_manager.foundation.revision import RevisionClock, StateRevision
 from bedrock_server_manager.state.primitives import (
     EntityStateMap,
     PersistentRecord,
     json_equal,
 )
-from bedrock_server_manager.state.revision import RevisionClock, StateRevision
 
 
 class _WidgetRecord(PersistentRecord):

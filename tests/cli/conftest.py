@@ -1,7 +1,7 @@
 import pytest
 from click.testing import CliRunner
 
-from bedrock_server_manager.utils.threads import run_in_thread
+from bedrock_server_manager.foundation.concurrency import run_in_thread
 
 
 @pytest.fixture

@@ -23,16 +23,16 @@ from ...error import (
     UserInputError,
 )
 from ...failures import classify_failure
-from ...logging import log_operation_error
-from ...models.common import FailureInfo
-from ...utils.io import (
+from ...foundation.concurrency import run_in_thread
+from ...foundation.io import (
     copy_tree_concurrent,
     get_io_workers,
     load_json,
     save_json,
     temporary_directory,
 )
-from ...utils.threads import run_in_thread
+from ...logging import log_operation_error
+from ...models.common import FailureInfo
 from ..files import extract_archive, file_transaction, resolve_contained_path
 from ..manifests import PackManifest
 

@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any, Callable
 import psutil
 
 from ..diagnostics.models import MetricsDiagnostics
+from ..foundation.concurrency import run_in_thread
+from ..foundation.revision import revision_clock
 from ..logging import RepeatedFailureReporter
 from ..models.system import MetricsSample, MetricsSnapshot, ServerMetrics
-from ..state.revision import revision_clock
-from ..utils.threads import run_in_thread
 
 if TYPE_CHECKING:
     from ..context import AppContext

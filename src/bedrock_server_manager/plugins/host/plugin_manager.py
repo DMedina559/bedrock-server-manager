@@ -46,8 +46,12 @@ if TYPE_CHECKING:
 
 from ...config.const import DEFAULT_ENABLED_PLUGINS
 from ...events import EventBus
+from ...foundation.concurrency import (
+    ReentrantAsyncLock,
+    check_cancellation,
+    run_in_thread,
+)
 from ...logging import log_operation_error
-from ...utils.threads import ReentrantAsyncLock, check_cancellation, run_in_thread
 from ..bridge.api_bridge import create_app_api
 from ..sdk.plugin_base import PluginBase
 from ..sdk.scopes import (

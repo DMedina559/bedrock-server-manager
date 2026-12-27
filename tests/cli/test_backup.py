@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from bedrock_server_manager.cli.backup import backup
-from bedrock_server_manager.utils.threads import run_in_thread
+from bedrock_server_manager.foundation.concurrency import run_in_thread
 
 
 @pytest.fixture

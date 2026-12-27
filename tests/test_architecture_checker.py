@@ -28,14 +28,14 @@ if TYPE_CHECKING:
     from ..web.main import create_app
 """
     rule = arch.BoundaryRule(
-        module="bedrock_server_manager.utils.threads",
+        module="bedrock_server_manager.foundation.concurrency",
         layer="leaf",
         allowed_prefixes=(),
     )
     refs = arch.extract_internal_imports(
         source,
         source_file=arch.PACKAGE_ROOT / "utils" / "threads.py",
-        source_module="bedrock_server_manager.utils.threads",
+        source_module="bedrock_server_manager.foundation.concurrency",
         is_package_init=False,
     )
     violations = arch.check_refs_against_rule(refs, rule)

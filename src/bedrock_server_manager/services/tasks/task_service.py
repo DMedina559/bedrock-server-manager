@@ -26,11 +26,11 @@ from ...error import (
 from ...events.bus import correlation_scope, current_correlation_id
 from ...events.operations import detached_operations
 from ...failures import error_response
+from ...foundation.concurrency import run_in_thread
 from ...foundation.logging import log_operation_error
+from ...foundation.progress import progress_scope
+from ...foundation.revision import StateRevision, revision_clock
 from ...models.tasks import TaskSnapshot, TaskState
-from ...state.revision import StateRevision, revision_clock
-from ...utils.progress import progress_scope
-from ...utils.threads import run_in_thread
 from .protocols import (
     CapturedTaskAccess,
     TaskAccessCapture,

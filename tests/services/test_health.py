@@ -59,7 +59,7 @@ async def test_health_requires_login_and_checks_database_and_state(
 async def test_subsystem_degrades_then_recovers(
     auth_client, app_context, running_health_services, monkeypatch, check_name
 ):
-    from bedrock_server_manager.utils import timezones
+    from bedrock_server_manager.foundation import timezones
 
     if check_name == "metrics":
         await app_context.metrics_service.shutdown()

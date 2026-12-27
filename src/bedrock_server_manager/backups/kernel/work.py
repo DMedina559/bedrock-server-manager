@@ -8,8 +8,8 @@ import time
 from collections import defaultdict
 from contextlib import contextmanager
 
-from ...utils.progress import report_stage
-from ...utils.threads import check_cancellation, run_in_thread
+from ...foundation.concurrency import check_cancellation, run_in_thread
+from ...foundation.progress import report_stage
 
 logger = logging.getLogger(__name__)
 

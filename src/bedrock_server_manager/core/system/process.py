@@ -17,8 +17,8 @@ import aiofiles
 import aiofiles.os
 import aiofiles.ospath
 
-from ...utils.io import read_text_file, remove_file, replace_file
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
+from ...foundation.io import read_text_file, remove_file, replace_file
 
 try:
     import psutil

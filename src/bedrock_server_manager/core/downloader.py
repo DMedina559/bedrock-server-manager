@@ -29,11 +29,11 @@ from ..error import (
     UserInputError,
 )
 from ..failures import classify_failure
+from ..foundation.concurrency import check_cancellation, run_in_thread
+from ..foundation.io import get_io_workers, temporary_directory
+from ..foundation.progress import report_stage
 from ..models.common import CleanupResult
-from ..utils.io import get_io_workers, temporary_directory
 from ..utils.preparation import preparation_stage
-from ..utils.progress import report_stage
-from ..utils.threads import check_cancellation, run_in_thread
 from .files import (
     _WINDOWS_RESERVED_NAMES,
     extract_archive,

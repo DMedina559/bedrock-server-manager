@@ -15,9 +15,11 @@ from uuid import uuid4
 import aiofiles.ospath
 
 from ..error import AppFileNotFoundError, FileOperationError
+from ..foundation.concurrency import (  # noqa: F401
+    ReentrantAsyncLock as ReentrantAsyncLock,
+)
+from ..foundation.concurrency import run_async as run_async  # noqa: F401
 from ..logging import log_operation_error
-from .threads import ReentrantAsyncLock as ReentrantAsyncLock  # noqa: F401
-from .threads import run_async as run_async  # noqa: F401
 
 logger = logging.getLogger(__name__)
 

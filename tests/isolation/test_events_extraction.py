@@ -7,6 +7,7 @@ from pathlib import Path
 from .harness import run_vendored
 
 EVENTS_FILES = (
+    "foundation/errors.py",
     "error.py",
     "events/bus.py",
     "events/context.py",

@@ -19,9 +19,9 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 
 from ..events.models import DeliveryResult as DeliveryResult
+from ..foundation.revision import StateRevision as StateRevision
 from ..permissions import UserRole as UserRole
 from ..services.lifecycle import LifecyclePhase as LifecyclePhase
-from ..state.revision import StateRevision as StateRevision
 
 NonEmptyStr = Annotated[str, Field(strict=True, min_length=1, pattern=r".*\S.*")]
 _MAX_UINT64 = (1 << 64) - 1

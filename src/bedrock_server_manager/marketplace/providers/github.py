@@ -14,12 +14,12 @@ import aiohttp
 
 from ...core.files import FileSizeLimitError, validate_archive
 from ...error import UserInputError
+from ...foundation.concurrency import run_in_thread
 from ...plugins.host.installer import (
     MAX_PLUGIN_ARCHIVE_ENTRIES,
     MAX_PLUGIN_ARCHIVE_UNCOMPRESSED_BYTES,
     validate_plugin_identifier,
 )
-from ...utils.threads import run_in_thread
 from ..catalog import deduplicate_entries, extract_manifest_items, validate_item_id
 from ..http import (
     MAX_CATALOG_RESPONSE_BYTES,

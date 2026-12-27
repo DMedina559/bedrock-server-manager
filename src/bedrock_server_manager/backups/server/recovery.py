@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 from ...credentials import atomic_json, private_directory
 from ...error import BackupRestoreError
-from ...utils.io import copy_tree_concurrent, get_io_workers
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
+from ...foundation.io import copy_tree_concurrent, get_io_workers
 from ..kernel.archive import safe_name
 from ..kernel.models import PACK_COMPONENTS, ServerSettingsExport
 from ..kernel.staging import sync_tree as sync_tree  # noqa: F401

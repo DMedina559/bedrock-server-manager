@@ -19,8 +19,8 @@ from sqlalchemy import update
 from ...config import Settings
 from ...db.models import User
 from ...error import DependencyUnavailableError
+from ...foundation.concurrency import run_in_thread
 from ...models.common import Password
-from ...utils.threads import run_in_thread
 from ..schemas import UserResponse
 from .authorization import Authorization
 

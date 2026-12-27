@@ -4,6 +4,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from ..foundation.revision import RevisionClock as RevisionClock
+    from ..foundation.revision import StateRevision as StateRevision
+    from ..foundation.revision import revision_clock as revision_clock
     from .app_state import AppState as AppState
     from .models import EntityStateMap as EntityStateMap
     from .models import PluginInfoState as PluginInfoState
@@ -17,9 +20,6 @@ if TYPE_CHECKING:
     from .models import UserRole as UserRole
     from .models import UserState as UserState
     from .models import json_equal as json_equal
-    from .revision import RevisionClock as RevisionClock
-    from .revision import StateRevision as StateRevision
-    from .revision import revision_clock as revision_clock
     from .settings import GeneralSettings as GeneralSettings
     from .settings import MonitoringSettings as MonitoringSettings
     from .settings import PathsSettings as PathsSettings

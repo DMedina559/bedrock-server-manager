@@ -20,8 +20,8 @@ from securetar import SecureTarArchive, SecureTarHeader
 
 from ...credentials import fsync_directory, private_directory
 from ...error import BackupRestoreError
-from ...utils.io import resolve_io_workers
-from ...utils.threads import check_cancellation
+from ...foundation.concurrency import check_cancellation
+from ...foundation.io import resolve_io_workers
 from .models import (
     BASE_COMPONENTS,
     COMPONENTS,

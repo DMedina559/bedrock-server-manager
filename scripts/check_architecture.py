@@ -14,12 +14,9 @@ PACKAGE_ROOT = ROOT / "src" / PACKAGE_NAME
 
 # Pure leaf modules with zero or leaf-only internal dependencies.
 PURE_LEAF_ALLOWLIST: tuple[str, ...] = (
+    f"{PACKAGE_NAME}.foundation",
     f"{PACKAGE_NAME}.error",
     f"{PACKAGE_NAME}.permissions",
-    f"{PACKAGE_NAME}.utils.threads",
-    f"{PACKAGE_NAME}.utils.io",
-    f"{PACKAGE_NAME}.utils.progress",
-    f"{PACKAGE_NAME}.utils.timezones",
     f"{PACKAGE_NAME}.core.files",
     f"{PACKAGE_NAME}.credentials.storage",
     f"{PACKAGE_NAME}.credentials.generators",
@@ -88,25 +85,10 @@ RULES: tuple[BoundaryRule, ...] = (
     BoundaryRule(
         module=f"{PACKAGE_NAME}.error",
         layer="leaf",
-        allowed_prefixes=(),
+        allowed_prefixes=(f"{PACKAGE_NAME}.foundation.errors",),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.permissions",
-        layer="leaf",
-        allowed_prefixes=(),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.utils.threads",
-        layer="leaf",
-        allowed_prefixes=(f"{PACKAGE_NAME}.utils.progress",),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.utils.progress",
-        layer="leaf",
-        allowed_prefixes=(),
-    ),
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.utils.timezones",
         layer="leaf",
         allowed_prefixes=(),
     ),
@@ -140,7 +122,10 @@ RULES: tuple[BoundaryRule, ...] = (
         module=f"{PACKAGE_NAME}.state",
         layer="leaf-package-init",
         allowed_prefixes=(),
-        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.state",),
+        allow_type_checking_prefixes=(
+            f"{PACKAGE_NAME}.state",
+            f"{PACKAGE_NAME}.foundation.revision",
+        ),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.scheduler",
@@ -178,19 +163,19 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
         allow_type_checking_prefixes=(f"{PACKAGE_NAME}.core",),
     ),
-    # --- Composed leaf primitives ---
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.utils.io",
-        layer="leaf",
-        allowed_prefixes=(f"{PACKAGE_NAME}.utils.threads",),
+        module=f"{PACKAGE_NAME}.models",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.models",),
     ),
+    # --- Composed leaf primitives ---
     BoundaryRule(
         module=f"{PACKAGE_NAME}.core.files",
         layer="leaf",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils.io",
-            f"{PACKAGE_NAME}.utils.threads",
+            f"{PACKAGE_NAME}.foundation",
         ),
     ),
     BoundaryRule(
@@ -206,11 +191,6 @@ RULES: tuple[BoundaryRule, ...] = (
         check_submodules=True,
     ),
     # --- Foundation: state & persistence ---
-    BoundaryRule(
-        module=f"{PACKAGE_NAME}.state.revision",
-        layer="leaf",
-        allowed_prefixes=(),
-    ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.state.primitives",
         layer="leaf",
@@ -282,7 +262,7 @@ RULES: tuple[BoundaryRule, ...] = (
         module=f"{PACKAGE_NAME}.scheduler.engine",
         layer="engine",
         allowed_prefixes=(
-            f"{PACKAGE_NAME}.utils.timezones",
+            f"{PACKAGE_NAME}.foundation.timezones",
             f"{PACKAGE_NAME}.backups.kernel.protocols",
         ),
     ),
@@ -330,7 +310,7 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils.threads",
+            f"{PACKAGE_NAME}.foundation.concurrency",
         ),
     ),
     BoundaryRule(
@@ -521,7 +501,7 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.foundation",
             f"{PACKAGE_NAME}.credentials",
             f"{PACKAGE_NAME}.backups.kernel",
         ),
@@ -542,7 +522,7 @@ RULES: tuple[BoundaryRule, ...] = (
         module=f"{PACKAGE_NAME}.backups.server.reports",
         layer="engine",
         allowed_prefixes=(
-            f"{PACKAGE_NAME}.utils",
+            f"{PACKAGE_NAME}.foundation",
             f"{PACKAGE_NAME}.backups",
         ),
     ),

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...error import BackupRestoreError
-from ...utils.threads import check_cancellation, run_in_thread
+from ...foundation.concurrency import check_cancellation, run_in_thread
 
 
 class CaptureSpool:

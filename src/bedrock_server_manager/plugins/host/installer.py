@@ -25,8 +25,8 @@ from ...core.files import (
     validate_archive,
 )
 from ...error import ConfigurationError, UserInputError
+from ...foundation.concurrency import run_in_thread
 from ...models.plugins import DeletePluginResponse, PluginUploadResponse
-from ...utils.threads import run_in_thread
 from ..sdk.plugin_base import PluginBase
 from ..sdk.scopes import plugin_permissions
 from .files import RESERVED_PLUGIN_NAMES, plugin_path, purge_plugin_credentials

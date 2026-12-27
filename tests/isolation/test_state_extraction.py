@@ -8,7 +8,7 @@ from .harness import run_vendored
 
 STATE_PRIMITIVE_FILES = (
     "state/primitives.py",
-    "state/revision.py",
+    "foundation/revision.py",
 )
 
 
@@ -22,7 +22,7 @@ def test_state_primitives_run_without_bsm(tmp_path: Path) -> None:
             PersistentRecord,
             json_equal,
         )
-        from vendored_app.state.revision import RevisionClock, StateRevision
+        from vendored_app.foundation.revision import RevisionClock, StateRevision
 
         class DeviceRecord(PersistentRecord):
             device_id: str

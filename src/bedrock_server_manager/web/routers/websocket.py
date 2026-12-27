@@ -9,8 +9,8 @@ from pydantic import ValidationError
 
 from ...context import AppContext
 from ...failures import error_response
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
-from ...utils.threads import run_in_thread
 from ..schemas.websocket import (
     AuthenticationFrame,
     ClientFrame,

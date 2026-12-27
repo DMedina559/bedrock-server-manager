@@ -41,9 +41,9 @@ __all__ = [
     "validate_theme_css",
 ]
 from ...error import UserInputError
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...state.updates import AccountPatch
-from ...utils.threads import run_in_thread
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import (

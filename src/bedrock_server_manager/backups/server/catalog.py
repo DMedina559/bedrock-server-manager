@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ...failures import classify_failure
-from ...utils.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
+from ...foundation.io import get_io_workers, resolve_io_workers, run_concurrent_tasks
 from ..kernel.models import PREFIXES, ServerSettingsExport
 from ..kernel.protocols import get_default_schedule_status_provider
 from ..kernel.selection import server_entries
@@ -30,10 +30,10 @@ if TYPE_CHECKING:
 from ...credentials import atomic_json, private_directory
 from ...error import BackupRestoreError
 from ...events.builtin.backup import BackupActivity
+from ...foundation.concurrency import check_cancellation, run_in_thread
+from ...foundation.io import temporary_directory
+from ...foundation.progress import report_stage
 from ...models.common import CleanupResult
-from ...utils.io import temporary_directory
-from ...utils.progress import report_stage
-from ...utils.threads import check_cancellation, run_in_thread
 from ..kernel.archive import digest, safe_name
 from ..kernel.models import (
     BackupHealth,

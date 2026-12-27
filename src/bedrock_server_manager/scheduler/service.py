@@ -12,14 +12,14 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ..error import UserInputError
-from ..utils import timezones
-from ..utils.timezones import resolve_timezone, schedule_timezones
+from ..foundation import timezones
+from ..foundation.timezones import resolve_timezone, schedule_timezones
 
 if TYPE_CHECKING:
     from ..models.scheduler import ListSchedulesResponse
 
+from ..foundation.concurrency import run_in_thread
 from ..foundation.logging import RepeatedFailureReporter
-from ..utils.threads import run_in_thread
 from .builtin import register_builtin_tasks
 from .engine import occurrences, signature
 from .protocols import ScheduleRepositoryProtocol

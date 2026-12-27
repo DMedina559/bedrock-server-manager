@@ -365,7 +365,7 @@ async def test_sync_plugin_loop_unload_waits_for_worker(app_context):
     import threading
     from types import SimpleNamespace
 
-    from bedrock_server_manager.utils.threads import run_in_thread
+    from bedrock_server_manager.foundation.concurrency import run_in_thread
 
     started, released = threading.Event(), threading.Event()
 

@@ -6,7 +6,7 @@ import stat
 from pathlib import Path
 
 from ...error import BackupRestoreError
-from ...utils.threads import check_cancellation
+from ...foundation.concurrency import check_cancellation
 from .archive import safe_name
 from .models import PACK_COMPONENTS, RestoreVolume
 from .selection import server_entries

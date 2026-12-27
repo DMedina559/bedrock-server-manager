@@ -895,7 +895,7 @@ class AppContext:
             options = (
                 self.settings.get("events", {}) if self._settings is not None else {}
             )
-            from .state.revision import revision_clock
+            from .foundation.revision import revision_clock
 
             self._events = EventBus(
                 EventOptions.model_validate(options),

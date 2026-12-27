@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 from uuid import uuid4
 
 from ...credentials import private_directory
+from ...foundation.concurrency import run_in_thread
+from ...foundation.io import temporary_directory
+from ...foundation.progress import report_stage
 from ...models.backup_restore import ListSnapshotsResponse
-from ...utils.io import temporary_directory
-from ...utils.progress import report_stage
-from ...utils.threads import run_in_thread
 from ..kernel.archive import MAX_BYTES, publish_archive, write_archive
 from ..kernel.work import backup_worker
 from .recovery import sync_tree

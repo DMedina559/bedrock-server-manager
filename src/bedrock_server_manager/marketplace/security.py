@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from packaging.version import InvalidVersion, Version
 
 from ..error import UserInputError
-from ..utils.threads import run_in_thread
+from ..foundation.concurrency import run_in_thread
 
 _GITHUB_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")

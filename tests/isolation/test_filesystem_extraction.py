@@ -7,10 +7,11 @@ from pathlib import Path
 from .harness import run_vendored
 
 FILESYSTEM_FILES = (
+    "foundation/errors.py",
     "error.py",
-    "utils/progress.py",
-    "utils/threads.py",
-    "utils/io.py",
+    "foundation/progress.py",
+    "foundation/concurrency.py",
+    "foundation/io.py",
     "core/files.py",
 )
 

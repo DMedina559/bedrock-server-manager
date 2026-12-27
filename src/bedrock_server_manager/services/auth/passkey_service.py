@@ -17,7 +17,7 @@ from ...db.models import (
     PasskeyCredential,
     User,
 )
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
 from .trusted_device_service import FactorProof
 from .webauthn import (
     COSE_ALG_EDDSA,

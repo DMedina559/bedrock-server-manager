@@ -12,13 +12,13 @@ from typing import BinaryIO
 
 from ...credentials import protect
 from ...error import BackupRestoreError
-from ...utils.io import (
+from ...foundation.concurrency import check_cancellation
+from ...foundation.io import (
     DEFAULT_IO_WORKERS,
     MAX_IO_WORKERS,
     resolve_io_workers,
     run_concurrent_tasks,
 )
-from ...utils.threads import check_cancellation
 from .archive import digest, safe_name
 from .models import PREFIXES, BackupFile, Component
 from .spool import CaptureSpool

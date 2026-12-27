@@ -22,9 +22,9 @@ from ...error import (
     FileOperationError,
     MissingArgumentError,
 )
+from ...foundation.concurrency import check_cancellation, run_in_thread
+from ...foundation.io import get_io_workers, resolve_io_workers, temporary_directory
 from ...logging import log_operation_error
-from ...utils.io import get_io_workers, resolve_io_workers, temporary_directory
-from ...utils.threads import check_cancellation, run_in_thread
 from ..files import (
     atomic_world_archive,
     extract_archive,

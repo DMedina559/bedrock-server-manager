@@ -294,8 +294,8 @@ async def test_browser_schedule_works_without_iana_database(
 ):
     from zoneinfo import ZoneInfoNotFoundError
 
+    from bedrock_server_manager.foundation import timezones
     from bedrock_server_manager.scheduler.engine import occurrences
-    from bedrock_server_manager.utils import timezones
 
     def unavailable(name):
         raise ZoneInfoNotFoundError(name)
@@ -425,7 +425,7 @@ def test_pacific_schedule_observes_daylight_saving():
 def test_named_timezone_uses_portable_tzdata_when_system_lookup_fails(monkeypatch):
     from zoneinfo import ZoneInfoNotFoundError
 
-    from bedrock_server_manager.utils import timezones
+    from bedrock_server_manager.foundation import timezones
 
     def missing(name):
         raise ZoneInfoNotFoundError(name)

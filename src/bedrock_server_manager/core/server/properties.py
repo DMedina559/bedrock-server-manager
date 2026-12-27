@@ -13,11 +13,11 @@ from ...error import (
     MissingArgumentError,
     UserInputError,
 )
+from ...foundation.io import load_lines, save_lines
 from ...models.properties import (
     ValidatePropertyValueRequest,
     ValidatePropertyValueResponse,
 )
-from ...utils.io import load_lines, save_lines
 
 if TYPE_CHECKING:
     from ..bedrock_server import BedrockServer

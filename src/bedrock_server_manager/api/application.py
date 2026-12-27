@@ -6,6 +6,7 @@ import platform
 
 from ..config import const as config_const
 from ..context import AppContext
+from ..foundation.revision import revision_clock
 from ..models.application import (
     GetAllServersDataRequest,
     GetAllServersDataResponse,
@@ -19,7 +20,6 @@ from ..models.application import (
 from ..models.common import ServerSummary
 from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
-from ..state.revision import revision_clock
 from ..utils import list_content_files
 
 logger = logging.getLogger(__name__)

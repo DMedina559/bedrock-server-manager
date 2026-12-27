@@ -7,6 +7,7 @@ from pathlib import Path
 from .harness import run_vendored
 
 CREDENTIALS_FILES = (
+    "foundation/errors.py",
     "error.py",
     "credentials/storage.py",
     "credentials/generators.py",

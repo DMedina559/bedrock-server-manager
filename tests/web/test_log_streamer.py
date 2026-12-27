@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from bedrock_server_manager.utils.io import _replace_file
-from bedrock_server_manager.utils.threads import run_in_thread
+from bedrock_server_manager.foundation.concurrency import run_in_thread
+from bedrock_server_manager.foundation.io import _replace_file
 
 
 @pytest.fixture(autouse=True)

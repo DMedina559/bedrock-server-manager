@@ -12,7 +12,7 @@ import aiofiles.ospath
 from ..backups.kernel.selection import selection
 from ..backups.server.assurance import parsed_time
 from ..error import BackupRestoreError, UserInputError
-from ..utils.threads import run_in_thread
+from ..foundation.concurrency import run_in_thread
 from .runner import DeferredRun
 from .tasks import (
     BackupScheduleOptions,

@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from bedrock_server_manager.db.models import Server
 from bedrock_server_manager.error import ConfigurationError
+from bedrock_server_manager.foundation.revision import RevisionClock
 from bedrock_server_manager.models.common import StateRevision
 from bedrock_server_manager.state import (
     AppState,
@@ -22,7 +23,6 @@ from bedrock_server_manager.state import (
     UserState,
 )
 from bedrock_server_manager.state.changeset import ChangeSet
-from bedrock_server_manager.state.revision import RevisionClock
 
 
 def test_app_state_and_substates_in_memory():

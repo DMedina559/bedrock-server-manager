@@ -755,12 +755,12 @@ async def test_general_io_workers_setting_controls_backup_and_restore_concurrenc
     from pydantic import ValidationError
 
     from bedrock_server_manager.backups.server import unified as backup_server
-    from bedrock_server_manager.state.settings import GeneralSettings
-    from bedrock_server_manager.utils.io import (
+    from bedrock_server_manager.foundation.io import (
         DEFAULT_IO_WORKERS,
         MAX_IO_WORKERS,
         resolve_io_workers,
     )
+    from bedrock_server_manager.state.settings import GeneralSettings
 
     assert GeneralSettings().io_workers == 0
     assert resolve_io_workers(0) == DEFAULT_IO_WORKERS
@@ -827,7 +827,7 @@ def test_extract_archive_and_atomic_world_archive_concurrent(tmp_path, workers):
         atomic_world_archive,
         extract_archive,
     )
-    from bedrock_server_manager.utils.io import copy_tree_concurrent
+    from bedrock_server_manager.foundation.io import copy_tree_concurrent
 
     source = tmp_path / "world_src"
     (source / "empty_sub").mkdir(parents=True)

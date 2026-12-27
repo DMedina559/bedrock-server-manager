@@ -113,7 +113,7 @@ def test_reentrant_async_lock_lifecycle():
 
 
 async def test_progress_scope_nesting_and_noop():
-    from bedrock_server_manager.utils.progress import progress_scope, report_stage
+    from bedrock_server_manager.foundation.progress import progress_scope, report_stage
 
     # No active reporter is a safe no-op
     await report_stage("ignored")
@@ -139,8 +139,8 @@ async def test_progress_scope_nesting_and_noop():
 
 
 async def test_run_async_and_reentrant_lock_timeout():
+    from bedrock_server_manager.foundation.concurrency import run_in_thread
     from bedrock_server_manager.utils.general import run_async
-    from bedrock_server_manager.utils.threads import run_in_thread
 
     async def _sample():
         return "done"

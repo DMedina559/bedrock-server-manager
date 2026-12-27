@@ -15,7 +15,7 @@ from sqlalchemy import func, or_, select
 
 from ..db.models import AccountSecurity
 from ..error import ConfigurationError
-from ..utils.threads import run_in_thread
+from ..foundation.concurrency import run_in_thread
 from .generators import generate_secret, key_fingerprint
 from .storage import (
     CREDENTIALS_DIR_NAME,

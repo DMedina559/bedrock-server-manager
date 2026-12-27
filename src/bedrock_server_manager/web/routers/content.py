@@ -20,13 +20,13 @@ from ...core.files import (
     validate_archive,
 )
 from ...error import DependencyUnavailableError, UserInputError
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...models import (
     ContentCategory,
     ListAvailableAddonsRequest,
     ListAvailableWorldsRequest,
 )
-from ...utils.threads import run_in_thread
 from ..deps import get_app_context
 from ..deps.auth import require_permissions
 from ..schemas import BaseApiResponse, ContentUploadResponse, UserResponse

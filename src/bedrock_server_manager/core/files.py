@@ -17,8 +17,8 @@ from typing import BinaryIO, Callable
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from ..error import FileOperationError, UserInputError
-from ..utils.io import resolve_io_workers, run_concurrent_tasks
-from ..utils.threads import check_cancellation, copy_stream, run_in_thread
+from ..foundation.concurrency import check_cancellation, copy_stream, run_in_thread
+from ..foundation.io import resolve_io_workers, run_concurrent_tasks
 
 logger = logging.getLogger(__name__)
 

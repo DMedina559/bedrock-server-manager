@@ -202,7 +202,7 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
     def slow(*args, cancellation_event=None, stage_callback=None, **kwargs):
         entered.set()
         while not release.wait(0.01):
-            from bedrock_server_manager.utils.threads import check_cancellation
+            from bedrock_server_manager.foundation.concurrency import check_cancellation
 
             check_cancellation(cancellation_event)
         return original(

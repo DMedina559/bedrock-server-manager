@@ -14,7 +14,7 @@ from sqlalchemy import func, select, update
 
 from ..db.models import LoginSession
 from ..error import ConfigurationError
-from ..utils.threads import run_in_thread
+from ..foundation.concurrency import run_in_thread
 from .generators import generate_secret, key_fingerprint
 from .storage import (
     CREDENTIALS_DIR_NAME,

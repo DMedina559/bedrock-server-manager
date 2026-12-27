@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..error import UserInputError
-from ..utils.threads import run_in_thread
+from ..foundation.concurrency import run_in_thread
 from .backup import BackupCredentials
 from .jwt import JwtCredentials
 from .mfa import MfaCredentials

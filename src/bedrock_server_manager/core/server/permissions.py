@@ -12,8 +12,8 @@ from ...error import (
     MissingArgumentError,
     UserInputError,
 )
+from ...foundation.io import load_json, save_json
 from ...logging import log_operation_error
-from ...utils.io import load_json, save_json
 from ..data import PERMISSIONS
 
 if TYPE_CHECKING:

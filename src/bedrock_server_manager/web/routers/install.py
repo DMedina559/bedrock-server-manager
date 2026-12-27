@@ -27,6 +27,7 @@ from ...core.downloader import (
 )
 from ...core.files import FileSizeLimitError, atomic_stream_file, resolve_contained_path
 from ...error import BSMError
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...models import (
     DeleteServerDataRequest,
@@ -36,7 +37,6 @@ from ...models import (
     PruneDownloadCacheResponse,
     PruneDownloadsPayload,
 )
-from ...utils.threads import run_in_thread
 from ..deps import get_app_context
 from ..deps.auth import (
     require_context_permission,

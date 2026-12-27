@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any
 from .. import __version__
 from ..events.models import EventActivityQuery
 from ..events.operations import OperationActivityQuery
-from ..state.revision import revision_clock
-from ..utils.threads import worker_snapshot
+from ..foundation.concurrency import worker_snapshot
+from ..foundation.revision import revision_clock
 from .history import DiagnosticHistoryStore
 from .models import (
     BackupsDiagnostics,

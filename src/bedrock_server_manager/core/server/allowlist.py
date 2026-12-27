@@ -11,7 +11,7 @@ from ...error import (
     FileOperationError,
     MissingArgumentError,
 )
-from ...utils.io import load_json, save_json
+from ...foundation.io import load_json, save_json
 from ..data import ALLOWLIST
 
 if TYPE_CHECKING:

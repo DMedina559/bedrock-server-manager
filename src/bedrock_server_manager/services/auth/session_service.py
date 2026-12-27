@@ -36,7 +36,7 @@ from ...db.models import (
     User,
 )
 from ...error import ConfigurationError
-from ...utils.threads import run_in_thread
+from ...foundation.concurrency import run_in_thread
 from .passkey_service import PasskeyService
 from .trusted_device_service import FactorProof
 

@@ -18,13 +18,13 @@ from ..error import (
     UserInputError,
 )
 from ..events import trigger_event
+from ..foundation.concurrency import ReentrantAsyncLock
 from ..models.misc import (
     PruneDownloadCacheRequest,
     PruneDownloadCacheResponse,
 )
 from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
-from ..utils.threads import ReentrantAsyncLock
 
 logger = logging.getLogger(__name__)
 

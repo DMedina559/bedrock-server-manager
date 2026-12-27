@@ -237,7 +237,7 @@ async def test_recovered_process_emits_status_change_event(
 async def test_stop_survivor_retries_windows_sharing_conflict_on_record_removal(
     real_bedrock_server, app_context, monkeypatch
 ):
-    from bedrock_server_manager.utils import io
+    from bedrock_server_manager.foundation import io
 
     server = real_bedrock_server
     await server.start()

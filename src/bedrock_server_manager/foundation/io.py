@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, List, TypeVar
 
-from .threads import check_cancellation, run_in_thread
+from .concurrency import check_cancellation, run_in_thread
 
 DEFAULT_IO_WORKERS = min(8, max(4, os.cpu_count() or 4))
 MAX_IO_WORKERS = 32

@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from ..backups.kernel.protocols import register_default_schedule_status_provider
-from ..utils.timezones import resolve_timezone
+from ..foundation.timezones import resolve_timezone
 
 
 def signature(config):

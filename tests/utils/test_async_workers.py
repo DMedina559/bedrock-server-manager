@@ -6,12 +6,12 @@ import threading
 
 import pytest
 
-from bedrock_server_manager.utils.io import temporary_directory
-from bedrock_server_manager.utils.threads import (
+from bedrock_server_manager.foundation.concurrency import (
     copy_stream,
     run_in_thread,
     worker_snapshot,
 )
+from bedrock_server_manager.foundation.io import temporary_directory
 
 
 async def test_cancellation_keeps_worker_owned_until_cleanup_finishes():
@@ -45,7 +45,7 @@ async def test_cancellation_keeps_worker_owned_until_cleanup_finishes():
 
 
 async def test_staging_cleanup_runs_outside_event_loop(tmp_path, monkeypatch):
-    from bedrock_server_manager.utils import io as files
+    from bedrock_server_manager.foundation import io as files
 
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()

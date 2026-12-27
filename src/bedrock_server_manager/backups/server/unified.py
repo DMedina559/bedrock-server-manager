@@ -31,15 +31,15 @@ from ...events.operations import (
     report_operation_stage,
 )
 from ...failures import classify_failure
-from ...logging import log_operation_error
-from ...models.common import CleanupResult
-from ...utils.io import (
+from ...foundation.concurrency import check_cancellation, run_in_thread
+from ...foundation.io import (
     get_io_workers,
     run_concurrent_tasks,
     temporary_directory,
 )
-from ...utils.progress import report_stage
-from ...utils.threads import check_cancellation, run_in_thread
+from ...foundation.progress import report_stage
+from ...logging import log_operation_error
+from ...models.common import CleanupResult
 from ..kernel.archive import (
     build_payload,
     check_manifest_limits,
