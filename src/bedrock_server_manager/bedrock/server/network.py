@@ -5,18 +5,38 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import inspect
 import logging
+import os
 import platform
 import socket
 import time
-from collections.abc import Mapping
-from typing import Any
+import weakref
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import psutil
 
 from ...error import ServerStartError
 from ...foundation.concurrency import run_in_thread
 
 DEFAULT_SERVER_PORT = 19132
 NETHERNET_PORT_POLL_INTERVAL_SECONDS = 0.25
+ACTIVE_LISTENER_GRACE_SECONDS = 2.0
+
+_RUNTIME_PORT_CLAIMS: dict[int, dict[int, str]] = {}
+
+
+def _claims_for_runtime(runtime_state: Any) -> dict[int, str]:
+    key = id(runtime_state)
+    claims = _RUNTIME_PORT_CLAIMS.get(key)
+    if claims is None:
+        claims = {}
+        _RUNTIME_PORT_CLAIMS[key] = claims
+        weakref.finalize(runtime_state, _RUNTIME_PORT_CLAIMS.pop, key, None)
+    return claims
+
 
 _ADDR_IN_USE_ERRNOS: frozenset[int] = frozenset(
     code
@@ -39,6 +59,18 @@ _IPV6_UNSUPPORTED_ERRNOS: frozenset[int] = frozenset(
     )
     if code is not None
 )
+
+
+@dataclass(frozen=True)
+class PortConflict:
+    """Classification of why a NetherNet TCP signaling port could not be bound."""
+
+    kind: Literal["active_listener", "lingering"]
+    pid: int | None = None
+    process_name: str | None = None
+    bsm_server_name: str | None = None
+    owned_by_bsm_process: bool = False
+    socket_states: tuple[str, ...] = ()
 
 
 def _is_addr_in_use(error: OSError) -> bool:
@@ -76,24 +108,46 @@ def resolve_nethernet_tcp_port(properties: Mapping[str, str]) -> int | None:
     return port
 
 
-def probe_tcp_port_bindable(port: int) -> None:
-    """Verify that a TCP wildcard listener can bind to ``port`` without ``SO_REUSEADDR``.
+@contextlib.contextmanager
+def claim_nethernet_port(
+    runtime_state: Any, port: int, server_name: str
+) -> Iterator[None]:
+    """Claim ``port`` in-process during startup so sibling servers cannot race on it.
 
-    Matches Bedrock Dedicated Server's NetherNet HTTP signaling bind semantics by
-    intentionally omitting ``SO_REUSEADDR`` so lingering ``TIME_WAIT`` or
-    ``FIN_WAIT_2`` sockets fail with ``EADDRINUSE``. The probe socket is bound
-    and closed immediately without calling ``listen()`` so it does not create
-    new ``TIME_WAIT`` entries.
+    Claims are scoped to ``runtime_state`` so independent runtimes (including
+    isolated test fixtures) never interfere with one another.
 
-    :param port: TCP port number in ``1..65535``.
-    :raises OSError: If the port cannot currently be bound.
+    :param runtime_state: Application :class:`RuntimeState` instance.
+    :param port: TCP signaling port being claimed.
+    :param server_name: Name of the server claiming the port.
+    :raises ServerStartError: If another server in the same runtime already holds the claim.
     """
+    claims = _claims_for_runtime(runtime_state)
+    existing = claims.get(port)
+    if existing is not None and existing != server_name:
+        raise ServerStartError(
+            f"NetherNet TCP signaling port {port} is already being started by "
+            f"server '{existing}'."
+        )
+    claims[port] = server_name
+    try:
+        yield
+    finally:
+        if claims.get(port) == server_name:
+            del claims[port]
+
+
+def _bind_tcp_wildcard(port: int, *, reuse_addr: bool) -> None:
     if platform.system() == "Windows":
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock4:
+            if reuse_addr:
+                sock4.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock4.bind(("0.0.0.0", port))
         if socket.has_ipv6:
             try:
                 with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock6:
+                    if reuse_addr:
+                        sock6.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     with contextlib.suppress(OSError):
                         sock6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
                     sock6.bind(("::", port))
@@ -106,6 +160,8 @@ def probe_tcp_port_bindable(port: int) -> None:
         dual_stack = False
         try:
             with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock6:
+                if reuse_addr:
+                    sock6.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
                     sock6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
                     dual_stack = True
@@ -119,7 +175,112 @@ def probe_tcp_port_bindable(port: int) -> None:
                 raise
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock4:
+        if reuse_addr:
+            sock4.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock4.bind(("0.0.0.0", port))
+
+
+def probe_tcp_port_bindable(port: int) -> None:
+    """Verify that a TCP wildcard listener can bind to ``port`` without ``SO_REUSEADDR``.
+
+    Matches Bedrock Dedicated Server's NetherNet HTTP signaling bind semantics by
+    intentionally omitting ``SO_REUSEADDR`` so lingering ``TIME_WAIT`` or
+    ``FIN_WAIT_2`` sockets fail with ``EADDRINUSE``. The probe socket is bound
+    and closed immediately without calling ``listen()`` so it does not create
+    new ``TIME_WAIT`` entries.
+
+    :param port: TCP port number in ``1..65535``.
+    :raises OSError: If the port cannot currently be bound.
+    """
+    _bind_tcp_wildcard(port, reuse_addr=False)
+
+
+def _lookup_process_name(pid: int | None) -> str | None:
+    if pid is None:
+        return None
+    try:
+        return str(psutil.Process(pid).name())
+    except (psutil.Error, OSError):
+        return None
+
+
+def inspect_tcp_port_conflict(
+    port: int,
+    *,
+    bsm_server_pids: Mapping[int, str] | None = None,
+) -> PortConflict:
+    """Classify an ``EADDRINUSE`` conflict on ``port`` as an active listener or lingering socket.
+
+    Uses ``psutil.net_connections(kind="tcp")`` when permissions allow, falling
+    back on POSIX to a secondary ``SO_REUSEADDR`` probe so unprivileged
+    processes can still distinguish an active ``LISTEN`` socket from
+    ``TIME_WAIT`` sockets.
+
+    :param port: TCP port number that failed the strict bind probe.
+    :param bsm_server_pids: Optional mapping of running BSM server PIDs to server names.
+    :returns: :class:`PortConflict` describing the observed conflict.
+    """
+    states: set[str] = set()
+    listener_pid: int | None = None
+    found_listener = False
+
+    try:
+        for conn in psutil.net_connections(kind="tcp"):
+            laddr = conn.laddr
+            if not laddr or getattr(laddr, "port", None) != port:
+                continue
+            if conn.status:
+                states.add(str(conn.status))
+            if conn.status == psutil.CONN_LISTEN:
+                found_listener = True
+                if conn.pid is not None and listener_pid is None:
+                    listener_pid = conn.pid
+    except (psutil.AccessDenied, psutil.Error, OSError):
+        pass
+
+    sorted_states = tuple(sorted(states))
+    if found_listener:
+        bsm_server_name = (
+            bsm_server_pids.get(listener_pid)
+            if bsm_server_pids is not None and listener_pid is not None
+            else None
+        )
+        return PortConflict(
+            kind="active_listener",
+            pid=listener_pid,
+            process_name=_lookup_process_name(listener_pid),
+            bsm_server_name=bsm_server_name,
+            owned_by_bsm_process=(
+                listener_pid is not None and listener_pid == os.getpid()
+            ),
+            socket_states=sorted_states,
+        )
+
+    # On POSIX, a bind with SO_REUSEADDR succeeds when only TIME_WAIT sockets
+    # remain and fails with EADDRINUSE when an active LISTEN socket holds the
+    # port (even if owned by another user whose PID psutil cannot inspect).
+    if platform.system() != "Windows":
+        try:
+            _bind_tcp_wildcard(port, reuse_addr=True)
+        except OSError as error:
+            if _is_addr_in_use(error):
+                return PortConflict(
+                    kind="active_listener",
+                    socket_states=sorted_states,
+                )
+
+    return PortConflict(kind="lingering", socket_states=sorted_states)
+
+
+async def _notify_wait_state(
+    callback: Callable[[bool], Awaitable[None] | None] | None,
+    waiting: bool,
+) -> None:
+    if callback is None:
+        return
+    result = callback(waiting)
+    if inspect.isawaitable(result):
+        await result
 
 
 async def wait_for_tcp_port_bindable(
@@ -127,20 +288,37 @@ async def wait_for_tcp_port_bindable(
     *,
     timeout: float,
     poll_interval: float = NETHERNET_PORT_POLL_INTERVAL_SECONDS,
+    active_listener_grace: float = ACTIVE_LISTENER_GRACE_SECONDS,
+    bsm_server_pids: Callable[[], Mapping[int, str]] | None = None,
+    on_wait_state: Callable[[bool], Awaitable[None] | None] | None = None,
     logger: logging.Logger | logging.LoggerAdapter[Any] | None = None,
 ) -> float:
     """Wait until ``port`` can be bound over TCP without ``SO_REUSEADDR``.
 
-    Retries only on address-in-use errors until ``timeout`` seconds elapse;
-    non-transient bind errors (such as permission errors) fail immediately. A
+    Distinguishes active ``LISTEN`` sockets from lingering sockets:
+
+    - Active listener owned by another BSM-managed server: fails fast immediately.
+    - Active listener owned by BSM's own process (e.g., a plugin) or an external
+      process: waits up to ``active_listener_grace`` seconds for handoff before
+      failing fast.
+    - Lingering sockets (``TIME_WAIT`` / ``FIN_WAIT_2``): retries until ``timeout``
+      seconds elapse.
+
+    Non-transient bind errors (such as permission errors) fail immediately. A
     non-positive ``timeout`` disables waiting and returns ``0.0``.
 
     :param port: TCP signaling port to check.
     :param timeout: Maximum wait duration in seconds; ``<= 0`` skips the check.
     :param poll_interval: Delay in seconds between bind retries.
-    :param logger: Optional logger for wait progress messages.
+    :param active_listener_grace: Maximum grace window in seconds for non-BSM-server
+        active listeners to release the port.
+    :param bsm_server_pids: Optional zero-arg callable returning a mapping of
+        running BSM server PIDs to server names.
+    :param on_wait_state: Optional callback invoked with ``True`` when entering
+        a wait and ``False`` when the wait ends.
+    :param logger: Optional logger for wait progress and conflict diagnostics.
     :returns: Elapsed wait time in seconds.
-    :raises ServerStartError: If the port cannot be bound before ``timeout`` expires.
+    :raises ServerStartError: If the port cannot be bound before the applicable deadline.
     """
     if timeout <= 0:
         return 0.0
@@ -148,11 +326,17 @@ async def wait_for_tcp_port_bindable(
     started = time.monotonic()
     deadline = started + timeout
     waited = False
+    reported_waiting = False
+    logged_lingering = False
+    logged_active_grace = False
+    active_listener_since: float | None = None
 
     while True:
         try:
             await run_in_thread(probe_tcp_port_bindable, port)
             elapsed = time.monotonic() - started
+            if reported_waiting:
+                await _notify_wait_state(on_wait_state, False)
             if waited and logger is not None:
                 logger.info(
                     "NetherNet TCP signaling port %d became bindable after %.2fs.",
@@ -165,20 +349,114 @@ async def wait_for_tcp_port_bindable(
                 raise ServerStartError(
                     f"Cannot bind NetherNet TCP signaling port {port}: {error}"
                 ) from error
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ServerStartError(
-                    f"Timed out after {timeout:g}s waiting for NetherNet TCP signaling "
-                    f"port {port} to become bindable ({error}). Another process or "
-                    "lingering socket may still hold the port."
-                ) from error
-            if not waited:
+
+            pids = bsm_server_pids() if bsm_server_pids is not None else None
+            conflict = await run_in_thread(
+                inspect_tcp_port_conflict, port, bsm_server_pids=pids
+            )
+            now = time.monotonic()
+            remaining = deadline - now
+
+            if conflict.kind == "active_listener":
+                if conflict.bsm_server_name is not None:
+                    if logger is not None:
+                        logger.error(
+                            "NetherNet TCP signaling port %d is actively in use by "
+                            "BSM server '%s' (PID %s).",
+                            port,
+                            conflict.bsm_server_name,
+                            conflict.pid,
+                        )
+                    raise ServerStartError(
+                        f"NetherNet TCP signaling port {port} is already in use by "
+                        f"server '{conflict.bsm_server_name}'."
+                    ) from error
+
+                if active_listener_since is None:
+                    active_listener_since = now
+                effective_grace = min(timeout, max(0.0, active_listener_grace))
+                grace_deadline = min(deadline, active_listener_since + effective_grace)
+                grace_remaining = grace_deadline - now
+                if grace_remaining <= 0:
+                    if logger is not None:
+                        proc_desc = (
+                            f"process '{conflict.process_name}' (PID {conflict.pid})"
+                            if conflict.process_name and conflict.pid is not None
+                            else (
+                                f"PID {conflict.pid}"
+                                if conflict.pid is not None
+                                else "an unidentifiable process"
+                            )
+                        )
+                        logger.error(
+                            "NetherNet TCP signaling port %d is actively in use by %s "
+                            "(owned_by_bsm=%s, states=%s).",
+                            port,
+                            proc_desc,
+                            conflict.owned_by_bsm_process,
+                            conflict.socket_states,
+                        )
+                    if conflict.owned_by_bsm_process:
+                        raise ServerStartError(
+                            f"NetherNet TCP signaling port {port} is actively in use "
+                            "by another listener in this BSM process and was not "
+                            f"released within {effective_grace:g}s."
+                        ) from error
+                    raise ServerStartError(
+                        f"NetherNet TCP signaling port {port} is actively in use "
+                        "by another process."
+                    ) from error
+
                 waited = True
+                if not logged_active_grace:
+                    logged_active_grace = True
+                    if logger is not None:
+                        logger.info(
+                            "NetherNet TCP signaling port %d has an active listener; "
+                            "waiting up to %.1fs for handoff.",
+                            port,
+                            effective_grace,
+                        )
+                if not reported_waiting:
+                    reported_waiting = True
+                    await _notify_wait_state(on_wait_state, True)
+                await asyncio.sleep(min(poll_interval, grace_remaining))
+                continue
+
+            # Lingering socket (TIME_WAIT / FIN_WAIT_2 / etc.)
+            active_listener_since = None
+            if remaining <= 0:
                 if logger is not None:
-                    logger.info(
-                        "NetherNet TCP signaling port %d is in use; waiting up to %.1fs "
-                        "for it to become bindable.",
+                    logger.error(
+                        "Timed out after %.1fs waiting for NetherNet TCP signaling "
+                        "port %d to clear (states=%s).",
+                        timeout,
                         port,
+                        conflict.socket_states,
+                    )
+                raise ServerStartError(
+                    f"Timed out after {timeout:g}s waiting for NetherNet TCP "
+                    f"signaling port {port} to become bindable ({error}). Lingering "
+                    "sockets may still hold the port."
+                ) from error
+
+            waited = True
+            if not logged_lingering:
+                logged_lingering = True
+                if logger is not None:
+                    state_hint = (
+                        f" ({', '.join(conflict.socket_states)})"
+                        if conflict.socket_states
+                        else ""
+                    )
+                    logger.info(
+                        "NetherNet TCP signaling port %d is held by lingering "
+                        "sockets%s; waiting up to %.1fs for it to become bindable.",
+                        port,
+                        state_hint,
                         timeout,
                     )
+            if not reported_waiting:
+                reported_waiting = True
+                await _notify_wait_state(on_wait_state, True)
             await asyncio.sleep(min(poll_interval, remaining))

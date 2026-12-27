@@ -22,13 +22,19 @@ from ...error import (
     ServerStartError,
     ServerStopError,
 )
+from ...events.operations import report_operation_stage
 from ...foundation.concurrency import run_in_thread
 from ...foundation.io import read_text_file, remove_file
+from ...foundation.progress import report_stage
 from ...logging import log_operation_error, prepare_server_log_path
 from ...processes import base as system_base
 from ...processes import process as system_process
 from ..data import ProcessRecord
-from .network import resolve_nethernet_tcp_port, wait_for_tcp_port_bindable
+from .network import (
+    claim_nethernet_port,
+    resolve_nethernet_tcp_port,
+    wait_for_tcp_port_bindable,
+)
 from .runtime import OwnedBDSRun, validate_command
 
 if TYPE_CHECKING:
@@ -267,92 +273,108 @@ class ServerProcess:
                 )
             started_process = None
             try:
-                await self._wait_for_nethernet_port()
-                output_file = await run_in_thread(
-                    prepare_server_log_path,
-                    self.server.paths.server_log_dir,
-                    self.server.server_name,
+                nethernet_port, nethernet_timeout = (
+                    await self._resolve_nethernet_port_wait()
                 )
-                async with aiofiles.open(output_file, "w") as f:
-                    await f.truncate(0)
-                self._log_file_handle = await run_in_thread(open, output_file, "ab")
-                spawn = asyncio.create_task(
-                    asyncio.create_subprocess_exec(
-                        self.server.paths.bedrock_executable_path,
-                        cwd=self.server.paths.server_dir,
-                        stdin=asyncio.subprocess.PIPE,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.STDOUT,
-                        creationflags=(
-                            getattr(subprocess, "CREATE_NO_WINDOW", 134217728)
-                            if platform.system() == "Windows"
-                            else 0
-                        ),
+                port_claim = (
+                    claim_nethernet_port(
+                        self.server._runtime_state,
+                        nethernet_port,
+                        self.server.server_name,
                     )
+                    if nethernet_port is not None
+                    else contextlib.nullcontext()
                 )
-                try:
-                    started_process = await asyncio.shield(spawn)
-                    self._process = started_process
-                    self._run = OwnedBDSRun(
-                        self.server,
-                        started_process,
-                        output_file,
-                        self._log_file_handle,
-                        self._finish_run,
+                with port_claim:
+                    if nethernet_port is not None and nethernet_timeout > 0:
+                        await self._wait_for_nethernet_port(
+                            nethernet_port, nethernet_timeout
+                        )
+                    output_file = await run_in_thread(
+                        prepare_server_log_path,
+                        self.server.paths.server_log_dir,
+                        self.server.server_name,
                     )
-                    self.intentionally_stopped = False
-                    self._run.start()
-                except asyncio.CancelledError:
-                    while not spawn.done():
-                        try:
-                            await asyncio.shield(spawn)
-                        except asyncio.CancelledError:
-                            continue
-                    started_process = spawn.result()
-                    self._process = started_process
-                    self._run = OwnedBDSRun(
-                        self.server,
-                        started_process,
-                        output_file,
-                        self._log_file_handle,
-                        self._finish_run,
+                    async with aiofiles.open(output_file, "w") as f:
+                        await f.truncate(0)
+                    self._log_file_handle = await run_in_thread(open, output_file, "ab")
+                    spawn = asyncio.create_task(
+                        asyncio.create_subprocess_exec(
+                            self.server.paths.bedrock_executable_path,
+                            cwd=self.server.paths.server_dir,
+                            stdin=asyncio.subprocess.PIPE,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.STDOUT,
+                            creationflags=(
+                                getattr(subprocess, "CREATE_NO_WINDOW", 134217728)
+                                if platform.system() == "Windows"
+                                else 0
+                            ),
+                        )
                     )
-                    self._run.start()
-                    raise
-                run = self._run
-                if run is None or started_process.returncode is not None:
-                    raise ServerStartError("BDS exited before startup publication.")
-                created_at = await run_in_thread(
-                    lambda: system_process.psutil.Process(
-                        started_process.pid
-                    ).create_time()
-                )
+                    try:
+                        started_process = await asyncio.shield(spawn)
+                        self._process = started_process
+                        self._run = OwnedBDSRun(
+                            self.server,
+                            started_process,
+                            output_file,
+                            self._log_file_handle,
+                            self._finish_run,
+                        )
+                        self.intentionally_stopped = False
+                        self._run.start()
+                    except asyncio.CancelledError:
+                        while not spawn.done():
+                            try:
+                                await asyncio.shield(spawn)
+                            except asyncio.CancelledError:
+                                continue
+                        started_process = spawn.result()
+                        self._process = started_process
+                        self._run = OwnedBDSRun(
+                            self.server,
+                            started_process,
+                            output_file,
+                            self._log_file_handle,
+                            self._finish_run,
+                        )
+                        self._run.start()
+                        raise
+                    run = self._run
+                    if run is None or started_process.returncode is not None:
+                        raise ServerStartError("BDS exited before startup publication.")
+                    created_at = await run_in_thread(
+                        lambda: system_process.psutil.Process(
+                            started_process.pid
+                        ).create_time()
+                    )
 
-                await system_process.write_process_record(
-                    self._record_path(),
-                    {
-                        "generation": run.generation,
-                        "pid": started_process.pid,
-                        "created_at": created_at,
-                        "executable": self.server.paths.bedrock_executable_path,
-                        "cwd": self.server.paths.server_dir,
-                        "log_path": output_file,
-                    },
-                )
-                await system_process.write_pid_to_file(
-                    pid_file_path, started_process.pid
-                )
-                if self._run is not run or started_process.returncode is not None:
-                    raise ServerStartError("BDS exited during startup publication.")
-                self._recovery_state.clear()
-                self._publish_running(True)
-                self.intentionally_stopped = False
-                self.server.player_tracker.reset()
-                self.logger.info(
-                    "Server '%s' started (PID %s).",
-                    self.server.server_name,
-                    started_process.pid,
-                )
+                    await system_process.write_process_record(
+                        self._record_path(),
+                        {
+                            "generation": run.generation,
+                            "pid": started_process.pid,
+                            "created_at": created_at,
+                            "executable": self.server.paths.bedrock_executable_path,
+                            "cwd": self.server.paths.server_dir,
+                            "log_path": output_file,
+                        },
+                    )
+                    await system_process.write_pid_to_file(
+                        pid_file_path, started_process.pid
+                    )
+                    if self._run is not run or started_process.returncode is not None:
+                        raise ServerStartError("BDS exited during startup publication.")
+                    self._recovery_state.clear()
+                    self._publish_running(True)
+                    self.intentionally_stopped = False
+                    self.server.player_tracker.reset()
+                    self.logger.info(
+                        "Server '%s' started (PID %s).",
+                        self.server.server_name,
+                        started_process.pid,
+                    )
             except asyncio.CancelledError:
                 await self._rollback_start(started_process)
                 raise
@@ -383,25 +405,46 @@ class ServerProcess:
                     f"Failed to start server '{self.server.server_name}': {e}"
                 ) from e
 
-    async def _wait_for_nethernet_port(self) -> None:
-        """Wait for the NetherNet TCP signaling port to be bindable before spawn."""
+    async def _resolve_nethernet_port_wait(self) -> tuple[int | None, float]:
+        """Resolve the NetherNet TCP signaling port and wait timeout if applicable."""
         timeout = float(
             self.server.settings.get(
                 "lifecycle.nethernet_port_wait_timeout_seconds", 65.0
             )
         )
         if timeout <= 0:
-            return
+            return None, 0.0
         try:
             properties = await self.server.properties.get_server_properties()
         except AppFileNotFoundError:
-            return
-        port = resolve_nethernet_tcp_port(properties)
-        if port is None:
-            return
+            return None, timeout
+        return resolve_nethernet_tcp_port(properties), timeout
+
+    def _other_bsm_server_pids(self) -> dict[int, str]:
+        return {
+            info.pid: name
+            for name, info in self.server._runtime_state.servers.items()
+            if name != self.server.server_name and info.running and info.pid is not None
+        }
+
+    async def _wait_for_nethernet_port(self, port: int, timeout: float) -> None:
+        """Wait for the NetherNet TCP signaling port to be bindable before spawn."""
+
+        async def on_wait_state(waiting: bool) -> None:
+            if waiting:
+                report_operation_stage("waiting_for_port")
+                await report_stage(
+                    f"Waiting for TCP port {port} to become available..."
+                )
+            else:
+                report_operation_stage("starting")
+                await report_stage("Starting server...")
+
         await wait_for_tcp_port_bindable(
             port,
             timeout=timeout,
+            bsm_server_pids=self._other_bsm_server_pids,
+            on_wait_state=on_wait_state,
             logger=self.logger,
         )
 
