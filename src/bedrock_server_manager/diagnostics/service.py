@@ -27,6 +27,7 @@ from .models import (
     DiagnosticActivity,
     DiagnosticData,
     DiagnosticEnvironment,
+    DiagnosticFinding,
     DiagnosticIssue,
     DiagnosticOptions,
     DiagnosticRecord,
@@ -46,6 +47,7 @@ from .protocols import DiagnosticHistoryProtocol
 from .sampling import HealthSampler
 
 Provider = Callable[[], Coroutine[Any, Any, DiagnosticData]]
+HealthEvaluator = Callable[[DiagnosticSection], list[DiagnosticFinding]]
 
 
 class Diagnostics:
@@ -124,15 +126,27 @@ class Diagnostics:
         self._subscriber_wake: asyncio.Event | None = None
         self.subscriber_notifier: Callable[[], Coroutine[Any, Any, None]] | None = None
         self.subscriber_interval_seconds: float = 3.0
+        self._evaluators: dict[str, HealthEvaluator] = {}
 
     def register(
-        self, name: str, provider: Provider, *, owner: str = "application"
+        self,
+        name: str,
+        provider: Provider,
+        *,
+        owner: str = "application",
+        evaluator: HealthEvaluator | None = None,
     ) -> None:
         try:
             self._register(name, provider, owner=owner)
+            if evaluator is not None:
+                self._evaluators[name] = evaluator
         except ValueError:
             self.provider_rejections += 1
             raise
+
+    def register_evaluator(self, name: str, evaluator: HealthEvaluator) -> None:
+        """Attach a custom health evaluator for a diagnostic section name."""
+        self._evaluators[name] = evaluator
 
     def _register(
         self, name: str, provider: Provider, *, owner: str = "application"
@@ -296,8 +310,42 @@ class Diagnostics:
             rejected=self.provider_rejections,
         )
 
+    def _summarize(
+        self,
+        sections: list[DiagnosticSection],
+        collection: CollectionDiagnostics,
+    ) -> DiagnosticSummary:
+        base = summarize_health(sections, collection)
+        if not self._evaluators:
+            return base
+        extra_findings: list[DiagnosticFinding] = []
+        for section in sections:
+            evaluator = self._evaluators.get(section.name)
+            if evaluator is not None:
+                extra_findings.extend(evaluator(section))
+        if not extra_findings:
+            return base
+        combined = [*base.findings, *extra_findings]
+        status = base.status
+        if any(
+            finding.issue.severity in {"error", "critical"}
+            for finding in extra_findings
+        ):
+            status = "unavailable"
+        elif status == "ok" and any(
+            finding.issue.severity == "warning" for finding in extra_findings
+        ):
+            status = "degraded"
+        return base.model_copy(
+            update={
+                "status": status,
+                "findings": combined[:100],
+                "truncated": base.truncated or len(combined) > 100,
+            }
+        )
+
     def summary(self, sections: list[DiagnosticSection]) -> DiagnosticSummary:
-        return summarize_health(sections, self.collection_snapshot())
+        return self._summarize(sections, self.collection_snapshot())
 
     def _unavailable(
         self, name: str, owner: str, started: float, code: str
@@ -606,7 +654,7 @@ class Diagnostics:
                 )
             result.collection = self.collection_snapshot()
             result.recent = self.recent.snapshot()
-            result.summary = summarize_health(result.sections, result.collection)
+            result.summary = self._summarize(result.sections, result.collection)
             return result
         except Exception as error:
             self.collection.failures += 1
@@ -890,7 +938,7 @@ class Diagnostics:
             not history.available or not runs.available
         ):
             snapshot.collection.status = "degraded"
-        snapshot.summary = summarize_health(snapshot.sections, snapshot.collection)
+        snapshot.summary = self._summarize(snapshot.sections, snapshot.collection)
         return DiagnosticReport(snapshot=snapshot, history=history, runs=runs)
 
     def start(self) -> None:

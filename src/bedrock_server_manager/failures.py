@@ -188,3 +188,10 @@ def classify_failure(error: Exception) -> ClassifiedFailure:
 
 def error_response(error: Exception) -> APIErrorResponse:
     return APIErrorResponse.model_validate(classify_failure(error).error.model_dump())
+
+
+from .services.tasks.protocols import (  # noqa: E402
+    register_default_task_error_formatter,
+)
+
+register_default_task_error_formatter(error_response)

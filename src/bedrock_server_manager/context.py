@@ -951,6 +951,7 @@ class AppContext:
         Lazily loads and returns the TaskManager instance.
         """
         if self._task_manager is None:
+            from .failures import error_response
             from .services.tasks.task_service import TaskManager
             from .web.security.authorization import capture_http_task_access
 
@@ -958,6 +959,7 @@ class AppContext:
                 connection_manager=self.connection_manager,
                 diagnostics=self._diagnostics,
                 access_capture=capture_http_task_access,  # type: ignore[arg-type]
+                error_formatter=error_response,
             )
         return self._task_manager
 

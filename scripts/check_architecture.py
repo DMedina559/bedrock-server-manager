@@ -181,6 +181,18 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
         allow_type_checking_prefixes=(f"{PACKAGE_NAME}.processes",),
     ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.events",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.events",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.logs",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.logs",),
+    ),
     # --- Composed leaf primitives ---
     BoundaryRule(
         module=f"{PACKAGE_NAME}.filesystem.operations",
@@ -399,6 +411,7 @@ RULES: tuple[BoundaryRule, ...] = (
             f"{PACKAGE_NAME}.scheduler",
             f"{PACKAGE_NAME}.diagnostics.service",
             f"{PACKAGE_NAME}.logging",
+            f"{PACKAGE_NAME}.failures",
         ),
     ),
     # --- Plugin runtime core ---

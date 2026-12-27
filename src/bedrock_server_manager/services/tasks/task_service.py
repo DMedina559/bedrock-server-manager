@@ -25,18 +25,20 @@ from ...error import (
 )
 from ...events.bus import correlation_scope, current_correlation_id
 from ...events.operations import detached_operations
-from ...failures import error_response
 from ...foundation.concurrency import run_in_thread
 from ...foundation.logging import log_operation_error
 from ...foundation.progress import progress_scope
 from ...foundation.revision import StateRevision, revision_clock
+from ...models.common import APIErrorResponse
 from ...models.tasks import TaskSnapshot, TaskState
 from .protocols import (
     CapturedTaskAccess,
     TaskAccessCapture,
     TaskDiagnosticRecorder,
+    TaskErrorFormatter,
     TaskNotifier,
     get_default_task_access_capture,
+    get_default_task_error_formatter,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +81,7 @@ class TaskManager:
         *,
         diagnostics: TaskDiagnosticRecorder | None = None,
         access_capture: TaskAccessCapture | None = None,
+        error_formatter: TaskErrorFormatter | None = None,
     ):
         """Initialize the TaskManager with explicit dependencies."""
         if max_workers is not None and max_workers < 1:
@@ -89,6 +92,7 @@ class TaskManager:
         )
         self.diagnostics = diagnostics
         self._access_capture = access_capture
+        self._error_formatter = error_formatter
         self._metadata: dict[str, dict[str, Any]] = {}
         self._timing: dict[str, tuple[float, float | None]] = {}
         self.connection_manager = connection_manager
@@ -285,7 +289,14 @@ class TaskManager:
             except Exception as e:
                 log_operation_error(logger, "Task %s failed: %s", task_id, e, error=e)
 
-                error = error_response(e)
+                formatter = self._error_formatter or get_default_task_error_formatter()
+                if formatter is not None:
+                    error = formatter(e)
+                else:
+                    error = APIErrorResponse(
+                        code=type(e).__name__,
+                        message=str(e) or type(e).__name__,
+                    )
                 await self._update_task(
                     task_id,
                     "cancelled" if isinstance(e, APICancelledError) else "failed",

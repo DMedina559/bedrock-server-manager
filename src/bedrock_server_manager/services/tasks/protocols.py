@@ -19,8 +19,10 @@ class CapturedTaskAccess:
 
 
 TaskAccessCapture = Callable[[dict[str, Any]], Awaitable[CapturedTaskAccess | None]]
+TaskErrorFormatter = Callable[[Exception], Any]
 
 _default_access_capture: TaskAccessCapture | None = None
+_default_error_formatter: TaskErrorFormatter | None = None
 
 
 def register_default_task_access_capture(capture: TaskAccessCapture | None) -> None:
@@ -32,6 +34,19 @@ def register_default_task_access_capture(capture: TaskAccessCapture | None) -> N
 def get_default_task_access_capture() -> TaskAccessCapture | None:
     """Return the registered default task-access capture hook, if any."""
     return _default_access_capture
+
+
+def register_default_task_error_formatter(
+    formatter: TaskErrorFormatter | None,
+) -> None:
+    """Register the host's default exception-to-error-detail formatter."""
+    global _default_error_formatter
+    _default_error_formatter = formatter
+
+
+def get_default_task_error_formatter() -> TaskErrorFormatter | None:
+    """Return the registered default task error formatter, if any."""
+    return _default_error_formatter
 
 
 class TaskNotifier(Protocol):
