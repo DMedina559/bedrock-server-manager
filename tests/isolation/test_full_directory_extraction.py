@@ -81,7 +81,9 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
             assert await noisy_mgr.wait(timeout=10.0) == 0
             assert captured_bytes == 2 * 1024 * 1024
 
-            # 3. Failed PID persistence rolls back cleanly even with high-volume stdout (SA-10, SA-17).
+            # 3. Failed PID persistence rolls back cleanly with specific persistence error (SA-10, SA-17).
+            from vendored_app.error import FileOperationError
+
             bad_pid_dir = TMP_DIR / "pid_is_a_directory"
             bad_pid_dir.mkdir()
             bad_spec = ProcessSpec(
@@ -96,32 +98,43 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
                 await asyncio.wait_for(
                     bad_mgr.start(on_stdout=lambda _chunk: None), timeout=5.0
                 )
-            except Exception:
+            except (FileOperationError, OSError):
                 pass
             else:
-                raise AssertionError("Expected PID persistence error")
+                raise AssertionError("Expected FileOperationError/OSError on PID write")
             assert not bad_mgr.is_running()
             assert bad_mgr.pid is None
 
-            # 4. A blocked output callback cannot prevent stop() from completing within its deadline (SA-16).
-            blocker = asyncio.Event()
+            # 4. Blocked 2 MiB output callback closes pipe transports and tracks cancellation-resistant tasks (SA-16, SA-19, SA-20).
+            release = asyncio.Event()
 
-            async def _stalled_callback(_chunk: bytes) -> None:
-                await blocker.wait()
+            async def _resistant_callback(_chunk: bytes) -> None:
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    await release.wait()
 
             stalled_spec = ProcessSpec(
                 name="stalled-cb-worker",
                 executable=sys.executable,
                 working_directory=TMP_DIR,
-                args=("-c", "import sys, time; sys.stdout.write('hello' + chr(10)); sys.stdout.flush(); time.sleep(30)"),
+                args=("-c", "import sys, time; sys.stdout.write('x' * (2 * 1024 * 1024)); sys.stdout.flush(); time.sleep(30)"),
             )
             stalled_mgr = ProcessManager(stalled_spec)
-            await stalled_mgr.start(on_stdout=_stalled_callback)
+            await stalled_mgr.start(on_stdout=_resistant_callback)
             await asyncio.sleep(0.05)
-            code = await asyncio.wait_for(stalled_mgr.stop(timeout=0.2), timeout=2.0)
+            code = await asyncio.wait_for(stalled_mgr.stop(timeout=0.15), timeout=2.0)
             assert code is not None
             assert not stalled_mgr.is_running()
-            blocker.set()
+            # Transport is closed and cancellation-resistant task remains tracked until released.
+            assert stalled_mgr._runtime is not None
+            transport = getattr(stalled_mgr._runtime.process, "_transport", None)
+            if transport is not None:
+                assert transport.is_closing()
+            assert stalled_mgr.pending_cleanup_count == 1
+            release.set()
+            await asyncio.sleep(0.05)
+            assert stalled_mgr.pending_cleanup_count == 0
 
         asyncio.run(main())
         """,

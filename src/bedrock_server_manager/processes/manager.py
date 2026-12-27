@@ -42,6 +42,12 @@ class ProcessManager:
         self.spec = spec
         self._runtime: ProcessRuntime | None = None
         self._lock = asyncio.Lock()
+        self._pending_cleanup_tasks: set[asyncio.Task[None]] = set()
+
+    @property
+    def pending_cleanup_count(self) -> int:
+        """Number of cancellation-resistant drain tasks still finishing in the background."""
+        return len(self._pending_cleanup_tasks)
 
     @property
     def pid(self) -> int | None:
@@ -91,6 +97,38 @@ class ProcessManager:
                 exc_info=True,
             )
 
+    def _track_pending_cleanup(self, task: asyncio.Task[None]) -> None:
+        if task.done():
+            return
+        self._pending_cleanup_tasks.add(task)
+
+        def _done(finished: asyncio.Task[None]) -> None:
+            self._pending_cleanup_tasks.discard(finished)
+            if not finished.cancelled():
+                finished.exception()
+
+        task.add_done_callback(_done)
+
+    @staticmethod
+    def _close_process_transports(proc: asyncio.subprocess.Process) -> None:
+        """Explicitly close subprocess pipe transports to prevent FD leaks (SA-19)."""
+        transport = getattr(proc, "_transport", None)
+        if transport is None:
+            return
+        get_pipe = getattr(transport, "get_pipe_transport", None)
+        if callable(get_pipe):
+            for fd in (0, 1, 2):
+                pipe = get_pipe(fd)
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except Exception:
+                        pass
+        try:
+            transport.close()
+        except Exception:
+            pass
+
     async def _finish_drain_tasks(
         self,
         runtime: ProcessRuntime,
@@ -107,7 +145,9 @@ class ProcessManager:
             for task in tasks:
                 if not task.done():
                     task.cancel()
-            await asyncio.wait(tasks, timeout=grace)
+            _, still_pending = await asyncio.wait(tasks, timeout=grace)
+            for task in still_pending:
+                self._track_pending_cleanup(task)
             return
         wait_budget = 2.0 if timeout is None else max(0.0, timeout)
         if wait_budget > 0:
@@ -117,7 +157,9 @@ class ProcessManager:
         if pending:
             for task in pending:
                 task.cancel()
-            await asyncio.wait(pending, timeout=grace)
+            _, still_pending = await asyncio.wait(pending, timeout=grace)
+            for task in still_pending:
+                self._track_pending_cleanup(task)
 
     async def _cleanup_pid_file(self, expected_pid: int | None) -> None:
         if self.spec.pid_file is None:
@@ -239,6 +281,7 @@ class ProcessManager:
                 await asyncio.shield(
                     self._finish_drain_tasks(runtime, cancel=True, timeout=0.25)
                 )
+                self._close_process_transports(proc)
                 await asyncio.shield(self._cleanup_pid_file(proc.pid))
                 self._runtime = None
                 raise
@@ -253,6 +296,7 @@ class ProcessManager:
         finally:
             if runtime.process.returncode is not None:
                 await self._finish_drain_tasks(runtime, cancel=False)
+                self._close_process_transports(runtime.process)
                 async with self._lock:
                     if self._runtime is runtime:
                         await self._cleanup_pid_file(runtime.process.pid)
@@ -270,5 +314,6 @@ class ProcessManager:
             await self._finish_drain_tasks(
                 runtime, cancel=(remaining == 0.0), timeout=min(remaining, 2.0)
             )
+            self._close_process_transports(runtime.process)
             await self._cleanup_pid_file(runtime.process.pid)
             return code
