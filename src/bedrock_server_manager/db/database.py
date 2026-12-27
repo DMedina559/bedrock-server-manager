@@ -349,7 +349,7 @@ class Database:
             upgraded = False
             if current_rev in self.migration_config.removed_revisions:
                 raise ConfigurationError(
-                    f"Database is at unsupported revision '{current_rev}'. "
+                    f"Database is at pre-4.0 revision '{current_rev}'. "
                     "Direct upgrades from pre-4.0 schemas are no longer supported. "
                     "Upgrade to Bedrock Server Manager 4.0.x first."
                 )
