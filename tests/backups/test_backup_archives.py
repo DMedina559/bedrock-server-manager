@@ -823,7 +823,7 @@ async def test_general_io_workers_setting_controls_backup_and_restore_concurrenc
 def test_extract_archive_and_atomic_world_archive_concurrent(tmp_path, workers):
     import zipfile
 
-    from bedrock_server_manager.core.files import (
+    from bedrock_server_manager.filesystem.operations import (
         atomic_world_archive,
         extract_archive,
     )
@@ -867,7 +867,7 @@ def test_extract_archive_and_atomic_world_archive_concurrent(tmp_path, workers):
 def test_extract_archive_concurrent_enforces_size_limit_and_bytesio(tmp_path):
     import zipfile
 
-    from bedrock_server_manager.core.files import extract_archive
+    from bedrock_server_manager.filesystem.operations import extract_archive
 
     # In-memory BytesIO ZipFile falls back cleanly to sequential extraction
     buf = io.BytesIO()

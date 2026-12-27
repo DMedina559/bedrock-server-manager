@@ -17,7 +17,7 @@ PURE_LEAF_ALLOWLIST: tuple[str, ...] = (
     f"{PACKAGE_NAME}.foundation",
     f"{PACKAGE_NAME}.error",
     f"{PACKAGE_NAME}.permissions",
-    f"{PACKAGE_NAME}.core.files",
+    f"{PACKAGE_NAME}.filesystem.operations",
     f"{PACKAGE_NAME}.credentials.storage",
     f"{PACKAGE_NAME}.credentials.generators",
 )
@@ -169,13 +169,39 @@ RULES: tuple[BoundaryRule, ...] = (
         allowed_prefixes=(),
         allow_type_checking_prefixes=(f"{PACKAGE_NAME}.models",),
     ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.filesystem",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.filesystem",),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.processes",
+        layer="leaf-package-init",
+        allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.processes",),
+    ),
     # --- Composed leaf primitives ---
     BoundaryRule(
-        module=f"{PACKAGE_NAME}.core.files",
+        module=f"{PACKAGE_NAME}.filesystem.operations",
         layer="leaf",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.error",
             f"{PACKAGE_NAME}.foundation",
+        ),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.processes.spec",
+        layer="leaf",
+        allowed_prefixes=(),
+    ),
+    BoundaryRule(
+        module=f"{PACKAGE_NAME}.processes.process",
+        layer="foundation",
+        allowed_prefixes=(
+            f"{PACKAGE_NAME}.error",
+            f"{PACKAGE_NAME}.foundation",
+            f"{PACKAGE_NAME}.processes.spec",
         ),
     ),
     BoundaryRule(
@@ -318,7 +344,7 @@ RULES: tuple[BoundaryRule, ...] = (
         layer="engine",
         allowed_prefixes=(
             f"{PACKAGE_NAME}.error",
-            f"{PACKAGE_NAME}.core.files",
+            f"{PACKAGE_NAME}.filesystem",
             f"{PACKAGE_NAME}.marketplace.security",
         ),
     ),

@@ -9,7 +9,14 @@ import psutil
 import pytest
 
 from bedrock_server_manager.config import GUARD_VARIABLE
-from bedrock_server_manager.core.system.process import (
+from bedrock_server_manager.error import (
+    AppFileNotFoundError,
+    MissingArgumentError,
+    PermissionsError,
+    ServerProcessError,
+    SystemError,
+)
+from bedrock_server_manager.processes.process import (
     GuardedProcess,
     ProcessRecoveryState,
     find_untracked_server_process,
@@ -21,13 +28,6 @@ from bedrock_server_manager.core.system.process import (
     remove_pid_file_if_exists,
     verify_process_identity,
     write_pid_to_file,
-)
-from bedrock_server_manager.error import (
-    AppFileNotFoundError,
-    MissingArgumentError,
-    PermissionsError,
-    ServerProcessError,
-    SystemError,
 )
 
 
@@ -97,20 +97,20 @@ async def test_guarded_process_and_psutil_edge_cases():
     assert guarded.guard_env.get(GUARD_VARIABLE) == "1"
 
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.pid_exists", return_value=True) as mock_exists,
     ):
         assert await is_process_running(1234) is True
         mock_exists.assert_called_once_with(1234)
 
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.pid_exists", return_value=False) as mock_exists,
     ):
         assert await is_process_running(1234) is False
         mock_exists.assert_called_once_with(1234)
 
-    with patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", False):
+    with patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", False):
         with pytest.raises(SystemError):
             await is_process_running(1234)
         with pytest.raises(SystemError):
@@ -119,14 +119,14 @@ async def test_guarded_process_and_psutil_edge_cases():
             await get_verified_bedrock_process("myserver", "/server/dir", "/config")
 
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.Process", side_effect=psutil.NoSuchProcess(1234)),
     ):
         with pytest.raises(ServerProcessError):
             await verify_process_identity(1234, expected_executable_path="/app")
 
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.Process", side_effect=psutil.AccessDenied(1234)),
     ):
         with pytest.raises(PermissionsError):
@@ -256,7 +256,7 @@ def test_find_untracked_server_process_psutil(tmp_path: Path):
     # A partial CWD match must not hide the later fully verified candidate.
     proc1 = MockProc(101, exe_name, cwd_val=server_dir, exe_val="/some/other/exe")
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.process_iter", return_value=[proc1]),
     ):
         assert find_untracked_server_process(server_dir) is None
@@ -269,7 +269,7 @@ def test_find_untracked_server_process_psutil(tmp_path: Path):
         exe_val=exe_path,
     )
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.process_iter", return_value=[proc2]),
     ):
         with pytest.raises(PermissionsError):
@@ -287,14 +287,14 @@ def test_find_untracked_server_process_psutil(tmp_path: Path):
     proc3 = MockProc(103, "other_proc.exe")
     proc4 = MockProc(104, exe_name, raises_in_oneshot=True)
     with (
-        patch("bedrock_server_manager.core.system.process.PSUTIL_AVAILABLE", True),
+        patch("bedrock_server_manager.processes.process.PSUTIL_AVAILABLE", True),
         patch("psutil.process_iter", return_value=[proc3, proc4]),
     ):
         assert find_untracked_server_process(server_dir) is None
 
 
 async def test_untracked_discovery_concurrency_and_cache(tmp_path, monkeypatch):
-    from bedrock_server_manager.core.system import process as module
+    from bedrock_server_manager.processes import process as module
 
     server_dir = tmp_path / "server"
     config_dir = tmp_path / "config"
@@ -359,8 +359,8 @@ async def test_untracked_discovery_concurrency_and_cache(tmp_path, monkeypatch):
 async def test_recovery_verification_and_write_failures_publish_nothing(
     tmp_path, monkeypatch
 ):
-    from bedrock_server_manager.core.system import process as module
     from bedrock_server_manager.error import FileOperationError
+    from bedrock_server_manager.processes import process as module
 
     state = ProcessRecoveryState()
     monkeypatch.setattr(
@@ -395,7 +395,7 @@ async def test_recovery_verification_and_write_failures_publish_nothing(
 
 
 async def test_recovery_cache_is_scoped_and_can_be_disabled(tmp_path, monkeypatch):
-    from bedrock_server_manager.core.system import process as module
+    from bedrock_server_manager.processes import process as module
 
     state = ProcessRecoveryState()
     with patch.object(

@@ -3,6 +3,6 @@
 System Linux Core Documentation
 ===============================
 
-.. automodule:: bedrock_server_manager.core.system.linux
+.. automodule:: bedrock_server_manager.processes.linux
    :members:
    :undoc-members:

@@ -10,7 +10,6 @@ from zipfile import ZipFile
 import pytest
 from aiohttp import web
 
-from bedrock_server_manager.core.system import base as system_base
 from bedrock_server_manager.error import InternetConnectivityError, UserInputError
 from bedrock_server_manager.marketplace.credentials import (
     has_source_token,
@@ -31,6 +30,7 @@ from bedrock_server_manager.marketplace.service import (
     DEFAULT_MARKETPLACE_SOURCE_NAME,
     DEFAULT_MARKETPLACE_SOURCE_REPO,
 )
+from bedrock_server_manager.processes import base as system_base
 
 STANDALONE_TEMPLATE = '''"""Sample marketplace plugin."""
 

@@ -23,7 +23,7 @@ try:
 except ImportError:
     PYWIN32_HAS_OPTIONAL_MODULES = False
 
-from ...error import MissingArgumentError, PermissionsError, SystemError
+from ..error import MissingArgumentError, PermissionsError, SystemError
 
 logger = logging.getLogger(__name__)
 

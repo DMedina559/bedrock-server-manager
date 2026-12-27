@@ -74,9 +74,7 @@ async def test_list_content_files_and_timestamp(tmp_path, monkeypatch):
     def mock_find_files(*args, **kwargs):
         raise OSError("Permission denied")
 
-    monkeypatch.setattr(
-        "bedrock_server_manager.core.system.find_files", mock_find_files
-    )
+    monkeypatch.setattr("bedrock_server_manager.processes.find_files", mock_find_files)
     with pytest.raises(FileOperationError, match="Error scanning content directory"):
         await list_content_files(str(tmp_path), "worlds", [".mcworld"])
 

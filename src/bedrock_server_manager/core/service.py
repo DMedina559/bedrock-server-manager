@@ -33,9 +33,9 @@ from ..error import (
 from ..logging import log_operation_error
 
 if platform.system() == "Linux":
-    from .system import linux as system_linux_utils
+    from ..processes import linux as system_linux_utils
 elif platform.system() == "Windows":
-    from .system import windows as system_windows_utils
+    from ..processes import windows as system_windows_utils
 
 logger = logging.getLogger(__name__)
 

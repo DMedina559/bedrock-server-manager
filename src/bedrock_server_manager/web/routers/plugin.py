@@ -17,7 +17,7 @@ from fastapi import (
 
 from ...api import plugins as plugins_api
 from ...context import AppContext
-from ...core.files import DEFAULT_PLUGIN_UPLOAD_BYTES, FileSizeLimitError
+from ...filesystem.operations import DEFAULT_PLUGIN_UPLOAD_BYTES, FileSizeLimitError
 from ...models import (
     DeletePluginResponse,
     GetPluginSettingsRequest,

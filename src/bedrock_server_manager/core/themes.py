@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from ..error import DependencyUnavailableError, UserInputError
-from .files import (
+from ..filesystem.operations import (
     _WINDOWS_RESERVED_NAMES,
     atomic_stream_file,
     resolve_contained_path,

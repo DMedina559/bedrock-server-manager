@@ -17,8 +17,8 @@ import aiofiles
 import aiofiles.os
 import aiofiles.ospath
 
-from ...foundation.concurrency import run_in_thread
-from ...foundation.io import read_text_file, remove_file, replace_file
+from ..foundation.concurrency import run_in_thread
+from ..foundation.io import read_text_file, remove_file, replace_file
 
 try:
     import psutil
@@ -34,8 +34,7 @@ except ImportError:
     # and to prevent NameError if accessed before a check.
     # The docstring above will be associated with the True assignment by Sphinx.
 
-from ...config import GUARD_VARIABLE
-from ...error import (
+from ..error import (
     AppFileNotFoundError,
     FileOperationError,
     MissingArgumentError,
@@ -43,7 +42,9 @@ from ...error import (
     ServerProcessError,
     SystemError,
 )
-from ...logging import log_operation_error
+from ..foundation.logging import log_operation_error
+
+DEFAULT_GUARD_VARIABLE = "BSM_PLUGIN_RECURSION_GUARD"
 
 logger = logging.getLogger(__name__)
 
@@ -74,25 +75,29 @@ class ProcessRecoveryState:
 class GuardedProcess:
     """Run subprocesses with the application recursion-guard environment set."""
 
-    def __init__(self, command: Sequence[Union[str, os.PathLike]]):
+    def __init__(
+        self,
+        command: Sequence[Union[str, os.PathLike]],
+        *,
+        guard_variable: str = DEFAULT_GUARD_VARIABLE,
+    ):
         """Initialize the GuardedProcess with the command to be run.
 
         :param command: A list representing the
                         command and its arguments (e.g., ``['python', 'app.py', '--start-server']``).
+        :param guard_variable: Environment variable name set to ``"1"`` in the child process.
         """
         self.command = command
+        self.guard_variable = guard_variable
         self.guard_env = self._create_guarded_environment()
 
     def _create_guarded_environment(self) -> Dict[str, str]:
         """Create a copy of the current environment with the guard variable set.
 
-        The guard variable is defined by
-        :const:`~bedrock_server_manager.config.const.GUARD_VARIABLE`.
-
         :returns: A new dictionary representing the modified environment.
         """
         child_env = os.environ.copy()
-        child_env[GUARD_VARIABLE] = "1"
+        child_env[self.guard_variable] = "1"
         return child_env
 
     def run(self, **kwargs: Any) -> subprocess.CompletedProcess:

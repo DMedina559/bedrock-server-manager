@@ -7,7 +7,6 @@ from typing import Any, Dict
 
 from ..context import AppContext
 from ..core import service
-from ..core.system.base import can_manage_services
 from ..error import BSMError, DependencyUnavailableError
 from ..models.web import (
     CreateWebUiServiceRequest,
@@ -21,6 +20,7 @@ from ..models.web import (
     RemoveWebUiServiceRequest,
     RemoveWebUiServiceResponse,
 )
+from ..processes.base import can_manage_services
 from .contract import validate_contract
 
 

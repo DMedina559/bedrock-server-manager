@@ -14,16 +14,16 @@ from bsm_test_utils import (
 )
 
 from bedrock_server_manager.core.downloader import BedrockDownloader
-from bedrock_server_manager.core.files import (
-    atomic_world_archive,
-    extract_archive,
-    file_transaction,
-)
 from bedrock_server_manager.core.manifests import PackManifest
 from bedrock_server_manager.error import (
     ExtractError,
     FileOperationError,
     InternetConnectivityError,
+)
+from bedrock_server_manager.filesystem.operations import (
+    atomic_world_archive,
+    extract_archive,
+    file_transaction,
 )
 
 

@@ -186,7 +186,7 @@ async def test_downloader_extract_server_files_fresh_and_update(
 async def test_cancel_install_rolls_back_files_before_returning(
     app_context, tmp_path, dummy_server_zip, monkeypatch
 ):
-    from bedrock_server_manager.core.files import FileTransaction
+    from bedrock_server_manager.filesystem.operations import FileTransaction
 
     target = tmp_path / "cancel-install"
     target.mkdir()
@@ -351,8 +351,8 @@ def test_atomic_stream_file_overwrite_flag_and_symlinks(tmp_path):
     import io
     import os
 
-    from bedrock_server_manager.core.files import atomic_stream_file
     from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.filesystem.operations import atomic_stream_file
 
     target = tmp_path / "archive.zip"
     written = atomic_stream_file(io.BytesIO(b"first"), target, overwrite=False)

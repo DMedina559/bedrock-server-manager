@@ -18,10 +18,10 @@ from jose import jwt
 
 from bedrock_server_manager.config import bcm_config
 from bedrock_server_manager.context import AppContext
-from bedrock_server_manager.core.system import base
 from bedrock_server_manager.db.database import Database
 from bedrock_server_manager.db.models import User as UserModel
 from bedrock_server_manager.db.storage import Storage
+from bedrock_server_manager.processes import base
 from bedrock_server_manager.state.app_state import AppState
 from bedrock_server_manager.utils.general import startup_checks
 from bedrock_server_manager.web.app import create_web_app

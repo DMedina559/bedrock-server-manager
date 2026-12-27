@@ -12,7 +12,7 @@ FILESYSTEM_FILES = (
     "foundation/progress.py",
     "foundation/concurrency.py",
     "foundation/io.py",
-    "core/files.py",
+    "filesystem/operations.py",
 )
 
 
@@ -24,7 +24,7 @@ def test_filesystem_primitives_run_without_bsm(tmp_path: Path) -> None:
         import asyncio
         import zipfile
 
-        from vendored_app.core.files import (
+        from vendored_app.filesystem.operations import (
             file_transaction,
             resolve_contained_path,
             validate_archive,

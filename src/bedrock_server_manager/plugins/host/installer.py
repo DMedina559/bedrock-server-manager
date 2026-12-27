@@ -19,12 +19,12 @@ from zipfile import BadZipFile, ZipFile
 
 from pydantic import BaseModel
 
-from ...core.files import (
+from ...error import ConfigurationError, UserInputError
+from ...filesystem.operations import (
     _WINDOWS_RESERVED_NAMES,
     FileSizeLimitError,
     validate_archive,
 )
-from ...error import ConfigurationError, UserInputError
 from ...foundation.concurrency import run_in_thread
 from ...models.plugins import DeletePluginResponse, PluginUploadResponse
 from ..sdk.plugin_base import PluginBase

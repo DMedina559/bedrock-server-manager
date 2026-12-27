@@ -14,8 +14,8 @@ import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 from multidict import CIMultiDictProxy
 
-from ..core.files import FileSizeLimitError
 from ..error import NetworkError, UserInputError
+from ..filesystem.operations import FileSizeLimitError
 from .security import is_disallowed_ip, validate_remote_url_async
 
 MAX_CATALOG_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB

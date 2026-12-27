@@ -24,9 +24,9 @@ from ...error import (
 from ...foundation.concurrency import run_in_thread
 from ...foundation.io import read_text_file, remove_file
 from ...logging import log_operation_error, prepare_server_log_path
+from ...processes import base as system_base
+from ...processes import process as system_process
 from ..data import ProcessRecord
-from ..system import base as system_base
-from ..system import process as system_process
 from .runtime import OwnedBDSRun, validate_command
 
 if TYPE_CHECKING:

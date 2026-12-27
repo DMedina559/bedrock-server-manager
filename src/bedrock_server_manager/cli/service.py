@@ -15,7 +15,6 @@ import questionary
 from ..api import web as web_api
 from ..config.const import WEB_SERVICE_WINDOWS_NAME_INTERNAL
 from ..context import AppContext
-from ..core.system.base import can_manage_services
 from ..error import BSMError, MissingArgumentError
 from ..models import (
     ActionResponse,
@@ -25,6 +24,7 @@ from ..models import (
     GetWebUiServiceStatusRequest,
     RemoveWebUiServiceRequest,
 )
+from ..processes.base import can_manage_services
 from .utils import handle_api_response as _handle_api_response
 
 logger = logging.getLogger(__name__)

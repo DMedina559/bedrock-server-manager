@@ -17,7 +17,7 @@ import aiofiles
 import aiofiles.ospath
 import aiohttp
 
-from ...foundation.concurrency import run_in_thread
+from ..foundation.concurrency import run_in_thread
 
 try:
     import psutil
@@ -32,14 +32,14 @@ except ImportError:
     # Ensure PSUTIL_AVAILABLE is defined even if import fails for linters/type checkers.
     # The docstring above is associated with the True assignment by Sphinx.
 
-from ...error import (
+from ..error import (
     AppFileNotFoundError,
     InternetConnectivityError,
     MissingArgumentError,
     PermissionsError,
     SystemError,
 )
-from ...logging import log_operation_error
+from ..logging import log_operation_error
 from . import process as core_process
 
 logger = logging.getLogger(__name__)

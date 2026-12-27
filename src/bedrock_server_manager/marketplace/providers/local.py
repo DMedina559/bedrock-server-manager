@@ -11,8 +11,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
-from ...core.files import FileSizeLimitError, validate_archive
 from ...error import UserInputError
+from ...filesystem.operations import FileSizeLimitError, validate_archive
 from ...foundation.concurrency import run_in_thread
 from ...plugins.host.installer import (
     MAX_PLUGIN_ARCHIVE_ENTRIES,

@@ -489,3 +489,6 @@ def atomic_world_archive(
                 archive.write(path, arcname=rel)
 
         os.replace(archive_path, destination)
+
+
+atomic_directory_archive = atomic_world_archive

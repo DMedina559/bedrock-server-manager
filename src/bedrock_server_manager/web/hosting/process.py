@@ -13,7 +13,6 @@ from httpx2 import AsyncClient, TransportError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ...backups.kernel.protocols import register_default_offline_checker
-from ...core.system import process as processes
 from ...error import (
     BSMError,
     OperationConflictError,
@@ -21,6 +20,7 @@ from ...error import (
     ServerStartError,
     ServerStopError,
 )
+from ...processes import process as processes
 from .control import ControlFiles, ControlRecord
 from .runtime import RestartResponse, ShutdownResponse, WebRunOptions, WebRuntime
 

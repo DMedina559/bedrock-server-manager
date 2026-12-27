@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from typing import Optional
 
-from ...error import (
+from ..error import (
     AppFileNotFoundError,
     CommandNotFoundError,
     FileOperationError,

@@ -25,8 +25,12 @@ from ...core.downloader import (
     parse_custom_zip_version,
     validate_custom_server_zip,
 )
-from ...core.files import FileSizeLimitError, atomic_stream_file, resolve_contained_path
 from ...error import BSMError
+from ...filesystem.operations import (
+    FileSizeLimitError,
+    atomic_stream_file,
+    resolve_contained_path,
+)
 from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...models import (

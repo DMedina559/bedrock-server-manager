@@ -14,7 +14,13 @@ import aiohttp
 import psutil
 import pytest
 
-from bedrock_server_manager.core.system.base import (
+from bedrock_server_manager.error import (
+    AppFileNotFoundError,
+    InternetConnectivityError,
+    MissingArgumentError,
+    PermissionsError,
+)
+from bedrock_server_manager.processes.base import (
     ProcessResourceMonitor,
     can_manage_services,
     check_internet_connectivity,
@@ -22,12 +28,6 @@ from bedrock_server_manager.core.system.base import (
     find_files,
     is_server_running,
     set_server_folder_permissions,
-)
-from bedrock_server_manager.error import (
-    AppFileNotFoundError,
-    InternetConnectivityError,
-    MissingArgumentError,
-    PermissionsError,
 )
 
 
@@ -211,7 +211,7 @@ async def test_delete_path_robustly_scenarios(tmp_path: Path):
 async def test_is_server_running_checks():
     """Test await is_server_running when process is found or not found."""
     with patch(
-        "bedrock_server_manager.core.system.base.core_process.get_verified_bedrock_process",
+        "bedrock_server_manager.processes.base.core_process.get_verified_bedrock_process",
         new_callable=AsyncMock,
     ) as mock_get:
         mock_get.return_value = MagicMock()
@@ -249,7 +249,7 @@ async def test_resource_monitor_real_and_edge_cases():
         process.terminate()
         process.wait()
 
-    with patch("bedrock_server_manager.core.system.base.PSUTIL_AVAILABLE", False):
+    with patch("bedrock_server_manager.processes.base.PSUTIL_AVAILABLE", False):
         assert ProcessResourceMonitor().get_stats(MagicMock()) is None
 
     with pytest.raises(TypeError):
@@ -262,8 +262,8 @@ async def test_resource_monitor_real_and_edge_cases():
 
 
 async def test_windows_permission_failures_propagate(real_bedrock_server, monkeypatch):
-    from bedrock_server_manager.core.system import base
     from bedrock_server_manager.error import PermissionsError
+    from bedrock_server_manager.processes import base
 
     def failed(*args, **kwargs):
         raise PermissionError("write permission refused")

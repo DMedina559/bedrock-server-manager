@@ -12,7 +12,6 @@ from pydantic import ValidationError
 from ..config import API_COMMAND_BLACKLIST
 from ..context import AppContext
 from ..core.server.removal import delete_all_data
-from ..core.system import remove_pid_file_if_exists
 from ..error import (
     BlockedCommandError,
     BSMError,
@@ -60,6 +59,7 @@ from ..models.server import (
 )
 from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
+from ..processes import remove_pid_file_if_exists
 
 logger = logging.getLogger(__name__)
 

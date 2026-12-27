@@ -231,7 +231,7 @@ async def list_content_files(
     within the global content directory.
     """
 
-    from ..core.system import find_files
+    from ..processes import find_files
 
     if not content_dir or not await aiofiles.ospath.isdir(content_dir):
         raise AppFileNotFoundError(str(content_dir), "Content directory")

@@ -12,11 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__ as BSM_VERSION
-from ..core.files import (
-    DEFAULT_PLUGIN_UPLOAD_BYTES,
-    DEFAULT_THEME_UPLOAD_BYTES,
-)
-from ..core.system import base as system_base
 from ..core.themes import (
     get_themes_dir,
     install_theme_stream,
@@ -28,8 +23,13 @@ from ..error import (
     ResourceNotFoundError,
     UserInputError,
 )
+from ..filesystem.operations import (
+    DEFAULT_PLUGIN_UPLOAD_BYTES,
+    DEFAULT_THEME_UPLOAD_BYTES,
+)
 from ..foundation.concurrency import run_in_thread
 from ..plugins.host.installer import install_uploaded_plugin
+from ..processes import base as system_base
 from .credentials import (
     delete_source_token,
     load_source_token,

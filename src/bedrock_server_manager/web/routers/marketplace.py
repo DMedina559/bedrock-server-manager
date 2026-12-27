@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security, status
 
 from ...context import AppContext
-from ...core.files import FileSizeLimitError
+from ...filesystem.operations import FileSizeLimitError
 from ...marketplace.models import ItemKind
 from ...models import (
     ActionResponse,

@@ -23,6 +23,11 @@ from ...error import (
     UserInputError,
 )
 from ...failures import classify_failure
+from ...filesystem.operations import (
+    extract_archive,
+    file_transaction,
+    resolve_contained_path,
+)
 from ...foundation.concurrency import run_in_thread
 from ...foundation.io import (
     copy_tree_concurrent,
@@ -33,7 +38,6 @@ from ...foundation.io import (
 )
 from ...logging import log_operation_error
 from ...models.common import FailureInfo
-from ..files import extract_archive, file_transaction, resolve_contained_path
 from ..manifests import PackManifest
 
 if TYPE_CHECKING:
