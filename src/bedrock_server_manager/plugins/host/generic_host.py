@@ -90,9 +90,9 @@ class GenericPluginLoader:
         """Purge exclusively owned modules and release the claimed namespace (idempotent)."""
         if self._closed:
             return
-        self._closed = True
         if self._exclusive_namespace:
             self.purge_all_modules(preserve_root=False)
+        self._closed = True
         if self._finalizer is not None and self._finalizer.alive:
             self._finalizer()
 
@@ -127,6 +127,7 @@ class GenericPluginLoader:
 
     def purge_plugin_modules(self, name: str) -> None:
         """Remove a plugin's imported modules, submodules, and ``.pyc`` caches."""
+        self._ensure_open()
         prefix = f"{self._module_namespace}.{name}"
         dot_prefix = f"{prefix}."
         for key in list(sys.modules):
@@ -139,6 +140,7 @@ class GenericPluginLoader:
 
     def purge_all_modules(self, *, preserve_root: bool = False) -> None:
         """Remove all imported plugin modules and caches under this loader's namespace."""
+        self._ensure_open()
         for name in list(self._imported_plugins):
             self.purge_plugin_modules(name)
         prefix = f"{self._module_namespace}."

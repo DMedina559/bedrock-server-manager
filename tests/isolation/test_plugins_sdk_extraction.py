@@ -311,6 +311,18 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
             assert "loader_reclaim_test" not in sys.modules
             assert "loader_reclaim_test.alpha" not in sys.modules
             loader_b = GenericPluginLoader(module_namespace="loader_reclaim_test")
+            loader_b.load_plugin_class("alpha", plugins_dir / "alpha.py")
+            for closed_call in (
+                lambda: loader_a.purge_all_modules(),
+                lambda: loader_a.purge_plugin_modules("alpha"),
+            ):
+                try:
+                    closed_call()
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("Expected RuntimeError purging on closed loader")
+            assert "loader_reclaim_test.alpha" in sys.modules
             loader_b.close()
 
         asyncio.run(run_host())
