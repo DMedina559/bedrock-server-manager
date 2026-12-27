@@ -6739,6 +6739,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 
 ```json
 {
+  "description": "Lifecycle phase for an application or managed subsystem.",
   "enum": [
     "starting",
     "ready",
