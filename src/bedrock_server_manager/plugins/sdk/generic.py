@@ -49,11 +49,3 @@ class GenericPluginBase(ABC, Generic[HostAPI]):
         )
         self.api: HostAPI = api
         self.logger: Logger = logger
-
-    def on_load(self, **kwargs: Any) -> Any:
-        """Called when the plugin is loaded by the host runtime."""
-        return None
-
-    def on_unload(self, **kwargs: Any) -> Any:
-        """Called when the plugin is unloaded by the host runtime."""
-        return None
