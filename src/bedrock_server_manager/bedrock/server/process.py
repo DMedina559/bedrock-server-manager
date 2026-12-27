@@ -15,6 +15,7 @@ import aiofiles
 import aiofiles.ospath
 
 from ...error import (
+    AppFileNotFoundError,
     DependencyUnavailableError,
     SendCommandError,
     ServerNotRunningError,
@@ -27,6 +28,7 @@ from ...logging import log_operation_error, prepare_server_log_path
 from ...processes import base as system_base
 from ...processes import process as system_process
 from ..data import ProcessRecord
+from .network import resolve_nethernet_tcp_port, wait_for_tcp_port_bindable
 from .runtime import OwnedBDSRun, validate_command
 
 if TYPE_CHECKING:
@@ -265,6 +267,7 @@ class ServerProcess:
                 )
             started_process = None
             try:
+                await self._wait_for_nethernet_port()
                 output_file = await run_in_thread(
                     prepare_server_log_path,
                     self.server.paths.server_log_dir,
@@ -379,6 +382,28 @@ class ServerProcess:
                 raise ServerStartError(
                     f"Failed to start server '{self.server.server_name}': {e}"
                 ) from e
+
+    async def _wait_for_nethernet_port(self) -> None:
+        """Wait for the NetherNet TCP signaling port to be bindable before spawn."""
+        timeout = float(
+            self.server.settings.get(
+                "lifecycle.nethernet_port_wait_timeout_seconds", 65.0
+            )
+        )
+        if timeout <= 0:
+            return
+        try:
+            properties = await self.server.properties.get_server_properties()
+        except AppFileNotFoundError:
+            return
+        port = resolve_nethernet_tcp_port(properties)
+        if port is None:
+            return
+        await wait_for_tcp_port_bindable(
+            port,
+            timeout=timeout,
+            logger=self.logger,
+        )
 
     async def _stop_owned_run(self, run: OwnedBDSRun) -> None:
         """Stop and join generation cleanup before allowing identity reuse."""

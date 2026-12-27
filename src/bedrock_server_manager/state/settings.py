@@ -204,6 +204,7 @@ class LifecycleSettings(SettingsRecord):
     preparation_install_timeout_seconds: float = Field(default=600.0, gt=0, le=900)
     command_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
     server_ready_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    nethernet_port_wait_timeout_seconds: float = Field(default=65.0, ge=0, le=300)
     output_drain_timeout_seconds: float = Field(default=2.0, gt=0, le=60)
     server_stop_timeout_seconds: float = Field(default=10.0, gt=0, le=600)
     startup_timeout_seconds: float = Field(default=30.0, gt=0, le=600)

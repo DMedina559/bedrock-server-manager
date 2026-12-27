@@ -80,6 +80,7 @@ can repair a missing compatibility PID file without a system-wide orphan scan.
 | `lifecycle.preparation_install_timeout_seconds` | `600` | `> 0`, at most `900` | Independent deadline for staged extraction and file replacement; cancellation waits for rollback |
 | `lifecycle.command_timeout_seconds` | `5` | `> 0`, at most `60` | Command admission and stdin drain deadline; timeout means delivery may be uncertain |
 | `lifecycle.server_ready_timeout_seconds` | `60` | `> 0`, at most `600` | Maximum time for BDS to report readiness after process spawn |
+| `lifecycle.nethernet_port_wait_timeout_seconds` | `65` | `>= 0`, at most `300` | Maximum time to wait for the NetherNet TCP signaling port (`server-port`) to become bindable without `SO_REUSEADDR` before spawning BDS (`0` disables the wait) |
 | `lifecycle.server_stop_timeout_seconds` | `10` | `> 0`, at most `600` | Graceful stop and terminate/kill escalation budget |
 | `lifecycle.output_drain_timeout_seconds` | `2` | `> 0`, at most `60` | Final pipe/log/notification drain budget after exit |
 
