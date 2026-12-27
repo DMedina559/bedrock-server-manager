@@ -229,6 +229,32 @@ def test_inspect_tcp_port_conflict_detects_active_listener_when_psutil_denied(
         holder.close()
 
 
+def test_inspect_tcp_port_conflict_classifies_time_wait_without_listen_as_lingering(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    fake_conn = SimpleNamespace(
+        laddr=SimpleNamespace(ip="0.0.0.0", port=19132),
+        status=psutil.CONN_TIME_WAIT,
+        pid=None,
+    )
+    monkeypatch.setattr(
+        network.psutil, "net_connections", lambda kind="tcp": [fake_conn]
+    )
+    monkeypatch.setattr(
+        network,
+        "_bind_tcp_wildcard",
+        lambda port, *, reuse_addr: (_ for _ in ()).throw(
+            OSError(errno.EADDRINUSE, "Address already in use")
+        ),
+    )
+
+    conflict = network.inspect_tcp_port_conflict(19132)
+    assert conflict.kind == "lingering"
+    assert conflict.socket_states == (psutil.CONN_TIME_WAIT,)
+
+
 async def test_wait_for_tcp_port_bindable_fails_fast_on_non_addr_in_use(monkeypatch):
     def raise_perm(_port: int) -> None:
         raise OSError(errno.EACCES, "Permission denied")

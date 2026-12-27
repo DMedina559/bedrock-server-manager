@@ -223,6 +223,7 @@ def inspect_tcp_port_conflict(
     states: set[str] = set()
     listener_pid: int | None = None
     found_listener = False
+    psutil_inspected = False
 
     try:
         for conn in psutil.net_connections(kind="tcp"):
@@ -235,6 +236,7 @@ def inspect_tcp_port_conflict(
                 found_listener = True
                 if conn.pid is not None and listener_pid is None:
                     listener_pid = conn.pid
+        psutil_inspected = True
     except (psutil.AccessDenied, psutil.Error, OSError):
         pass
 
@@ -256,10 +258,12 @@ def inspect_tcp_port_conflict(
             socket_states=sorted_states,
         )
 
-    # On POSIX, a bind with SO_REUSEADDR succeeds when only TIME_WAIT sockets
-    # remain and fails with EADDRINUSE when an active LISTEN socket holds the
-    # port (even if owned by another user whose PID psutil cannot inspect).
-    if platform.system() != "Windows":
+    # When psutil could not inspect the socket table (e.g., AccessDenied), fall
+    # back on POSIX to a SO_REUSEADDR bind probe. Note that when psutil did
+    # succeed without seeing CONN_LISTEN, we trust that result: a TIME_WAIT
+    # socket inherited from a non-SO_REUSEADDR listener (like BDS) can still
+    # reject a SO_REUSEADDR probe on Linux.
+    if not psutil_inspected and platform.system() != "Windows":
         try:
             _bind_tcp_wildcard(port, reuse_addr=True)
         except OSError as error:
