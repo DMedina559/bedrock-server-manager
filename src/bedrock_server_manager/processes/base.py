@@ -39,7 +39,7 @@ from ..error import (
     PermissionsError,
     SystemError,
 )
-from ..logging import log_operation_error
+from ..foundation.logging import log_operation_error
 from . import process as core_process
 
 logger = logging.getLogger(__name__)

@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import __version__ as BSM_VERSION
 from ..error import (
     InternetConnectivityError,
     OperationConflictError,
@@ -54,12 +53,7 @@ from .protocols import (
     MarketplaceHostProtocol,
     SourceCredentialStoreProtocol,
 )
-from .providers import (
-    GitHubSourceProvider,
-    HttpCatalogSourceProvider,
-    LocalSourceProvider,
-    MarketplaceSourceProvider,
-)
+from .providers.base import MarketplaceSourceProvider
 from .security import is_update_available, is_version_compatible, validate_git_ref
 
 if TYPE_CHECKING:
@@ -95,7 +89,12 @@ class MarketplaceService:
     ):
         self.app_context = app_context
         self.cache_ttl_seconds = cache_ttl_seconds
-        self.app_version = app_version if app_version is not None else BSM_VERSION
+        if app_version is not None:
+            self.app_version = app_version
+        else:
+            from .. import __version__ as bsm_version
+
+            self.app_version = bsm_version
         self._connectivity_check = connectivity_check
         self._credential_store: SourceCredentialStoreProtocol = (
             credential_store
@@ -109,12 +108,19 @@ class MarketplaceService:
         self._source_locks: dict[str, asyncio.Lock] = {}
         self._theme_install_lock = asyncio.Lock()
         self._plugin_install_lock = asyncio.Lock()
+        self._handler_locks: dict[str, asyncio.Lock] = {}
         self._seed_lock = asyncio.Lock()
         self._default_source_checked = False
         if providers is not None:
             for provider in providers.values():
                 self.register_provider(provider)
         else:
+            from .providers import (
+                GitHubSourceProvider,
+                HttpCatalogSourceProvider,
+                LocalSourceProvider,
+            )
+
             self.register_provider(LocalSourceProvider())
             self.register_provider(GitHubSourceProvider())
             self.register_provider(HttpCatalogSourceProvider())
@@ -139,6 +145,70 @@ class MarketplaceService:
     def get_handler(self, kind: str) -> ArtifactHandlerProtocol | None:
         """Return the registered artifact handler for ``kind``, if any."""
         return self._artifact_handlers.get(kind.strip().lower())
+
+    @property
+    def registered_kinds(self) -> tuple[str, ...]:
+        """Return all artifact kinds registered on this marketplace instance."""
+        return tuple(self._artifact_handlers)
+
+    def _handler_lock(self, kind: str) -> asyncio.Lock:
+        normalized = kind.strip().lower()
+        if normalized == "theme":
+            return self._theme_install_lock
+        if normalized == "plugin":
+            return self._plugin_install_lock
+        lock = self._handler_locks.get(normalized)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._handler_locks[normalized] = lock
+        return lock
+
+    def validate_item_id(self, kind: str, item_id: str) -> str:
+        """Validate ``item_id`` using the registered handler for ``kind``."""
+        handler = self.get_handler(kind)
+        if handler is not None:
+            return handler.validate_id(item_id)
+        from .catalog import validate_item_id as _default_validate_item_id
+
+        normalized = kind.strip().lower()
+        if normalized not in ("plugin", "theme"):
+            raise UserInputError(f"Unsupported artifact kind '{kind}'.")
+        return _default_validate_item_id(item_id, normalized)  # type: ignore[arg-type]
+
+    async def list_installed_for_kind(self, kind: str) -> Any:
+        """List installed artifacts for any registered ``kind``."""
+        handler = self.get_handler(kind)
+        if handler is None:
+            raise OperationConflictError(
+                f"No artifact handler is registered for kind '{kind}'."
+            )
+        return await handler.list_installed(self.app_context)
+
+    async def install_artifact(
+        self,
+        kind: str,
+        *,
+        item_id: str,
+        artifact_path: Path,
+        filename: str,
+        overwrite: bool = False,
+        max_bytes: int = DEFAULT_PLUGIN_UPLOAD_BYTES,
+    ) -> Any:
+        """Validate and install a staged artifact through the handler registered for ``kind``."""
+        handler = self.get_handler(kind)
+        if handler is None:
+            raise OperationConflictError(
+                f"No artifact handler is registered for kind '{kind}'."
+            )
+        handler.validate_id(item_id)
+        async with self._handler_lock(kind):
+            return await handler.install(
+                host=self.app_context,
+                artifact_path=artifact_path,
+                filename=filename,
+                overwrite=overwrite,
+                max_bytes=max_bytes,
+            )
 
     def _source_lock(self, source_id: str) -> asyncio.Lock:
         lock = self._source_locks.get(source_id)
