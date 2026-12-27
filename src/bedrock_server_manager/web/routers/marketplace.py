@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security, status
 
 from ...context import AppContext
+from ...error import UserInputError
 from ...filesystem.operations import FileSizeLimitError
 from ...marketplace.models import ItemKind
 from ...models import (
@@ -267,6 +268,7 @@ async def get_marketplace_catalog(
         source_id=source_id,
         search=search,
         kind=kind,
+        allowed_kinds=frozenset(MARKETPLACE_ITEM_PERMISSIONS),
         refresh=False,
     )
     return MarketplaceCatalogResponse.model_validate({"status": "success", **catalog})
@@ -294,9 +296,12 @@ async def post_install_marketplace_item(
         await _require_any_marketplace_manage(request, current_user)
 
     async def _authorize(resolved_kind: ItemKind) -> None:
-        await require_context_permission(
-            request, current_user, MARKETPLACE_ITEM_PERMISSIONS[resolved_kind]
-        )
+        permission = MARKETPLACE_ITEM_PERMISSIONS.get(resolved_kind)
+        if permission is None:
+            raise UserInputError(
+                f"Unsupported marketplace item kind '{resolved_kind}'."
+            )
+        await require_context_permission(request, current_user, permission)
 
     try:
         result = await app_context.marketplace.install_from_source(
@@ -349,9 +354,12 @@ async def post_upgrade_marketplace_item(
         await _require_any_marketplace_manage(request, current_user)
 
     async def _authorize(resolved_kind: ItemKind) -> None:
-        await require_context_permission(
-            request, current_user, MARKETPLACE_ITEM_PERMISSIONS[resolved_kind]
-        )
+        permission = MARKETPLACE_ITEM_PERMISSIONS.get(resolved_kind)
+        if permission is None:
+            raise UserInputError(
+                f"Unsupported marketplace item kind '{resolved_kind}'."
+            )
+        await require_context_permission(request, current_user, permission)
 
     try:
         result = await app_context.marketplace.upgrade_plugin(

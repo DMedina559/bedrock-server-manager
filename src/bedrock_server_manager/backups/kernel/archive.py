@@ -14,7 +14,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack, nullcontext
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypeVar, overload
 
 from securetar import SecureTarArchive, SecureTarHeader
 
@@ -29,6 +29,7 @@ from .models import (
     PREFIXES,
     BackupHeader,
     BackupManifest,
+    GenericArchiveManifest,
 )
 from .spool import CaptureSpool
 from .work import FileWork
@@ -147,7 +148,7 @@ COMPRESSION_LEVELS = {"fast": 1, "balanced": 6, "small": 9}
 def build_payload(
     staging: Path,
     target: Path,
-    manifest: BackupManifest,
+    manifest: BackupManifest | GenericArchiveManifest,
     compression: str = "balanced",
     cancellation_event: threading.Event | None = None,
     *,
@@ -245,7 +246,7 @@ def build_payload(
 def write_archive(
     staging: Path,
     target: Path,
-    manifest: BackupManifest,
+    manifest: BackupManifest | GenericArchiveManifest,
     password: str | None,
     key_id: str | None,
     cancellation_event: threading.Event | None = None,
@@ -305,7 +306,9 @@ def publish_archive(source: Path, destination: Path) -> None:
     fsync_directory(destination.parent)
 
 
-def manifest_requirements(manifest: BackupManifest) -> dict[str, int]:
+def manifest_requirements(
+    manifest: BackupManifest | GenericArchiveManifest,
+) -> dict[str, int]:
     """Use the same entry/byte accounting as the portable reader."""
     encoded = json.dumps(manifest.model_dump(mode="json"), allow_nan=False).encode()
     return {
@@ -323,11 +326,55 @@ def check_manifest_limits(manifest, max_bytes=MAX_BYTES, max_files=MAX_FILES):
         or requirements["metadata_bytes"] > MAX_METADATA
     ):
         raise BackupRestoreError("Backup contents exceed configured recovery limits.")
-    validate_manifest(manifest)
+    if isinstance(manifest, BackupManifest):
+        validate_manifest(manifest)
+    else:
+        validate_generic_manifest(manifest)
     return requirements
 
 
 UNPACK_SMALL_FILE_LIMIT = 4 * 1024 * 1024
+
+
+ManifestT = TypeVar("ManifestT")
+
+
+@overload
+def unpack(
+    path: Path,
+    destination: Path,
+    password: str | None = None,
+    *,
+    max_bytes: int = MAX_BYTES,
+    max_files: int = MAX_FILES,
+    cancellation_event: threading.Event | None = None,
+    materialize: bool = True,
+    stage_callback=None,
+    read_stats=None,
+    durable: bool = False,
+    max_workers: int | None = None,
+    manifest_model: None = None,
+    manifest_validator: Any = None,
+) -> BackupManifest: ...
+
+
+@overload
+def unpack(
+    path: Path,
+    destination: Path,
+    password: str | None = None,
+    *,
+    max_bytes: int = MAX_BYTES,
+    max_files: int = MAX_FILES,
+    cancellation_event: threading.Event | None = None,
+    materialize: bool = True,
+    stage_callback=None,
+    read_stats=None,
+    durable: bool = False,
+    max_workers: int | None = None,
+    manifest_model: type[ManifestT],
+    manifest_validator: Any = None,
+) -> ManifestT: ...
 
 
 def unpack(
@@ -343,7 +390,9 @@ def unpack(
     read_stats=None,
     durable: bool = False,
     max_workers: int | None = None,
-) -> BackupManifest:
+    manifest_model: type[Any] | None = None,
+    manifest_validator: Any = None,
+) -> Any:
     """Authenticate the complete stream and validate inventory before using contents."""
 
     if durable and not materialize:
@@ -517,7 +566,10 @@ def unpack(
                             stream = payload.extractfile(member)
                             if stream is None:
                                 raise ValueError("Missing manifest stream")
-                            manifest = BackupManifest.model_validate_json(stream.read())
+                            resolved_model = manifest_model or BackupManifest
+                            manifest = resolved_model.model_validate_json(stream.read())
+                            if manifest_validator is not None:
+                                manifest_validator(manifest)
                             check_manifest_limits(manifest, max_bytes, max_files)
                             if materialize:
                                 from .space import ensure_free_space
@@ -723,6 +775,14 @@ def unpack(
         raise BackupRestoreError(
             "Backup validation failed: wrong key, damaged data, or invalid inventory."
         ) from error
+
+
+def validate_generic_manifest(manifest: GenericArchiveManifest) -> None:
+    """Validate path safety and uniqueness for a host-agnostic archive manifest."""
+    names = [safe_name(item.path).casefold() for item in manifest.files]
+    names += [safe_name(name).casefold() for name in manifest.directories]
+    if len(set(names)) != len(names) or "manifest.json" in names:
+        raise ValueError("Duplicate manifest path")
 
 
 def validate_manifest(manifest: BackupManifest) -> None:

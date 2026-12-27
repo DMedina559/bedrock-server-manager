@@ -20,25 +20,18 @@ pytest tests/isolation --confcutdir=tests/isolation -v
 
 ```python
 import asyncio
-from pydantic import BaseModel
 from bedrock_server_manager.events.bus import EventBus
-from bedrock_server_manager.events.models import EventPayload
-
-
-class AssetCreated(EventPayload):
-    asset_id: str
 
 
 async def main() -> None:
     bus = EventBus()
     received: list[str] = []
 
-    async def on_created(payload: BaseModel) -> None:
-        assert isinstance(payload, AssetCreated)
-        received.append(payload.asset_id)
+    async def on_created(asset_id: str) -> None:
+        received.append(asset_id)
 
     bus.subscribe("asset.created", on_created, owner="demo")
-    await bus.emit("asset.created", AssetCreated(asset_id="a-1"))
+    await bus.emit("asset.created", {"asset_id": "a-1"})
     assert received == ["a-1"]
 
 
@@ -95,8 +88,8 @@ async def main() -> None:
         args=("-c", "print('hello from worker')"),
         working_directory=Path.cwd(),
     )
-    manager = ProcessManager(spec, on_stdout=lambda chunk: output.append(chunk))
-    await manager.start()
+    manager = ProcessManager(spec)
+    await manager.start(on_stdout=lambda chunk: output.append(chunk))
     code = await manager.wait(timeout=5.0)
     assert code == 0
     assert b"hello from worker" in b"".join(output)

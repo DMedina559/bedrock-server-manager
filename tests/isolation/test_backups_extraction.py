@@ -141,7 +141,11 @@ def test_backups_kernel_full_directory_extraction(tmp_path: Path) -> None:
         assert DEFAULT_COMPONENTS
         assert BackupComponents is not None
 
-        # Verify host-agnostic GenericArchiveManifest without Minecraft fields
+        # Verify host-agnostic GenericArchiveManifest full encrypted round trip
+        generic_staging = TMP_DIR / "generic_staging"
+        (generic_staging / "data").mkdir(parents=True)
+        generic_file = generic_staging / "data" / "hello.txt"
+        generic_file.write_text("generic payload", encoding="utf-8")
         generic_manifest = GenericArchiveManifest(
             backup_id=uuid4(),
             created_at=now,
@@ -151,13 +155,32 @@ def test_backups_kernel_full_directory_extraction(tmp_path: Path) -> None:
             files=[
                 ArchiveFile(
                     path="data/hello.txt",
-                    size=sample.stat().st_size,
-                    sha256=digest(sample),
+                    size=generic_file.stat().st_size,
+                    sha256=digest(generic_file),
                 )
             ],
             metadata={"app": "custom-host", "env": "prod"},
         )
-        assert generic_manifest.metadata["app"] == "custom-host"
-        assert isinstance(manifest, type(generic_manifest).__mro__[1])
+        generic_archive = TMP_DIR / "generic.archive"
+        write_archive(
+            generic_staging,
+            generic_archive,
+            generic_manifest,
+            password=password,
+            key_id="generic-key-1",
+        )
+        generic_restore = TMP_DIR / "generic_restored"
+        restored_generic = unpack(
+            generic_archive,
+            generic_restore,
+            password=password,
+            materialize=True,
+            manifest_model=GenericArchiveManifest,
+        )
+        assert isinstance(restored_generic, GenericArchiveManifest)
+        assert restored_generic.metadata["app"] == "custom-host"
+        assert (generic_restore / "data" / "hello.txt").read_text(
+            encoding="utf-8"
+        ) == "generic payload"
         """,
     )

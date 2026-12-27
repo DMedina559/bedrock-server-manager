@@ -59,7 +59,7 @@ from ..sdk.scopes import (
 )
 from ..sdk.settings import prune_dropped_fields
 from .discovery import sort_plugin_dependencies
-from .generic_host import GenericPluginHost
+from .generic_host import GenericPluginLoader
 from .lifespan import RouterLifespan
 from .protocols import PluginRouteValidator
 from .runtime import PluginRuntime, PluginStatus
@@ -68,7 +68,7 @@ from .web_extensions import validate_static_mounts, validate_web_routers
 logger = logging.getLogger(__name__)
 
 
-class PluginManager(GenericPluginHost["AppAPI"]):
+class PluginManager:
     """Manage the discovery, loading, configuration, and lifecycle of all plugins."""
 
     def _register_settings_models(self, name, plugin_class):
@@ -161,8 +161,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
         self.api_factory = api_factory or (
             lambda name: create_app_api(name, None, events=self.events)
         )
-        super().__init__(
-            api_factory=self.api_factory,
+        self._loader = GenericPluginLoader(
             module_namespace="bsm_plugins",
             exclusive_namespace=False,
         )
@@ -170,7 +169,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
         self._shutdown_started = False
         self.plugin_config: Dict[str, Dict[str, Any]] = {}
         self._runtime_records: dict[str, PluginRuntime] = {}
-        self.plugins: List[PluginBase] = []  # type: ignore[assignment]
+        self.plugins: List[PluginBase] = []
         self._pending_plugins: dict[str, PluginBase] = {}
         self._draining_plugins: dict[str, set[str]] = {}
         self._granted_permissions: dict[str, frozenset[str]] = {}
@@ -370,7 +369,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
             if plugin_name_override
             else (path.parent.name if path.name == "__init__.py" else path.stem)
         )
-        full_module_name = f"{self._module_namespace}.{plugin_name}"
+        full_module_name = f"{self._loader.module_namespace}.{plugin_name}"
 
         # Return cached class if module was already loaded
         if full_module_name in sys.modules:
@@ -384,7 +383,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
                     return obj
 
         try:
-            loaded_cls = self.load_plugin_class(
+            loaded_cls = self._loader.load_plugin_class(
                 plugin_name,
                 path,
                 base_class=PluginBase,
@@ -1165,7 +1164,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
             self._discovered_classes.clear()
 
             # Purge every module, submodule, and bytecode cache under bsm_plugins (preserve root)
-            self._purge_all_imported_modules(preserve_root=True)
+            self._loader._purge_all_imported_modules(preserve_root=True)
             if errors:
                 raise ExceptionGroup("Plugin cleanup failed", errors)
 
@@ -1733,7 +1732,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
                 cm.unregister_plugin_providers(plugin_name)
 
             self._granted_permissions.pop(plugin_key, None)
-            self._purge_plugin_modules(plugin_key)
+            self._loader._purge_plugin_modules(plugin_key)
 
             if plugin_key in self.plugin_config:
                 self._set_runtime_status(plugin_key, "UNLOADED")
@@ -1853,7 +1852,7 @@ class PluginManager(GenericPluginHost["AppAPI"]):
                     await self.unload_plugin_by_name(plugin_name)
                 else:
                     self.events.remove_owner(f"plugin:{plugin_name}")
-                    self._purge_plugin_modules(plugin_name)
+                    self._loader._purge_plugin_modules(plugin_name)
                 if not isinstance(e, Exception):
                     raise
                 log_operation_error(
