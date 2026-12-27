@@ -260,10 +260,12 @@ def test_formatter_redacts_credentials_and_controls_without_changing_record():
 
 
 def test_retry_failure_reporting_and_recovery(caplog, monkeypatch):
+    from bedrock_server_manager.foundation import logging as foundation_logging
+
     logger = logging.getLogger("retry-test")
     reporter = bsm_logging.RepeatedFailureReporter(logger)
     now = [0.0]
-    monkeypatch.setattr(bsm_logging.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(foundation_logging.time, "monotonic", lambda: now[0])
     with caplog.at_level(logging.INFO):
         for _ in range(5):
             reporter.report(
