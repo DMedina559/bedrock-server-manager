@@ -547,10 +547,11 @@ def test_multithreaded_spool_only_capture_skips_staging_materialization(
 ):
     import hashlib
 
+    from bedrock_server_manager.backups.kernel import staging as backup_staging
     from bedrock_server_manager.backups.kernel.spool import CaptureSpool
     from bedrock_server_manager.backups.server import unified as backup_server
 
-    monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
+    monkeypatch.setattr(backup_staging, "SMALL_FILE_BUFFER_LIMIT", 4096)
 
     source = tmp_path / "src_world"
     (source / "empty_dir").mkdir(parents=True)
@@ -614,10 +615,11 @@ def test_multithreaded_copy_source_size_limits_truncates_small_and_large_files(
 ):
     import hashlib
 
+    from bedrock_server_manager.backups.kernel import staging as backup_staging
     from bedrock_server_manager.backups.kernel.spool import CaptureSpool
     from bedrock_server_manager.backups.server import unified as backup_server
 
-    monkeypatch.setattr(backup_server, "SMALL_FILE_BUFFER_LIMIT", 4096)
+    monkeypatch.setattr(backup_staging, "SMALL_FILE_BUFFER_LIMIT", 4096)
 
     source = tmp_path / "world"
     source.mkdir()

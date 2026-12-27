@@ -18,6 +18,7 @@ class MigrationConfig:
 
     alembic_ini_path: Path | str | None = None
     removed_revisions: frozenset[str] = frozenset()
+    sentinel_table: str | None = "users"
 
 
 class StorageDiagnostics(BaseModel):

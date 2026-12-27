@@ -86,3 +86,27 @@ from ..context import AppContext
     violations = arch.check_refs_against_rule(refs, rule)
     assert len(violations) == 1
     assert violations[0].ref.target_module == "bedrock_server_manager.context"
+
+
+def test_forbid_prefixes_catches_from_package_import_submodule_alias() -> None:
+    source = """
+from bedrock_server_manager import api
+from .. import web
+"""
+    rule = arch.BoundaryRule(
+        module="bedrock_server_manager.marketplace.catalog",
+        layer="engine",
+        forbid_prefixes=arch.HOST_LAYERS,
+    )
+    refs = arch.extract_internal_imports(
+        source,
+        source_file=arch.PACKAGE_ROOT / "marketplace" / "catalog.py",
+        source_module="bedrock_server_manager.marketplace.catalog",
+        is_package_init=False,
+    )
+    violations = arch.check_refs_against_rule(refs, rule)
+    targets = {v.ref.target_module for v in violations}
+    assert targets == {
+        "bedrock_server_manager.api",
+        "bedrock_server_manager.web",
+    }

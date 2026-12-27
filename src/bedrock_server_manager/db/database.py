@@ -325,37 +325,42 @@ class Database:
 
             assert self.engine is not None
 
+            sentinel = self.migration_config.sentinel_table
+
             def inspect_db_state(conn):
                 inspector = inspect(conn)
-                has_users = inspector.has_table("users")
+                has_sentinel = (
+                    inspector.has_table(sentinel) if sentinel is not None else False
+                )
                 has_version = inspector.has_table("alembic_version")
                 current_rev = None
                 if has_version:
-
                     res = conn.execute(text("SELECT version_num FROM alembic_version"))
                     current_rev = res.scalar_one_or_none()
-                return has_users, has_version, current_rev
+                return has_sentinel, has_version, current_rev
 
             async with self.engine.connect() as conn:
-                has_users, has_version, current_rev = await conn.run_sync(
+                has_sentinel, has_version, current_rev = await conn.run_sync(
                     inspect_db_state
                 )
 
             head_rev = self._get_head_revision()
 
             upgraded = False
-            if current_rev in REMOVED_PRE_4_0_REVISIONS:
+            if current_rev in self.migration_config.removed_revisions:
                 raise ConfigurationError(
-                    f"Database is at pre-4.0 revision '{current_rev}'. "
+                    f"Database is at unsupported revision '{current_rev}'. "
                     "Direct upgrades from pre-4.0 schemas are no longer supported. "
                     "Upgrade to Bedrock Server Manager 4.0.x first."
                 )
-            if has_users and (not has_version or not current_rev):
+            if has_sentinel and (not has_version or not current_rev):
                 raise ConfigurationError(
                     "Existing database is missing Alembic revision metadata. "
                     "Run 'bedrock-server-manager database upgrade' to stamp and upgrade the schema."
                 )
-            if not has_users or (head_rev and current_rev != head_rev):
+            if (sentinel is not None and not has_sentinel) or (
+                head_rev and current_rev != head_rev
+            ):
                 logger.info("Auto-upgrading database schema to head...")
                 await asyncio.to_thread(self._run_alembic_upgrade)
                 upgraded = True

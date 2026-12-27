@@ -586,6 +586,15 @@ def path_for_module(module: str) -> Path | None:
     return None
 
 
+def _is_existing_module_or_dir(module: str) -> bool:
+    if path_for_module(module) is not None:
+        return True
+    if module.startswith(PACKAGE_NAME + "."):
+        rel_parts = module.split(".")[1:]
+        return PACKAGE_ROOT.joinpath(*rel_parts).is_dir()
+    return False
+
+
 def _resolve_relative(
     source_module: str, is_package_init: bool, level: int, mod: str | None
 ) -> str | None:
@@ -635,12 +644,44 @@ def extract_internal_imports(
             return
 
         if isinstance(node, ast.ImportFrom):
+            base: str | None = None
             if node.level > 0:
                 base = _resolve_relative(
                     source_module, is_package_init, node.level, node.module
                 )
-                if base and _matches_prefix(base, PACKAGE_NAME):
-                    if node.module:
+            elif node.module and _matches_prefix(node.module, PACKAGE_NAME):
+                base = node.module
+
+            if base and _matches_prefix(base, PACKAGE_NAME):
+                if node.level > 0 and not node.module:
+                    for alias in node.names:
+                        refs.append(
+                            ImportRef(
+                                source_file=source_file,
+                                source_module=source_module,
+                                target_module=f"{base}.{alias.name}",
+                                lineno=node.lineno,
+                                in_type_checking=in_tc,
+                            )
+                        )
+                else:
+                    submod_targets: list[str] = []
+                    for alias in node.names:
+                        candidate = f"{base}.{alias.name}"
+                        if _is_existing_module_or_dir(candidate):
+                            submod_targets.append(candidate)
+                    if submod_targets:
+                        for target in submod_targets:
+                            refs.append(
+                                ImportRef(
+                                    source_file=source_file,
+                                    source_module=source_module,
+                                    target_module=target,
+                                    lineno=node.lineno,
+                                    in_type_checking=in_tc,
+                                )
+                            )
+                    else:
                         refs.append(
                             ImportRef(
                                 source_file=source_file,
@@ -650,27 +691,6 @@ def extract_internal_imports(
                                 in_type_checking=in_tc,
                             )
                         )
-                    else:
-                        for alias in node.names:
-                            refs.append(
-                                ImportRef(
-                                    source_file=source_file,
-                                    source_module=source_module,
-                                    target_module=f"{base}.{alias.name}",
-                                    lineno=node.lineno,
-                                    in_type_checking=in_tc,
-                                )
-                            )
-            elif node.module and _matches_prefix(node.module, PACKAGE_NAME):
-                refs.append(
-                    ImportRef(
-                        source_file=source_file,
-                        source_module=source_module,
-                        target_module=node.module,
-                        lineno=node.lineno,
-                        in_type_checking=in_tc,
-                    )
-                )
             return
 
         for subnode in ast.iter_child_nodes(node):
