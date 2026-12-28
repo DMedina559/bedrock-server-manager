@@ -38,6 +38,7 @@ class WorldOperationNotificationsPlugin(PluginBase):
 
     name = "World Operation Notifications"
     version = "1.4.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = [PluginScope.SERVERS_COMMAND, PluginScope.SERVERS_READ]
     description = "Notifies in-game players before significant world operations (export, import, reset) are performed on a running server."
     author = "dmedina559"

@@ -26,6 +26,7 @@ class GenericPluginBase(ABC, Generic[HostAPI]):
 
     name: str = "N/A"
     version: str = "N/A"
+    plugin_api_version: ClassVar[str | None] = None
     author: str = "N/A"
     description: str = ""
     license: str = ""

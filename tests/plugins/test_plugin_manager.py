@@ -351,11 +351,15 @@ class WebPlugin(PluginBase):
 """,
     )
     for _ in range(2):
-        assert "/sample" in running_app.openapi()["paths"]
-        assert (await admin_auth_client.get("/sample")).json() == {"ok": True}
+        assert "/api/v1/ext/sample/sample" in running_app.openapi()["paths"]
+        assert (await admin_auth_client.get("/api/v1/ext/sample/sample")).json() == {
+            "ok": True
+        }
         await manager.unload_plugins()
-        assert "/sample" not in running_app.openapi()["paths"]
-        assert (await admin_auth_client.get("/sample")).status_code == 404
+        assert "/api/v1/ext/sample/sample" not in running_app.openapi()["paths"]
+        assert (
+            await admin_auth_client.get("/api/v1/ext/sample/sample")
+        ).status_code == 404
         assert not manager.plugin_fastapi_routers
         assert await manager.load_plugin_by_name("sample")
 
@@ -461,7 +465,7 @@ async def test_core_content_upload_download_and_delete(admin_auth_client, app_co
     payload = buf.getvalue()
 
     upload_res = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": ("my_world.mcworld", payload, "application/zip")},
     )
     assert upload_res.status_code == 200, upload_res.text
@@ -469,15 +473,15 @@ async def test_core_content_upload_download_and_delete(admin_auth_client, app_co
     assert upload_res.json()["filename"] == "my_world.mcworld"
 
     dl_res = await admin_auth_client.get(
-        "/api/content/worlds/my_world.mcworld/download"
+        "/api/v1/content/worlds/my_world.mcworld/download"
     )
     assert dl_res.status_code == 200
     assert dl_res.content == payload
 
-    del_res = await admin_auth_client.delete("/api/content/worlds/my_world.mcworld")
+    del_res = await admin_auth_client.delete("/api/v1/content/worlds/my_world.mcworld")
     assert del_res.status_code == 200
     assert (
-        await admin_auth_client.get("/api/content/worlds/my_world.mcworld/download")
+        await admin_auth_client.get("/api/v1/content/worlds/my_world.mcworld/download")
     ).status_code == 404
 
 
@@ -536,8 +540,10 @@ class ModernPlugin(PluginBase):
 """,
     )
 
-    assert "/modern-plugin" in running_app.openapi()["paths"]
-    assert (await admin_auth_client.get("/modern-plugin")).json() == {"modern": True}
+    assert "/api/v1/ext/modern_plugin/modern-plugin" in running_app.openapi()["paths"]
+    assert (
+        await admin_auth_client.get("/api/v1/ext/modern_plugin/modern-plugin")
+    ).json() == {"modern": True}
     assert (
         "plugin:modern_plugin:manage"
         in app_context.plugin_manager.access_policy.descriptions

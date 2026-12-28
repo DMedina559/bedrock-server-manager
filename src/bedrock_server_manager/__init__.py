@@ -28,7 +28,10 @@ if TYPE_CHECKING:
     from .events import OperationSnapshot as OperationSnapshot
     from .events import PluginEvent as PluginEvent
     from .models import TaskAcceptedResponse as TaskAcceptedResponse
+    from .plugins import PLUGIN_API_VERSION as PLUGIN_API_VERSION
+    from .plugins import PLUGIN_EXT_API_PREFIX as PLUGIN_EXT_API_PREFIX
     from .plugins import PluginBase as PluginBase
+    from .plugins import PluginContext as PluginContext
     from .plugins.host.files import PluginFileStat as PluginFileStat
     from .plugins.sdk.app_event import app_event as app_event
     from .plugins.sdk.decorators import data_provider as data_provider
@@ -46,7 +49,10 @@ if TYPE_CHECKING:
 
 __version__ = get_installed_version()
 _EXPORTS = {
+    "PLUGIN_API_VERSION": ("plugins", "PLUGIN_API_VERSION"),
+    "PLUGIN_EXT_API_PREFIX": ("plugins", "PLUGIN_EXT_API_PREFIX"),
     "PluginBase": ("plugins", "PluginBase"),
+    "PluginContext": ("plugins", "PluginContext"),
     "PluginFileStat": ("plugins.host.files", "PluginFileStat"),
     "PluginScope": ("plugins.sdk.scopes", "PluginScope"),
     "Permission": ("web.security.access_policy", "Permission"),
@@ -101,7 +107,10 @@ __all__ = [
     "models",
     "errors",
     "__version__",
+    "PLUGIN_API_VERSION",
+    "PLUGIN_EXT_API_PREFIX",
     "PluginBase",
+    "PluginContext",
     "PluginFileStat",
     "PluginScope",
     "Permission",

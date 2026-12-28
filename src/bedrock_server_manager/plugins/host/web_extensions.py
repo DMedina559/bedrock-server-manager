@@ -3,15 +3,68 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from ...credentials.storage import CREDENTIALS_DIR_NAME
+from ..sdk.version import PLUGIN_EXT_API_PREFIX
 from .files import plugin_path
 from .protocols import PluginRouteValidator
 
 logger = logging.getLogger(__name__)
+
+_FORBIDDEN_PLUGIN_ROUTE_PREFIXES = (
+    "/api",
+    "/auth",
+    "/audit-log",
+    "/ws",
+    "/docs",
+    "/app",
+)
+
+
+def plugin_ext_prefix(plugin_id: str) -> str:
+    """Return the core-managed HTTP prefix for ``plugin_id``'s custom routes."""
+    return f"{PLUGIN_EXT_API_PREFIX}/{plugin_id}"
+
+
+def _is_forbidden_plugin_path(path: str) -> bool:
+    return any(
+        path == prefix or path.startswith(prefix + "/")
+        for prefix in _FORBIDDEN_PLUGIN_ROUTE_PREFIXES
+    )
+
+
+def validate_plugin_router_prefixes(plugin_id: str, routers: Iterable[Any]) -> None:
+    """Reject plugin routers that declare absolute core prefixes or unsafe path segments."""
+    mount_prefix = plugin_ext_prefix(plugin_id)
+    for router in routers:
+        prefix = str(getattr(router, "prefix", "") or "")
+        if (
+            any(c in prefix for c in "\\?#")
+            or any(ord(c) <= 32 or ord(c) == 127 for c in prefix)
+            or ".." in prefix.split("/")
+        ):
+            raise ValueError(
+                f"Plugin '{plugin_id}' router prefix '{prefix}' contains invalid path characters."
+            )
+        if prefix and _is_forbidden_plugin_path(prefix):
+            raise ValueError(
+                f"Plugin '{plugin_id}' router must not declare absolute prefix '{prefix}'; "
+                f"core mounts plugin routes automatically under '{mount_prefix}'."
+            )
+        for route in getattr(router, "routes", ()):
+            route_path = str(getattr(route, "path", "") or "")
+            if any(c in route_path for c in "\\?#") or ".." in route_path.split("/"):
+                raise ValueError(
+                    f"Plugin '{plugin_id}' route '{route_path}' contains invalid path characters."
+                )
+            if route_path and _is_forbidden_plugin_path(route_path):
+                raise ValueError(
+                    f"Plugin '{plugin_id}' route '{route_path}' must be relative; "
+                    f"core mounts plugin routes automatically under '{mount_prefix}'."
+                )
 
 
 def validate_static_mounts(
@@ -111,17 +164,36 @@ def validate_static_mounts(
 def validate_web_routers(
     web_app: Any,
     mounted_routes: dict[str, list[Any]],
-    plugin_routers: list[Any],
+    owner_routers: Mapping[str, list[Any]],
     access_policy: Any,
     *,
+    extra_owner: str | None = None,
     extra: Iterable[Any] = (),
     validator: PluginRouteValidator | None = None,
 ) -> None:
-    """Validate plugin FastAPI routers against base routes and access policy."""
+    """Validate plugin FastAPI routers under their core-managed prefixes."""
     if validator is None:
         from ...web.router_validation import validate_plugin_routes
 
         validator = validate_plugin_routes
+
+    prefixed_routers: list[tuple[str, Any]] = []
+    for owner, routers in owner_routers.items():
+        validate_plugin_router_prefixes(owner, routers)
+        mount_prefix = plugin_ext_prefix(owner)
+        for router in routers:
+            prefixed_routers.append((mount_prefix, router))
+
+    extra_list = list(extra)
+    if extra_list:
+        if not extra_owner:
+            raise ValueError(
+                "extra_owner is required when validating extra plugin routers"
+            )
+        validate_plugin_router_prefixes(extra_owner, extra_list)
+        extra_prefix = plugin_ext_prefix(extra_owner)
+        for router in extra_list:
+            prefixed_routers.append((extra_prefix, router))
 
     mounted = {id(route) for routes in mounted_routes.values() for route in routes}
     base = (
@@ -129,4 +201,4 @@ def validate_web_routers(
         if web_app
         else []
     )
-    validator(base, [*plugin_routers, *extra], access_policy)
+    validator(base, prefixed_routers, access_policy)

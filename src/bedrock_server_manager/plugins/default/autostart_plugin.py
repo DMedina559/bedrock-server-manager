@@ -13,6 +13,7 @@ class AutostartServers(PluginBase):
     """Start all servers with the autostart setting set to true on manager startup."""
 
     version = "1.2.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = [PluginScope.SERVERS_LIFECYCLE, PluginScope.SERVERS_READ]
     description = (
         "Starts all servers with the autostart setting set to true on manager startup."

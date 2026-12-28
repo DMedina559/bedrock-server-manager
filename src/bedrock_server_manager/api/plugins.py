@@ -59,9 +59,11 @@ async def get_plugin_statuses(
         else:
             perms = normalize_permissions(config.get("permissions")) or frozenset()
         inst = installations.get(name)
+        compat = pm.get_plugin_compatibility(name)
         statuses[name] = {
             **config,
             **pm.get_plugin_origin(name),
+            **compat,
             "installed_source_id": inst["source_id"] if inst else None,
             "installed_source_name": inst["source_name"] if inst else None,
             "installed_ref": inst["installed_ref"] if inst else None,
@@ -112,6 +114,13 @@ async def set_plugin_status(
             f"Plugin '{plugin_name}' has an invalid configuration. Please try reloading plugins."
         )
     if enabled:
+        if pm.get_plugin_status(plugin_name) == "INCOMPATIBLE":
+            compat = pm.get_plugin_compatibility(plugin_name)
+            detail = (
+                compat.get("api_compatibility_message")
+                or f"Plugin '{plugin_name}' is incompatible with this Plugin API version."
+            )
+            raise UserInputError(detail)
         changed = await pm.enable_plugin(plugin_name, load_immediately=True)
     else:
         changed = await pm.disable_plugin(plugin_name, unload_immediately=True)

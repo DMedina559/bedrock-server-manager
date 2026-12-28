@@ -48,6 +48,7 @@ class ServerLifecycleNotificationsPlugin(PluginBase):
     settings_model = PluginSettings
 
     version = "1.4.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = [PluginScope.SERVERS_COMMAND, PluginScope.SERVERS_READ]
     description = "Enhances server management by sending in-game notifications and introducing delays at critical server lifecycle points."
     author = "dmedina559"

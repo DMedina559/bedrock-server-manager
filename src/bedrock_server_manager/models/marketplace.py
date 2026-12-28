@@ -195,6 +195,9 @@ class MarketplaceInstallResponse(SuccessResponse):
     description: str = ""
     permissions: list[str] = Field(default_factory=list)
     enabled: bool = False
+    plugin_api_version: str | None = None
+    api_compatibility: Literal["compatible", "legacy_deprecated"] = "compatible"
+    api_compatibility_message: str | None = None
     source_id: str
     source_name: str
     source_plugin_id: str

@@ -1,0 +1,229 @@
+"""Integration and unit tests for PLUGIN_API_VERSION gate, PluginContext, and /api/v1/ext routing."""
+
+import logging
+
+import pytest
+
+from bedrock_server_manager import (
+    PLUGIN_API_VERSION,
+    PLUGIN_EXT_API_PREFIX,
+    PluginContext,
+)
+from bedrock_server_manager.plugins.sdk.version import (
+    check_plugin_api_compatibility,
+    parse_plugin_api_specifier,
+)
+
+
+def test_plugin_api_specifier_parsing_and_compatibility():
+    assert PLUGIN_API_VERSION == "1.0"
+    assert PLUGIN_EXT_API_PREFIX == "/api/v1/ext"
+
+    assert str(parse_plugin_api_specifier(">=1.0,<2.0")) == "<2.0,>=1.0"
+    assert str(parse_plugin_api_specifier("1.0")) == "<2.0,>=1.0"
+    with pytest.raises(ValueError):
+        parse_plugin_api_specifier("")
+    with pytest.raises(ValueError):
+        parse_plugin_api_specifier("not-a-version")
+
+    ok = check_plugin_api_compatibility(">=1.0,<2.0")
+    assert ok.compatible is True
+    assert ok.status == "compatible"
+    assert ok.deprecated_legacy is False
+
+    legacy = check_plugin_api_compatibility(None)
+    assert legacy.compatible is True
+    assert legacy.status == "legacy_deprecated"
+    assert legacy.deprecated_legacy is True
+    assert legacy.reason is not None
+
+    bad = check_plugin_api_compatibility(">=2.0,<3.0")
+    assert bad.compatible is False
+    assert bad.status == "incompatible"
+    assert "2.0" in (bad.reason or "")
+
+    bad_syntax = check_plugin_api_compatibility("???")
+    assert bad_syntax.compatible is False
+    assert bad_syntax.status == "incompatible"
+
+
+async def test_legacy_plugin_loads_with_deprecation_warning_and_status(
+    app_context, admin_auth_client, plugin_factory, caplog
+):
+    with caplog.at_level(logging.WARNING):
+        await plugin_factory(
+            "legacy_ok",
+            """
+from bedrock_server_manager import PluginBase
+
+class LegacyPlugin(PluginBase):
+    version = "1.0.0"
+""",
+        )
+    assert any(
+        "does not declare 'plugin_api_version'" in rec.message for rec in caplog.records
+    )
+
+    response = await admin_auth_client.get("/api/v1/plugins")
+    assert response.status_code == 200
+    info = response.json()["plugins"]["legacy_ok"]
+    assert info["status"] == "LOADED"
+    assert info["plugin_api_version"] is None
+    assert info["api_compatibility"] == "legacy_deprecated"
+    assert info["api_compatibility_message"]
+
+
+async def test_incompatible_plugin_is_blocked_from_loading_and_enabling(
+    app_context, admin_auth_client
+):
+    plugin_path = app_context.plugin_manager.user_plugin_dir / "future_plugin.py"
+    plugin_path.write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class FuturePlugin(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=2.0,<3.0"
+""",
+        encoding="utf-8",
+    )
+
+    await app_context.plugin_manager.load_plugins()
+    assert app_context.plugin_manager.get_plugin("future_plugin") is None
+    assert (
+        app_context.plugin_manager.get_plugin_status("future_plugin") == "INCOMPATIBLE"
+    )
+
+    listing = await admin_auth_client.get("/api/v1/plugins")
+    assert listing.status_code == 200
+    info = listing.json()["plugins"]["future_plugin"]
+    assert info["status"] == "INCOMPATIBLE"
+    assert info["plugin_api_version"] == ">=2.0,<3.0"
+    assert info["api_compatibility"] == "incompatible"
+    assert "2.0" in (info["api_compatibility_message"] or "")
+
+    # Attempting to enable via HTTP API fails cleanly with 400.
+    enable_res = await admin_auth_client.post(
+        "/api/v1/plugins/future_plugin", json={"enabled": True}
+    )
+    assert enable_res.status_code == 400
+    assert (
+        app_context.plugin_manager.get_plugin_status("future_plugin") == "INCOMPATIBLE"
+    )
+
+    # Upgrading the plugin file to a compatible specifier recovers cleanly.
+    plugin_path.write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class FuturePlugin(PluginBase):
+    version = "1.1.0"
+    plugin_api_version = ">=1.0,<2.0"
+""",
+        encoding="utf-8",
+    )
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    assert (
+        app_context.plugin_manager.get_plugin_status("future_plugin") != "INCOMPATIBLE"
+    )
+    enable_ok = await admin_auth_client.post(
+        "/api/v1/plugins/future_plugin", json={"enabled": True}
+    )
+    assert enable_ok.status_code == 200
+    assert app_context.plugin_manager.get_plugin_status("future_plugin") == "LOADED"
+
+
+async def test_upload_rejects_incompatible_plugin_api_version(admin_auth_client):
+    source = b"""
+from bedrock_server_manager import PluginBase
+
+class TooNewPlugin(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=3.0"
+"""
+    response = await admin_auth_client.post(
+        "/api/v1/plugins/upload",
+        files={"file": ("too_new.py", source, "text/x-python")},
+    )
+    assert response.status_code == 400
+    assert "incompatible" in response.text.lower()
+
+
+async def test_plugin_ext_routing_context_and_ui_discovery(
+    app_context, running_app, admin_auth_client, plugin_factory
+):
+    plugin = await plugin_factory(
+        "ext_demo",
+        """
+from bedrock_server_manager import PluginBase, PluginContext, app_event
+
+class ExtDemoPlugin(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        self.router = self.create_router()
+
+        @self.router.get("/settings", operation_id="ext_demo_settings")
+        async def custom_settings():
+            return {"prefix": self.api_prefix, "api_version": self.context.api_version}
+
+        @self.router.get("/ui", name="Ext Demo", operation_id="ext_demo_ui", tags=["plugin-json-ui"])
+        async def ui_page():
+            return {"title": "Ext Demo", "endpoint": f"{self.api_prefix}/settings"}
+""",
+    )
+    assert isinstance(plugin.context, PluginContext)
+    assert plugin.api_prefix == "/api/v1/ext/ext_demo"
+    assert plugin.context.api_version == PLUGIN_API_VERSION
+
+    # Custom /settings route is isolated under /api/v1/ext/ext_demo/settings
+    # and does not collide with core /api/v1/plugins/ext_demo/settings.
+    ext_res = await admin_auth_client.get("/api/v1/ext/ext_demo/settings")
+    assert ext_res.status_code == 200
+    assert ext_res.json() == {
+        "prefix": "/api/v1/ext/ext_demo",
+        "api_version": PLUGIN_API_VERSION,
+    }
+    core_settings_res = await admin_auth_client.get("/api/v1/plugins/ext_demo/settings")
+    assert core_settings_res.status_code == 200
+
+    # Native UI discovery returns the full core-managed /api/v1/ext/ext_demo/ui path.
+    pages_res = await admin_auth_client.get("/api/v1/plugins/pages")
+    assert pages_res.status_code == 200
+    assert any(
+        page["path"] == "/api/v1/ext/ext_demo/ui" for page in pages_res.json()["pages"]
+    )
+
+    # Runtime /api/v1/openapi.json includes the mounted plugin routes.
+    openapi_res = await admin_auth_client.get("/api/v1/openapi.json")
+    assert openapi_res.status_code == 200
+    assert "/api/v1/ext/ext_demo/settings" in openapi_res.json()["paths"]
+
+
+async def test_plugin_router_rejects_absolute_api_prefix(
+    app_context, running_app, admin_auth_client
+):
+    plugin_path = app_context.plugin_manager.user_plugin_dir / "bad_prefix.py"
+    plugin_path.write_text(
+        """
+from fastapi import APIRouter
+from bedrock_server_manager import PluginBase, app_event
+
+class BadPrefixPlugin(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        self.router = APIRouter(prefix="/api/hijack")
+        self.router.add_api_route("/test", lambda: {"bad": True}, operation_id="bad_hijack")
+""",
+        encoding="utf-8",
+    )
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    loaded = await app_context.plugin_manager.load_plugin_by_name("bad_prefix")
+    assert loaded is False
+    assert app_context.plugin_manager.get_plugin_status("bad_prefix") == "ERROR"
+    assert (await admin_auth_client.get("/api/hijack/test")).status_code == 404

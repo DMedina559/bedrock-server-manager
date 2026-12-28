@@ -19,6 +19,7 @@ class AutoReloadPlugin(PluginBase):
     """
 
     version = "1.4.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = [PluginScope.SERVERS_COMMAND, PluginScope.SERVERS_READ]
     description = "Automatically sends a `reload` command to a running server after its configuration files (e.g., allowlist.json, permissions.json) are modified."
     author = "dmedina559"

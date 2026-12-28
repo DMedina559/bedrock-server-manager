@@ -58,12 +58,21 @@ from ..sdk.scopes import (
     plugin_permissions,
 )
 from ..sdk.settings import prune_dropped_fields
+from ..sdk.version import (
+    PLUGIN_API_VERSION,
+    PluginApiCompatibility,
+    check_plugin_api_compatibility,
+)
 from .discovery import sort_plugin_dependencies
 from .generic_host import GenericPluginLoader
 from .lifespan import RouterLifespan
 from .protocols import PluginRouteValidator
 from .runtime import PluginRuntime, PluginStatus
-from .web_extensions import validate_static_mounts, validate_web_routers
+from .web_extensions import (
+    plugin_ext_prefix,
+    validate_static_mounts,
+    validate_web_routers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +213,8 @@ class PluginManager:
         # Cache of discovered plugin classes to avoid executing modules twice on startup
         self._discovered_classes: Dict[str, Type[PluginBase]] = {}
         self._discovery_failed_plugins: Set[str] = set()
+        self._incompatible_plugins: Set[str] = set()
+        self._api_compatibility: Dict[str, PluginApiCompatibility] = {}
         self._plugin_sources: Dict[str, str] = {}
         self._plugin_overrides_builtin: Set[str] = set()
         self._plugin_types: Dict[str, str] = {}
@@ -428,19 +439,22 @@ class PluginManager:
     def get_native_ui_routes(self) -> List[Dict[str, str]]:
         """Return a list of routes that are tagged for native UI rendering."""
         ui_routes = []
-        for router in self.plugin_fastapi_routers:
-            for route in router.routes:
-                if not isinstance(route, Route):
-                    continue
-                tags = getattr(route, "tags", None)
-                if not tags:
-                    continue
+        for owner, routers in self._router_owners.items():
+            ext_prefix = plugin_ext_prefix(owner)
+            for router in routers:
+                for route in router.routes:
+                    if not isinstance(route, Route):
+                        continue
+                    tags = getattr(route, "tags", None)
+                    if not tags:
+                        continue
 
-                if self.ui_render_tags["json"] in tags:
-                    route_name = route.name or getattr(route, "summary", route.path)
-                    ui_routes.append(
-                        {"name": route_name, "path": route.path, "type": "json"}
-                    )
+                    if self.ui_render_tags["json"] in tags:
+                        full_path = f"{ext_prefix}{route.path}"
+                        route_name = route.name or getattr(route, "summary", full_path)
+                        ui_routes.append(
+                            {"name": route_name, "path": full_path, "type": "json"}
+                        )
         return ui_routes
 
     @staticmethod
@@ -964,6 +978,60 @@ class PluginManager:
                     self._record_discovery_failure(p_name)
                     continue
 
+                compat = check_plugin_api_compatibility(
+                    getattr(p_class, "plugin_api_version", None)
+                )
+                self._api_compatibility[p_name] = compat
+                if not compat.compatible:
+                    logger.error(
+                        "Plugin '%s' is incompatible with Plugin API %s: %s",
+                        p_name,
+                        PLUGIN_API_VERSION,
+                        compat.reason,
+                    )
+                    description = (
+                        p_class.__doc__.strip()
+                        if p_class.__doc__
+                        else str(getattr(p_class, "description", "") or "").strip()
+                    )
+                    author = getattr(p_class, "author", "N/A")
+                    existing = self.plugin_config.get(p_name)
+                    enabled_val = (
+                        False
+                        if existing is None
+                        else (
+                            existing
+                            if isinstance(existing, bool)
+                            else existing.get("enabled", False)
+                        )
+                    )
+                    self.plugin_config[p_name] = {
+                        "enabled": enabled_val,
+                        "description": description,
+                        "version": str(version),
+                        "author": author,
+                        "permissions": [],
+                    }
+                    self._discovered_classes.pop(p_name, None)
+                    self._discovery_failed_plugins.discard(p_name)
+                    self._incompatible_plugins.add(p_name)
+                    self._loader.purge_plugin_modules(p_name)
+                    self._set_runtime_status(
+                        p_name, "INCOMPATIBLE", error_message=compat.reason
+                    )
+                    continue
+
+                was_incompatible = p_name in self._incompatible_plugins
+                self._incompatible_plugins.discard(p_name)
+                if compat.deprecated_legacy:
+                    logger.warning(
+                        "Plugin '%s' does not declare 'plugin_api_version'; defaulting "
+                        "to legacy '%s' compatibility (core Plugin API %s).",
+                        p_name,
+                        compat.effective_specifier,
+                        PLUGIN_API_VERSION,
+                    )
+
                 try:
                     permissions = sorted(
                         plugin_permissions(p_class, validate_known=True)
@@ -1001,8 +1069,10 @@ class PluginManager:
                     )
                 )
                 status_val = self.get_plugin_status(p_name)
-                if status_val == "UNKNOWN" or (
-                    was_discovery_failed and status_val == "ERROR"
+                if (
+                    status_val == "UNKNOWN"
+                    or (was_discovery_failed and status_val == "ERROR")
+                    or (was_incompatible and status_val == "INCOMPATIBLE")
                 ):
                     status_val = "DISABLED" if not enabled_val else "UNLOADED"
 
@@ -1029,6 +1099,8 @@ class PluginManager:
                 del self.plugin_config[plugin_name]
                 self._runtime_records.pop(plugin_name, None)
                 self._discovery_failed_plugins.discard(plugin_name)
+                self._incompatible_plugins.discard(plugin_name)
+                self._api_compatibility.pop(plugin_name, None)
                 if self.settings_models is not None:
                     self.settings_models.pop(plugin_name, None)
                     self.global_settings_models.pop(plugin_name, None)
@@ -1341,12 +1413,13 @@ class PluginManager:
                 if owner.task.done():
                     self._router_lifespans.pop(name, None)
 
-    def _validate_web_routers(self, extra=()):
+    def _validate_web_routers(self, extra=(), *, extra_owner: str | None = None):
         validate_web_routers(
             self._web_app,
             self._mounted_routes,
-            self.plugin_fastapi_routers,
+            self._router_owners,
             self.access_policy,
+            extra_owner=extra_owner,
             extra=extra,
             validator=self._route_validator,
         )
@@ -1512,7 +1585,7 @@ class PluginManager:
                 self._register_mounts(plugin_name, valid_mounts)
 
     async def _register_routers(self, name: str, routers: list[APIRouter]) -> None:
-        self._validate_web_routers(routers)
+        self._validate_web_routers(routers, extra_owner=name)
         self._router_owners.setdefault(name, []).extend(routers)
         self.plugin_fastapi_routers.extend(routers)
         if self._web_started:
@@ -1524,13 +1597,21 @@ class PluginManager:
         self.plugin_static_mounts.extend(mounts)
         self._sync_web_routes(name)
 
+    def _invalidate_web_openapi(self) -> None:
+        if self._web_app is None:
+            return
+        self._web_app.openapi_schema = None
+        schemas = getattr(self._web_app.state, "openapi_schemas", None)
+        if isinstance(schemas, dict):
+            schemas.clear()
+
     def _remove_web_routes(self, name: str) -> None:
         routes = self._mounted_routes.pop(name, [])
         if self._web_app is not None:
             self._web_app.router.routes[:] = [
                 route for route in self._web_app.router.routes if route not in routes
             ]
-            self._web_app.openapi_schema = None
+            self._invalidate_web_openapi()
 
     def _sync_web_routes(self, name: str) -> None:
         if self._web_app is None:
@@ -1542,9 +1623,10 @@ class PluginManager:
 
         for owner in dict.fromkeys([*self._router_owners, *self._mount_owners]):
             before = {id(route) for route in self._web_app.router.routes}
+            ext_prefix = plugin_ext_prefix(owner)
             try:
                 for router in self._router_owners.get(owner, []):
-                    self._web_app.include_router(router)
+                    self._web_app.include_router(router, prefix=ext_prefix)
                 for path, directory, mount_name in self._mount_owners.get(owner, []):
                     self._web_app.mount(
                         path, StaticFiles(directory=directory), name=mount_name
@@ -1555,12 +1637,18 @@ class PluginManager:
                     for route in self._web_app.router.routes
                     if id(route) not in before
                 ]
-                self._web_app.openapi_schema = None
+                self._invalidate_web_openapi()
                 self._web_app.router.lifespan_context = self._web_lifespan
                 self._web_app.router.on_startup[:] = self._web_startup_handlers
                 self._web_app.router.on_shutdown[:] = self._web_shutdown_handlers
 
-    def _set_runtime_status(self, plugin_name: str, status: PluginStatus) -> None:
+    def _set_runtime_status(
+        self,
+        plugin_name: str,
+        status: PluginStatus,
+        *,
+        error_message: str | None = None,
+    ) -> None:
         observation = self._plugin_observations.setdefault(plugin_name, {})
         observation["last_transition_at"] = time.time()
         if status == "ERROR" and plugin_name not in self._unloading:
@@ -1568,11 +1656,45 @@ class PluginManager:
             observation["load_failures"] = observation.get("load_failures", 0) + 1
             if self.diagnostic_failure is not None:
                 self.diagnostic_failure(plugin_name, "load", None)
+        elif status == "INCOMPATIBLE":
+            self.access_policy.remove_owner(plugin_name)
+        compat = self._api_compatibility.get(plugin_name)
         self._runtime_records[plugin_name] = PluginRuntime(
             plugin_name=plugin_name,
             status=status,
             module_name=f"bsm_plugins.{plugin_name}" if status == "LOADED" else None,
+            error_message=error_message,
+            plugin_api_version=compat.declared if compat else None,
+            api_compatibility=compat.status if compat else "compatible",
+            api_compatibility_message=compat.reason if compat else None,
         )
+
+    def get_plugin_compatibility(self, plugin_name: str) -> dict[str, Any]:
+        """Return API compatibility metadata and any runtime error message for a plugin."""
+        compat = self._api_compatibility.get(plugin_name)
+        runtime_record = self._runtime_records.get(plugin_name)
+        return {
+            "plugin_api_version": (
+                compat.declared
+                if compat is not None
+                else (runtime_record.plugin_api_version if runtime_record else None)
+            ),
+            "api_compatibility": (
+                compat.status
+                if compat is not None
+                else (
+                    runtime_record.api_compatibility if runtime_record else "compatible"
+                )
+            ),
+            "api_compatibility_message": (
+                compat.reason
+                if compat is not None
+                else (
+                    runtime_record.api_compatibility_message if runtime_record else None
+                )
+            ),
+            "error_message": runtime_record.error_message if runtime_record else None,
+        }
 
     def diagnostic_snapshot(
         self, *, event_activity, registered_providers: dict[str, int], managed_tasks
@@ -1863,6 +1985,30 @@ class PluginManager:
                     self._set_runtime_status(plugin_name, "ERROR")
                 return False
 
+            compat = check_plugin_api_compatibility(
+                getattr(p_class, "plugin_api_version", None)
+            )
+            self._api_compatibility[plugin_name] = compat
+            if not compat.compatible:
+                logger.error("Cannot load plugin '%s': %s", plugin_name, compat.reason)
+                self._incompatible_plugins.add(plugin_name)
+                self._discovered_classes.pop(plugin_name, None)
+                self._loader.purge_plugin_modules(plugin_name)
+                if plugin_name in self.plugin_config:
+                    self._set_runtime_status(
+                        plugin_name, "INCOMPATIBLE", error_message=compat.reason
+                    )
+                return False
+            self._incompatible_plugins.discard(plugin_name)
+            if compat.deprecated_legacy:
+                logger.warning(
+                    "Plugin '%s' does not declare 'plugin_api_version'; defaulting "
+                    "to legacy '%s' compatibility (core Plugin API %s).",
+                    plugin_name,
+                    compat.effective_specifier,
+                    PLUGIN_API_VERSION,
+                )
+
             if not self._register_settings_models(plugin_name, p_class):
                 return False
             self._discovered_classes[plugin_name] = p_class
@@ -1964,6 +2110,15 @@ class PluginManager:
                 logger.error("Cannot enable unknown plugin '%s'.", plugin_name)
                 return False
 
+            if plugin_name in self._incompatible_plugins:
+                compat = self._api_compatibility.get(plugin_name)
+                logger.error(
+                    "Cannot enable incompatible plugin '%s': %s",
+                    plugin_name,
+                    compat.reason if compat else "incompatible Plugin API version",
+                )
+                return False
+
             self.plugin_config[plugin_name]["enabled"] = True
             await self._save_config()
 
@@ -1990,6 +2145,9 @@ class PluginManager:
                 unloaded = await self.unload_plugin_by_name(plugin_name)
                 if not unloaded:
                     return False
-            if plugin_name not in self._discovery_failed_plugins:
+            if (
+                plugin_name not in self._discovery_failed_plugins
+                and plugin_name not in self._incompatible_plugins
+            ):
                 self._set_runtime_status(plugin_name, "DISABLED")
             return True
