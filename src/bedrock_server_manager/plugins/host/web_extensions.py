@@ -152,41 +152,82 @@ def normalize_legacy_plugin_routers(
 ) -> tuple[list[Any], dict[str, str]]:
     """Safely normalize historical ``/api/<slug>`` routers for legacy plugins.
 
-    Only intended for legacy plugins omitting ``plugin_api_version``. Strips
+    Only intended for legacy plugins omitting ``plugin_api_version``. Rewrites
     non-colliding ``/api/<slug>`` prefixes into relative routers mounted under
-    ``/api/v1/ext/<plugin_id>`` and returns ``(normalized_routers, legacy_aliases)``
-    mapping ``/api/<slug>`` to ``/api/v1/ext/<plugin_id>``.
+    ``/api/v1/ext/<plugin_id>`` and returns ``(normalized_routers, legacy_aliases)``.
+    When a single plugin exposes multiple distinct ``/api/<slug>`` namespaces,
+    each ``<slug>`` is preserved as a sub-namespace under
+    ``/api/v1/ext/<plugin_id>/<slug>`` so distinct legacy namespaces do not
+    collide or cross-expose routes.
     """
+    router_list = list(routers)
     existing = dict(existing_aliases or {})
     target_v1_prefix = plugin_ext_prefix(plugin_id, mount_base=PLUGIN_EXT_API_PREFIX)
     mount_prefix = plugin_ext_prefix(plugin_id, mount_base=mount_base)
-    normalized: list[Any] = []
-    aliases: dict[str, str] = {}
 
-    for router in routers:
+    # First pass: validate safety and collect all distinct /api/<slug> roots
+    # declared by this plugin before rebasing any routes.
+    distinct_slugs: list[str] = []
+    seen_slugs: set[str] = set()
+
+    def _record_slug(slug: str) -> None:
+        if slug not in seen_slugs:
+            _validate_legacy_api_slug(
+                plugin_id,
+                slug,
+                core_api_roots=core_api_roots,
+                existing_aliases=existing,
+                mount_prefix=mount_prefix,
+            )
+            seen_slugs.add(slug)
+            distinct_slugs.append(slug)
+
+    for router in router_list:
         prefix = str(getattr(router, "prefix", "") or "")
         prefix_match = _LEGACY_API_SLUG_RE.match(prefix)
         if prefix_match is not None:
             _check_safe_legacy_api_path(prefix, f"'{plugin_id}' router prefix")
-            slug = prefix_match.group(1)
-            sub_prefix = prefix_match.group(2) or ""
-            legacy_prefix = _validate_legacy_api_slug(
-                plugin_id,
-                slug,
-                core_api_roots=core_api_roots,
-                existing_aliases={**existing, **aliases},
-                mount_prefix=mount_prefix,
-            )
-            new_router = copy.copy(router)
-            new_router.prefix = sub_prefix
-            new_routes = []
+            _record_slug(prefix_match.group(1))
             for route in getattr(router, "routes", ()):
                 route_path = str(getattr(route, "path", "") or "")
                 _check_safe_legacy_api_path(route_path, f"'{plugin_id}' route")
-                new_routes.append(_rebase_route_path(route, legacy_prefix))
-            new_router.routes = new_routes
+            continue
+
+        if not prefix:
+            for route in getattr(router, "routes", ()):
+                route_path = str(getattr(route, "path", "") or "")
+                r_match = _LEGACY_API_SLUG_RE.match(route_path)
+                if r_match is not None:
+                    _check_safe_legacy_api_path(route_path, f"'{plugin_id}' route")
+                    _record_slug(r_match.group(1))
+
+    preserve_slug_namespace = len(distinct_slugs) > 1
+    normalized: list[Any] = []
+    aliases: dict[str, str] = {}
+
+    for router in router_list:
+        prefix = str(getattr(router, "prefix", "") or "")
+        prefix_match = _LEGACY_API_SLUG_RE.match(prefix)
+        if prefix_match is not None:
+            slug = prefix_match.group(1)
+            sub_prefix = prefix_match.group(2) or ""
+            legacy_prefix = f"/api/{slug}"
+            strip_prefix = "/api" if preserve_slug_namespace else legacy_prefix
+            target_prefix = (
+                f"{target_v1_prefix}/{slug}"
+                if preserve_slug_namespace
+                else target_v1_prefix
+            )
+            new_router = copy.copy(router)
+            new_router.prefix = (
+                f"/{slug}{sub_prefix}" if preserve_slug_namespace else sub_prefix
+            )
+            new_router.routes = [
+                _rebase_route_path(route, strip_prefix)
+                for route in getattr(router, "routes", ())
+            ]
             normalized.append(new_router)
-            aliases[legacy_prefix] = target_v1_prefix
+            aliases[legacy_prefix] = target_prefix
             continue
 
         # Also support legacy routers with empty prefix whose individual routes
@@ -202,19 +243,16 @@ def normalize_legacy_plugin_routers(
                 route_path = str(getattr(route, "path", "") or "")
                 r_match = _LEGACY_API_SLUG_RE.match(route_path)
                 if r_match is not None:
-                    _check_safe_legacy_api_path(route_path, f"'{plugin_id}' route")
                     slug = r_match.group(1)
                     legacy_prefix = f"/api/{slug}"
-                    if legacy_prefix not in aliases:
-                        legacy_prefix = _validate_legacy_api_slug(
-                            plugin_id,
-                            slug,
-                            core_api_roots=core_api_roots,
-                            existing_aliases={**existing, **aliases},
-                            mount_prefix=mount_prefix,
-                        )
-                        aliases[legacy_prefix] = target_v1_prefix
-                    new_routes.append(_rebase_route_path(route, legacy_prefix))
+                    strip_prefix = "/api" if preserve_slug_namespace else legacy_prefix
+                    target_prefix = (
+                        f"{target_v1_prefix}/{slug}"
+                        if preserve_slug_namespace
+                        else target_v1_prefix
+                    )
+                    aliases[legacy_prefix] = target_prefix
+                    new_routes.append(_rebase_route_path(route, strip_prefix))
                 else:
                     new_routes.append(route)
             new_router.routes = new_routes

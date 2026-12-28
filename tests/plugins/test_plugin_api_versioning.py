@@ -386,6 +386,154 @@ class LegacyOldRouterPlugin(PluginBase):
     ).status_code == 404
 
 
+async def test_legacy_plugin_shared_prefix_and_multiple_namespaces(
+    app_context, running_app, admin_auth_client
+):
+    from fastapi import APIRouter
+
+    from bedrock_server_manager.plugins.host.web_extensions import (
+        normalize_legacy_plugin_routers,
+    )
+    from bedrock_server_manager.web.middleware.legacy_compat import (
+        LEGACY_API_DEPRECATION_HEADER,
+    )
+
+    # 1. Multiple routers in ONE legacy plugin sharing the same /api/<slug> root
+    #    must not collide with each other.
+    shared_path = app_context.plugin_manager.user_plugin_dir / "legacy_shared_prefix.py"
+    shared_path.write_text(
+        """
+from fastapi import APIRouter
+from bedrock_server_manager import PluginBase, app_event
+
+class LegacySharedPrefixPlugin(PluginBase):
+    version = "1.0.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        items_router = APIRouter(prefix="/api/shared-legacy/items")
+        items_router.add_api_route("/list", lambda: {"kind": "items"}, operation_id="shared_items")
+        settings_router = APIRouter(prefix="/api/shared-legacy/settings")
+        settings_router.add_api_route("/get", lambda: {"kind": "settings"}, operation_id="shared_settings")
+        self.routers = [items_router, settings_router]
+""",
+        encoding="utf-8",
+    )
+
+    # 2. A single legacy plugin declaring multiple distinct /api/<slug> namespaces
+    #    preserves each <slug> under /api/v1/ext/<plugin_id>/<slug> so routes with
+    #    identical leaf paths do not collide or leak across namespaces.
+    multi_ns_path = app_context.plugin_manager.user_plugin_dir / "legacy_multi_ns.py"
+    multi_ns_path.write_text(
+        """
+from fastapi import APIRouter
+from bedrock_server_manager import PluginBase, app_event
+
+class LegacyMultiNamespacePlugin(PluginBase):
+    version = "1.0.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        gt_router = APIRouter(prefix="/api/gamertag")
+        gt_router.add_api_route("/lookup", lambda: {"ns": "gamertag"}, operation_id="legacy_gt_lookup")
+        xbox_router = APIRouter(prefix="/api/xbox")
+        xbox_router.add_api_route("/lookup", lambda: {"ns": "xbox"}, operation_id="legacy_xbox_lookup")
+        xbox_router.add_api_route("/profile", lambda: {"ns": "xbox_profile"}, operation_id="legacy_xbox_profile")
+        self.routers = [gt_router, xbox_router]
+""",
+        encoding="utf-8",
+    )
+
+    # 3. A separate plugin trying to claim an alias already owned by another
+    #    legacy plugin is still rejected.
+    collider_path = app_context.plugin_manager.user_plugin_dir / "legacy_collider.py"
+    collider_path.write_text(
+        """
+from fastapi import APIRouter
+from bedrock_server_manager import PluginBase, app_event
+
+class LegacyColliderPlugin(PluginBase):
+    version = "1.0.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        self.router = APIRouter(prefix="/api/xbox")
+        self.router.add_api_route("/steal", lambda: {"bad": True}, operation_id="legacy_xbox_steal")
+""",
+        encoding="utf-8",
+    )
+
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    assert (
+        await app_context.plugin_manager.load_plugin_by_name("legacy_shared_prefix")
+        is True
+    )
+    assert (
+        await app_context.plugin_manager.load_plugin_by_name("legacy_multi_ns") is True
+    )
+    assert (
+        await app_context.plugin_manager.load_plugin_by_name("legacy_collider") is False
+    )
+
+    # Verify shared-prefix plugin routes work both canonically and via legacy alias.
+    r_items = await admin_auth_client.get("/api/shared-legacy/items/list")
+    assert r_items.status_code == 200
+    assert r_items.json() == {"kind": "items"}
+    assert r_items.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+    assert (
+        r_items.headers["link"]
+        == '</api/v1/ext/legacy_shared_prefix/items/list>; rel="successor-version"'
+    )
+    r_settings = await admin_auth_client.get("/api/shared-legacy/settings/get")
+    assert r_settings.status_code == 200
+    assert r_settings.json() == {"kind": "settings"}
+    assert (
+        r_settings.headers["link"]
+        == '</api/v1/ext/legacy_shared_prefix/settings/get>; rel="successor-version"'
+    )
+
+    # Verify multi-namespace plugin preserves distinct namespaces with no collision
+    # and no cross-namespace route leakage.
+    r_gt = await admin_auth_client.get("/api/gamertag/lookup")
+    assert r_gt.status_code == 200
+    assert r_gt.json() == {"ns": "gamertag"}
+    assert (
+        r_gt.headers["link"]
+        == '</api/v1/ext/legacy_multi_ns/gamertag/lookup>; rel="successor-version"'
+    )
+    r_xbox = await admin_auth_client.get("/api/xbox/lookup")
+    assert r_xbox.status_code == 200
+    assert r_xbox.json() == {"ns": "xbox"}
+    assert (
+        r_xbox.headers["link"]
+        == '</api/v1/ext/legacy_multi_ns/xbox/lookup>; rel="successor-version"'
+    )
+    assert (
+        await admin_auth_client.get("/api/v1/ext/legacy_multi_ns/gamertag/lookup")
+    ).json() == {"ns": "gamertag"}
+    assert (
+        await admin_auth_client.get("/api/v1/ext/legacy_multi_ns/xbox/lookup")
+    ).json() == {"ns": "xbox"}
+    assert (await admin_auth_client.get("/api/gamertag/profile")).status_code == 404
+    assert (await admin_auth_client.get("/api/xbox/profile")).status_code == 200
+
+    # Unloading removes all aliases for that plugin cleanly.
+    assert await app_context.plugin_manager.unload_plugin_by_name("legacy_multi_ns")
+    assert (await admin_auth_client.get("/api/gamertag/lookup")).status_code == 404
+    assert (await admin_auth_client.get("/api/xbox/lookup")).status_code == 404
+
+    # Empty-prefix router with routes under two distinct /api/<slug> namespaces.
+    mixed = APIRouter()
+    mixed.add_api_route("/api/alpha/ping", lambda: {"a": 1}, operation_id="mixed_a")
+    mixed.add_api_route("/api/beta/ping", lambda: {"b": 2}, operation_id="mixed_b")
+    rebased, aliases = normalize_legacy_plugin_routers("mixed_legacy", [mixed])
+    assert aliases == {
+        "/api/alpha": "/api/v1/ext/mixed_legacy/alpha",
+        "/api/beta": "/api/v1/ext/mixed_legacy/beta",
+    }
+    assert sorted(r.path for r in rebased[0].routes) == ["/alpha/ping", "/beta/ping"]
+
+
 async def test_legacy_plugin_claiming_core_prefix_is_rejected_and_broken_import_is_unknown(
     app_context, running_app, admin_auth_client
 ):
