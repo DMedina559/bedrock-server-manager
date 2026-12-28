@@ -1181,9 +1181,29 @@ class MarketplaceService:
                         available_ref=entry.ref,
                     )
                 )
-                compatible = is_version_compatible(
+                bsm_compatible = is_version_compatible(
                     self.app_version, entry.min_bsm_version
                 )
+                api_compat_status = "compatible"
+                api_compat_message: str | None = None
+                plugin_api_ok = True
+                if entry.kind == "plugin":
+                    if entry.plugin_api_version is not None:
+                        checker = getattr(
+                            self.app_context.plugin_manager,
+                            "check_api_version_compatibility",
+                            None,
+                        )
+                        if callable(checker):
+                            compat = checker(entry.plugin_api_version)
+                            api_compat_status = compat.status
+                            api_compat_message = compat.reason
+                            plugin_api_ok = compat.compatible
+                        else:
+                            api_compat_status = "unknown"
+                    else:
+                        api_compat_status = "unknown"
+                compatible = bsm_compatible and plugin_api_ok
 
                 items.append(
                     {
@@ -1200,6 +1220,9 @@ class MarketplaceService:
                         "ref": entry.ref,
                         "sha256": entry.sha256,
                         "min_bsm_version": entry.min_bsm_version,
+                        "plugin_api_version": entry.plugin_api_version,
+                        "api_compatibility": api_compat_status,
+                        "api_compatibility_message": api_compat_message,
                         "compatible": compatible,
                         "permissions": entry.permissions,
                         "homepage": entry.homepage,
@@ -1311,6 +1334,26 @@ class MarketplaceService:
                 f"Item '{plugin_id}' requires BSM >= {target_entry.min_bsm_version} "
                 f"(current: {self.app_version}). Pass force=true to install anyway."
             )
+
+        if (
+            target_entry.kind == "plugin"
+            and target_entry.plugin_api_version is not None
+        ):
+            checker = getattr(
+                self.app_context.plugin_manager,
+                "check_api_version_compatibility",
+                None,
+            )
+            if callable(checker):
+                api_compat = checker(target_entry.plugin_api_version)
+                if not api_compat.compatible:
+                    raise UserInputError(
+                        api_compat.reason
+                        or (
+                            f"Plugin '{plugin_id}' declares incompatible Plugin API "
+                            f"'{target_entry.plugin_api_version}'."
+                        )
+                    )
 
         provider = self.get_provider(source_snapshot.source_type)
         await self._ensure_internet_connectivity(

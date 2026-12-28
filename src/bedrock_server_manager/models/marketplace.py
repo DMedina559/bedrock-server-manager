@@ -119,6 +119,11 @@ class MarketplaceItemInfo(APIResponse):
     ref: str | None = None
     sha256: str | None = None
     min_bsm_version: str | None = None
+    plugin_api_version: str | None = None
+    api_compatibility: Literal[
+        "compatible", "legacy_deprecated", "incompatible", "unknown"
+    ] = "unknown"
+    api_compatibility_message: str | None = None
     compatible: bool = True
     permissions: list[str] = Field(default_factory=list)
     homepage: str | None = None

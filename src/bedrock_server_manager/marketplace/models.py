@@ -127,6 +127,7 @@ class CatalogPluginEntry(BaseModel):
     ref: str | None = None
     sha256: str | None = None
     min_bsm_version: str | None = None
+    plugin_api_version: str | None = None
     permissions: list[str] = Field(default_factory=list)
     homepage: str | None = None
     repository: str | None = None

@@ -142,6 +142,8 @@ def _extract_ast_plugin_metadata(py_path: Path) -> dict[str, Any]:
         detected_categories: set[str] = set()
         if "plugin-json-ui" in source:
             detected_categories.add("custom-ui")
+        if "APIRouter" in source or "create_router(" in source:
+            detected_categories.add("api-routes")
 
         for stmt in node.body:
             if isinstance(stmt, ast.Assign):
@@ -151,6 +153,7 @@ def _extract_ast_plugin_metadata(py_path: Path) -> dict[str, Any]:
                     if target.id in {
                         "name",
                         "version",
+                        "plugin_api_version",
                         "author",
                         "description",
                         "permissions",
@@ -178,6 +181,7 @@ def _extract_ast_plugin_metadata(py_path: Path) -> dict[str, Any]:
                     in {
                         "name",
                         "version",
+                        "plugin_api_version",
                         "author",
                         "description",
                         "permissions",
@@ -328,6 +332,11 @@ def _parse_manifest_entry(
         min_bsm_version=(
             str(raw["min_bsm_version"])
             if raw.get("min_bsm_version") is not None
+            else None
+        ),
+        plugin_api_version=(
+            str(raw["plugin_api_version"])
+            if raw.get("plugin_api_version") is not None
             else None
         ),
         permissions=permissions,
@@ -483,6 +492,11 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
                     author=str(meta.get("author") or ""),
                     artifact=child.name,
                     artifact_type="py",
+                    plugin_api_version=(
+                        str(meta["plugin_api_version"])
+                        if meta.get("plugin_api_version") is not None
+                        else None
+                    ),
                     license=str(meta["license"]) if meta.get("license") else None,
                     categories=[str(c) for c in (meta.get("categories") or [])],
                     permissions=(
@@ -524,6 +538,11 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
                     author=str(meta.get("author") or ""),
                     artifact=child.name,
                     artifact_type="directory",
+                    plugin_api_version=(
+                        str(meta["plugin_api_version"])
+                        if meta.get("plugin_api_version") is not None
+                        else None
+                    ),
                     license=str(meta["license"]) if meta.get("license") else None,
                     categories=[str(c) for c in (meta.get("categories") or [])],
                     permissions=(
@@ -557,6 +576,11 @@ def _scan_local_source(root: Path, mode: SourceMode) -> list[CatalogPluginEntry]
                     min_bsm_version=(
                         str(meta["min_bsm_version"])
                         if meta.get("min_bsm_version") is not None
+                        else None
+                    ),
+                    plugin_api_version=(
+                        str(meta["plugin_api_version"])
+                        if meta.get("plugin_api_version") is not None
                         else None
                     ),
                     permissions=(
