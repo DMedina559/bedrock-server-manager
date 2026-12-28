@@ -12,6 +12,7 @@ from ..versions import ApiVersionSpec, api_version_headers, strip_api_version
 from .auth import add_user_to_request
 from .auth_body import AuthBodyLimit
 from .ingress import IngressMiddleware, route_path
+from .legacy_compat import LegacyApiCompatMiddleware
 from .lifecycle import reject_new_mutations
 from .setup import setup_check_middleware
 from .upload_limit import MultipartUploadLimit
@@ -137,6 +138,15 @@ def configure_middleware(
     # Wrap outer body/upload limits so 413/400 responses still carry API version headers,
     # while staying inside CORS (expose_headers) and Ingress (root_path stripping).
     app.add_middleware(ApiVersionHeadersMiddleware, versions=api_versions)
+    # Transitional 4.2.x compatibility layer: normalizes unversioned HTTP/WebSocket
+    # paths to v1 before version headers, body/upload limits, auth, and routing.
+    app.add_middleware(
+        LegacyApiCompatMiddleware,
+        versions=api_versions,
+        legacy_alias_resolver=lambda: getattr(
+            app.state, "legacy_plugin_router_aliases", {}
+        ),
+    )
 
     # Add CORS Middleware
     cors_kwargs: dict[str, Any] = {

@@ -35,12 +35,17 @@ async def test_versions_discovery_endpoint_is_public_and_structured(unauth_clien
     assert v1["sunset"] is None
 
 
-async def test_versioned_openapi_and_removed_legacy_paths(
-    unauth_client, test_admin_user
+async def test_legacy_unversioned_aliases_default_to_v1_with_deprecation_headers(
+    unauth_client, admin_auth_client, test_admin_user
 ):
+    from bedrock_server_manager.web.middleware.legacy_compat import (
+        LEGACY_API_DEPRECATION_HEADER,
+    )
+
     v1_openapi = await unauth_client.get("/api/v1/openapi.json")
     assert v1_openapi.status_code == 200
     assert v1_openapi.headers.get("x-bsm-api-version") == "v1"
+    assert "deprecation" not in v1_openapi.headers
     doc = v1_openapi.json()
     assert doc["info"]["x-bsm-api-version"] == "v1"
     assert "/api/versions" in doc["paths"]
@@ -49,6 +54,10 @@ async def test_versioned_openapi_and_removed_legacy_paths(
     assert "/api/v1/audit-log/list" in doc["paths"]
     assert "/api/health" not in doc["paths"]
     assert "/api/v1/health" in doc["paths"]
+    # Legacy unversioned aliases must never pollute the v1 OpenAPI schema.
+    assert "/api/info" not in doc["paths"]
+    assert "/auth/token" not in doc["paths"]
+    assert "/audit-log/list" not in doc["paths"]
     assert (
         doc["components"]["securitySchemes"]["OAuth2PasswordBearer"]["flows"][
             "password"
@@ -56,11 +65,59 @@ async def test_versioned_openapi_and_removed_legacy_paths(
         == "api/v1/auth/token"
     )
 
-    # Clean break: legacy unversioned OpenAPI and API endpoints return 404.
-    assert (await unauth_client.get("/api/openapi.json")).status_code == 404
-    assert (await unauth_client.get("/api/info")).status_code == 404
-    assert (await unauth_client.post("/auth/token")).status_code == 404
-    assert (await unauth_client.get("/audit-log/list")).status_code == 404
+    # Transitional 4.2.x compatibility: unversioned paths alias to v1 with RFC 9745 headers.
+    legacy_openapi = await unauth_client.get("/api/openapi.json")
+    assert legacy_openapi.status_code == 200
+    assert legacy_openapi.json() == doc
+    assert legacy_openapi.headers["x-bsm-api-version"] == "v1"
+    assert legacy_openapi.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+    assert (
+        legacy_openapi.headers["link"]
+        == '</api/v1/openapi.json>; rel="successor-version"'
+    )
+
+    legacy_info = await unauth_client.get("/api/info")
+    assert legacy_info.status_code == 200
+    assert legacy_info.headers["x-bsm-api-version"] == "v1"
+    assert legacy_info.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+    assert legacy_info.headers["link"] == '</api/v1/info>; rel="successor-version"'
+
+    legacy_auth = await unauth_client.post(
+        "/auth/token", data={"username": "bad", "password": "bad"}
+    )
+    assert legacy_auth.status_code == 401
+    assert legacy_auth.headers["x-bsm-api-version"] == "v1"
+    assert legacy_auth.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+    assert (
+        legacy_auth.headers["link"] == '</api/v1/auth/token>; rel="successor-version"'
+    )
+
+    legacy_audit = await admin_auth_client.get("/audit-log/list")
+    assert legacy_audit.status_code == 200
+    assert legacy_audit.headers["x-bsm-api-version"] == "v1"
+    assert legacy_audit.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+    assert (
+        legacy_audit.headers["link"]
+        == '</api/v1/audit-log/list>; rel="successor-version"'
+    )
+
+
+async def test_unsupported_explicit_api_version_never_falls_back_to_v1(unauth_client):
+    for bad_path, version in (
+        ("/api/v2/info", "v2"),
+        ("/api/v99/servers", "v99"),
+        ("/api/v0/info", "v0"),
+    ):
+        response = await unauth_client.get(bad_path)
+        assert response.status_code == 404
+        payload = response.json()
+        assert payload["error"]["code"] == "not_found"
+        assert payload["error"]["details"]["reason"] == "unsupported_api_version"
+        assert payload["error"]["details"]["requested_version"] == version
+        assert payload["error"]["details"]["supported_versions"] == ["v1"]
+        assert version in payload["error"]["message"]
+        assert "v1" in payload["error"]["message"]
+        assert "deprecation" not in response.headers
 
 
 async def test_unversioned_health_probe_alias_matches_v1_health(admin_auth_client):
@@ -453,3 +510,116 @@ class MultiExtPlugin(PluginBase):
         if "multi_ext" in r["path"]
     ]
     assert ui_routes == ["/api/v2/ext/multi_ext/ui"]
+
+
+async def test_legacy_aliases_pinned_to_v1_when_v2_is_current_with_ingress_and_limits(
+    app_context,
+):
+    from httpx import ASGITransport, AsyncClient
+
+    from bedrock_server_manager.web import routers
+    from bedrock_server_manager.web.app import create_web_app
+    from bedrock_server_manager.web.middleware.legacy_compat import (
+        LEGACY_API_DEPRECATION_HEADER,
+    )
+    from bedrock_server_manager.web.security.access_metadata import describe_access
+
+    v2_only = APIRouter(tags=["Application"])
+
+    @v2_only.get("/v2-exclusive", operation_id="v2_exclusive_check")
+    async def v2_exclusive():
+        return {"version": "v2"}
+
+    describe_access("public", authentication="none", additional_checks=[])(v2_exclusive)
+
+    multi_registry = {
+        "v1": ApiVersionSpec(
+            version="v1",
+            status="supported",
+            prefix="/api/v1",
+            openapi_url="/api/v1/openapi.json",
+            websocket_url="/api/v1/ws",
+            plugin_ext_prefix="/api/v1/ext",
+            routers=tuple(routers.v1_routers),
+        ),
+        "v2": ApiVersionSpec(
+            version="v2",
+            status="current",
+            prefix="/api/v2",
+            openapi_url="/api/v2/openapi.json",
+            websocket_url="/api/v2/ws",
+            plugin_ext_prefix="/api/v2/ext",
+            routers=(*routers.v1_routers, v2_only),
+        ),
+    }
+    app = create_web_app(app_context, api_versions=multi_registry)
+    async with AsyncClient(
+        transport=ASGITransport(app=app, client=("127.0.0.1", 12345)),
+        base_url="http://testserver",
+    ) as client:
+        # Unversioned requests always resolve to v1, never to latest (v2).
+        legacy_info = await client.get("/api/info")
+        assert legacy_info.status_code == 200
+        assert legacy_info.headers["x-bsm-api-version"] == "v1"
+        assert legacy_info.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+        assert legacy_info.headers["link"] == '</api/v1/info>; rel="successor-version"'
+
+        # A v2-only endpoint is NOT reachable via unversioned /api/v2-exclusive.
+        assert (await client.get("/api/v2/v2-exclusive")).status_code == 200
+        assert (await client.get("/api/v2-exclusive")).status_code == 404
+
+        # Trusted ingress prefix is preserved in Link header and routing.
+        ingress_info = await client.get(
+            "/api/info", headers={"X-Forwarded-Prefix": "/ingress/bsm"}
+        )
+        assert ingress_info.status_code == 200
+        assert (
+            ingress_info.headers["link"]
+            == '</ingress/bsm/api/v1/info>; rel="successor-version"'
+        )
+
+        # Outer AuthBodyLimit still protects legacy /auth/token and returns deprecation headers.
+        oversized = await client.post(
+            "/auth/token",
+            content=b"x" * 200_000,
+            headers={"content-type": "application/x-www-form-urlencoded"},
+        )
+        assert oversized.status_code == 413
+        assert oversized.headers["x-bsm-api-version"] == "v1"
+        assert oversized.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+        assert (
+            oversized.headers["link"] == '</api/v1/auth/token>; rel="successor-version"'
+        )
+
+
+def test_legacy_ws_alias_and_unsupported_ws_version(test_app, test_admin_user):
+    import pytest
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    from bedrock_server_manager.web.middleware.legacy_compat import (
+        LEGACY_API_DEPRECATION_HEADER,
+    )
+
+    with TestClient(test_app) as client:
+        login_resp = client.post(
+            "/auth/token",
+            data={"username": test_admin_user.username, "password": "adminpassword"},
+        )
+        assert login_resp.status_code == 200
+        assert login_resp.headers["x-bsm-api-version"] == "v1"
+        assert login_resp.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+        assert (
+            login_resp.headers["link"]
+            == '</api/v1/auth/token>; rel="successor-version"'
+        )
+        token = login_resp.json()["access_token"]
+
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"action": "authenticate", "token": token})
+            reply = ws.receive_json()
+            assert reply["status"] == "success"
+
+        with pytest.raises((WebSocketDisconnect, Exception)):
+            with client.websocket_connect("/api/v2/ws"):
+                pass
