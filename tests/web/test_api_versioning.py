@@ -217,7 +217,7 @@ def test_api_version_spec_validates_rfc9745_deprecation_and_version_names():
 async def test_deprecation_headers_middleware_attaches_rfc9745_and_outer_413_headers(
     app_context,
 ):
-    from httpx import ASGITransport, AsyncClient
+    from httpx2 import ASGITransport, AsyncClient
 
     from bedrock_server_manager.web import routers
     from bedrock_server_manager.web.app import create_web_app
@@ -370,7 +370,7 @@ def test_validate_route_contract_rejects_duplicate_websocket_routes():
 async def test_full_app_multi_version_isolation_caching_and_plugin_mounting(
     app_context,
 ):
-    from httpx import ASGITransport, AsyncClient
+    from httpx2 import ASGITransport, AsyncClient
 
     from bedrock_server_manager.web import routers
     from bedrock_server_manager.web.app import create_web_app
@@ -515,7 +515,7 @@ class MultiExtPlugin(PluginBase):
 async def test_legacy_aliases_pinned_to_v1_when_v2_is_current_with_ingress_and_limits(
     app_context,
 ):
-    from httpx import ASGITransport, AsyncClient
+    from httpx2 import ASGITransport, AsyncClient
 
     from bedrock_server_manager.web import routers
     from bedrock_server_manager.web.app import create_web_app
