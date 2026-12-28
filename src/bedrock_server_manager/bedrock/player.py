@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import TYPE_CHECKING, Callable, Dict, List
+from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 import aiofiles.os
 import aiofiles.ospath
@@ -52,7 +52,7 @@ async def discover_and_store_players(  # noqa: C901
     if not base_dir or not await aiofiles.ospath.isdir(base_dir):
         raise AppFileNotFoundError(str(base_dir), "Server base directory")
 
-    all_discovered_from_logs: List[Dict[str, str]] = []
+    all_discovered_from_logs: List[Dict[str, Any]] = []
     scan_errors_details: list[PlayerScanError] = []
 
     logger.debug(
@@ -79,7 +79,15 @@ async def discover_and_store_players(  # noqa: C901
             players_in_log = await server_instance.player_tracker.scan_log_for_players()
 
             if players_in_log:
-                all_discovered_from_logs.extend(players_in_log)
+                for p in players_in_log:
+                    all_discovered_from_logs.append(
+                        {
+                            "name": p["name"],
+                            "xuid": p["xuid"],
+                            "server_name": server_name_candidate,
+                            "backfill_server_only": True,
+                        }
+                    )
                 logger.debug(
                     "Found %s players in log for server '%s'.",
                     len(players_in_log),

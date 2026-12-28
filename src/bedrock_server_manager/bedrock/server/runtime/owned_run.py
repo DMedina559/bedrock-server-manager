@@ -8,6 +8,7 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, AsyncIterator, Callable
 from uuid import uuid4
 
@@ -340,14 +341,20 @@ class OwnedBDSRun:
         if match and self.current():
             action, name, xuid = match.groups()
             name = name.strip()
+            observed_at = datetime.now(timezone.utc)
             if action.lower() == "connected":
                 self.players[xuid] = name
                 self.sessions[xuid] = self.sequence
-                if self.server.identity_writer is not None:
-                    self.server.identity_writer.submit(name, xuid)
             else:
                 self.players.pop(xuid, None)
                 self.sessions.pop(xuid, None)
+            if self.server.identity_writer is not None:
+                self.server.identity_writer.submit(
+                    name,
+                    xuid,
+                    server_name=self.server.server_name,
+                    seen_at=observed_at,
+                )
             if len(self._deltas) == self._deltas.maxlen:
                 self._fail("Player notification capacity exhausted.")
                 return
@@ -867,7 +874,21 @@ class OwnedBDSRun:
                         self.failure or "Output task did not drain before deadline."
                     )
                     task.cancel()
+            exit_observed_at = datetime.now(timezone.utc)
             for xuid, name in list(self.players.items()):
+                if self.server.identity_writer is not None:
+                    try:
+                        self.server.identity_writer.submit(
+                            name,
+                            xuid,
+                            server_name=self.server.server_name,
+                            seen_at=exit_observed_at,
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Could not record player disconnect activity on exit",
+                            exc_info=True,
+                        )
                 self.sequence += 1
                 self._deltas.append(
                     {

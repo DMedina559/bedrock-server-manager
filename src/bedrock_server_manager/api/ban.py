@@ -86,6 +86,19 @@ async def get_server_bans(
     if not getattr(app_context, "_storage", None):
         raise BSMError("Database is not initialized.")
     ban_res = await app_context.server_service.get_server_bans(server_name=server_name)
-    return GetServerBansResponse.model_validate(
-        {"status": "success", "bans": [ban.model_dump() for ban in ban_res]}
-    )
+    bans = [ban.model_dump() for ban in ban_res]
+    storage = getattr(app_context, "_storage", None)
+    if storage is not None and bans:
+        alias_by_xuid, alias_by_name = await storage.get_aliases_for_players(
+            xuids=[str(b["xuid"]) for b in bans if b.get("xuid")],
+            names=[str(b["player_name"]) for b in bans if b.get("player_name")],
+        )
+        bans = [
+            {
+                **entry,
+                "alias": alias_by_xuid.get(str(entry.get("xuid") or ""))
+                or alias_by_name.get(str(entry.get("player_name") or "").lower()),
+            }
+            for entry in bans
+        ]
+    return GetServerBansResponse.model_validate({"status": "success", "bans": bans})

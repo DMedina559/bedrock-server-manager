@@ -10,12 +10,17 @@ from pydantic import ValidationError
 from ...error import UserInputError
 from ...foundation.logging import log_operation_error
 from ...models import (
+    DeletePlayerCustomValueRequest,
+    DeletePlayerCustomValueResponse,
     GetGlobalSettingRequest,
+    GetPlayerCustomValueRequest,
     GetPluginSettingRequest,
     GetServerRunningStatusRequest,
     GetServerSettingRequest,
     SetCustomGlobalSettingRequest,
     SetCustomGlobalSettingResponse,
+    SetPlayerCustomValueRequest,
+    SetPlayerCustomValueResponse,
     SetPluginSettingRequest,
     SetPluginSettingResponse,
     SetServerCustomValueRequest,
@@ -300,6 +305,83 @@ class PluginBase(GenericPluginBase[AppAPI]):
             SetCustomGlobalSettingResponse,
             await self.api.settings.set_custom_global_setting(
                 request=SetCustomGlobalSettingRequest(key=normalized, value=value)
+            ),
+        )
+
+    def _resolve_player_custom_key(self, key: str, *, shared: bool) -> str:
+        normalized = key.strip()
+        if not normalized:
+            raise UserInputError("Custom key must be a non-empty string.")
+        if shared:
+            return normalized
+        prefix = f"{self._plugin_id}."
+        if normalized == self._plugin_id or normalized.startswith(prefix):
+            return normalized
+        return f"{prefix}{normalized}"
+
+    async def get_player_custom_value(
+        self,
+        player_id: int,
+        key: str,
+        default: Any = None,
+        *,
+        shared: bool = False,
+    ) -> Any:
+        """Read a custom JSON value attached to a player record.
+
+        Keys are namespaced under this plugin's ID by default unless ``shared=True``.
+        Requires ``players:read``.
+        """
+        resolved_key = self._resolve_player_custom_key(key, shared=shared)
+        result: Any = await self.api.player.get_player_custom_value(
+            request=GetPlayerCustomValueRequest(player_id=player_id, key=resolved_key)
+        )
+        if result and result.status == "success" and result.found:
+            return result.value
+        return default
+
+    async def set_player_custom_value(
+        self,
+        player_id: int,
+        key: str,
+        value: Any,
+        *,
+        shared: bool = False,
+    ) -> SetPlayerCustomValueResponse:
+        """Write a custom JSON value attached to a player record.
+
+        Keys are namespaced under this plugin's ID by default unless ``shared=True``.
+        Requires ``players:manage``.
+        """
+        resolved_key = self._resolve_player_custom_key(key, shared=shared)
+        return cast(
+            SetPlayerCustomValueResponse,
+            await self.api.player.set_player_custom_value(
+                request=SetPlayerCustomValueRequest(
+                    player_id=player_id, key=resolved_key, value=value
+                )
+            ),
+        )
+
+    async def delete_player_custom_value(
+        self,
+        player_id: int,
+        key: str,
+        *,
+        shared: bool = False,
+    ) -> DeletePlayerCustomValueResponse:
+        """Delete a custom JSON key attached to a player record.
+
+        Keys are namespaced under this plugin's ID by default unless ``shared=True``.
+        Requires ``players:manage``.
+        """
+        resolved_key = self._resolve_player_custom_key(key, shared=shared)
+        return cast(
+            DeletePlayerCustomValueResponse,
+            await self.api.player.delete_player_custom_value(
+                request=DeletePlayerCustomValueRequest(
+                    player_id=player_id, key=resolved_key
+                )
             ),
         )
 

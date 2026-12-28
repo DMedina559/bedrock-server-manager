@@ -28,7 +28,7 @@ async def add_to_allowlist(
     """Adds a batch of players to the server's allowlist."""
     server_name = request.server_name
     players_data = [
-        player.model_dump(mode="python", exclude_none=True)
+        player.model_dump(mode="python", exclude_none=True, exclude={"alias"})
         for player in request.players
     ]
     logger.info(
@@ -37,6 +37,15 @@ async def add_to_allowlist(
     server = app_context.get_server(server_name)
     async with server.operation_lock:
         applied, skipped = await server.allowlist.add_to_allowlist_batch(players_data)
+    storage = getattr(app_context, "_storage", None)
+    if storage is not None:
+        for player in request.players:
+            if player.alias and player.alias.strip():
+                await storage.upsert_player_alias(
+                    name=player.name.strip(),
+                    xuid=player.xuid.strip() if player.xuid else None,
+                    alias=player.alias.strip(),
+                )
     return AddToAllowlistResponse(
         server_name=server_name,
         message=f"Added {len(applied)} player(s) to the allowlist ({len(skipped)} skipped).",
@@ -49,9 +58,24 @@ async def add_to_allowlist(
 async def get_allowlist(
     request: GetAllowlistRequest, *, app_context: AppContext
 ) -> GetAllowlistResponse:
-    """Return the current allowlist for a given server."""
+    """Return the current allowlist for a given server enriched with player aliases."""
     server = app_context.get_server(request.server_name)
-    players = await server.allowlist.get_allowlist()
+    players = list(await server.allowlist.get_allowlist())
+    storage = getattr(app_context, "_storage", None)
+    if storage is not None and players:
+        alias_by_xuid, alias_by_name = await storage.get_aliases_for_players(
+            xuids=[str(p["xuid"]) for p in players if p.get("xuid")],
+            names=[str(p["name"]) for p in players if p.get("name")],
+        )
+        enriched = []
+        for entry in players:
+            xuid = str(entry["xuid"]).strip() if entry.get("xuid") else ""
+            name = str(entry["name"]).strip() if entry.get("name") else ""
+            alias = (alias_by_xuid.get(xuid) if xuid else None) or (
+                alias_by_name.get(name.lower()) if name else None
+            )
+            enriched.append({**entry, "alias": alias})
+        players = enriched
     return GetAllowlistResponse.model_validate(
         {"status": "success", "players": players}
     )

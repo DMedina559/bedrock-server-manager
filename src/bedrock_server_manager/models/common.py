@@ -417,6 +417,7 @@ class ServerSummary(StateRevision):
     version: str
     player_count: int = Field(default=0, ge=0)
     players: list[PlayerInfo] = Field(default_factory=list)
+    last_player_activity_at: str | None = None
 
     @model_validator(mode="after")
     def coherent_player_count(self) -> Self:

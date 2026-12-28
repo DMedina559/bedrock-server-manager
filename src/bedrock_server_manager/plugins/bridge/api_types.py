@@ -20,6 +20,8 @@ from bedrock_server_manager.models import (
     ControlScheduleRequest,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
+    DeletePlayerCustomValueRequest,
+    DeletePlayerCustomValueResponse,
     DeletePluginCredentialsRequest,
     DeletePluginCredentialsResponse,
     DeleteScheduleRequest,
@@ -66,6 +68,10 @@ from bedrock_server_manager.models import (
     GetGlobalSettingResponse,
     GetPermissionsRequest,
     GetPermissionsResponse,
+    GetPlayerCustomValueRequest,
+    GetPlayerCustomValueResponse,
+    GetPlayerRequest,
+    GetPlayerResponse,
     GetPluginCredentialsRequest,
     GetPluginCredentialsResponse,
     GetPluginSettingRequest,
@@ -169,6 +175,8 @@ from bedrock_server_manager.models import (
     SetGlobalSettingResponse,
     SetPermissionsRequest,
     SetPermissionsResponse,
+    SetPlayerCustomValueRequest,
+    SetPlayerCustomValueResponse,
     SetPluginSettingRequest,
     SetPluginSettingResponse,
     SetPluginStatusRequest,
@@ -457,9 +465,21 @@ class PlayerAPI(Protocol):
         self, request: AddPlayersManuallyRequest | Mapping[str, object]
     ) -> AddPlayersManuallyResponse: ...
 
+    async def delete_player_custom_value(
+        self, request: DeletePlayerCustomValueRequest | Mapping[str, object]
+    ) -> DeletePlayerCustomValueResponse: ...
+
     async def get_all_known_players(
         self, request: GetAllKnownPlayersRequest | Mapping[str, object]
     ) -> GetAllKnownPlayersResponse: ...
+
+    async def get_player(
+        self, request: GetPlayerRequest | Mapping[str, object]
+    ) -> GetPlayerResponse: ...
+
+    async def get_player_custom_value(
+        self, request: GetPlayerCustomValueRequest | Mapping[str, object]
+    ) -> GetPlayerCustomValueResponse: ...
 
     async def remove_players(
         self, request: RemovePlayersRequest | Mapping[str, object]
@@ -468,6 +488,10 @@ class PlayerAPI(Protocol):
     async def scan_and_update_player_db(
         self, request: ScanAndUpdatePlayerDbRequest | Mapping[str, object]
     ) -> ScanAndUpdatePlayerDbResponse: ...
+
+    async def set_player_custom_value(
+        self, request: SetPlayerCustomValueRequest | Mapping[str, object]
+    ) -> SetPlayerCustomValueResponse: ...
 
     async def update_player(
         self, request: UpdatePlayerRequest | Mapping[str, object]
@@ -854,9 +878,13 @@ API_METHODS: dict[str, dict[str, str]] = {
     },
     "player": {
         "add_players_manually": "add_players_manually",
+        "delete_player_custom_value": "delete_player_custom_value",
         "get_all_known_players": "get_all_known_players",
+        "get_player": "get_player",
+        "get_player_custom_value": "get_player_custom_value",
         "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",
+        "set_player_custom_value": "set_player_custom_value",
         "update_player": "update_player",
     },
     "plugins": {

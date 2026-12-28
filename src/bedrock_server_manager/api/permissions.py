@@ -72,11 +72,26 @@ async def get_permissions(
     """Return the server's permissions configuration, formatted with player names."""
     server = app_context.get_server(request.server_name)
     permissions: List[Dict[str, Any]] = []
+    storage = getattr(app_context, "_storage", None)
     try:
-        storage = app_context.storage
-        permissions = await server.permissions.get_formatted_permissions(storage)
+        permissions = await server.permissions.get_formatted_permissions(
+            app_context.storage
+        )
     except AppFileNotFoundError:
         permissions = []
+    if storage is not None and permissions:
+        alias_by_xuid, alias_by_name = await storage.get_aliases_for_players(
+            xuids=[str(p["xuid"]) for p in permissions if p.get("xuid")],
+            names=[str(p["name"]) for p in permissions if p.get("name")],
+        )
+        permissions = [
+            {
+                **entry,
+                "alias": alias_by_xuid.get(str(entry.get("xuid") or ""))
+                or alias_by_name.get(str(entry.get("name") or "").lower()),
+            }
+            for entry in permissions
+        ]
     permissions.sort(key=lambda x: str(x.get("name", "")).lower())
     return GetPermissionsResponse.model_validate(
         {"status": "success", "permissions": permissions}

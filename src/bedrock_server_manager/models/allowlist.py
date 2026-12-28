@@ -1,6 +1,6 @@
 """Serializable allowlist API and HTTP contracts."""
 
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 
@@ -33,6 +33,7 @@ class AllowlistPlayer(APIResponse):
     name: NonEmptyStr
     xuid: str | None = None
     ignoresPlayerLimit: bool = False
+    alias: str | None = None
 
 
 class AllowlistPlayerPayload(APIRequest):
@@ -41,6 +42,7 @@ class AllowlistPlayerPayload(APIRequest):
     name: NonEmptyStr
     ignoresPlayerLimit: bool = False
     xuid: Xuid | None = None
+    alias: Annotated[str, Field(strict=True, max_length=80)] | None = None
 
 
 class AllowlistAddPayload(APIRequest):

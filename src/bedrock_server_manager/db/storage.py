@@ -6,10 +6,13 @@ Persistence Storage Layer providing state persistence operations between AppStat
 import asyncio
 import logging
 import time
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from datetime import datetime
 from typing import (
     TYPE_CHECKING,
+    Any,
     AsyncGenerator,
     Awaitable,
     Callable,
@@ -17,7 +20,7 @@ from typing import (
     TypeVar,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, JsonValue
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +29,7 @@ from ..state.app_state import AppState
 from ..state.changeset import ChangeSet
 from ..state.models import ServerConfigState, json_equal
 from ..state.settings import SettingsState
+from ..state.updates import UNSET, Unset
 from .protocols import StorageDiagnosticObserver, StorageDiagnostics
 from .repositories import (
     AuditLogRepository,
@@ -409,39 +413,128 @@ class Storage:
         return state
 
     async def save_players_detailed(
-        self, players_data: list[dict[str, str]]
+        self, players_data: Sequence[Mapping[str, Any]]
     ) -> tuple[list[str], list[str], dict[str, str]]:
         """Save player data via player repository and return ``(applied, skipped, conflicts)``."""
         async with self.transaction() as session:
             return await self.player_repo.save_players_detailed(session, players_data)
 
     async def update_player(
-        self, current_xuid: str, *, name: str, xuid: str
-    ) -> dict[str, str]:
-        """Update an existing player's gamertag and/or XUID within a transaction."""
+        self,
+        player_id: int,
+        *,
+        name: str,
+        xuid: str | None = None,
+        alias: str | None | Unset = UNSET,
+        notes: str | None | Unset = UNSET,
+    ) -> dict[str, Any]:
+        """Update an existing player's gamertag, XUID, alias, and/or notes within a transaction."""
         async with self.transaction() as session:
             return await self.player_repo.update_player(
-                session, current_xuid, name=name, xuid=xuid
+                session,
+                player_id,
+                name=name,
+                xuid=xuid,
+                alias=alias,
+                notes=notes,
             )
 
-    async def remove_players(self, xuids: list[str]) -> tuple[list[str], list[str]]:
-        """Remove players by XUID via player repository within a transaction."""
+    async def set_player_user(
+        self, player_id: int, user_id: int | None
+    ) -> dict[str, Any]:
+        """Link or unlink a BSM user on a player within a transaction."""
         async with self.transaction() as session:
-            return await self.player_repo.remove_players(session, xuids)
+            return await self.player_repo.set_player_user(session, player_id, user_id)
 
-    async def save_players(self, players_data: list[dict[str, str]]) -> int:
+    async def upsert_player_alias(
+        self, *, name: str, xuid: str | None = None, alias: str
+    ) -> None:
+        """Create or update a player's administrative alias within a transaction."""
+        async with self.transaction() as session:
+            await self.player_repo.upsert_player_alias(
+                session, name=name, xuid=xuid, alias=alias
+            )
+
+    async def remove_players(
+        self, player_ids: list[int]
+    ) -> tuple[list[str], list[str]]:
+        """Remove players by ID via player repository within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.remove_players(session, player_ids)
+
+    async def save_players(self, players_data: Sequence[Mapping[str, Any]]) -> int:
         """Save player data to the database via player repository within a transaction."""
         async with self.transaction() as session:
             res = await self.player_repo.save_players(session, players_data)
             return int(res)
 
-    async def get_all_players(self) -> list[dict[str, str]]:
-        """Return all known players from the database via player repository within a
-        transaction.
-        """
+    async def record_player_activity_batch(
+        self,
+        players_data: Sequence[Mapping[str, Any]],
+        server_timestamps: Mapping[str, datetime],
+    ) -> dict[str, str]:
+        """Persist player identity/activity updates and server last-player timestamps atomically."""
+        updated_servers: dict[str, str] = {}
+        async with self.transaction() as session:
+            if players_data:
+                await self.player_repo.save_players(session, players_data)
+            for server_name, seen_at in server_timestamps.items():
+                recorded = await self.server_repo.record_player_activity(
+                    session, server_name, seen_at
+                )
+                if recorded is not None:
+                    updated_servers[server_name] = recorded
+        return updated_servers
+
+    async def get_all_players(self) -> list[dict[str, Any]]:
+        """Return all known and pending players from the database within a transaction."""
         async with self.transaction() as session:
             res = await self.player_repo.get_all_players(session)
             return list(res)
+
+    async def get_player_by_id(self, player_id: int) -> dict[str, Any]:
+        """Return a single player by database ID within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_player_by_id(session, player_id)
+
+    async def get_aliases_for_players(
+        self,
+        *,
+        xuids: Iterable[str] = (),
+        names: Iterable[str] = (),
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Return ``(alias_by_xuid, alias_by_name_lower)`` for the given players."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_aliases_for_players(
+                session, xuids=xuids, names=names
+            )
+
+    async def get_player_custom_value(
+        self, player_id: int, key: str
+    ) -> tuple[bool, JsonValue]:
+        """Read a custom JSON dot-path key from a player within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_player_custom_value(
+                session, player_id, key
+            )
+
+    async def set_player_custom_value(
+        self, player_id: int, key: str, value: JsonValue
+    ) -> dict[str, JsonValue]:
+        """Write a custom JSON dot-path key on a player within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.set_player_custom_value(
+                session, player_id, key, value
+            )
+
+    async def delete_player_custom_value(
+        self, player_id: int, key: str
+    ) -> tuple[bool, dict[str, JsonValue]]:
+        """Delete a custom JSON dot-path key from a player within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.delete_player_custom_value(
+                session, player_id, key
+            )
 
     async def delete_server(self, state: AppState, server_name: str) -> None:
         """Serialize deletion with reload/flush and acknowledge only after commit."""

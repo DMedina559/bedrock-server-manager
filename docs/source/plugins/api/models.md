@@ -361,6 +361,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
     "ignoresPlayerLimit": {
       "default": false,
       "title": "Ignoresplayerlimit",
@@ -400,6 +412,19 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   "additionalProperties": false,
   "description": "Single player entry for allowlist batch addition.",
   "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
     "ignoresPlayerLimit": {
       "default": false,
       "title": "Ignoresplayerlimit",
@@ -1364,6 +1389,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
     "banned_at": {
       "anyOf": [
         {
@@ -1944,6 +1981,89 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "backup"
   ],
   "title": "CreateSnapshotResponse",
+  "type": "object"
+}
+```
+
+## DeletePlayerCustomValueRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Delete a custom dot-path key from a player's plugin metadata.",
+  "properties": {
+    "key": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Key",
+      "type": "string"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id",
+    "key"
+  ],
+  "title": "DeletePlayerCustomValueRequest",
+  "type": "object"
+}
+```
+
+## DeletePlayerCustomValueResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for deleting a player custom key.",
+  "properties": {
+    "custom": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Custom",
+      "type": "object"
+    },
+    "deleted": {
+      "title": "Deleted",
+      "type": "boolean"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "player_id",
+    "key",
+    "deleted"
+  ],
+  "title": "DeletePlayerCustomValueResponse",
   "type": "object"
 }
 ```
@@ -4053,7 +4173,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     },
     "players": {
       "items": {
-        "$ref": "#/$defs/PlayerInfo"
+        "$ref": "#/$defs/KnownPlayerInfo"
       },
       "title": "Players",
       "type": "array"
@@ -5411,6 +5531,142 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetPlayerCustomValueRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Read a custom dot-path key from a player's plugin metadata.",
+  "properties": {
+    "key": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Key",
+      "type": "string"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id",
+    "key"
+  ],
+  "title": "GetPlayerCustomValueRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerCustomValueResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for reading a player custom key.",
+  "properties": {
+    "found": {
+      "title": "Found",
+      "type": "boolean"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "value": {
+      "$ref": "#/$defs/JsonValue",
+      "default": null
+    }
+  },
+  "required": [
+    "player_id",
+    "key",
+    "found"
+  ],
+  "title": "GetPlayerCustomValueResponse",
+  "type": "object"
+}
+```
+
+## GetPlayerRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id"
+  ],
+  "title": "GetPlayerRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player": {
+      "$ref": "#/$defs/KnownPlayerInfo"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "player"
+  ],
+  "title": "GetPlayerResponse",
+  "type": "object"
+}
+```
+
 ## GetPluginSettingRequest
 
 ```json
@@ -6733,6 +6989,146 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 
 ```json
 {}
+```
+
+## KnownPlayerInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Full known or pending player directory record.",
+  "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
+    "custom": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Custom",
+      "type": "object"
+    },
+    "first_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "First Seen At"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "is_online": {
+      "default": false,
+      "title": "Is Online",
+      "type": "boolean"
+    },
+    "last_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Seen At"
+    },
+    "last_server": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Server"
+    },
+    "linked_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Linked Username"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Notes"
+    },
+    "online_servers": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Online Servers",
+      "type": "array"
+    },
+    "user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "User Id"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "KnownPlayerInfo",
+  "type": "object"
+}
 ```
 
 ## LifecyclePhase
@@ -8102,26 +8498,59 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   "additionalProperties": false,
   "description": "Single player entry for adding or updating the global player database.",
   "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
     "name": {
       "minLength": 1,
       "pattern": ".*\\S.*",
       "title": "Name",
       "type": "string"
     },
-    "xuid": {
-      "examples": [
-        "2535412345678901"
+    "notes": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ],
-      "maxLength": 20,
-      "minLength": 1,
-      "pattern": "^\\d{1,20}$",
-      "title": "Xuid",
-      "type": "string"
+      "default": null,
+      "title": "Notes"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "examples": [
+            "2535412345678901"
+          ],
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^\\d{1,20}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
     }
   },
   "required": [
-    "name",
-    "xuid"
+    "name"
   ],
   "title": "PlayerPayload",
   "type": "object"
@@ -8134,6 +8563,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
     "name": {
       "title": "Name",
       "type": "string"
@@ -10032,20 +10473,19 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "players": {
-      "description": "List of player XUIDs to remove from the global player database.",
+    "player_ids": {
+      "description": "List of player IDs to remove from the global player database.",
       "items": {
-        "minLength": 1,
-        "pattern": ".*\\S.*",
-        "type": "string"
+        "minimum": 1,
+        "type": "integer"
       },
       "minItems": 1,
-      "title": "Players",
+      "title": "Player Ids",
       "type": "array"
     }
   },
   "required": [
-    "players"
+    "player_ids"
   ],
   "title": "RemovePlayersRequest",
   "type": "object"
@@ -11877,6 +12317,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Epoch"
     },
+    "last_player_activity_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Player Activity At"
+    },
     "name": {
       "title": "Name",
       "type": "string"
@@ -12079,6 +12531,87 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "SetPermissionsResponse",
+  "type": "object"
+}
+```
+
+## SetPlayerCustomValueRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "key": {
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "title": "Key",
+      "type": "string"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "value": {
+      "$ref": "#/$defs/JsonValue"
+    }
+  },
+  "required": [
+    "key",
+    "value",
+    "player_id"
+  ],
+  "title": "SetPlayerCustomValueRequest",
+  "type": "object"
+}
+```
+
+## SetPlayerCustomValueResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for writing a player custom key.",
+  "properties": {
+    "custom": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Custom",
+      "type": "object"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "player_id",
+    "key"
+  ],
+  "title": "SetPlayerCustomValueResponse",
   "type": "object"
 }
 ```
@@ -13143,11 +13676,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
-    "current_xuid": {
-      "minLength": 1,
-      "pattern": ".*\\S.*",
-      "title": "Current Xuid",
-      "type": "string"
+    "alias": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
     },
     "name": {
       "minLength": 1,
@@ -13155,21 +13695,46 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Name",
       "type": "string"
     },
-    "xuid": {
-      "examples": [
-        "2535412345678901"
+    "notes": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ],
-      "maxLength": 20,
-      "minLength": 1,
-      "pattern": "^\\d{1,20}$",
-      "title": "Xuid",
-      "type": "string"
+      "default": null,
+      "title": "Notes"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "examples": [
+            "2535412345678901"
+          ],
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^\\d{1,20}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
     }
   },
   "required": [
     "name",
-    "xuid",
-    "current_xuid"
+    "player_id"
   ],
   "title": "UpdatePlayerRequest",
   "type": "object"
@@ -13196,7 +13761,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Message"
     },
     "player": {
-      "$ref": "#/$defs/PlayerInfo"
+      "$ref": "#/$defs/KnownPlayerInfo"
     },
     "status": {
       "const": "success",

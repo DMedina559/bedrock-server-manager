@@ -1218,7 +1218,7 @@ class AppContext:
 
         writer = getattr(self, "_player_identity_writer", None)
         if writer is None:
-            writer = PlayerIdentityWriter(self.storage)
+            writer = PlayerIdentityWriter(self.storage, self._state)
             self._player_identity_writer = writer
         return writer
 
