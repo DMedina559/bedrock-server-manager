@@ -100,4 +100,21 @@ Allowlist, permission, and ban endpoints accept typed `players` arrays and retur
 
 Negotiate the target version via `GET /api/versions` and regenerate generated clients from `/api/v1/openapi.json` after contract changes. Verify request names, nullable fields, response models, and error handling against the installed backend. Plugin-defined routes are mounted under `/api/v1/ext/{plugin_id}/...` and define their own contracts and authentication requirements.
 
+### Transitional compatibility (4.2.x)
+
+Throughout the `4.2.x` release cycle, BSM provides an isolated transitional compatibility layer (`LegacyApiCompatMiddleware`) so existing unversioned clients keep working while migrating to `/api/v1`:
+
+| Request | Behavior |
+|---|---|
+| `/api/v1/servers` | Canonical explicit `v1` |
+| `/api/servers` | Implicit `v1` alias (deprecated; emits `X-BSM-API-Version: v1`, RFC 9745 `Deprecation`, and `Link: <...>; rel="successor-version"`) |
+| `/api/openapi.json` | Deprecated alias to `/api/v1/openapi.json` |
+| `/auth/*` (e.g. `/auth/token`, `/auth/logout`, `/auth/passkey/*`) | Deprecated alias to `/api/v1/auth/*` |
+| `/audit-log/*` | Deprecated alias to `/api/v1/audit-log/*` |
+| `/ws` | Deprecated alias to `/api/v1/ws` |
+| `/api/v2/servers` (unmounted version) | Explicitly rejected (`404`, `error.code="not_found"`, `error.details.reason="unsupported_api_version"`); never falls back to `v1` |
+
+- Unspecified versions always resolve to **`v1` (never `latest`)**, even if `v2` is introduced before the transitional layer is removed in `4.3.0+`.
+- Legacy routes are excluded from `/api/v1/openapi.json` and pass through the exact same authentication, CSRF/Origin checks, body/upload limits, permissions, and handlers as explicit `/api/v1/*` requests.
+
 Use [WebSockets](websockets.md) (`/api/v1/ws`) for live notifications; use HTTP state reads to reconcile after reconnecting.

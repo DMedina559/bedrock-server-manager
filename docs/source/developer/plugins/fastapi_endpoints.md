@@ -59,7 +59,7 @@ appears in `/api/v1/openapi.json` and `/docs`.
 ## Route prefix rules and migrating legacy routers
 
 - **Relative paths only:** Plugin routers must omit core prefixes (`/api`, `/auth`, `/audit-log`, `/ws`, `/docs`, `/app`, `/static`, `/themes`, `/image`) as well as path traversal (`..`), double slashes (`//`), backslashes, query/fragment characters, and control characters.
-- **Migrating pre-v1 plugins:** Legacy plugins that previously mounted `APIRouter(prefix="/api/my_plugin")` pass the legacy `plugin_api_version` check on `1.x` but **fail router activation** with `status="ERROR"` and a clear error message. Update them to:
+- **Migrating pre-v1 plugins (4.2.x transitional support):** During the `4.2.x` cycle, legacy plugins that **omit** `plugin_api_version` and register a non-colliding `APIRouter(prefix="/api/<slug>")` are temporarily normalized at load time: core logs a single deprecation warning, strips `/api/<slug>` to mount the routes under `/api/v1/ext/<plugin_id>/...`, and registers a deprecated `/api/<slug>` → `/api/v1/ext/<plugin_id>` runtime alias (emitting RFC 9745 `Deprecation` and `Link` headers). Legacy routers attempting to claim core-owned prefixes (`/api/auth`, `/api/servers`, `/api/plugins`, etc.) or unsafe/traversal paths are still rejected, and plugins that explicitly declare `plugin_api_version` must use relative routers immediately. Update plugins before `4.3.0` to:
   1. Declare `plugin_api_version = ">=1.0,<2.0"` on the `PluginBase` subclass.
   2. Replace `APIRouter(prefix="/api/...")` with `self.create_router(tags=[...])` (or an optional relative sub-prefix such as `prefix="/admin"`).
   3. Replace hardcoded `"/api/..."` action URLs in Native JSON UI responses with `f"{self.api_prefix}/..."`.

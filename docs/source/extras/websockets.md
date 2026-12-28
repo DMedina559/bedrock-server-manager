@@ -4,7 +4,7 @@ BSM exposes a single multiplexed WebSocket endpoint at `/api/v1/ws` for live ser
 
 ## Connecting and authenticating
 
-1. Open a WebSocket connection to `ws://<host>:<port>/api/v1/ws` (or `wss://<host>/api/v1/ws` behind TLS). Clients can discover the active WebSocket URL via `GET /api/versions`.
+1. Open a WebSocket connection to `ws://<host>:<port>/api/v1/ws` (or `wss://<host>/api/v1/ws` behind TLS). Clients can discover the active WebSocket URL via `GET /api/versions`. *(During the 4.2.x release cycle, the historical `/ws` path remains accepted as a deprecated compatibility alias to `/api/v1/ws`.)*
 2. Authenticate on the **first message** within **5 seconds** of connecting (otherwise the connection is closed with code `1008`):
    - **Bearer / integration token (`bsm_it_...`):**
      ```json
