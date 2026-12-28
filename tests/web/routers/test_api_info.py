@@ -17,30 +17,82 @@ async def test_server_status_and_listing_follow_real_process(
 
 
 async def test_player_endpoints_use_persistent_database(
-    admin_auth_client, app_context, real_bedrock_server
+    admin_auth_client, app_context, real_bedrock_server, test_user
 ):
     response = await admin_auth_client.post(
-        "/api/players/add", json={"players": [{"name": "Steve", "xuid": "1234"}]}
+        "/api/players/add",
+        json={
+            "players": [
+                {
+                    "name": "Steve",
+                    "xuid": "1234",
+                    "alias": "Stevie",
+                    "notes": "Admin note",
+                },
+                {"name": "PendingFriend", "alias": "Pat"},
+            ]
+        },
     )
     assert response.status_code == 200
     assert response.json()["status"] == "success"
-    assert response.json()["applied"] == ["1234"]
+    assert response.json()["applied"] == ["1234", "PendingFriend"]
     assert response.json()["skipped"] == []
 
-    # Update player gamertag and XUID via PUT /api/players/{xuid}
+    listed = (await admin_auth_client.get("/api/players/get")).json()["players"]
+    steve = next(p for p in listed if p["name"] == "Steve")
+    assert steve["alias"] == "Stevie"
+    assert steve["notes"] == "Admin note"
+    assert steve["custom"] == {}
+
+    # Update player gamertag, XUID, alias, and notes via PUT /api/players/{player_id}
     update_resp = await admin_auth_client.put(
-        "/api/players/1234",
-        json={"name": "SteveUpdated", "xuid": "2535412345678901"},
+        f"/api/players/{steve['id']}",
+        json={
+            "name": "SteveUpdated",
+            "xuid": "2535412345678901",
+            "alias": "Steve2",
+            "notes": "Updated note",
+        },
     )
     assert update_resp.status_code == 200
-    assert update_resp.json()["player"] == {
-        "name": "SteveUpdated",
-        "xuid": "2535412345678901",
-    }
+    updated_player = update_resp.json()["player"]
+    assert updated_player["id"] == steve["id"]
+    assert updated_player["name"] == "SteveUpdated"
+    assert updated_player["xuid"] == "2535412345678901"
+    assert updated_player["alias"] == "Steve2"
+    assert updated_player["notes"] == "Updated note"
+
+    # Link BSM user via PUT /api/players/{player_id}/user
+    link_resp = await admin_auth_client.put(
+        f"/api/players/{steve['id']}/user",
+        json={"user_id": test_user.id},
+    )
+    assert link_resp.status_code == 200
+    assert link_resp.json()["player"]["user_id"] == test_user.id
+    assert link_resp.json()["player"]["linked_username"] == test_user.username
+
+    # Custom JSON endpoints
+    custom_put = await admin_auth_client.put(
+        f"/api/players/{steve['id']}/custom",
+        json={"key": "demo.points", "value": 42},
+    )
+    assert custom_put.status_code == 200
+    assert custom_put.json()["custom"] == {"demo": {"points": 42}}
+    custom_get = await admin_auth_client.get(
+        f"/api/players/{steve['id']}/custom/demo.points"
+    )
+    assert custom_get.status_code == 200
+    assert custom_get.json()["found"] is True
+    assert custom_get.json()["value"] == 42
+    custom_del = await admin_auth_client.delete(
+        f"/api/players/{steve['id']}/custom/demo.points"
+    )
+    assert custom_del.status_code == 200
+    assert custom_del.json()["deleted"] is True
 
     # Invalid non-uint64 XUID is rejected with 422
     bad_xuid_resp = await admin_auth_client.put(
-        "/api/players/2535412345678901",
+        f"/api/players/{steve['id']}",
         json={"name": "SteveUpdated", "xuid": "not-a-number"},
     )
     assert bad_xuid_resp.status_code == 422
@@ -52,25 +104,29 @@ async def test_player_endpoints_use_persistent_database(
     await app_context.reload()
     response = await admin_auth_client.get("/api/players/get")
     assert response.status_code == 200
-    assert {player["name"] for player in response.json()["players"]} == {
+    all_players = response.json()["players"]
+    assert {player["name"] for player in all_players} == {
         "SteveUpdated",
+        "PendingFriend",
         "Alex",
     }
+    alex = next(p for p in all_players if p["name"] == "Alex")
 
     # Remove player via DELETE /api/players/remove
     del_resp = await admin_auth_client.request(
         "DELETE",
         "/api/players/remove",
-        json={"players": ["5678", "missing-xuid"]},
+        json={"player_ids": [alex["id"], 999999]},
     )
     assert del_resp.status_code == 200
     assert del_resp.json()["status"] == "partial"
-    assert del_resp.json()["applied"] == ["5678"]
-    assert del_resp.json()["skipped"] == ["missing-xuid"]
+    assert del_resp.json()["applied"] == [str(alex["id"])]
+    assert del_resp.json()["skipped"] == ["999999"]
 
     after_del = await admin_auth_client.get("/api/players/get")
     assert {player["name"] for player in after_del.json()["players"]} == {
-        "SteveUpdated"
+        "SteveUpdated",
+        "PendingFriend",
     }
 
 
@@ -108,3 +164,82 @@ async def test_information_endpoints_enforce_roles(request_client, test_user):
 async def test_unknown_server_validation(request_client, test_user):
     async with request_client(test_user) as client:
         assert (await client.get("/api/server/missing/validate")).status_code == 404
+
+
+async def test_player_metadata_rbac_and_allowlist_alias_privacy(
+    request_client,
+    admin_auth_client,
+    app_context,
+    real_bedrock_server,
+    test_user,
+    db_session,
+    password_hashes,
+):
+    from bedrock_server_manager.db.models import User as UserModel
+
+    mod = UserModel(
+        username="mod_tester",
+        hashed_password=password_hashes["user"],
+        role="moderator",
+        is_active=True,
+    )
+    db_session.add(mod)
+    await db_session.commit()
+    await app_context.reload()
+    await admin_auth_client.post(
+        "/api/players/add",
+        json={
+            "players": [
+                {
+                    "name": "PrivatePlayer",
+                    "xuid": "2535400000000111",
+                    "alias": "Taylor",
+                    "notes": "Sensitive internal note",
+                }
+            ]
+        },
+    )
+    player_id = (await admin_auth_client.get("/api/players/get")).json()["players"][0][
+        "id"
+    ]
+    await admin_auth_client.post(
+        f"/api/server/{real_bedrock_server.server_name}/allowlist/add",
+        json={"players": [{"name": "PrivatePlayer", "xuid": "2535400000000111"}]},
+    )
+
+    # Moderators cannot link BSM users to players (requires users:manage)
+    async with request_client(mod) as mod_client:
+        assert (
+            await mod_client.put(
+                f"/api/players/{player_id}/user", json={"user_id": test_user.id}
+            )
+        ).status_code == 403
+
+        # Allowlist GET includes alias only, never notes/user_id/custom
+        allowlist_resp = await mod_client.get(
+            f"/api/server/{real_bedrock_server.server_name}/allowlist/get"
+        )
+        assert allowlist_resp.status_code == 200
+        entry = allowlist_resp.json()["players"][0]
+        assert entry["alias"] == "Taylor"
+        assert "notes" not in entry
+        assert "user_id" not in entry
+        assert "custom" not in entry
+
+    # Regular users see ServerSummary.players without alias or notes
+    from bedrock_server_manager.state.models import RuntimePlayer
+
+    app_context.state.runtime.update_server_runtime(
+        real_bedrock_server.server_name,
+        running=True,
+        phase="RUNNING",
+        generation="test-gen",
+        players_online=1,
+        players=[RuntimePlayer(name="PrivatePlayer", xuid="2535400000000111")],
+    )
+    async with request_client(test_user) as user_client:
+        servers_resp = await user_client.get("/api/servers")
+        assert servers_resp.status_code == 200
+        srv = servers_resp.json()["servers"][0]
+        assert "last_player_activity_at" in srv
+        assert srv["players"] == [{"name": "PrivatePlayer", "xuid": "2535400000000111"}]
