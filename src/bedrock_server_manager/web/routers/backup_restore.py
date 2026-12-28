@@ -60,7 +60,7 @@ router = APIRouter(tags=["Backup & Restore"])
 
 # --- API Routes ---
 @router.put(
-    "/api/server/{server_name}/backups/prune",
+    "/server/{server_name}/backups/prune",
     operation_id="prune_backups",
     response_model=TaskAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
@@ -115,7 +115,7 @@ async def _accepted(context, user, function, request) -> TaskAcceptedResponse:
 
 
 @router.get(
-    "/api/server/{server_name}/backups",
+    "/server/{server_name}/backups",
     operation_id="list_server_snapshots",
     response_model=ListSnapshotsResponse,
 )
@@ -133,7 +133,7 @@ async def get_snapshots(
 
 
 @router.post(
-    "/api/server/{server_name}/backups",
+    "/server/{server_name}/backups",
     operation_id="create_server_snapshot",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -156,7 +156,7 @@ async def post_snapshot(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/inspect",
+    "/server/{server_name}/backups/{backup_id}/inspect",
     operation_id="inspect_server_snapshot",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -180,7 +180,7 @@ async def post_inspect(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/plan",
+    "/server/{server_name}/backups/{backup_id}/plan",
     operation_id="plan_snapshot_restore",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -204,7 +204,7 @@ async def post_plan(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/restore",
+    "/server/{server_name}/backups/{backup_id}/restore",
     operation_id="restore_server_snapshot",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -228,7 +228,7 @@ async def post_snapshot_restore(
 
 
 @router.delete(
-    "/api/server/{server_name}/backups/{backup_id}",
+    "/server/{server_name}/backups/{backup_id}",
     operation_id="delete_server_snapshot",
     response_model=ManageSnapshotResponse,
 )
@@ -248,7 +248,7 @@ async def delete_snapshot(
 
 
 @router.get(
-    "/api/server/{server_name}/backups/{backup_id}/download",
+    "/server/{server_name}/backups/{backup_id}/download",
     operation_id="download_server_snapshot",
     response_class=StreamingResponse,
     responses={
@@ -289,7 +289,7 @@ async def download_snapshot(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/import",
+    "/server/{server_name}/backups/import",
     operation_id="import_server_snapshot",
     response_model=ListSnapshotsResponse,
 )
@@ -314,7 +314,7 @@ async def import_snapshot(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/export",
+    "/server/{server_name}/backups/{backup_id}/export",
     operation_id="export_decrypted_snapshot",
     response_class=StreamingResponse,
     responses={
@@ -360,7 +360,7 @@ async def export_snapshot(
 
 
 @router.get(
-    "/api/server/{server_name}/backups/recovery",
+    "/server/{server_name}/backups/recovery",
     operation_id="get_restore_recovery",
     response_model=RestoreRecoveryResponse,
 )
@@ -378,7 +378,7 @@ async def get_recovery(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/recovery",
+    "/server/{server_name}/backups/recovery",
     operation_id="recover_server_backup",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -400,7 +400,7 @@ async def retry_recovery(
 
 
 @router.get(
-    "/api/server/{server_name}/backups/health",
+    "/server/{server_name}/backups/health",
     operation_id="get_backup_health",
     response_model=BackupHealthResponse,
 )
@@ -418,7 +418,7 @@ async def backup_health(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/manage",
+    "/server/{server_name}/backups/{backup_id}/manage",
     operation_id="manage_server_snapshot",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -442,7 +442,7 @@ async def manage_snapshot(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/prepare-copy",
+    "/server/{server_name}/backups/{backup_id}/prepare-copy",
     operation_id="prepare_backup_copy",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -466,7 +466,7 @@ async def prepare_backup_copy(
 
 
 @router.post(
-    "/api/server/{server_name}/backups/{backup_id}/dry-run",
+    "/server/{server_name}/backups/{backup_id}/dry-run",
     operation_id="dry_run_server_restore",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -490,7 +490,7 @@ async def dry_run_restore(
 
 
 @router.post(
-    "/api/server/{server_name}/backup-destinations/{destination}/cleanup",
+    "/server/{server_name}/backup-destinations/{destination}/cleanup",
     operation_id="cleanup_backup_destination",
     response_model=TaskAcceptedResponse,
     status_code=202,
@@ -516,7 +516,7 @@ async def cleanup_destination(
 
 
 @router.get(
-    "/api/server/{server_name}/backups/report",
+    "/server/{server_name}/backups/report",
     operation_id="download_backup_recovery_report",
     response_model=RecoveryReportResponse,
 )

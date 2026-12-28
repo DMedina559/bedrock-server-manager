@@ -20,6 +20,7 @@ class AutoupdatePlugin(PluginBase):
     """
 
     version = "1.4.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = [PluginScope.SERVERS_INSTALL, PluginScope.SERVERS_READ]
     description = "Automatically updates a server to the latest version before it starts. This plugin checks for a server-specific `autoupdate: true` setting in its configuration."
     author = "dmedina559"

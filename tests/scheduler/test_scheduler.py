@@ -120,7 +120,7 @@ async def test_legacy_backup_schedules_setting_is_retired(
 async def test_scheduler_endpoints_are_admin_only(
     admin_auth_client, auth_client, unauth_client, populated_server
 ):
-    path = "/api/scheduler/schedules"
+    path = "/api/v1/scheduler/schedules"
     assert (await unauth_client.get(path)).status_code == 401
     assert (await auth_client.get(path)).status_code == 403
     config = {
@@ -257,7 +257,7 @@ async def test_save_complete_browser_backup_schedule(
     admin_auth_client, populated_server
 ):
     legacy = await admin_auth_client.put(
-        "/api/scheduler/schedules/backup-legacy",
+        "/api/v1/scheduler/schedules/backup-legacy",
         json={
             "task": "backup",
             "server_name": populated_server.server_name,
@@ -272,7 +272,7 @@ async def test_save_complete_browser_backup_schedule(
     )
     assert legacy.status_code == 422
     response = await admin_auth_client.put(
-        "/api/scheduler/schedules/backup-test",
+        "/api/v1/scheduler/schedules/backup-test",
         json={
             "task": "backup:create",
             "server_name": populated_server.server_name,
@@ -315,12 +315,12 @@ async def test_browser_schedule_works_without_iana_database(
             "options": {},
         }
         response = await admin_auth_client.put(
-            "/api/scheduler/schedules/backup-test", json=payload
+            "/api/v1/scheduler/schedules/backup-test", json=payload
         )
         assert response.status_code == 200, response.text
         moment = datetime(2026, 10, 26, tzinfo=timezone.utc)
         assert occurrences(payload, populated_server.server_name, moment)
-        listed = await admin_auth_client.get("/api/scheduler/schedules")
+        listed = await admin_auth_client.get("/api/v1/scheduler/schedules")
         assert listed.status_code == 200, listed.text
         assert listed.json()["schedules"][0]["configuration"]["timezone"] == zone
         from bedrock_server_manager.state.settings import BackupSchedule

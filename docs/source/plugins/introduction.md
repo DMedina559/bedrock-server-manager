@@ -7,13 +7,14 @@ Plugins run in BSM's process and can access host resources. Review their source,
 Place the plugin's Python file (`<plugin_name>.py`) or package directory (`<plugin_name>/__init__.py`) in `<data_dir>/plugins/` (configurable via `paths.plugins`). Follow the plugin author's installation instructions for any third-party Python packages, installing them into the same Python environment and OS account as BSM.
 
 * **Discovery rules:** BSM scans `<data_dir>/plugins/` (plus its own bundled plugins). Files or folders starting with `_` or `.`, symlinked plugin entries that fail path checks, and classes without a valid `version` attribute are ignored. The names `public`, `shared`, `private`, and `credentials` are reserved by the plugin file storage system and cannot be loaded as plugins or used for plugin storage.
+* **Plugin API compatibility:** Plugins declare `plugin_api_version` (e.g. `">=1.0,<2.0"`) targeting core's `PLUGIN_API_VERSION`. Plugins omitting `plugin_api_version` run in `legacy_deprecated` compatibility mode on `1.x`. Plugins whose specifier does not match core are marked `INCOMPATIBLE` and blocked from loading or installation; plugins that fail to import before inspection report `ERROR` with `unknown` compatibility.
 * **Code vs. persistent data:** Plugin source code lives in `<data_dir>/plugins/`. Runtime plugin state lives separately in the database (`plugins` and `plugin_settings` tables) and under dedicated persistent file roots:
   * **Private plugin data:** `<config_dir>/plugins/<plugin_name>/` (isolated per plugin). Plugins access this directory via `await self.api.runtime.get_plugin_data_path()`, `read_plugin_file()`, `write_plugin_file()`, `delete_plugin_file()`, `list_plugin_files()`, `plugin_file_exists()`, and `stat_plugin_file()`. No special filesystem permissions are required.
   * **Shared public plugin data:** `<config_dir>/plugins/public/` (shared cross-plugin artifacts or static web assets).
   * **Plugin credentials:** `<config_dir>/credentials/plugins/<plugin_name>/` (OS-protected per-plugin secrets accessed via `scope="credentials"` on `self.api.runtime` file helpers; retained on uninstall unless explicitly purged).
   See [Plugin Settings and Storage](../developer/plugins/settings.md) for code examples and storage scopes.
 
-Refresh discovery (**Reload Plugins** in the Web UI or `PUT /api/plugins/reload`) or restart the manager, then inspect the **Manage Plugins** view. Confirm the plugin's internal name, version, and status before enabling it. Newly discovered third-party plugins start disabled until you enable them.
+Refresh discovery (**Reload Plugins** in the Web UI or `PUT /api/v1/plugins/reload`) or restart the manager, then inspect the **Manage Plugins** view. Confirm the plugin's internal name, version, API compatibility, and status before enabling it. Newly discovered third-party plugins start disabled until you enable them.
 
 ```{figure} ../../images/web_manage_plugins.png
 :alt: Plugin Management showing plugin cards, loaded status, filtering and reload controls

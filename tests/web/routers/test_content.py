@@ -22,7 +22,7 @@ async def test_content_upload_download_delete_lifecycle(admin_auth_client, app_c
 
     # Upload .mcworld -> worlds
     up_world = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": ("demo.mcworld", world_zip, "application/octet-stream")},
     )
     assert up_world.status_code == 200, up_world.text
@@ -31,24 +31,24 @@ async def test_content_upload_download_delete_lifecycle(admin_auth_client, app_c
 
     # Upload .mcpack -> addons
     up_addon = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": ("pack.mcpack", addon_zip, "application/octet-stream")},
     )
     assert up_addon.status_code == 200, up_addon.text
     assert up_addon.json()["category"] == "addons"
 
     # Download both and verify Cache-Control: no-store
-    dl = await admin_auth_client.get("/api/content/worlds/demo.mcworld/download")
+    dl = await admin_auth_client.get("/api/v1/content/worlds/demo.mcworld/download")
     assert dl.status_code == 200
     assert dl.headers.get("cache-control") == "no-store"
     assert dl.content == world_zip
 
     # Delete and verify 404 afterwards
-    deleted = await admin_auth_client.delete("/api/content/worlds/demo.mcworld")
+    deleted = await admin_auth_client.delete("/api/v1/content/worlds/demo.mcworld")
     assert deleted.status_code == 200
     assert deleted.json()["status"] == "success"
     assert (
-        await admin_auth_client.get("/api/content/worlds/demo.mcworld/download")
+        await admin_auth_client.get("/api/v1/content/worlds/demo.mcworld/download")
     ).status_code == 404
 
 
@@ -67,7 +67,7 @@ async def test_content_upload_rejects_invalid_inputs(
     admin_auth_client, filename, payload
 ):
     resp = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": (filename, payload, "application/octet-stream")},
     )
     assert resp.status_code == 400
@@ -77,18 +77,18 @@ async def test_content_upload_accepts_common_mcpack_punctuation(admin_auth_clien
     addon_zip = _zip_bytes({"manifest.json": b"{}"})
     filename = "Actions & Stuff (1.4) [Beta]+1.mcpack"
     up = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": (filename, addon_zip, "application/octet-stream")},
     )
     assert up.status_code == 200, up.text
     assert up.json()["filename"] == filename
     assert up.json()["category"] == "addons"
 
-    dl = await admin_auth_client.get(f"/api/content/addons/{filename}/download")
+    dl = await admin_auth_client.get(f"/api/v1/content/addons/{filename}/download")
     assert dl.status_code == 200
     assert dl.content == addon_zip
 
-    deleted = await admin_auth_client.delete(f"/api/content/addons/{filename}")
+    deleted = await admin_auth_client.delete(f"/api/v1/content/addons/{filename}")
     assert deleted.status_code == 200
 
 
@@ -96,14 +96,14 @@ async def test_content_download_and_delete_reject_invalid_and_missing(
     admin_auth_client, app_context, tmp_path
 ):
     assert (
-        await admin_auth_client.get("/api/content/worlds/missing.mcworld/download")
+        await admin_auth_client.get("/api/v1/content/worlds/missing.mcworld/download")
     ).status_code == 404
     assert (
-        await admin_auth_client.get("/api/content/worlds/bad$name.mcworld/download")
+        await admin_auth_client.get("/api/v1/content/worlds/bad$name.mcworld/download")
     ).status_code == 400
     assert (
         await admin_auth_client.post(
-            "/api/content/upload",
+            "/api/v1/content/upload",
             files={
                 "file": (
                     "evil.mcpack\n",
@@ -115,7 +115,7 @@ async def test_content_download_and_delete_reject_invalid_and_missing(
     ).status_code == 400
     assert (
         await admin_auth_client.post(
-            "/api/content/upload",
+            "/api/v1/content/upload",
             files={
                 "file": (
                     "CON.mcpack",
@@ -126,7 +126,7 @@ async def test_content_download_and_delete_reject_invalid_and_missing(
         )
     ).status_code == 400
     assert (
-        await admin_auth_client.delete("/api/content/addons/missing.mcpack")
+        await admin_auth_client.delete("/api/v1/content/addons/missing.mcpack")
     ).status_code == 404
 
     if os.name == "posix":
@@ -136,7 +136,9 @@ async def test_content_download_and_delete_reject_invalid_and_missing(
         outside.write_bytes(_zip_bytes({"level.dat": b"secret"}))
         link = content_dir / "linked.mcworld"
         link.symlink_to(outside)
-        res = await admin_auth_client.get("/api/content/worlds/linked.mcworld/download")
+        res = await admin_auth_client.get(
+            "/api/v1/content/worlds/linked.mcworld/download"
+        )
         assert res.status_code == 403
 
 
@@ -148,14 +150,14 @@ async def test_content_routes_enforce_permissions(
     payload = _zip_bytes({"level.dat": b"x"})
     assert (
         await client.post(
-            "/api/content/upload",
+            "/api/v1/content/upload",
             files={"file": ("u.mcworld", payload, "application/octet-stream")},
         )
     ).status_code == expected
     assert (
-        await client.delete("/api/content/worlds/u.mcworld")
+        await client.delete("/api/v1/content/worlds/u.mcworld")
     ).status_code == expected
     if not authenticated:
         assert (
-            await client.get("/api/content/worlds/u.mcworld/download")
+            await client.get("/api/v1/content/worlds/u.mcworld/download")
         ).status_code == 401

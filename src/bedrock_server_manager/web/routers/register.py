@@ -29,7 +29,7 @@ from ..security.authorization import PERSONAL_PERMISSIONS, current_authorization
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/register", tags=["Registration"])
+router = APIRouter(prefix="/register", tags=["Registration"])
 
 
 @router.post(

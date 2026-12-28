@@ -303,7 +303,7 @@ def test_unicode_key_file_rejects_oversized_utf8_bytes(tmp_path):
 async def test_jwt_rotation_revokes_sessions_and_invalidates_old_tokens(
     app_context, admin_auth_client
 ):
-    assert (await admin_auth_client.get("/api/credentials/host")).status_code == 200
+    assert (await admin_auth_client.get("/api/v1/credentials/host")).status_code == 200
 
     before = await app_context.credentials.jwt.metadata()
     assert before["configured"] is True
@@ -316,7 +316,7 @@ async def test_jwt_rotation_revokes_sessions_and_invalidates_old_tokens(
     assert rotated["sessions_revoked"] >= 1
 
     # Old JWT is now rejected with 401
-    assert (await admin_auth_client.get("/api/credentials/host")).status_code == 401
+    assert (await admin_auth_client.get("/api/v1/credentials/host")).status_code == 401
 
     # All LoginSessions marked revoked in DB
     async with app_context.storage.transaction() as session:
@@ -735,7 +735,7 @@ async def test_credential_event_is_registered_and_overview_is_fault_isolated(
 
     # External custom-event endpoint cannot spoof built-in event name
     spoof = await admin_auth_client.post(
-        "/api/plugins/trigger_event",
+        "/api/v1/plugins/trigger_event",
         json={"event_name": "after_plugin_credentials_update", "payload": {}},
     )
     assert spoof.status_code in (400, 403)
@@ -750,7 +750,7 @@ async def test_credential_event_is_registered_and_overview_is_fault_isolated(
     corrupt_dir.mkdir(parents=True, exist_ok=True)
     (corrupt_dir / "credentials.json").write_text("{not-valid-json", encoding="utf-8")
 
-    plugins_resp = await admin_auth_client.get("/api/credentials/plugins")
+    plugins_resp = await admin_auth_client.get("/api/v1/credentials/plugins")
     assert plugins_resp.status_code == 200
     by_id = {p["plugin_id"]: p for p in plugins_resp.json()["plugins"]}
     assert by_id["healthy_p"]["readiness"] == "unconfigured"
@@ -761,7 +761,7 @@ async def test_credential_event_is_registered_and_overview_is_fault_isolated(
     backup_key_path = Path(app_context.config_dir) / "credentials" / "backup.key"
     backup_key_path.parent.mkdir(parents=True, exist_ok=True)
     backup_key_path.write_text("CORRUPT-HEADER\n", encoding="utf-8")
-    host_resp = await admin_auth_client.get("/api/credentials/host")
+    host_resp = await admin_auth_client.get("/api/v1/credentials/host")
     assert host_resp.status_code == 200
     host_data = host_resp.json()
     assert host_data["jwt"]["configured"] is True
@@ -786,7 +786,7 @@ class BadUploadPlugin(PluginBase):
     credentials_model = BadCreds
 """
     resp = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={"file": ("bad_secret_bytes.py", bad_plugin, "text/x-python")},
     )
     assert resp.status_code == 400

@@ -175,7 +175,7 @@ async def test_setup_https_cookie_policy(app_context, trusted):
     transport = ASGITransport(app=create_web_app(app_context), client=(peer, 1234))
     async with AsyncClient(transport=transport, base_url="http://bsm.test") as client:
         response = await client.post(
-            "/api/setup/create-first-user",
+            "/api/v1/setup/create-first-user",
             json={"username": "admin", "password": "secure setup passphrase"},
             headers={
                 "X-Ingress-Path": "/ingress/token",
@@ -204,7 +204,7 @@ async def test_login_refresh_logout_proxy_cookie_policy(
     }
     async with AsyncClient(transport=transport, base_url="http://bsm.test") as client:
         login = await client.post(
-            "/auth/token",
+            "/api/v1/auth/token",
             data={"username": "testuser", "password": "testpassword"},
             headers=headers,
         )
@@ -215,8 +215,8 @@ async def test_login_refresh_logout_proxy_cookie_policy(
         client.cookies.clear()
         client.cookies.set("access_token_cookie", token)
         headers["X-CSRF-Token"] = login.headers["X-BSM-CSRF-Token"]
-        refresh = await client.post("/auth/reauth", headers=headers)
-        logout = await client.post("/auth/logout", headers=headers)
+        refresh = await client.post("/api/v1/auth/reauth", headers=headers)
+        logout = await client.post("/api/v1/auth/logout", headers=headers)
         for response in (login, refresh, logout):
             assert response.status_code == 200
             cookie = response.headers["set-cookie"]
@@ -281,7 +281,7 @@ async def test_registration_links_use_external_https_prefix(
         base_url="http://bsm.test",
     ) as client:
         response = await client.post(
-            "/api/register/generate-token", json={"role": "user"}, headers=headers
+            "/api/v1/register/generate-token", json={"role": "user"}, headers=headers
         )
         assert response.status_code == 200
         assert response.json()["registration_url"].startswith(
@@ -303,7 +303,7 @@ async def test_cors_policy_comes_from_database(app_context):
         ) as client:
             origin = allowed or "http://localhost:5173"
             response = await client.options(
-                "/api/setup/status",
+                "/api/v1/setup/status",
                 headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
             )
             assert response.status_code == (200 if allowed else 400)
@@ -311,7 +311,7 @@ async def test_cors_policy_comes_from_database(app_context):
             assert response.headers.get("access-control-allow-origin") == expected_acao
             if "*" not in origins:
                 legacy = await client.options(
-                    "/api/setup/status",
+                    "/api/v1/setup/status",
                     headers={
                         "Origin": "https://bootstrap.example",
                         "Access-Control-Request-Method": "GET",
@@ -322,11 +322,11 @@ async def test_cors_policy_comes_from_database(app_context):
 
 async def test_cors_setting_available_through_admin_api(admin_auth_client):
     response = await admin_auth_client.post(
-        "/api/settings/set",
+        "/api/v1/settings/set",
         json={"key": "web.cors_origins", "value": ["https://dashboard.example"]},
     )
     assert response.status_code == 200
-    settings = await admin_auth_client.get("/api/settings/get")
+    settings = await admin_auth_client.get("/api/v1/settings/get")
     assert settings.json()["settings"]["web"]["cors_origins"] == [
         "https://dashboard.example"
     ]
@@ -350,7 +350,7 @@ async def test_security_headers_allow_ingress_and_optional_report_policy(
         "web.csp_report_only", "default-src 'self'; connect-src 'self' wss: https:"
     )
     response = await unauth_client.get(
-        "/app/login", headers={"X-Ingress-Path": "/api/hassio_ingress/test"}
+        "/app/login", headers={"X-Ingress-Path": "/api/v1/hassio_ingress/test"}
     )
     assert response.status_code == 200
     assert (

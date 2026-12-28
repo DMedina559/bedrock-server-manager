@@ -15,7 +15,7 @@ async def test_http_world_import_export_and_reset(
     content.mkdir(parents=True, exist_ok=True)
     destination = content / "integration.mcworld"
     shutil.copy2(valid_mcworld_zip, destination)
-    base = f"/api/server/{real_bedrock_server.server_name}/world"
+    base = f"/api/v1/server/{real_bedrock_server.server_name}/world"
     response = await admin_auth_client.post(
         base + "/install", json={"filename": destination.name}
     )
@@ -49,7 +49,7 @@ async def test_world_import_rejects_unsafe_or_missing_content(
     admin_auth_client, real_bedrock_server, filename, expected_status
 ):
     response = await admin_auth_client.post(
-        f"/api/server/{real_bedrock_server.server_name}/world/install",
+        f"/api/v1/server/{real_bedrock_server.server_name}/world/install",
         json={"filename": filename},
     )
     assert response.status_code == expected_status
@@ -58,7 +58,7 @@ async def test_world_import_rejects_unsafe_or_missing_content(
 async def test_world_changes_require_admin(auth_client, real_bedrock_server):
     assert (
         await auth_client.post(
-            f"/api/server/{real_bedrock_server.server_name}/world/export"
+            f"/api/v1/server/{real_bedrock_server.server_name}/world/export"
         )
     ).status_code == 403
 
@@ -74,7 +74,7 @@ async def test_world_icon_is_served_from_actual_world(
     icon = world / "world_icon.jpeg"
     icon.write_bytes(b"integration icon")
     response = await admin_auth_client.get(
-        f"/api/server/{populated_server.server_name}/world/icon"
+        f"/api/v1/server/{populated_server.server_name}/world/icon"
     )
     assert response.status_code == 200
     assert response.content == icon.read_bytes()

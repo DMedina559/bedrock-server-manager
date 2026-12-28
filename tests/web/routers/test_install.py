@@ -11,11 +11,11 @@ async def test_http_custom_install_completes_and_registers_server(
     directory.mkdir(parents=True, exist_ok=True)
     archive = directory / custom_server_archive.name
     shutil.copyfile(custom_server_archive, archive)
-    response = await admin_auth_client.get("/api/downloads/list")
+    response = await admin_auth_client.get("/api/v1/downloads/list")
     assert response.status_code == 200
     assert archive.name in response.json()["custom_zips"]
     response = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         json={
             "server_name": "http_installed",
             "server_version": "CUSTOM",
@@ -26,13 +26,13 @@ async def test_http_custom_install_completes_and_registers_server(
     await wait_for_task(app_context, response.json()["task_id"])
     server = app_context.get_server("http_installed")
     assert await server.is_installed()
-    response = await admin_auth_client.get("/api/server/http_installed/summary")
+    response = await admin_auth_client.get("/api/v1/server/http_installed/summary")
     assert response.status_code == 200
     assert response.json()["name"] == "http_installed"
 
 
 async def test_download_listing_without_custom_directory(admin_auth_client):
-    response = await admin_auth_client.get("/api/downloads/list")
+    response = await admin_auth_client.get("/api/v1/downloads/list")
     assert response.status_code == 200
     assert response.json()["custom_zips"] == []
 
@@ -40,17 +40,17 @@ async def test_download_listing_without_custom_directory(admin_auth_client):
 async def test_install_requires_admin(unauth_client, auth_client):
     payload = {"server_name": "installed", "server_version": "LATEST"}
     assert (
-        await unauth_client.post("/api/server/install", json=payload)
+        await unauth_client.post("/api/v1/server/install", json=payload)
     ).status_code == 401
     assert (
-        await auth_client.post("/api/server/install", json=payload)
+        await auth_client.post("/api/v1/server/install", json=payload)
     ).status_code == 403
 
 
 @pytest.mark.parametrize("filename", ["../outside.zip", "/outside.zip"])
 async def test_custom_install_rejects_unsafe_paths(admin_auth_client, filename):
     response = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         json={
             "server_name": "installed",
             "server_version": "CUSTOM",
@@ -66,7 +66,7 @@ async def test_invalid_custom_path_preserves_existing_server(
     executable = Path(real_bedrock_server.paths.bedrock_executable_path)
     original = executable.read_bytes()
     response = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         json={
             "server_name": real_bedrock_server.server_name,
             "server_version": "CUSTOM",
@@ -84,7 +84,7 @@ async def test_missing_custom_archive_preserves_existing_server(
     executable = Path(real_bedrock_server.paths.bedrock_executable_path)
     original = executable.read_bytes()
     response = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         json={
             "server_name": real_bedrock_server.server_name,
             "server_version": "CUSTOM",
@@ -104,7 +104,7 @@ async def test_install_overwrite_requires_servers_delete_and_recent_interactive(
     from bedrock_server_manager.db.models import LoginSession
 
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={
             "name": "Install only",
             "permissions": ["servers:install", "servers:read"],
@@ -115,7 +115,7 @@ async def test_install_overwrite_requires_servers_delete_and_recent_interactive(
 
     # Overwriting an existing server with only servers:install is rejected (403)
     denied = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         headers=headers,
         json={
             "server_name": real_bedrock_server.server_name,
@@ -126,7 +126,7 @@ async def test_install_overwrite_requires_servers_delete_and_recent_interactive(
     assert denied.status_code == 403
 
     # Interactive session with stale verification is rejected on overwrite
-    account = (await admin_auth_client.get("/api/account")).json()
+    account = (await admin_auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as db:
         await db.execute(
             update(LoginSession)
@@ -134,7 +134,7 @@ async def test_install_overwrite_requires_servers_delete_and_recent_interactive(
             .values(verified_at=0)
         )
     stale = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         json={
             "server_name": real_bedrock_server.server_name,
             "server_version": "LATEST",
@@ -152,7 +152,7 @@ async def test_http_download_install_creates_runnable_persisted_server(
 ):
     name = "downloaded_" + version.lower()
     response = await admin_auth_client.post(
-        "/api/server/install", json={"server_name": name, "server_version": version}
+        "/api/v1/server/install", json={"server_name": name, "server_version": version}
     )
     assert response.status_code == 200
     await wait_for_task(app_context, response.json()["task_id"])
@@ -160,7 +160,7 @@ async def test_http_download_install_creates_runnable_persisted_server(
     server = app_context.get_server(name)
     assert await server.is_installed()
     assert await server.get_version() == expected
-    response = await admin_auth_client.post(f"/api/server/{name}/start")
+    response = await admin_auth_client.post(f"/api/v1/server/{name}/start")
     try:
         assert response.status_code == 200
         assert response.json()["outcome"] == "started"
@@ -188,7 +188,7 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
     archive_name = custom_server_archive.name
 
     uploaded = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         files={"file": (archive_name, archive_bytes, "application/zip")},
     )
     assert uploaded.status_code == 200, uploaded.text
@@ -199,7 +199,7 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
     assert body["detected_version"] == "1.26.45.1"
 
     # Listing returns both legacy custom_zips and structured items metadata.
-    listing = await admin_auth_client.get("/api/downloads/list")
+    listing = await admin_auth_client.get("/api/v1/downloads/list")
     assert listing.status_code == 200, listing.text
     list_body = listing.json()
     assert list_body["custom_zips"] == [archive_name]
@@ -211,14 +211,14 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
 
     # Re-uploading without overwrite=true returns 409 Conflict.
     conflict = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         files={"file": (archive_name, archive_bytes, "application/zip")},
     )
     assert conflict.status_code == 409
 
     # Re-uploading with overwrite=true succeeds.
     replaced = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         params={"overwrite": "true"},
         files={"file": (archive_name, archive_bytes, "application/zip")},
     )
@@ -226,7 +226,7 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
 
     # Install a server using the uploaded custom ZIP.
     installed = await admin_auth_client.post(
-        "/api/server/install",
+        "/api/v1/server/install",
         json={
             "server_name": "uploaded_custom",
             "server_version": "CUSTOM",
@@ -240,17 +240,17 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
     assert await server.get_version() == "1.26.45.1"
 
     # Delete the custom ZIP and verify removal.
-    deleted = await admin_auth_client.delete(f"/api/downloads/custom/{archive_name}")
+    deleted = await admin_auth_client.delete(f"/api/v1/downloads/custom/{archive_name}")
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["status"] == "success"
 
-    after_list = await admin_auth_client.get("/api/downloads/list")
+    after_list = await admin_auth_client.get("/api/v1/downloads/list")
     assert after_list.status_code == 200
     assert after_list.json()["custom_zips"] == []
     assert after_list.json()["items"] == []
 
     missing_delete = await admin_auth_client.delete(
-        f"/api/downloads/custom/{archive_name}"
+        f"/api/v1/downloads/custom/{archive_name}"
     )
     assert missing_delete.status_code == 404
 
@@ -297,7 +297,7 @@ async def test_custom_zip_upload_rejects_invalid_inputs(
     admin_auth_client, app_context, filename, payload
 ):
     response = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         files={"file": (filename, payload, "application/zip")},
     )
     assert response.status_code == 400, response.text
@@ -316,7 +316,7 @@ async def test_custom_zip_rejects_wrong_os_executable(admin_auth_client):
         {wrong_exe: b"binary", "server.properties": b"server-name=Test\n"}
     )
     response = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         files={"file": ("wrong-os-1.26.0.zip", payload, "application/zip")},
     )
     assert response.status_code == 400
@@ -329,10 +329,10 @@ async def test_custom_zip_symlink_and_invalid_delete_rejected(
     import os
 
     assert (
-        await admin_auth_client.delete("/api/downloads/custom/missing.zip")
+        await admin_auth_client.delete("/api/v1/downloads/custom/missing.zip")
     ).status_code == 404
     assert (
-        await admin_auth_client.delete("/api/downloads/custom/bad$name.zip")
+        await admin_auth_client.delete("/api/v1/downloads/custom/bad$name.zip")
     ).status_code == 400
 
     if os.name == "posix":
@@ -344,13 +344,13 @@ async def test_custom_zip_symlink_and_invalid_delete_rejected(
         link.symlink_to(outside)
 
         # Symlinks are omitted from listing.
-        listed = await admin_auth_client.get("/api/downloads/list")
+        listed = await admin_auth_client.get("/api/v1/downloads/list")
         assert listed.status_code == 200
         assert "linked.zip" not in listed.json()["custom_zips"]
 
         # Symlinks cannot be overwritten, deleted, or installed.
         up = await admin_auth_client.post(
-            "/api/downloads/custom/upload",
+            "/api/v1/downloads/custom/upload",
             params={"overwrite": "true"},
             files={
                 "file": (
@@ -362,12 +362,12 @@ async def test_custom_zip_symlink_and_invalid_delete_rejected(
         )
         assert up.status_code == 403
 
-        deleted = await admin_auth_client.delete("/api/downloads/custom/linked.zip")
+        deleted = await admin_auth_client.delete("/api/v1/downloads/custom/linked.zip")
         assert deleted.status_code == 403
         assert outside.exists()
 
         install = await admin_auth_client.post(
-            "/api/server/install",
+            "/api/v1/server/install",
             json={
                 "server_name": "symlink_install",
                 "server_version": "CUSTOM",
@@ -384,80 +384,80 @@ async def test_custom_zip_routes_enforce_permissions(
     archive_name = "perm-test-1.26.45.1.zip"
 
     # Unauthenticated -> 401
-    assert (await unauth_client.get("/api/downloads/list")).status_code == 401
+    assert (await unauth_client.get("/api/v1/downloads/list")).status_code == 401
     assert (
         await unauth_client.post(
-            "/api/downloads/custom/upload",
+            "/api/v1/downloads/custom/upload",
             files={"file": (archive_name, archive_bytes, "application/zip")},
         )
     ).status_code == 401
     assert (
-        await unauth_client.delete(f"/api/downloads/custom/{archive_name}")
+        await unauth_client.delete(f"/api/v1/downloads/custom/{archive_name}")
     ).status_code == 401
 
     # Regular user -> 403
-    assert (await auth_client.get("/api/downloads/list")).status_code == 403
+    assert (await auth_client.get("/api/v1/downloads/list")).status_code == 403
     assert (
         await auth_client.post(
-            "/api/downloads/custom/upload",
+            "/api/v1/downloads/custom/upload",
             files={"file": (archive_name, archive_bytes, "application/zip")},
         )
     ).status_code == 403
     assert (
-        await auth_client.delete(f"/api/downloads/custom/{archive_name}")
+        await auth_client.delete(f"/api/v1/downloads/custom/{archive_name}")
     ).status_code == 403
 
     # Scoped token with downloads:read cannot upload or delete.
     read_token = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Downloads Read Only", "permissions": ["downloads:read"]},
     )
     assert read_token.status_code == 201, read_token.text
     read_headers = {"Authorization": f"Bearer {read_token.json()['token']}"}
     assert (
-        await admin_auth_client.get("/api/downloads/list", headers=read_headers)
+        await admin_auth_client.get("/api/v1/downloads/list", headers=read_headers)
     ).status_code == 200
     assert (
         await admin_auth_client.post(
-            "/api/downloads/custom/upload",
+            "/api/v1/downloads/custom/upload",
             headers=read_headers,
             files={"file": (archive_name, archive_bytes, "application/zip")},
         )
     ).status_code == 403
     assert (
         await admin_auth_client.delete(
-            f"/api/downloads/custom/{archive_name}", headers=read_headers
+            f"/api/v1/downloads/custom/{archive_name}", headers=read_headers
         )
     ).status_code == 403
 
     # Scoped token with downloads:manage can upload, but cannot delete without downloads:delete.
     manage_token = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Downloads Manage", "permissions": ["downloads:manage"]},
     )
     assert manage_token.status_code == 201, manage_token.text
     manage_headers = {"Authorization": f"Bearer {manage_token.json()['token']}"}
     assert (
         await admin_auth_client.post(
-            "/api/downloads/custom/upload",
+            "/api/v1/downloads/custom/upload",
             headers=manage_headers,
             files={"file": (archive_name, archive_bytes, "application/zip")},
         )
     ).status_code == 200
     assert (
         await admin_auth_client.delete(
-            f"/api/downloads/custom/{archive_name}", headers=manage_headers
+            f"/api/v1/downloads/custom/{archive_name}", headers=manage_headers
         )
     ).status_code == 403
 
     delete_token = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Downloads Delete", "permissions": ["downloads:delete"]},
     )
     assert delete_token.status_code == 201, delete_token.text
     delete_headers = {"Authorization": f"Bearer {delete_token.json()['token']}"}
     assert (
         await admin_auth_client.delete(
-            f"/api/downloads/custom/{archive_name}", headers=delete_headers
+            f"/api/v1/downloads/custom/{archive_name}", headers=delete_headers
         )
     ).status_code == 200

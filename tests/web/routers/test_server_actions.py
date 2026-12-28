@@ -6,27 +6,31 @@ async def test_http_lifecycle_summary_roles_and_oracle_prevention(
     unauth_client, auth_client, admin_auth_client, real_bedrock_server
 ):
     name = real_bedrock_server.server_name
-    base = f"/api/server/{name}"
+    base = f"/api/v1/server/{name}"
 
     # Summary and missing server
     summary = await admin_auth_client.get(base + "/summary")
     assert summary.status_code == 200 and summary.json()["name"] == name
     assert (
-        await admin_auth_client.post("/api/server/missing/start")
+        await admin_auth_client.post("/api/v1/server/missing/start")
     ).status_code == 404
 
     # Role enforcement and server existence oracle prevention
     for target in (name, "definitely_nonexistent_server"):
         assert (
-            await unauth_client.get(f"/api/server/{target}/summary")
+            await unauth_client.get(f"/api/v1/server/{target}/summary")
         ).status_code == 401
         for action in ("start", "stop", "restart", "send_command"):
             payload = {"command": "list"} if action == "send_command" else {}
             assert (
-                await unauth_client.post(f"/api/server/{target}/{action}", json=payload)
+                await unauth_client.post(
+                    f"/api/v1/server/{target}/{action}", json=payload
+                )
             ).status_code == 401
             assert (
-                await auth_client.post(f"/api/server/{target}/{action}", json=payload)
+                await auth_client.post(
+                    f"/api/v1/server/{target}/{action}", json=payload
+                )
             ).status_code == 403
     assert not await real_bedrock_server.is_running()
 
@@ -68,7 +72,7 @@ async def test_dummy_player_events_and_delete_task(
     server = real_bedrock_server
     name = server.server_name
     await app_context.settings.set("monitoring.process_interval_sec", 1)
-    base = f"/api/server/{name}"
+    base = f"/api/v1/server/{name}"
     assert (await admin_auth_client.post(base + "/start")).status_code == 200
     manager = app_context.bedrock_process_manager
     manager.monitoring_task.cancel()
@@ -102,7 +106,7 @@ async def test_dummy_player_events_and_delete_task(
         await server.stop()
 
     # Delete task retains server identity
-    del_resp = await admin_auth_client.delete(f"/api/server/{name}/delete")
+    del_resp = await admin_auth_client.delete(f"/api/v1/server/{name}/delete")
     assert del_resp.status_code == 202
     task = await wait_for_task(app_context, del_resp.json()["task_id"])
     assert task.status == "completed"

@@ -4,18 +4,18 @@ In addition to uploading archives through the Web UI or HTTP API, you can place 
 
 | Directory | Files | HTTP upload endpoint |
 |---|---|---|
-| `<paths.content>/worlds/` | `.mcworld` world archives | `POST /api/content/upload` (`content:manage`) |
-| `<paths.content>/addons/` | `.mcpack` and `.mcaddon` archives | `POST /api/content/upload` (`content:manage`) |
-| `<paths.downloads>/custom/` | Custom Bedrock server `.zip` installers | `POST /api/downloads/custom/upload` (`downloads:manage`) |
+| `<paths.content>/worlds/` | `.mcworld` world archives | `POST /api/v1/content/upload` (`content:manage`) |
+| `<paths.content>/addons/` | `.mcpack` and `.mcaddon` archives | `POST /api/v1/content/upload` (`content:manage`) |
+| `<paths.downloads>/custom/` | Custom Bedrock server `.zip` installers | `POST /api/v1/downloads/custom/upload` (`downloads:manage`) |
 
 ```sh
 # Upload a world or addon to the content library
-curl -X POST http://127.0.0.1:11325/api/content/upload \
+curl -X POST http://127.0.0.1:11325/api/v1/content/upload \
   -H "Authorization: Bearer bsm_it_your_token" \
   -F "file=@my-pack.mcaddon"
 
 # Upload a custom Bedrock server installer ZIP
-curl -X POST "http://127.0.0.1:11325/api/downloads/custom/upload?overwrite=true" \
+curl -X POST "http://127.0.0.1:11325/api/v1/downloads/custom/upload?overwrite=true" \
   -H "Authorization: Bearer bsm_it_your_token" \
   -F "file=@bedrock-server-1.21.90.zip"
 ```

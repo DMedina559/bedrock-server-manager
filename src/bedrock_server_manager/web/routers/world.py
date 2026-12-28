@@ -36,7 +36,7 @@ STATIC_DIR = bsm_frontend.get_static_dir()
 
 
 @router.get(
-    "/api/content/worlds",
+    "/content/worlds",
     operation_id="list_available_worlds",
     response_model=ListAvailableWorldsResponse,
 )
@@ -60,7 +60,7 @@ async def get_worlds_list(
 
 
 @router.post(
-    "/api/server/{server_name}/world/install",
+    "/server/{server_name}/world/install",
     operation_id="install_world",
     response_model=TaskAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
@@ -106,7 +106,7 @@ async def post_world_install(
 
 
 @router.post(
-    "/api/server/{server_name}/world/export",
+    "/server/{server_name}/world/export",
     operation_id="export_world",
     response_model=TaskAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
@@ -139,7 +139,7 @@ async def post_world_export(
 
 
 @router.delete(
-    "/api/server/{server_name}/world/reset",
+    "/server/{server_name}/world/reset",
     operation_id="reset_world",
     response_model=TaskAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
@@ -172,7 +172,7 @@ async def delete_world_reset(
 
 
 @router.get(
-    "/api/server/{server_name}/world/icon",
+    "/server/{server_name}/world/icon",
     operation_id="get_world_icon",
     responses={
         200: {

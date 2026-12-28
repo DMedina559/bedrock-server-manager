@@ -44,7 +44,7 @@ from ..security.access_policy import Permission
 from ..security.authorization import server_collection
 
 router = APIRouter(
-    prefix="/api/logs",
+    prefix="/logs",
     tags=["Logs"],
     dependencies=[Depends(no_store)],
 )

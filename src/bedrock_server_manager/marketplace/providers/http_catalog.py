@@ -176,6 +176,11 @@ class HttpCatalogSourceProvider(MarketplaceSourceProvider):
                         if raw.get("min_bsm_version") is not None
                         else None
                     ),
+                    plugin_api_version=(
+                        str(raw["plugin_api_version"])
+                        if raw.get("plugin_api_version") is not None
+                        else None
+                    ),
                     permissions=(
                         [str(p) for p in perms] if isinstance(perms, list) else []
                     ),

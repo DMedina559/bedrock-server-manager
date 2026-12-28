@@ -30,15 +30,23 @@ from .server_actions import router as server_actions_router
 from .server_settings import router as server_settings_router
 from .settings import router as settings_router
 from .setup import router as setup_router
+from .system import health_probe_router
 from .system import router as system_router
 from .tasks import router as tasks_router
 from .themes import router as themes_router
 from .users import router as users_router
 from .util import router as util_router
+from .versions import router as versions_router
 from .websocket import router as websocket_router
 from .world import router as world_router
 
-all_routers = [
+root_routers = [
+    main_router,
+    versions_router,
+    health_probe_router,
+]
+
+v1_routers = [
     access_router,
     security_router,
     scheduler_router,
@@ -67,13 +75,17 @@ all_routers = [
     plugin_router,
     marketplace_router,
     tasks_router,
-    main_router,
     account_router,
     audit_log_router,
     server_settings_router,
     websocket_router,
     world_router,
     util_router,
+]
+
+all_routers = [
+    *root_routers,
+    *v1_routers,
 ]
 
 __all__ = [
@@ -90,6 +102,7 @@ __all__ = [
     "credentials_router",
     "diagnostics_router",
     "events_router",
+    "health_probe_router",
     "install_router",
     "logs_router",
     "main_router",
@@ -99,8 +112,10 @@ __all__ = [
     "plugin_router",
     "properties_router",
     "register_router",
+    "root_routers",
     "runtime_router",
     "scheduler_router",
+    "security_router",
     "server_actions_router",
     "server_settings_router",
     "settings_router",
@@ -110,6 +125,8 @@ __all__ = [
     "themes_router",
     "users_router",
     "util_router",
+    "v1_routers",
+    "versions_router",
     "websocket_router",
     "world_router",
 ]

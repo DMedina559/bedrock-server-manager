@@ -203,6 +203,11 @@ def _parse_github_manifest_items(
                     if raw.get("min_bsm_version") is not None
                     else None
                 ),
+                plugin_api_version=(
+                    str(raw["plugin_api_version"])
+                    if raw.get("plugin_api_version") is not None
+                    else None
+                ),
                 permissions=[str(p) for p in perms] if isinstance(perms, list) else [],
                 homepage=(
                     str(raw["homepage"]) if raw.get("homepage") is not None else None

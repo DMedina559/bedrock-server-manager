@@ -74,16 +74,16 @@ async def test_integration_token_scope_ceiling_secret_storage_and_legacy_isolati
     denied = await admin_auth_client.post("/_resource/alpha", headers=bearer)
     assert denied.status_code == 403
     assert 'error="insufficient_scope"' in denied.headers["WWW-Authenticate"]
-    for path in ("/_legacy", "/api/account/tokens", "/api/users/list"):
+    for path in ("/_legacy", "/api/v1/account/tokens", "/api/v1/users/list"):
         assert (await admin_auth_client.get(path, headers=bearer)).status_code == 403
     assert (
-        await admin_auth_client.post("/auth/reauth", headers=bearer)
+        await admin_auth_client.post("/api/v1/auth/reauth", headers=bearer)
     ).status_code == 403
-    account = (await admin_auth_client.get("/api/account", headers=bearer)).json()
+    account = (await admin_auth_client.get("/api/v1/account", headers=bearer)).json()
     assert account["credential_id"] == issued["credential"]["id"]
     assert account["permissions"] == ["account:read", "servers:read", "tasks:read"]
     assert set(account["server_permissions"]) == {access_servers["alpha"]}
-    listing = await admin_auth_client.get("/api/account/tokens")
+    listing = await admin_auth_client.get("/api/v1/account/tokens")
     assert issued["token"] not in listing.text
     assert "digest" not in listing.text
     async with app_context.storage.transaction() as session:
@@ -92,35 +92,35 @@ async def test_integration_token_scope_ceiling_secret_storage_and_legacy_isolati
         assert token.last_used_at is not None
     assert (
         await admin_auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {issued['token']}x"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {issued['token']}x"}
         )
     ).status_code == 401
 
 
 async def test_revoke_expire_and_role_ceiling(auth_client, app_context):
     forbidden = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Escalation", "permissions": ["users:manage"]},
     )
     assert forbidden.status_code in {403, 422}
     unknown = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Unknown", "permissions": ["not:registered"]},
     )
     assert unknown.status_code == 422
     issued = await issue(auth_client)
     bearer = {"Authorization": f"Bearer {issued['token']}"}
     assert (
-        await auth_client.delete(f"/api/account/tokens/{issued['credential']['id']}")
+        await auth_client.delete(f"/api/v1/account/tokens/{issued['credential']['id']}")
     ).status_code == 200
-    assert (await auth_client.get("/api/account", headers=bearer)).status_code == 401
+    assert (await auth_client.get("/api/v1/account", headers=bearer)).status_code == 401
     expired = await issue(auth_client)
     async with app_context.storage.transaction() as session:
         record = await session.get(IntegrationToken, expired["credential"]["id"])
         record.expires_at = int(time.time()) - 1
     assert (
         await auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {expired['token']}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {expired['token']}"}
         )
     ).status_code == 401
 
@@ -128,8 +128,8 @@ async def test_revoke_expire_and_role_ceiling(auth_client, app_context):
 async def test_assignments_filter_resources_and_do_not_elevate_roles(
     admin_auth_client, auth_client, test_user, access_servers, scoped_test_routes
 ):
-    path = f"/api/access/users/{test_user.id}/servers"
-    before = (await auth_client.get("/api/account")).json()["policy_revision"]
+    path = f"/api/v1/access/users/{test_user.id}/servers"
+    before = (await auth_client.get("/api/v1/account")).json()["policy_revision"]
     response = await admin_auth_client.put(
         path,
         json={
@@ -146,9 +146,9 @@ async def test_assignments_filter_resources_and_do_not_elevate_roles(
     assert (await auth_client.get("/_resource/alpha")).status_code == 200
     assert (await auth_client.get("/_resource/beta")).status_code == 403
     assert (await auth_client.post("/_resource/alpha")).status_code == 403
-    visible = (await auth_client.get("/api/access/servers")).json()
+    visible = (await auth_client.get("/api/v1/access/servers")).json()
     assert [server["name"] for server in visible] == ["alpha"]
-    account = (await auth_client.get("/api/account")).json()
+    account = (await auth_client.get("/api/v1/account")).json()
     assert account["policy_revision"] != before
     assert account["server_access"] == "assigned"
     assert (
@@ -168,7 +168,7 @@ async def test_server_deletion_never_transfers_grants_to_recreated_name(
     access_servers,
     scoped_test_routes,
 ):
-    path = f"/api/access/users/{test_user.id}/servers"
+    path = f"/api/v1/access/users/{test_user.id}/servers"
     assert (
         await admin_auth_client.put(
             path,
@@ -215,10 +215,10 @@ async def test_user_identity_reuse_does_not_transfer_token_or_new_session(
         )
     assert (
         await auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {issued['token']}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {issued['token']}"}
         )
     ).status_code == 401
-    assert (await auth_client.get("/api/account")).status_code == 401
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
 
 
 async def test_task_reads_do_not_cross_integration_credentials(
@@ -233,7 +233,7 @@ async def test_task_reads_do_not_cross_integration_credentials(
     user = UserResponse.model_validate(
         {
             key: value
-            for key, value in (await admin_auth_client.get("/api/account"))
+            for key, value in (await admin_auth_client.get("/api/v1/account"))
             .json()
             .items()
             if key in UserResponse.model_fields
@@ -255,13 +255,13 @@ async def test_task_reads_do_not_cross_integration_credentials(
         current_authorization.reset(ticket)
     assert (
         await admin_auth_client.get(
-            f"/api/tasks/status/{identifier}",
+            f"/api/v1/tasks/status/{identifier}",
             headers={"Authorization": f"Bearer {first['token']}"},
         )
     ).status_code == 200
     assert (
         await admin_auth_client.get(
-            f"/api/tasks/status/{identifier}",
+            f"/api/v1/tasks/status/{identifier}",
             headers={"Authorization": f"Bearer {second['token']}"},
         )
     ).status_code == 404
@@ -297,7 +297,7 @@ async def test_websocket_token_topics_and_revocation(
             await socket.send(json.dumps({"action": "subscribe", "topic": topic}))
             assert json.loads(await socket.recv())["status"] == expected
         await admin_auth_client.delete(
-            f"/api/account/tokens/{issued['credential']['id']}"
+            f"/api/v1/account/tokens/{issued['credential']['id']}"
         )
         assert json.loads(await socket.recv())["type"] == "access_changed"
         with pytest.raises(ConnectionClosed):
@@ -307,16 +307,16 @@ async def test_websocket_token_topics_and_revocation(
 async def test_policy_revision_changes_when_plugin_grants_change(
     auth_client, app_context
 ):
-    before = (await auth_client.get("/api/account")).json()
+    before = (await auth_client.get("/api/v1/account")).json()
     policy = app_context.plugin_manager.access_policy
     policy.register("access_test", "plugin:access_test:read", "Read plugin", ["user"])
-    after = (await auth_client.get("/api/account")).json()
+    after = (await auth_client.get("/api/v1/account")).json()
     assert before["policy_revision"] != after["policy_revision"]
     assert "plugin:access_test:read" in after["permissions"]
     policy.remove_owner("access_test")
     assert (
         "plugin:access_test:read"
-        not in (await auth_client.get("/api/account")).json()["permissions"]
+        not in (await auth_client.get("/api/v1/account")).json()["permissions"]
     )
 
 
@@ -336,7 +336,7 @@ async def test_token_tracks_role_and_assignment_changes(
     assert (
         await admin_auth_client.post("/_resource/alpha", headers=bearer)
     ).status_code == 200
-    owner = (await admin_auth_client.get("/api/account")).json()
+    owner = (await admin_auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         record = await session.get(User, owner["id"])
         record.role = "user"
@@ -357,11 +357,11 @@ async def test_server_limited_token_cannot_read_global_credentials(
         server_ids=[access_servers["alpha"]],
     )
     bearer = {"Authorization": f"Bearer {issued['token']}"}
-    account = (await admin_auth_client.get("/api/account", headers=bearer)).json()
+    account = (await admin_auth_client.get("/api/v1/account", headers=bearer)).json()
     assert "settings:read" not in account["permissions"]
     assert "credentials:read" not in account["permissions"]
     # Actual global routes remain guarded even though the owning account is admin.
-    response = await admin_auth_client.get("/api/credentials/host", headers=bearer)
+    response = await admin_auth_client.get("/api/v1/credentials/host", headers=bearer)
     assert response.status_code == 403
 
 
@@ -376,7 +376,7 @@ async def test_task_results_follow_current_server_grants(
     owner = UserResponse.model_validate(
         {
             key: value
-            for key, value in (await auth_client.get("/api/account")).json().items()
+            for key, value in (await auth_client.get("/api/v1/account")).json().items()
             if key in UserResponse.model_fields
         }
     )
@@ -401,7 +401,7 @@ async def test_task_results_follow_current_server_grants(
         app_context.task_manager.tasks[task_id].access_server_id
         == access_servers["alpha"]
     )
-    path = f"/api/access/users/{test_user.id}/servers"
+    path = f"/api/v1/access/users/{test_user.id}/servers"
     assert (
         await admin_auth_client.put(
             path,
@@ -416,11 +416,11 @@ async def test_task_results_follow_current_server_grants(
             },
         )
     ).status_code == 200
-    assert (await auth_client.get(f"/api/tasks/status/{task_id}")).status_code == 200
+    assert (await auth_client.get(f"/api/v1/tasks/status/{task_id}")).status_code == 200
     assert (
         await admin_auth_client.put(path, json={"mode": "assigned", "grants": []})
     ).status_code == 200
-    assert (await auth_client.get(f"/api/tasks/status/{task_id}")).status_code == 404
+    assert (await auth_client.get(f"/api/v1/tasks/status/{task_id}")).status_code == 404
 
 
 async def test_nonexpiring_tokens_remain_revocable_and_rotation_preserves_no_deadline(
@@ -450,7 +450,7 @@ async def test_nonexpiring_tokens_remain_revocable_and_rotation_preserves_no_dea
                 )
             )
     limited = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={
             "name": "over limit",
             "permissions": ["account:read"],
@@ -468,14 +468,16 @@ async def test_nonexpiring_tokens_remain_revocable_and_rotation_preserves_no_dea
             await app_context.access_service.authenticate(issued["token"]) is not None
         )
         account = await admin_auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {issued['token']}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {issued['token']}"}
         )
         assert account.status_code == 200
-    rotated = await admin_auth_client.post(f"/api/account/tokens/{identifier}/rotate")
+    rotated = await admin_auth_client.post(
+        f"/api/v1/account/tokens/{identifier}/rotate"
+    )
     assert rotated.status_code == 200, rotated.text
     replacement = rotated.json()
     assert replacement["credential"]["expires_at"] is None
-    audit_resp = await admin_auth_client.get("/audit-log/list")
+    audit_resp = await admin_auth_client.get("/api/v1/audit-log/list")
     assert audit_resp.status_code == 200
     rotation_events = [
         log
@@ -494,7 +496,7 @@ async def test_nonexpiring_tokens_remain_revocable_and_rotation_preserves_no_dea
     assert await app_context.access_service.authenticate(issued["token"]) is None
     assert (
         await admin_auth_client.delete(
-            f"/api/account/tokens/{replacement['credential']['id']}"
+            f"/api/v1/account/tokens/{replacement['credential']['id']}"
         )
     ).status_code == 200
     assert await app_context.access_service.authenticate(replacement["token"]) is None
@@ -508,7 +510,7 @@ async def test_integration_token_can_inspect_its_own_safe_identity_metadata(
             admin_auth_client, permissions=["account:read"], expires_in_days=expiry
         )
         headers = {"Authorization": f"Bearer {issued['token']}"}
-        response = await admin_auth_client.get("/api/account", headers=headers)
+        response = await admin_auth_client.get("/api/v1/account", headers=headers)
         assert response.status_code == 200, response.text
         account = response.json()
         assert account["credential_id"] == issued["credential"]["id"]
@@ -517,7 +519,7 @@ async def test_integration_token_can_inspect_its_own_safe_identity_metadata(
         assert account["permissions"] == ["account:read"]
         assert issued["token"] not in response.text
         assert (
-            await admin_auth_client.get("/api/account/tokens", headers=headers)
+            await admin_auth_client.get("/api/v1/account/tokens", headers=headers)
         ).status_code == 403
 
 
@@ -531,12 +533,12 @@ async def test_scheduler_permissions_and_resource_boundaries(
         permissions=["account:read", "scheduler:read"],
     )
     headers = {"Authorization": f"Bearer {read_only['token']}"}
-    res = await admin_auth_client.get("/api/scheduler/schedules", headers=headers)
+    res = await admin_auth_client.get("/api/v1/scheduler/schedules", headers=headers)
     assert res.status_code == 200, res.text
 
     # 2. Scheduler read-only token is denied on all mutation operations
     save_res = await admin_auth_client.put(
-        "/api/scheduler/schedules/sched-test",
+        "/api/v1/scheduler/schedules/sched-test",
         headers=headers,
         json={
             "task_type": "backup",
@@ -549,12 +551,12 @@ async def test_scheduler_permissions_and_resource_boundaries(
     assert save_res.status_code == 403
 
     del_res = await admin_auth_client.delete(
-        "/api/scheduler/schedules/sched-test", headers=headers
+        "/api/v1/scheduler/schedules/sched-test", headers=headers
     )
     assert del_res.status_code == 403
 
     ctrl_res = await admin_auth_client.post(
-        "/api/scheduler/schedules/sched-test/action",
+        "/api/v1/scheduler/schedules/sched-test/action",
         headers=headers,
         json={"action": "run_now"},
     )
@@ -568,7 +570,7 @@ async def test_scheduler_permissions_and_resource_boundaries(
     )
     no_sched_headers = {"Authorization": f"Bearer {no_scheduler['token']}"}
     denied = await admin_auth_client.get(
-        "/api/scheduler/schedules", headers=no_sched_headers
+        "/api/v1/scheduler/schedules", headers=no_sched_headers
     )
     assert denied.status_code == 403
 
@@ -583,13 +585,13 @@ async def test_scheduler_permissions_and_resource_boundaries(
     # Denied without query parameter
     assert (
         await admin_auth_client.get(
-            "/api/scheduler/schedules", headers=restricted_headers
+            "/api/v1/scheduler/schedules", headers=restricted_headers
         )
     ).status_code == 403
     # Denied with server_name query parameter (query param does not bypass resource boundaries)
     assert (
         await admin_auth_client.get(
-            "/api/scheduler/schedules?server_name=alpha", headers=restricted_headers
+            "/api/v1/scheduler/schedules?server_name=alpha", headers=restricted_headers
         )
     ).status_code == 403
 
@@ -616,7 +618,7 @@ async def test_token_owner_reduced_role_invalidates_delegated_capability(
     headers = {"Authorization": f"Bearer {issued['token']}"}
 
     # Verify token initially succeeds
-    res1 = await admin_auth_client.get("/api/scheduler/schedules", headers=headers)
+    res1 = await admin_auth_client.get("/api/v1/scheduler/schedules", headers=headers)
     assert res1.status_code == 200
 
     # Reduce owner's role to moderator (moderators lack scheduler:read)
@@ -628,7 +630,7 @@ async def test_token_owner_reduced_role_invalidates_delegated_capability(
     )
 
     # Subsequent request using the previously issued token loses the capability
-    res2 = await admin_auth_client.get("/api/scheduler/schedules", headers=headers)
+    res2 = await admin_auth_client.get("/api/v1/scheduler/schedules", headers=headers)
     assert res2.status_code == 403
 
 
@@ -644,7 +646,7 @@ async def test_process_inspection_requires_scope_and_server_access(
     )
     assert (
         await admin_auth_client.get(
-            "/api/server/alpha/process",
+            "/api/v1/server/alpha/process",
             headers={"Authorization": f"Bearer {reader['token']}"},
         )
     ).status_code == 403
@@ -655,7 +657,7 @@ async def test_process_inspection_requires_scope_and_server_access(
     )
     assert (
         await admin_auth_client.get(
-            "/api/server/beta/process",
+            "/api/v1/server/beta/process",
             headers={"Authorization": f"Bearer {inspector['token']}"},
         )
     ).status_code == 403
@@ -665,7 +667,7 @@ async def test_process_inspection_returns_dedicated_response(
     admin_auth_client, real_bedrock_server
 ):
     name = real_bedrock_server.server_name
-    response = await admin_auth_client.get(f"/api/server/{name}/process")
+    response = await admin_auth_client.get(f"/api/v1/server/{name}/process")
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["server_name"] == name
@@ -715,7 +717,9 @@ async def test_server_scoped_plugin_permissions_and_health_topic(
             server_ids=[access_servers["alpha"]],
         )
         headers = {"Authorization": f"Bearer {issued['token']}"}
-        account = (await admin_auth_client.get("/api/account", headers=headers)).json()
+        account = (
+            await admin_auth_client.get("/api/v1/account", headers=headers)
+        ).json()
         assert "plugin:srv_plugin:inspect" in account["permissions"]
         assert "plugin:srv_plugin:global" not in account["permissions"]
         assert (
@@ -730,16 +734,16 @@ async def test_server_scoped_plugin_permissions_and_health_topic(
         )
 
         # Policy and server access catalog include server_scoped plugin permissions
-        policy_data = (await admin_auth_client.get("/api/access/policy")).json()
+        policy_data = (await admin_auth_client.get("/api/v1/access/policy")).json()
         assert "plugin:srv_plugin:inspect" in policy_data["server_permissions"]
-        servers_data = (await admin_auth_client.get("/api/access/servers")).json()
+        servers_data = (await admin_auth_client.get("/api/v1/access/servers")).json()
         alpha_entry = next(
             s for s in servers_data if s["id"] == access_servers["alpha"]
         )
         assert "plugin:srv_plugin:inspect" in alpha_entry["permissions"]
 
         # User server assignment accepts server-scoped plugin permission
-        path = f"/api/access/users/{test_user.id}/servers"
+        path = f"/api/v1/access/users/{test_user.id}/servers"
         assign_res = await admin_auth_client.put(
             path,
             json={

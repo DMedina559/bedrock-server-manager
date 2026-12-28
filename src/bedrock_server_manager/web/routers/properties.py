@@ -20,7 +20,7 @@ router = APIRouter(tags=["Server Properties"])
 
 
 @router.post(
-    "/api/server/{server_name}/properties/set",
+    "/server/{server_name}/properties/set",
     operation_id="set_properties",
     response_model=SetPropertiesResponse,
     status_code=status.HTTP_200_OK,
@@ -44,7 +44,7 @@ async def post_properties_set(
 
 
 @router.get(
-    "/api/server/{server_name}/properties/get",
+    "/server/{server_name}/properties/get",
     operation_id="get_properties",
     response_model=GetPropertiesResponse,
 )
@@ -62,7 +62,7 @@ async def get_properties(
 
 
 @router.get(
-    "/api/server/{server_name}/properties/raw",
+    "/server/{server_name}/properties/raw",
     operation_id="get_raw_properties",
     response_model=GetRawPropertiesResponse,
 )

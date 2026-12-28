@@ -26,10 +26,11 @@ from .runtime import HEALTH_ACCESS, require_health_access
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+health_probe_router = APIRouter(include_in_schema=False)
 
 
 @router.get(
-    "/api/info",
+    "/info",
     operation_id="get_system_info",
     tags=["Application"],
     response_model=GetSystemAndAppInfoResponse,
@@ -47,7 +48,7 @@ async def get_system_info(
 
 
 @router.get(
-    "/api/metrics",
+    "/metrics",
     operation_id="get_application_metrics",
     tags=["Application"],
     response_model=GetApplicationMetricsResponse,
@@ -64,25 +65,11 @@ async def get_application_metrics(
     )
 
 
-@router.get(
-    "/api/health",
-    operation_id="get_application_health",
-    tags=["Application"],
-    response_model=GetApplicationHealthResponse,
-    dependencies=[Depends(require_health_access)],
-)
-@describe_access(
-    "custom",
-    authentication="required",
-    additional_checks=["local-readiness-or-account", "local-readiness-peer"],
-    allowed_roles=["user", "moderator", "admin"],
-    credential_alternatives=HEALTH_ACCESS,
-)
-async def get_application_health(
+async def _build_application_health(
     request: Request,
-    app_context: AppContext = Depends(get_app_context),
+    app_context: AppContext,
 ) -> GetApplicationHealthResponse:
-    """Return health and process identity for a user or local supervisor."""
+    """Build health and process identity for a user or local supervisor."""
     health = await system_api.get_application_health(
         GetApplicationHealthRequest(), app_context=app_context
     )
@@ -108,3 +95,47 @@ async def get_application_health(
                 }
             )
     return health
+
+
+@router.get(
+    "/health",
+    operation_id="get_application_health",
+    tags=["Application"],
+    response_model=GetApplicationHealthResponse,
+    dependencies=[Depends(require_health_access)],
+)
+@describe_access(
+    "custom",
+    authentication="required",
+    additional_checks=["local-readiness-or-account", "local-readiness-peer"],
+    allowed_roles=["user", "moderator", "admin"],
+    credential_alternatives=HEALTH_ACCESS,
+)
+async def get_application_health(
+    request: Request,
+    app_context: AppContext = Depends(get_app_context),
+) -> GetApplicationHealthResponse:
+    """Return health and process identity for a user or local supervisor."""
+    return await _build_application_health(request=request, app_context=app_context)
+
+
+@health_probe_router.get(
+    "/api/health",
+    operation_id="get_application_health_probe",
+    response_model=GetApplicationHealthResponse,
+    dependencies=[Depends(require_health_access)],
+    include_in_schema=False,
+)
+@describe_access(
+    "custom",
+    authentication="required",
+    additional_checks=["local-readiness-or-account", "local-readiness-peer"],
+    allowed_roles=["user", "moderator", "admin"],
+    credential_alternatives=HEALTH_ACCESS,
+)
+async def get_application_health_probe(
+    request: Request,
+    app_context: AppContext = Depends(get_app_context),
+) -> GetApplicationHealthResponse:
+    """Unversioned health probe alias for supervisors and infrastructure checks."""
+    return await _build_application_health(request=request, app_context=app_context)

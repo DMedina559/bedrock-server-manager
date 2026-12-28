@@ -118,7 +118,7 @@ async def test_history_pages_reconstruct_entire_utf8_file(
     pages = []
     params = {"topic": topic}
     while True:
-        response = await admin_auth_client.get("/api/logs/history", params=params)
+        response = await admin_auth_client.get("/api/v1/logs/history", params=params)
         assert response.status_code == 200, response.text
         page = response.json()
         assert page["end"] - page["start"] <= 64 * 1024
@@ -131,7 +131,7 @@ async def test_history_pages_reconstruct_entire_utf8_file(
     replacement = path.with_suffix(".replacement")
     replacement.write_text("new file\n")
     await run_in_thread(_replace_file, str(replacement), str(path))
-    response = await admin_auth_client.get("/api/logs/history", params=params)
+    response = await admin_auth_client.get("/api/v1/logs/history", params=params)
     assert response.status_code == 409
 
 
@@ -139,19 +139,19 @@ async def test_history_authorization_and_topic_validation(
     admin_auth_client, auth_client, unauth_client, app_context
 ):
     assert (
-        await unauth_client.get("/api/logs/history", params={"topic": "app_log"})
+        await unauth_client.get("/api/v1/logs/history", params={"topic": "app_log"})
     ).status_code == 401
     assert (
-        await auth_client.get("/api/logs/history", params={"topic": "app_log"})
+        await auth_client.get("/api/v1/logs/history", params={"topic": "app_log"})
     ).status_code == 403
     assert (
         await admin_auth_client.get(
-            "/api/logs/history", params={"topic": "../../secret"}
+            "/api/v1/logs/history", params={"topic": "../../secret"}
         )
     ).status_code == 400
     assert (
         await admin_auth_client.get(
-            "/api/logs/history", params={"topic": "app_log", "before": -1}
+            "/api/v1/logs/history", params={"topic": "app_log", "before": -1}
         )
     ).status_code == 422
     for topic, status in (
@@ -159,7 +159,7 @@ async def test_history_authorization_and_topic_validation(
         ("server_log:missing", 404),
     ):
         response = await admin_auth_client.get(
-            "/api/logs/history", params={"topic": topic}
+            "/api/v1/logs/history", params={"topic": topic}
         )
         assert response.status_code == status
     assert "missing" not in app_context._servers

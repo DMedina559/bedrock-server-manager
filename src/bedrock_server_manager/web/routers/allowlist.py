@@ -24,7 +24,7 @@ router = APIRouter(tags=["Server Access"])
 
 
 @router.post(
-    "/api/server/{server_name}/allowlist/add",
+    "/server/{server_name}/allowlist/add",
     operation_id="add_allowlist_players",
     response_model=AddToAllowlistResponse,
     status_code=status.HTTP_200_OK,
@@ -67,7 +67,7 @@ async def post_allowlist(
 
 
 @router.get(
-    "/api/server/{server_name}/allowlist/get",
+    "/server/{server_name}/allowlist/get",
     operation_id="get_allowlist",
     response_model=GetAllowlistResponse,
 )
@@ -85,7 +85,7 @@ async def get_allowlist(
 
 
 @router.delete(
-    "/api/server/{server_name}/allowlist/remove",
+    "/server/{server_name}/allowlist/remove",
     operation_id="remove_allowlist_players",
     response_model=RemoveFromAllowlistResponse,
     status_code=status.HTTP_200_OK,

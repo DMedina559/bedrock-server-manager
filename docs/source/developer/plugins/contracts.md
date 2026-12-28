@@ -63,6 +63,26 @@ repair. Recovery failures retain the primary exception when the main operation
 also failed. Python exceptions are classified into stable codes and safe messages
 at HTTP, WebSocket, and background-task boundaries.
 
+## Plugin API versioning and compatibility
+
+BSM defines an explicit Plugin SDK contract version via `PLUGIN_API_VERSION` (currently `"1.0"`), independent of the HTTP API version (`/api/v1`) and the BSM application release version.
+
+Declare a PEP 440 compatibility specifier on your `PluginBase` subclass:
+
+```python
+from bedrock_server_manager import PluginBase
+
+class MyPlugin(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
+    permissions = ["servers:lifecycle", "servers:command"]
+```
+
+- **Plain `major.minor` shorthand:** A bare plain version such as `"1.0"` expands to `">=1.0,<2.0"`. Qualified versions (such as `"1.0rc1"`, `"1.0.post1"`, `"1!1.0"`, or `"1.0+local"`) are preserved verbatim as exact `==` specifiers.
+- **Legacy fallback:** Plugins that omit `plugin_api_version` default to `>=1.0,<2.0` on Plugin API `1.x`, log a deprecation warning, and report `api_compatibility="legacy_deprecated"`.
+- **Incompatibility gate:** Plugins whose `plugin_api_version` does not match core's `PLUGIN_API_VERSION` are marked `status="INCOMPATIBLE"` (`api_compatibility="incompatible"`), skipped at startup, and rejected at upload/marketplace install time. Plugins that fail to import before class inspection report `status="ERROR"` and `api_compatibility="unknown"`.
+- **Host facade (`self.context`):** Every `PluginBase` instance exposes a frozen `PluginContext` (`self.context`) with `plugin_id`, `api`, `logger`, `api_version`, `api_prefix` (for example `"/api/v1/ext/my_plugin"`), and `create_router()`.
+
 ## Capability permissions
 
 Operations that read or modify server lifecycle, state, configurations, or storage require explicit capability permissions. Declare these permissions on your `PluginBase` subclass:
@@ -72,6 +92,7 @@ from bedrock_server_manager import PluginBase
 
 class MyPlugin(PluginBase):
     version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = ["servers:lifecycle", "servers:command"]
 ```
 
@@ -214,6 +235,6 @@ class PluginSettings(BaseModel):
     components: BackupComponents = Field(default_factory=lambda: list(DEFAULT_COMPONENTS))
 ```
 
-Prefer top-level `from bedrock_server_manager import ...` exports (`PluginBase`, `PluginScope`, `Permission`, `BackupComponents`, `DEFAULT_COMPONENTS`, `app_event`, `scheduled_task`, `diagnostic_provider`, `data_provider`, `task_loop`, `ExistingServerName`) over internal submodule paths (`plugins.sdk.*`, `backups.kernel.*`, `web.security.*`) so plugins remain insulated from backend subpackage reorganizations.
+Prefer top-level `from bedrock_server_manager import ...` exports (`PluginBase`, `PluginContext`, `PLUGIN_API_VERSION`, `PLUGIN_EXT_API_PREFIX`, `PluginScope`, `Permission`, `BackupComponents`, `DEFAULT_COMPONENTS`, `app_event`, `scheduled_task`, `diagnostic_provider`, `data_provider`, `task_loop`, `ExistingServerName`) over internal submodule paths (`plugins.sdk.*`, `backups.kernel.*`, `web.security.*`) so plugins remain insulated from backend subpackage reorganizations.
 
 `BackupComponents` rejects empty lists, duplicates and unsupported names. Its JSON Schema carries labels and defaults for checkbox editors. The same type is used by backup creation requests and global settings. `BackupContentSelection` provides a standalone Pydantic model with `mode` and `components` for validating selected-content preferences. Full-directory creation uses `mode="full"`; `server_directory` is only an archive/restore component.

@@ -13,6 +13,7 @@ from ...filesystem.operations import (
     DEFAULT_THEME_UPLOAD_BYTES as DEFAULT_THEME_UPLOAD_BYTES,
 )
 from ...models.common import APIErrorResponse, ErrorEnvelope
+from ..versions import strip_api_version
 from .ingress import route_path
 
 
@@ -26,7 +27,7 @@ class MultipartUploadLimit:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        path = route_path(scope) if scope["type"] == "http" else ""
+        path = strip_api_version(route_path(scope)) if scope["type"] == "http" else ""
         if scope["type"] != "http" or scope.get("method") != "POST":
             return await self.app(scope, receive, send)
 

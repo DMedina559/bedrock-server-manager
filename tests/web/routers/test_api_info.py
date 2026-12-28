@@ -4,12 +4,12 @@ from pathlib import Path
 async def test_server_status_and_listing_follow_real_process(
     auth_client, real_bedrock_server
 ):
-    base = f"/api/server/{real_bedrock_server.server_name}"
+    base = f"/api/v1/server/{real_bedrock_server.server_name}"
     assert (await auth_client.get(base + "/validate")).status_code == 200
     assert (await auth_client.get(base + "/status")).json()["is_running"] is False
     await real_bedrock_server.start()
     assert (await auth_client.get(base + "/status")).json()["is_running"] is True
-    response = await auth_client.get("/api/servers")
+    response = await auth_client.get("/api/v1/servers")
     assert response.status_code == 200
     assert response.json()["servers"][0]["name"] == real_bedrock_server.server_name
     await real_bedrock_server.stop()
@@ -20,7 +20,7 @@ async def test_player_endpoints_use_persistent_database(
     admin_auth_client, app_context, real_bedrock_server, test_user
 ):
     response = await admin_auth_client.post(
-        "/api/players/add",
+        "/api/v1/players/add",
         json={
             "players": [
                 {
@@ -38,7 +38,7 @@ async def test_player_endpoints_use_persistent_database(
     assert response.json()["applied"] == ["1234", "PendingFriend"]
     assert response.json()["skipped"] == []
 
-    listed = (await admin_auth_client.get("/api/players/get")).json()["players"]
+    listed = (await admin_auth_client.get("/api/v1/players/get")).json()["players"]
     steve = next(p for p in listed if p["name"] == "Steve")
     assert steve["alias"] == "Stevie"
     assert steve["notes"] == "Admin note"
@@ -46,7 +46,7 @@ async def test_player_endpoints_use_persistent_database(
 
     # Update player gamertag, XUID, alias, and notes via PUT /api/players/{player_id}
     update_resp = await admin_auth_client.put(
-        f"/api/players/{steve['id']}",
+        f"/api/v1/players/{steve['id']}",
         json={
             "name": "SteveUpdated",
             "xuid": "2535412345678901",
@@ -64,7 +64,7 @@ async def test_player_endpoints_use_persistent_database(
 
     # Link BSM user via PUT /api/players/{player_id}/user
     link_resp = await admin_auth_client.put(
-        f"/api/players/{steve['id']}/user",
+        f"/api/v1/players/{steve['id']}/user",
         json={"user_id": test_user.id},
     )
     assert link_resp.status_code == 200
@@ -73,26 +73,26 @@ async def test_player_endpoints_use_persistent_database(
 
     # Custom JSON endpoints
     custom_put = await admin_auth_client.put(
-        f"/api/players/{steve['id']}/custom",
+        f"/api/v1/players/{steve['id']}/custom",
         json={"key": "demo.points", "value": 42},
     )
     assert custom_put.status_code == 200
     assert custom_put.json()["custom"] == {"demo": {"points": 42}}
     custom_get = await admin_auth_client.get(
-        f"/api/players/{steve['id']}/custom/demo.points"
+        f"/api/v1/players/{steve['id']}/custom/demo.points"
     )
     assert custom_get.status_code == 200
     assert custom_get.json()["found"] is True
     assert custom_get.json()["value"] == 42
     custom_del = await admin_auth_client.delete(
-        f"/api/players/{steve['id']}/custom/demo.points"
+        f"/api/v1/players/{steve['id']}/custom/demo.points"
     )
     assert custom_del.status_code == 200
     assert custom_del.json()["deleted"] is True
 
     # Invalid non-uint64 XUID is rejected with 422
     bad_xuid_resp = await admin_auth_client.put(
-        f"/api/players/{steve['id']}",
+        f"/api/v1/players/{steve['id']}",
         json={"name": "SteveUpdated", "xuid": "not-a-number"},
     )
     assert bad_xuid_resp.status_code == 422
@@ -100,9 +100,9 @@ async def test_player_endpoints_use_persistent_database(
     Path(real_bedrock_server.paths.server_log_path).write_text(
         "[INFO] Player connected: Alex, xuid: 5678\n"
     )
-    assert (await admin_auth_client.put("/api/players/scan")).status_code == 200
+    assert (await admin_auth_client.put("/api/v1/players/scan")).status_code == 200
     await app_context.reload()
-    response = await admin_auth_client.get("/api/players/get")
+    response = await admin_auth_client.get("/api/v1/players/get")
     assert response.status_code == 200
     all_players = response.json()["players"]
     assert {player["name"] for player in all_players} == {
@@ -115,7 +115,7 @@ async def test_player_endpoints_use_persistent_database(
     # Remove player via DELETE /api/players/remove
     del_resp = await admin_auth_client.request(
         "DELETE",
-        "/api/players/remove",
+        "/api/v1/players/remove",
         json={"player_ids": [alex["id"], 999999]},
     )
     assert del_resp.status_code == 200
@@ -123,7 +123,7 @@ async def test_player_endpoints_use_persistent_database(
     assert del_resp.json()["applied"] == [str(alex["id"])]
     assert del_resp.json()["skipped"] == ["999999"]
 
-    after_del = await admin_auth_client.get("/api/players/get")
+    after_del = await admin_auth_client.get("/api/v1/players/get")
     assert {player["name"] for player in after_del.json()["players"]} == {
         "SteveUpdated",
         "PendingFriend",
@@ -135,7 +135,7 @@ async def test_system_info_and_real_custom_themes(
 ):
     await app_context.settings.set("general.timezone", "America/Los_Angeles")
     async with request_client() as unauth_client:
-        response = await unauth_client.get("/api/info")
+        response = await unauth_client.get("/api/v1/info")
         assert response.json()["timezone"] == "America/Los_Angeles"
         assert response.status_code == 200
         assert response.json()["app_version"]
@@ -143,7 +143,7 @@ async def test_system_info_and_real_custom_themes(
         themes.mkdir()
         (themes / "integration.css").write_text("body {}")
         await app_context.settings.set("paths.themes", str(themes))
-        response = await unauth_client.get("/api/themes")
+        response = await unauth_client.get("/api/v1/themes")
         assert response.status_code == 200
         assert response.json()["themes"][0] == "default"
         assert "integration" in response.json()["themes"]
@@ -151,11 +151,11 @@ async def test_system_info_and_real_custom_themes(
 
 async def test_information_endpoints_enforce_roles(request_client, test_user):
     async with request_client() as unauthenticated:
-        assert (await unauthenticated.get("/api/servers")).status_code == 401
+        assert (await unauthenticated.get("/api/v1/servers")).status_code == 401
     async with request_client(test_user) as authenticated:
         assert (
             await authenticated.post(
-                "/api/players/add",
+                "/api/v1/players/add",
                 json={"players": [{"name": "Steve", "xuid": "1234"}]},
             )
         ).status_code == 403
@@ -163,7 +163,7 @@ async def test_information_endpoints_enforce_roles(request_client, test_user):
 
 async def test_unknown_server_validation(request_client, test_user):
     async with request_client(test_user) as client:
-        assert (await client.get("/api/server/missing/validate")).status_code == 404
+        assert (await client.get("/api/v1/server/missing/validate")).status_code == 404
 
 
 async def test_player_metadata_rbac_and_allowlist_alias_privacy(
@@ -187,7 +187,7 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
     await db_session.commit()
     await app_context.reload()
     await admin_auth_client.post(
-        "/api/players/add",
+        "/api/v1/players/add",
         json={
             "players": [
                 {
@@ -199,11 +199,11 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
             ]
         },
     )
-    player_id = (await admin_auth_client.get("/api/players/get")).json()["players"][0][
-        "id"
-    ]
+    player_id = (await admin_auth_client.get("/api/v1/players/get")).json()["players"][
+        0
+    ]["id"]
     await admin_auth_client.post(
-        f"/api/server/{real_bedrock_server.server_name}/allowlist/add",
+        f"/api/v1/server/{real_bedrock_server.server_name}/allowlist/add",
         json={"players": [{"name": "PrivatePlayer", "xuid": "2535400000000111"}]},
     )
 
@@ -211,13 +211,13 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
     async with request_client(mod) as mod_client:
         assert (
             await mod_client.put(
-                f"/api/players/{player_id}/user", json={"user_id": test_user.id}
+                f"/api/v1/players/{player_id}/user", json={"user_id": test_user.id}
             )
         ).status_code == 403
 
         # Allowlist GET includes alias only, never notes/user_id/custom
         allowlist_resp = await mod_client.get(
-            f"/api/server/{real_bedrock_server.server_name}/allowlist/get"
+            f"/api/v1/server/{real_bedrock_server.server_name}/allowlist/get"
         )
         assert allowlist_resp.status_code == 200
         entry = allowlist_resp.json()["players"][0]
@@ -238,14 +238,14 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
         players=[RuntimePlayer(name="PrivatePlayer", xuid="2535400000000111")],
     )
     async with request_client(test_user) as user_client:
-        servers_resp = await user_client.get("/api/servers")
+        servers_resp = await user_client.get("/api/v1/servers")
         assert servers_resp.status_code == 200
         srv = servers_resp.json()["servers"][0]
         assert "last_player_activity_at" in srv
         assert srv["players"] == [{"name": "PrivatePlayer", "xuid": "2535400000000111"}]
         # Regular users cannot access player history
         assert (
-            await user_client.get(f"/api/players/{player_id}/history")
+            await user_client.get(f"/api/v1/players/{player_id}/history")
         ).status_code == 403
 
     # Moderators and admins can read player session history
@@ -258,7 +258,9 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
     )
     await app_context.player_identity_writer.flush()
     async with request_client(mod) as mod_client:
-        hist_resp = await mod_client.get(f"/api/players/{player_id}/history?limit=10")
+        hist_resp = await mod_client.get(
+            f"/api/v1/players/{player_id}/history?limit=10"
+        )
         assert hist_resp.status_code == 200
         hist = hist_resp.json()
         assert hist["player_id"] == player_id

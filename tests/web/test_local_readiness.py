@@ -18,7 +18,7 @@ async def test_local_readiness_works_before_first_user(
     runtime, server = attach_runtime(app_context, test_app)
     assert await app_context.check_setup()
     response = await unauth_client.get(
-        "/api/health",
+        "/api/v1/health",
         headers={"X-BSM-Readiness-Token": runtime._readiness_token},
     )
     assert response.status_code == 200
@@ -43,13 +43,13 @@ async def test_readiness_capability_cannot_shutdown_or_access_user_api(
         {"Authorization": "Bearer " + runtime._readiness_token},
     ):
         response = await unauth_client.post(
-            "/api/runtime/shutdown", json={}, headers=headers
+            "/api/v1/runtime/shutdown", json={}, headers=headers
         )
         assert response.status_code == 401
         assert (
-            await unauth_client.get("/api/runtime", headers=headers)
+            await unauth_client.get("/api/v1/runtime", headers=headers)
         ).status_code == 401
-        response = await unauth_client.get("/api/health", headers=headers)
+        response = await unauth_client.get("/api/v1/health", headers=headers)
         assert response.status_code == (
             200 if "X-BSM-Readiness-Token" in headers else 401
         )
@@ -70,7 +70,7 @@ async def test_readiness_rejects_missing_invalid_and_other_capabilities(
         if credential is None
         else {"X-BSM-Readiness-Token": values.get(credential, credential)}
     )
-    response = await unauth_client.get("/api/health", headers=headers)
+    response = await unauth_client.get("/api/v1/health", headers=headers)
     assert response.status_code == 401
 
 
@@ -93,13 +93,13 @@ async def test_remote_or_forwarded_remote_clients_cannot_use_local_readiness(
         transport=ASGITransport(app=running_app, client=(peer, 12345)),
         base_url="http://testserver",
     ) as client:
-        response = await client.get("/api/health", headers=headers)
+        response = await client.get("/api/v1/health", headers=headers)
     assert response.status_code == 403
 
 
 async def test_unmanaged_host_has_no_local_readiness(unauth_client):
     response = await unauth_client.get(
-        "/api/health", headers={"X-BSM-Readiness-Token": "invalid"}
+        "/api/v1/health", headers={"X-BSM-Readiness-Token": "invalid"}
     )
     assert response.status_code == 503
 
@@ -110,7 +110,7 @@ async def test_stopping_runtime_is_reported_without_claiming_ready(
     runtime, _ = attach_runtime(app_context, test_app)
     runtime.accept_shutdown("service")
     response = await unauth_client.get(
-        "/api/health",
+        "/api/v1/health",
         headers={"X-BSM-Readiness-Token": runtime._readiness_token},
     )
     assert response.status_code == 200
@@ -148,12 +148,12 @@ async def test_user_authentication_still_works_and_bad_local_header_is_rejected(
     app_context, test_app, auth_client
 ):
     runtime, _ = attach_runtime(app_context, test_app)
-    response = await auth_client.get("/api/health")
+    response = await auth_client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json()["pid"] == os.getpid()
     assert response.json()["instance_id"] == runtime.instance_id
     rejected = await auth_client.get(
-        "/api/health", headers={"X-BSM-Readiness-Token": "invalid"}
+        "/api/v1/health", headers={"X-BSM-Readiness-Token": "invalid"}
     )
     assert rejected.status_code == 401
 
@@ -164,10 +164,10 @@ def test_openapi_distinguishes_readiness_and_shutdown_credentials(core_openapi_s
     assert schemes["LocalReadiness"]["name"] == "X-BSM-Readiness-Token"
     assert schemes["LocalRestart"]["name"] == "X-BSM-Restart-Token"
     assert schemes["APIKeyHeader"]["name"] == "X-BSM-Shutdown-Token"
-    health = schema["paths"]["/api/health"]["get"]
+    health = schema["paths"]["/api/v1/health"]["get"]
     assert health["operationId"] == "get_application_health"
     assert {"LocalReadiness": []} in health["security"]
-    restart = schema["paths"]["/api/runtime/restart"]["post"]
+    restart = schema["paths"]["/api/v1/runtime/restart"]["post"]
     assert restart["operationId"] == "restart_web_runtime"
     assert {"LocalRestart": []} in restart["security"]
-    assert "/api/runtime/readiness" not in schema["paths"]
+    assert "/api/v1/runtime/readiness" not in schema["paths"]

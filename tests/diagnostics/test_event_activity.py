@@ -184,13 +184,14 @@ async def test_admin_activity_snapshot_trace_and_report_include_global_metadata(
             await bus.emit(
                 "sample", {"server_name": "alpha", "secret": "PAYLOAD-SECRET"}
             )
-            active = await admin_auth_client.get("/api/diagnostics/activity")
+            active = await admin_auth_client.get("/api/v1/diagnostics/activity")
             assert active.status_code == 200, active.text
             assert len(active.json()["operations"]["active"]) == 2
-    assert (await unauth_client.get("/api/diagnostics/activity")).status_code == 401
-    assert (await auth_client.get("/api/diagnostics/activity")).status_code == 403
+    assert (await unauth_client.get("/api/v1/diagnostics/activity")).status_code == 401
+    assert (await auth_client.get("/api/v1/diagnostics/activity")).status_code == 403
     response = await admin_auth_client.get(
-        "/api/diagnostics/activity", params={"sequence_id": root.snapshot.sequence_id}
+        "/api/v1/diagnostics/activity",
+        params={"sequence_id": root.snapshot.sequence_id},
     )
     assert response.status_code == 200, response.text
     data = response.json()
@@ -206,7 +207,7 @@ async def test_admin_activity_snapshot_trace_and_report_include_global_metadata(
     assert listener["priority"] == 7 and listener["calls"] == 1
     assert listener["filters"]["server_name"] == "alpha"
     assert listener["unresolved_after"] == ["application:missing"]
-    snapshot = await admin_auth_client.get("/api/diagnostics/events")
+    snapshot = await admin_auth_client.get("/api/v1/diagnostics/events")
     events = next(
         section["data"]
         for section in snapshot.json()["sections"]
@@ -214,14 +215,14 @@ async def test_admin_activity_snapshot_trace_and_report_include_global_metadata(
     )
     assert events["operations"]["recent"] and events["subscriptions"]["items"]
     trace = await admin_auth_client.get(
-        f"/api/diagnostics/trace/{root.snapshot.correlation_id}"
+        f"/api/v1/diagnostics/trace/{root.snapshot.correlation_id}"
     )
     assert trace.status_code == 200
     assert (
         trace.json()["operations_available"]
         and len(trace.json()["operations"]["recent"]) == 2
     )
-    report = await admin_auth_client.get("/api/diagnostics/report")
+    report = await admin_auth_client.get("/api/v1/diagnostics/report")
     assert report.status_code == 200
     assert (
         "PAYLOAD-SECRET" not in response.text + snapshot.text + trace.text + report.text
@@ -318,7 +319,7 @@ async def test_invalid_operation_observation_does_not_hide_correlated_events(
 @pytest.mark.parametrize("limit", [1, 100, 200])
 async def test_activity_accepts_url_integer_limits(admin_auth_client, limit):
     response = await admin_auth_client.get(
-        "/api/diagnostics/activity",
+        "/api/v1/diagnostics/activity",
         params={"limit": limit, "phase": "custom", "status": "completed"},
     )
     assert response.status_code == 200, response.text
@@ -328,7 +329,7 @@ async def test_activity_accepts_url_integer_limits(admin_auth_client, limit):
 @pytest.mark.parametrize("limit", ["abc", "1.5", "0", "201"])
 async def test_activity_rejects_invalid_url_limits(admin_auth_client, limit):
     response = await admin_auth_client.get(
-        "/api/diagnostics/activity", params={"limit": limit}
+        "/api/v1/diagnostics/activity", params={"limit": limit}
     )
     assert response.status_code == 422, response.text
 

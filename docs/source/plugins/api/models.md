@@ -9059,6 +9059,29 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "api_compatibility": {
+      "default": "unknown",
+      "enum": [
+        "compatible",
+        "legacy_deprecated",
+        "incompatible",
+        "unknown"
+      ],
+      "title": "Api Compatibility",
+      "type": "string"
+    },
+    "api_compatibility_message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Api Compatibility Message"
+    },
     "author": {
       "default": "",
       "title": "Author",
@@ -9072,6 +9095,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "enabled": {
       "title": "Enabled",
       "type": "boolean"
+    },
+    "error_message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Message"
     },
     "has_credentials": {
       "default": false,
@@ -9152,6 +9187,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       },
       "title": "Permissions",
       "type": "array"
+    },
+    "plugin_api_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Plugin Api Version"
     },
     "plugin_type": {
       "default": "standalone",

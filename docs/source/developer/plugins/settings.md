@@ -76,7 +76,7 @@ and plugins without a model use a JSON editor. The backend validates complete
 settings objects before writing to the dedicated `plugin_settings` table.
 Existing `get_plugin_setting` and `set_plugin_setting` methods remain supported;
 reads include declared defaults, and writes also enforce the model. Plugin-local
-settings are edited through `/api/plugins/{plugin_name}/settings`, while
+settings are edited through `/api/v1/plugins/{plugin_name}/settings`, while
 `global_settings_model` namespaces are validated through both global settings and
 scoped plugin settings endpoints.
 
@@ -187,7 +187,7 @@ if await self.api.runtime.plugin_file_exists("webhook.key", scope="credentials")
 - **Relative path validation (`safe_name`):** `filename` must be a relative POSIX path (1–1024 characters) using forward slashes (`/`). Absolute paths, backslashes (`\`), drive letters (`C:`), control characters, `.` or `..` traversal segments, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) raise `BackupRestoreError` (`BSMError`).
 - **Symlink rejection:** Every path component from `<config_dir>` down to the target file is checked for symbolic links (including intermediate directories and dangling links), and reads use `O_NOFOLLOW` on POSIX; symlinks anywhere in the chain are rejected (`UserInputError: Plugin paths must not follow symbolic links.`).
 - **Atomic writes & permissions:** Writes use temporary sibling files and atomic replacement, applying `0o600` to written files on POSIX (and restricted owner/admin DACLs on Windows). Under `scope="credentials"`, every ancestor directory created beneath `<config_dir>/credentials/` is also hardened (`0o700` on POSIX / restricted DACLs on Windows).
-- **Core credential isolation and backup/retention policy:** Core host secrets (`backup.key`, `jwt.key`, `mfa.key`) live directly in `<config_dir>/credentials/` and are never reachable from plugin file APIs, whereas plugin credentials live under `<config_dir>/credentials/plugins/<plugin_name>/`. Both are excluded from server backups (`.bsmbackup`), diagnostics reports, settings APIs, and `static_mounts`. Offline application backups (`.bsmappbackup`) include `credentials` (encrypted by default, or with an explicit warning if `--no-encrypt` is chosen) and restore `credentials/plugins/` recursively with hardened permissions. Deleting a plugin retains its credentials by default unless explicitly purged via `DELETE /api/plugins/{plugin_name}?purge_credentials=true` or `bsm cleanup --purge-plugin-credentials`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs provide API-level isolation and OS file hardening, not in-process Python sandboxing.
+- **Core credential isolation and backup/retention policy:** Core host secrets (`backup.key`, `jwt.key`, `mfa.key`) live directly in `<config_dir>/credentials/` and are never reachable from plugin file APIs, whereas plugin credentials live under `<config_dir>/credentials/plugins/<plugin_name>/`. Both are excluded from server backups (`.bsmbackup`), diagnostics reports, settings APIs, and `static_mounts`. Offline application backups (`.bsmappbackup`) include `credentials` (encrypted by default, or with an explicit warning if `--no-encrypt` is chosen) and restore `credentials/plugins/` recursively with hardened permissions. Deleting a plugin retains its credentials by default unless explicitly purged via `DELETE /api/v1/plugins/{plugin_name}?purge_credentials=true` or `bsm cleanup --purge-plugin-credentials`. Note that in-process Python plugins are trusted code running with the host process's OS permissions; scoped file APIs provide API-level isolation and OS file hardening, not in-process Python sandboxing.
 - **Generation binding:** Capabilities from an unloaded or reloaded plugin generation are revoked and raise `RuntimeError`.
 
 ### Declarative `credentials_model` and write-only management API
@@ -218,11 +218,11 @@ class MyPlugin(PluginBase):
 
 - **Backed by secured storage:** Managed credentials are stored in `<config_dir>/credentials/plugins/<plugin_name>/credentials.json` via the `scope="credentials"` file helpers (`0700` directories / `0600` files on POSIX, restricted DACLs on Windows), never in SQLite settings tables.
 - **Write-only HTTP API:**
-  - `GET /api/plugins/{plugin_name}/credentials` (`plugins:read`): returns configured-vs-unset status metadata (`configured`, per-field `fields.<name>.configured` and `required`, `updated_at`) and a sanitized write-only JSON Schema (`writeOnly: true`, `format: "password"`, non-null defaults stripped). Secret values are **never** returned.
-  - `PUT /api/plugins/{plugin_name}/credentials` (`plugins:manage`): validates and atomically writes credentials (`replace=false` merges updated fields with existing stored fields; `replace=true` replaces the entire credential set). Validation errors report field paths without echoing submitted values.
-  - `DELETE /api/plugins/{plugin_name}/credentials` (`plugins:manage`): deletes all stored managed credentials, or removes a single field when `?field=<name>` is passed.
+  - `GET /api/v1/plugins/{plugin_name}/credentials` (`plugins:read`): returns configured-vs-unset status metadata (`configured`, per-field `fields.<name>.configured` and `required`, `updated_at`) and a sanitized write-only JSON Schema (`writeOnly: true`, `format: "password"`, non-null defaults stripped). Secret values are **never** returned.
+  - `PUT /api/v1/plugins/{plugin_name}/credentials` (`plugins:manage`): validates and atomically writes credentials (`replace=false` merges updated fields with existing stored fields; `replace=true` replaces the entire credential set). Validation errors report field paths without echoing submitted values.
+  - `DELETE /api/v1/plugins/{plugin_name}/credentials` (`plugins:manage`): deletes all stored managed credentials, or removes a single field when `?field=<name>` is passed.
 - **Plugin helpers:** Call `await self.get_plugin_credentials()` to load a validated `credentials_model` instance (preserving `SecretStr` fields, or returning `None` if unconfigured/incomplete) and `await self.has_plugin_credentials()` to check readiness.
-- **Discovery & isolation:** `GET /api/plugins` reports `has_credentials: true` for plugins declaring a non-empty `credentials_model`. The internal management APIs are never exposed to plugins, so plugins cannot inspect or modify another plugin's credentials.
+- **Discovery & isolation:** `GET /api/v1/plugins` reports `has_credentials: true` for plugins declaring a non-empty `credentials_model`. The internal management APIs are never exposed to plugins, so plugins cannot inspect or modify another plugin's credentials.
 
 ### Host filesystem permissions and system paths (`permissions`)
 
@@ -302,7 +302,7 @@ restricted bootstrap, credentials and plugin roots remain inaccessible.
 
 Ordinary global/server setting writes and server-settings restores validate changed registered namespaces at the storage transaction boundary, before database commit and state publication. Stored values and models remain while an installed plugin is disabled; removing (uninstalling) a plugin from disk or dropping a declared scope/field prunes orphaned settings during plugin reconciliation.
 
-`GET /api/plugins/{plugin_name}/settings` and `PUT /api/plugins/{plugin_name}/settings` accept `scope` and optional `server_name` parameters and return the scope's model schema for the frontend editor.
+`GET /api/v1/plugins/{plugin_name}/settings` and `PUT /api/v1/plugins/{plugin_name}/settings` accept `scope` and optional `server_name` parameters and return the scope's model schema for the frontend editor.
 
 HTTP permissions follow the selected storage scope: plugin-local GET/PUT require
 `plugins:read`/`plugins:manage`; global GET/PUT require `settings:read`/`settings:manage`;

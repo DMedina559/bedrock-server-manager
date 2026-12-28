@@ -1,9 +1,12 @@
 # Custom FastAPI endpoints
 
-Plugins can add routes declaratively by setting `self.router` or `self.routers`
-(or declaring `router` / `routers` on the plugin class). Give routes unique paths
-and `operation_id` values so clients can discover them through OpenAPI. Define
-Pydantic input and output models for your own data.
+Plugins can add HTTP and WebSocket routes declaratively by setting `self.router` or `self.routers` (or declaring `router` / `routers` on the plugin class). Core automatically mounts every plugin router under a managed, versioned namespace:
+
+```text
+/api/v1/ext/<plugin_id>/...
+```
+
+Use `self.create_router(...)` (from `PluginBase` / `PluginContext`) to create relative routers and `self.api_prefix` to reference your plugin's mounted base path in UI actions or links. Give routes unique `operation_id` values so clients can discover them through `/api/v1/openapi.json`, and define Pydantic input and output models for your own data.
 
 Use the authentication dependencies exported by `bedrock_server_manager`:
 `get_current_user` for authenticated users and `require_permissions` for
@@ -11,7 +14,7 @@ permission-scoped routes. Import these directly; an import failure must not
 silently remove authentication.
 
 ```python
-from fastapi import APIRouter, Security
+from fastapi import Security
 from pydantic import BaseModel, ConfigDict
 from bedrock_server_manager import (
     PluginBase,
@@ -26,14 +29,14 @@ class PluginInfo(BaseModel):
 
 class MyWebPlugin(PluginBase):
     version = "4.0.0"
+    plugin_api_version = ">=1.0,<2.0"
     http_permissions = [
         ("view", "View plugin status", ["user", "moderator", "admin"]),
     ]
 
     @app_event("on_load")
     async def on_load(self, **kwargs):
-        self.router = APIRouter(
-            prefix="/my_web_plugin",
+        self.router = self.create_router(
             tags=["My Web Plugin"],
         )
 
@@ -42,7 +45,7 @@ class MyWebPlugin(PluginBase):
             operation_id="my_web_plugin_info",
             response_model=PluginInfo,
             dependencies=[
-                Security(require_permissions, scopes=["plugin:my_web_plugin:view"])
+                Security(require_permissions, scopes=[f"plugin:{self._plugin_id}:view"])
             ],
         )
         async def info():
@@ -50,8 +53,17 @@ class MyWebPlugin(PluginBase):
 ```
 
 Enable the plugin to register its routes in the running web server. The example
-adds `GET /my_web_plugin/info`. It also appears in the application's OpenAPI
-schema and API documentation.
+adds `GET /api/v1/ext/my_web_plugin/info` (`self.api_prefix + "/info"`). It also
+appears in `/api/v1/openapi.json` and `/docs`.
+
+## Route prefix rules and migrating legacy routers
+
+- **Relative paths only:** Plugin routers must omit core prefixes (`/api`, `/auth`, `/audit-log`, `/ws`, `/docs`, `/app`, `/static`, `/themes`, `/image`) as well as path traversal (`..`), double slashes (`//`), backslashes, query/fragment characters, and control characters.
+- **Migrating pre-v1 plugins (4.2.x transitional support):** During the `4.2.x` cycle, legacy plugins that **omit** `plugin_api_version` and register a non-colliding `APIRouter(prefix="/api/<slug>")` are temporarily normalized at load time: core logs a single deprecation warning, strips `/api/<slug>` to mount the routes under `/api/v1/ext/<plugin_id>/...` (or `/api/v1/ext/<plugin_id>/<slug>/...` when a single plugin declares multiple distinct `/api/<slug>` namespaces), and registers deprecated `/api/<slug>` runtime aliases emitting RFC 9745 `Deprecation` and `Link` headers. Legacy routers attempting to claim core-owned prefixes (`/api/auth`, `/api/servers`, `/api/plugins`, etc.) or unsafe/traversal paths are still rejected, and plugins that explicitly declare `plugin_api_version` must use relative routers immediately. Update plugins before `4.3.0` to:
+  1. Declare `plugin_api_version = ">=1.0,<2.0"` on the `PluginBase` subclass.
+  2. Replace `APIRouter(prefix="/api/...")` with `self.create_router(tags=[...])` (or an optional relative sub-prefix such as `prefix="/admin"`).
+  3. Replace hardcoded `"/api/..."` action URLs in Native JSON UI responses with `f"{self.api_prefix}/..."`.
+- **Future HTTP versions:** The HTTP version registry owns the extension mount prefixes (`ApiVersionSpec.plugin_ext_prefix` / `mount_plugin_extensions`). When additional HTTP API versions are mounted, core automatically binds relative plugin routers under every enabled version's extension prefix while keeping `self.api_prefix` and Native JSON UI discovery pointed at the primary (latest) API version.
 
 Declare custom HTTP permissions with `http_permissions` on the plugin class or instance, using 3- or 4-tuples `(permission, description, roles[, server_scoped])` or dictionaries `{"permission": ..., "description": ..., "roles": [...], "server_scoped": bool}`. Omitting the `plugin:` prefix automatically prefixes `plugin:<plugin_name>:`. Permission names must match `^plugin:[A-Za-z0-9_.-]+:[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)*$`, `roles` must be a non-empty list drawn from `"user"`, `"moderator"`, and `"admin"`, and `server_scoped=True` marks the permission as eligible for per-server access grants.
 
@@ -86,11 +98,11 @@ available after a live reload:
 
 ```python
 from contextlib import asynccontextmanager
-from fastapi import APIRouter
 from bedrock_server_manager import PluginBase, app_event
 
 class MyResourcePlugin(PluginBase):
     version = "4.0.0"
+    plugin_api_version = ">=1.0,<2.0"
 
     @app_event("on_load")
     async def on_load(self, **kwargs):
@@ -102,7 +114,7 @@ class MyResourcePlugin(PluginBase):
             finally:
                 await self.client.close()
 
-        self.router = APIRouter(lifespan=lifespan)
+        self.router = self.create_router(lifespan=lifespan)
         # Define authenticated endpoints that use self.client here.
 ```
 

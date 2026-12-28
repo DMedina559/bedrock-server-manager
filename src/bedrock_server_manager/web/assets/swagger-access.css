@@ -123,3 +123,29 @@
   border-radius: 5px;
   font: inherit;
 }
+
+.swagger-ui .bsm-doc-version-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 20px 0;
+  padding: 10px 14px;
+  border: 1px solid #c4d1dd;
+  border-radius: 8px;
+  background: #f3f7fa;
+  color: #263747;
+  font-size: 13px;
+}
+
+.swagger-ui .bsm-doc-version-bar label {
+  font-weight: 600;
+}
+
+.swagger-ui .bsm-doc-version-bar select {
+  padding: 6px 10px;
+  border: 1px solid #c4d1dd;
+  border-radius: 5px;
+  background: #fff;
+  color: #263747;
+  font: inherit;
+}

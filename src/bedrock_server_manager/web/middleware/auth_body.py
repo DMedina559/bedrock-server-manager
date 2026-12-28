@@ -2,6 +2,7 @@
 
 from starlette.responses import JSONResponse
 
+from ..versions import strip_api_version
 from .ingress import route_path
 
 AUTH_BODY_LIMIT = 65536
@@ -12,12 +13,13 @@ class AuthBodyLimit:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        path = route_path(scope) if scope["type"] == "http" else ""
+        path = strip_api_version(route_path(scope)) if scope["type"] == "http" else ""
         if (
             scope["type"] != "http"
             or scope.get("method") not in {"POST", "PUT", "PATCH"}
             or not (
-                path.startswith("/auth/") or path.startswith("/api/account/security/")
+                path.startswith("/api/auth/")
+                or path.startswith("/api/account/security/")
             )
         ):
             return await self.app(scope, receive, send)

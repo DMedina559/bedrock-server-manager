@@ -201,14 +201,14 @@ async def test_passkey_registration_login_and_step_up_verification(
     authenticator = FakeAuthenticator(alg=alg)
 
     # 1. Begin & complete registration
-    begin = await auth_client.post("/api/account/security/passkeys/register/options")
+    begin = await auth_client.post("/api/v1/account/security/passkeys/register/options")
     assert begin.status_code == 200, begin.text
     options = begin.json()
     challenge = options["public_key"]["challenge"]
     assert options["public_key"]["rp"]["id"] == "testserver"
 
     created = await auth_client.post(
-        "/api/account/security/passkeys/register/verify",
+        "/api/v1/account/security/passkeys/register/verify",
         json={
             "challenge_id": options["challenge_id"],
             "name": f"YubiKey ({alg})",
@@ -224,24 +224,24 @@ async def test_passkey_registration_login_and_step_up_verification(
 
     # Duplicate registration of same credential ID is rejected
     dup_begin = await auth_client.post(
-        "/api/account/security/passkeys/register/options"
+        "/api/v1/account/security/passkeys/register/options"
     )
     assert authenticator.credential_id in [
         item["id"] for item in dup_begin.json()["public_key"]["excludeCredentials"]
     ]
 
     # 2. Security status & list passkeys reflect enrolled passkey
-    sec_status = (await auth_client.get("/api/account/security")).json()
+    sec_status = (await auth_client.get("/api/v1/account/security")).json()
     assert sec_status["passkeys_enabled"] is True
     assert sec_status["passkey_count"] == 1
 
-    listed = await auth_client.get("/api/account/security/passkeys")
+    listed = await auth_client.get("/api/v1/account/security/passkeys")
     assert listed.status_code == 200
     assert len(listed.json()) == 1 and listed.json()[0]["id"] == passkey_id
 
     # 3. Rename passkey
     renamed = await auth_client.patch(
-        f"/api/account/security/passkeys/{passkey_id}",
+        f"/api/v1/account/security/passkeys/{passkey_id}",
         json={"name": "Primary Passkey"},
     )
     assert renamed.status_code == 200
@@ -249,7 +249,7 @@ async def test_passkey_registration_login_and_step_up_verification(
 
     # 4. Passwordless login with passkey (Bearer mode & Cookie mode)
     login_opts = await unauth_client.post(
-        "/auth/passkey/options", json={"username": test_user.username}
+        "/api/v1/auth/passkey/options", json={"username": test_user.username}
     )
     assert login_opts.status_code == 200, login_opts.text
     login_data = login_opts.json()
@@ -258,7 +258,7 @@ async def test_passkey_registration_login_and_step_up_verification(
     )
 
     login_res = await unauth_client.post(
-        "/auth/passkey/verify",
+        "/api/v1/auth/passkey/verify",
         json={
             "challenge_id": login_data["challenge_id"],
             "credential": authenticator.get(
@@ -271,16 +271,16 @@ async def test_passkey_registration_login_and_step_up_verification(
     bearer_token = login_res.json()["access_token"]
     assert bearer_token
     me = await unauth_client.get(
-        "/api/account", headers={"Authorization": f"Bearer {bearer_token}"}
+        "/api/v1/account", headers={"Authorization": f"Bearer {bearer_token}"}
     )
     assert me.status_code == 200 and me.json()["username"] == test_user.username
 
     # Discoverable (usernameless) login in Cookie mode
-    disc_opts = await unauth_client.post("/auth/passkey/options", json={})
+    disc_opts = await unauth_client.post("/api/v1/auth/passkey/options", json={})
     assert disc_opts.status_code == 200
     assert disc_opts.json()["public_key"]["allowCredentials"] == []
     cookie_login = await unauth_client.post(
-        "/auth/passkey/verify",
+        "/api/v1/auth/passkey/verify",
         headers={"X-BSM-Auth-Mode": "cookie", "Origin": "http://testserver"},
         json={
             "challenge_id": disc_opts.json()["challenge_id"],
@@ -294,7 +294,7 @@ async def test_passkey_registration_login_and_step_up_verification(
     assert "access_token_cookie" in cookie_login.cookies
 
     # 5. Step-up verification using passkey after verified_at expires
-    account_info = (await auth_client.get("/api/account")).json()
+    account_info = (await auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         await session.execute(
             update(LoginSession)
@@ -302,14 +302,16 @@ async def test_passkey_registration_login_and_step_up_verification(
             .values(verified_at=0)
         )
     # Deleting passkey while unverified requires recent auth
-    denied = await auth_client.delete(f"/api/account/security/passkeys/{passkey_id}")
+    denied = await auth_client.delete(f"/api/v1/account/security/passkeys/{passkey_id}")
     assert denied.status_code == 403
     assert denied.headers["X-BSM-Recent-Auth"] == "required"
 
-    step_opts = await auth_client.post("/api/account/security/passkeys/verify/options")
+    step_opts = await auth_client.post(
+        "/api/v1/account/security/passkeys/verify/options"
+    )
     assert step_opts.status_code == 200
     step_verified = await auth_client.post(
-        "/api/account/security/passkeys/verify",
+        "/api/v1/account/security/passkeys/verify",
         json={
             "challenge_id": step_opts.json()["challenge_id"],
             "credential": authenticator.get(
@@ -321,9 +323,9 @@ async def test_passkey_registration_login_and_step_up_verification(
     assert step_verified.json()["verified_until"] > int(time.time())
 
     # 6. Counter regression (cloned authenticator) is rejected and logged
-    bad_opts = await unauth_client.post("/auth/passkey/options", json={})
+    bad_opts = await unauth_client.post("/api/v1/auth/passkey/options", json={})
     cloned = await unauth_client.post(
-        "/auth/passkey/verify",
+        "/api/v1/auth/passkey/verify",
         json={
             "challenge_id": bad_opts.json()["challenge_id"],
             "credential": authenticator.get(
@@ -336,7 +338,9 @@ async def test_passkey_registration_login_and_step_up_verification(
     assert "regression" in cloned.json()["error"]["message"].lower()
 
     # 7. Revoke passkey after step-up verification
-    revoked = await auth_client.delete(f"/api/account/security/passkeys/{passkey_id}")
+    revoked = await auth_client.delete(
+        f"/api/v1/account/security/passkeys/{passkey_id}"
+    )
     assert revoked.status_code == 200
 
 
@@ -345,18 +349,18 @@ async def test_passkey_satisfies_require_admin_mfa_policy(
 ):
     await app_context.settings.set("security.require_admin_mfa", True)
     # Without TOTP or passkey enrolled, admin routes outside security enrollment are blocked
-    blocked = await admin_auth_client.get("/api/settings/get")
+    blocked = await admin_auth_client.get("/api/v1/settings/get")
     assert blocked.status_code == 403
     assert blocked.headers.get("X-BSM-MFA-Enrollment") == "required"
 
     # Admin can enroll a passkey while mfa_enrollment_required is active
     authenticator = FakeAuthenticator()
     begin = await admin_auth_client.post(
-        "/api/account/security/passkeys/register/options"
+        "/api/v1/account/security/passkeys/register/options"
     )
     assert begin.status_code == 200, begin.text
     created = await admin_auth_client.post(
-        "/api/account/security/passkeys/register/verify",
+        "/api/v1/account/security/passkeys/register/verify",
         json={
             "challenge_id": begin.json()["challenge_id"],
             "name": "Admin Hardware Key",
@@ -369,12 +373,12 @@ async def test_passkey_satisfies_require_admin_mfa_policy(
     passkey_id = created.json()["id"]
 
     # Admin now has full permissions!
-    allowed = await admin_auth_client.get("/api/settings/get")
+    allowed = await admin_auth_client.get("/api/v1/settings/get")
     assert allowed.status_code == 200
 
     # Admin cannot revoke their sole MFA factor while require_admin_mfa is True
     cannot_remove = await admin_auth_client.delete(
-        f"/api/account/security/passkeys/{passkey_id}"
+        f"/api/v1/account/security/passkeys/{passkey_id}"
     )
     assert cannot_remove.status_code == 403
 
@@ -384,7 +388,7 @@ async def test_sensitive_mutations_require_recent_verification_and_disable_revok
 ):
     # Issue an integration token for test_user, then disable and re-enable test_user
     issued = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "CI Token", "permissions": ["account:read"]},
     )
     assert issued.status_code == 201
@@ -397,7 +401,7 @@ async def test_sensitive_mutations_require_recent_verification_and_disable_revok
     assert (await app_context.access_service.authenticate(raw_token)) is None
 
     # Expire recent verification on admin_auth_client session
-    account = (await admin_auth_client.get("/api/account")).json()
+    account = (await admin_auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         await session.execute(
             update(LoginSession)
@@ -406,19 +410,19 @@ async def test_sensitive_mutations_require_recent_verification_and_disable_revok
         )
 
     for method, path, body in [
-        ("POST", "/api/credentials/host/backup/rotate", None),
-        ("POST", "/api/credentials/host/jwt/rotate", None),
-        ("POST", "/api/credentials/host/mfa/rotate", None),
-        ("PUT", "/api/credentials/plugins/any", {"credentials": {}}),
-        ("POST", "/api/credentials/plugins/any/generate", {"force": False}),
-        ("DELETE", "/api/credentials/plugins/any", None),
+        ("POST", "/api/v1/credentials/host/backup/rotate", None),
+        ("POST", "/api/v1/credentials/host/jwt/rotate", None),
+        ("POST", "/api/v1/credentials/host/mfa/rotate", None),
+        ("PUT", "/api/v1/credentials/plugins/any", {"credentials": {}}),
+        ("POST", "/api/v1/credentials/plugins/any/generate", {"force": False}),
+        ("DELETE", "/api/v1/credentials/plugins/any", None),
         (
             "POST",
-            f"/api/server/{real_bedrock_server.server_name}/backups/example.bsmbackup/export",
+            f"/api/v1/server/{real_bedrock_server.server_name}/backups/example.bsmbackup/export",
             {},
         ),
-        ("DELETE", f"/api/server/{real_bedrock_server.server_name}/delete", None),
-        ("POST", "/api/settings/set", {"key": "retention.downloads", "value": 5}),
+        ("DELETE", f"/api/v1/server/{real_bedrock_server.server_name}/delete", None),
+        ("POST", "/api/v1/settings/set", {"key": "retention.downloads", "value": 5}),
     ]:
         response = await admin_auth_client.request(method, path, json=body)
         assert response.status_code == 403, (method, path, response.text)
@@ -428,10 +432,10 @@ async def test_sensitive_mutations_require_recent_verification_and_disable_revok
 async def enroll(client):
     device = FakeAuthenticator(sign_count=0)
     options = (
-        await client.post("/api/account/security/passkeys/register/options")
+        await client.post("/api/v1/account/security/passkeys/register/options")
     ).json()
     created = await client.post(
-        "/api/account/security/passkeys/register/verify",
+        "/api/v1/account/security/passkeys/register/verify",
         json={
             "challenge_id": options["challenge_id"],
             "credential": device.create(challenge=options["public_key"]["challenge"]),
@@ -443,9 +447,9 @@ async def enroll(client):
 
 async def assertion(client, device, *, uv=True, step_up=False):
     path = (
-        "/api/account/security/passkeys/verify/options"
+        "/api/v1/account/security/passkeys/verify/options"
         if step_up
-        else "/auth/passkey/options"
+        else "/api/v1/auth/passkey/options"
     )
     options = (await client.post(path, json={})).json()
     return {
@@ -468,13 +472,14 @@ async def test_passkey_only_admin_cannot_use_password_alone(
         username = owner.username
         owner.hashed_password = await get_password_hash_async("AuditPassword42!")
     response = await unauth_client.post(
-        "/auth/token", data={"username": username, "password": "AuditPassword42!"}
+        "/api/v1/auth/token",
+        data={"username": username, "password": "AuditPassword42!"},
     )
     assert response.status_code == 401
     assert response.headers["X-BSM-MFA"] == "passkey"
     assert "access_token_cookie" not in response.cookies
     response = await admin_auth_client.post(
-        "/api/account/security/verify", json={"password": "AuditPassword42!"}
+        "/api/v1/account/security/verify", json={"password": "AuditPassword42!"}
     )
     assert response.status_code == 401
     assert response.headers["X-BSM-MFA"] == "passkey"
@@ -485,8 +490,8 @@ async def test_user_verification_required_for_login_and_step_up(
 ):
     device, _ = await enroll(auth_client)
     for client, step_up, path in [
-        (unauth_client, False, "/auth/passkey/verify"),
-        (auth_client, True, "/api/account/security/passkeys/verify"),
+        (unauth_client, False, "/api/v1/auth/passkey/verify"),
+        (auth_client, True, "/api/v1/account/security/passkeys/verify"),
     ]:
         response = await client.post(
             path, json=await assertion(client, device, uv=False, step_up=step_up)
@@ -497,14 +502,14 @@ async def test_user_verification_required_for_login_and_step_up(
 async def test_registration_requires_user_verification(auth_client):
     device = FakeAuthenticator()
     options = (
-        await auth_client.post("/api/account/security/passkeys/register/options")
+        await auth_client.post("/api/v1/account/security/passkeys/register/options")
     ).json()
     assert (
         options["public_key"]["authenticatorSelection"]["userVerification"]
         == "required"
     )
     response = await auth_client.post(
-        "/api/account/security/passkeys/register/verify",
+        "/api/v1/account/security/passkeys/register/verify",
         json={
             "challenge_id": options["challenge_id"],
             "credential": device.create(
@@ -548,9 +553,9 @@ async def test_concurrent_zero_counter_challenge_is_consumed_once(
         with monkeypatch.context() as fault:
             fault.setattr(AsyncSession, "get", synchronized_get)
             path = (
-                "/api/account/security/passkeys/verify"
+                "/api/v1/account/security/passkeys/verify"
                 if step_up
-                else "/auth/passkey/verify"
+                else "/api/v1/auth/passkey/verify"
             )
             responses = await asyncio.gather(
                 *[client.post(path, json=payload) for _ in range(2)]
@@ -574,19 +579,21 @@ async def test_revoked_passkey_cannot_finish_new_login(
         return username, proof
 
     monkeypatch.setattr(service, "complete_passkey_login", revoke_before_return)
-    response = await unauth_client.post("/auth/passkey/verify", json=payload)
+    response = await unauth_client.post("/api/v1/auth/passkey/verify", json=payload)
     assert response.status_code == 401, response.text
 
 
 async def test_oversized_auth_body_and_chunked_body_rejected(unauth_client):
-    response = await unauth_client.post("/auth/passkey/verify", content=b"x" * 65537)
+    response = await unauth_client.post(
+        "/api/v1/auth/passkey/verify", content=b"x" * 65537
+    )
     assert response.status_code == 413
 
     async def chunks():
         for _ in range(5):
             yield b"x" * 16384
 
-    response = await unauth_client.post("/auth/passkey/verify", content=chunks())
+    response = await unauth_client.post("/api/v1/auth/passkey/verify", content=chunks())
     assert response.status_code == 413
 
 
@@ -597,7 +604,7 @@ async def test_concurrent_counter_rejection_keeps_audit_event(
 
     service = app_context.session_service.passkeys
     device, key = await enroll(auth_client)
-    options = (await unauth_client.post("/auth/passkey/options", json={})).json()
+    options = (await unauth_client.post("/api/v1/auth/passkey/options", json={})).json()
     payload = {
         "challenge_id": options["challenge_id"],
         "credential": device.get(challenge=options["public_key"]["challenge"]),
@@ -615,7 +622,7 @@ async def test_concurrent_counter_rejection_keeps_audit_event(
         return verified
 
     monkeypatch.setattr(service, "_verify", advance_counter)
-    response = await unauth_client.post("/auth/passkey/verify", json=payload)
+    response = await unauth_client.post("/api/v1/auth/passkey/verify", json=payload)
     assert response.status_code == 401
     async with app_context.storage.transaction() as session:
         event = await session.scalar(
@@ -629,13 +636,15 @@ async def test_concurrent_counter_rejection_keeps_audit_event(
 async def test_assertion_must_match_origin_rp_and_challenge(auth_client, unauth_client):
     device, _ = await enroll(auth_client)
     for change in ("origin", "rp_id", "challenge"):
-        options = (await unauth_client.post("/auth/passkey/options", json={})).json()
+        options = (
+            await unauth_client.post("/api/v1/auth/passkey/options", json={})
+        ).json()
         args = {"challenge": options["public_key"]["challenge"], "increment": 0}
         args[change] = (
             "https://untrusted.example" if change == "origin" else "untrusted.example"
         )
         response = await unauth_client.post(
-            "/auth/passkey/verify",
+            "/api/v1/auth/passkey/verify",
             json={
                 "challenge_id": options["challenge_id"],
                 "credential": device.get(**args),
@@ -655,7 +664,7 @@ async def test_enrollment_revokes_other_password_sessions(
     other_session = jwt.get_unverified_claims(other)["sid"]
     await enroll(auth_client)
     assert await app_context.session_service.validate(other_session) is None
-    assert (await auth_client.get("/api/account")).status_code == 200
+    assert (await auth_client.get("/api/v1/account")).status_code == 200
 
 
 async def test_old_password_only_session_cannot_inherit_enrolled_factor(
@@ -664,13 +673,13 @@ async def test_old_password_only_session_cannot_inherit_enrolled_factor(
     from bedrock_server_manager.db.models import LoginSession
 
     await enroll(auth_client)
-    account = (await auth_client.get("/api/account")).json()
+    account = (await auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         await session.execute(
             update(LoginSession)
             .where(LoginSession.id == account["session_id"])
             .values(factor_verified=False, authentication_method="unknown")
         )
-    response = await auth_client.get("/api/account")
+    response = await auth_client.get("/api/v1/account")
     assert response.status_code == 401
     assert response.headers["X-BSM-Session-Invalid"] == "1"

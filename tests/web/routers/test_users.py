@@ -13,10 +13,10 @@ async def test_users_router_crud_and_last_admin_guards(
     app_context,
 ):
     # Authorization checks
-    assert (await unauth_client.get("/api/users/list")).status_code == 401
-    assert (await auth_client.get("/api/users/list")).status_code == 403
+    assert (await unauth_client.get("/api/v1/users/list")).status_code == 401
+    assert (await auth_client.get("/api/v1/users/list")).status_code == 403
 
-    list_resp = await admin_auth_client.get("/api/users/list")
+    list_resp = await admin_auth_client.get("/api/v1/users/list")
     assert list_resp.status_code == 200
     data = list_resp.json()
     assert len(data) >= 1 and any(u["role"] == "admin" for u in data)
@@ -43,18 +43,18 @@ async def test_users_router_crud_and_last_admin_guards(
         user_id = user.id
 
     # Last admin guards (delete, disable, role change)
-    del_admin = await admin_auth_client.post(f"/api/users/{admin_id}/delete")
+    del_admin = await admin_auth_client.post(f"/api/v1/users/{admin_id}/delete")
     assert del_admin.status_code == 400
     assert "Cannot delete the last active admin" in del_admin.json()["error"]["message"]
 
-    dis_admin = await admin_auth_client.post(f"/api/users/{admin_id}/disable")
+    dis_admin = await admin_auth_client.post(f"/api/v1/users/{admin_id}/disable")
     assert dis_admin.status_code == 400
     assert (
         "Cannot disable the last active admin" in dis_admin.json()["error"]["message"]
     )
 
     role_admin = await admin_auth_client.post(
-        f"/api/users/{admin_id}/role", json={"role": "user"}
+        f"/api/v1/users/{admin_id}/role", json={"role": "user"}
     )
     assert role_admin.status_code == 400
     assert (
@@ -64,31 +64,31 @@ async def test_users_router_crud_and_last_admin_guards(
 
     # Disable, enable, update role, and delete user
     assert (
-        await admin_auth_client.post(f"/api/users/{user_id}/disable")
+        await admin_auth_client.post(f"/api/v1/users/{user_id}/disable")
     ).status_code == 200
     async with app_context.db.session_manager() as db:
         assert (await db.get(User, user_id)).is_active is False
 
     assert (
-        await admin_auth_client.post(f"/api/users/{user_id}/enable")
+        await admin_auth_client.post(f"/api/v1/users/{user_id}/enable")
     ).status_code == 200
     async with app_context.db.session_manager() as db:
         assert (await db.get(User, user_id)).is_active is True
 
     assert (
         await admin_auth_client.post(
-            f"/api/users/{user_id}/role", json={"role": "moderator"}
+            f"/api/v1/users/{user_id}/role", json={"role": "moderator"}
         )
     ).status_code == 200
     async with app_context.db.session_manager() as db:
         assert (await db.get(User, user_id)).role == "moderator"
 
-    del_resp = await admin_auth_client.post(f"/api/users/{user_id}/delete")
+    del_resp = await admin_auth_client.post(f"/api/v1/users/{user_id}/delete")
     assert del_resp.status_code == 200 and del_resp.json()["status"] == "success"
     async with app_context.db.session_manager() as db:
         assert await db.get(User, user_id) is None
 
     # Delete non-existent user
-    not_found = await admin_auth_client.post("/api/users/9999/delete")
+    not_found = await admin_auth_client.post("/api/v1/users/9999/delete")
     assert not_found.status_code == 404
     assert "not found" in not_found.json()["error"]["message"].lower()

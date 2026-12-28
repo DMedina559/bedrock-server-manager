@@ -4,7 +4,7 @@ import pytest
 async def test_ban_round_trip_persists_database(
     admin_auth_client, real_bedrock_server, app_context
 ):
-    base = f"/api/server/{real_bedrock_server.server_name}/bans"
+    base = f"/api/v1/server/{real_bedrock_server.server_name}/bans"
     response = await admin_auth_client.post(
         base + "/add",
         json={
@@ -47,7 +47,7 @@ async def test_bans_require_admin(
 ):
     client = auth_client if authenticated else unauth_client
     assert (
-        await client.get(f"/api/server/{real_bedrock_server.server_name}/bans/get")
+        await client.get(f"/api/v1/server/{real_bedrock_server.server_name}/bans/get")
     ).status_code == expected
 
 
@@ -70,7 +70,7 @@ async def test_integration_token_bans_permissions_and_isolation(
 
     token = (await issue_token(admin_auth_client, payload))["token"]
     headers = {"Authorization": f"Bearer {token}"}
-    base = f"/api/server/{real_bedrock_server.server_name}/bans"
+    base = f"/api/v1/server/{real_bedrock_server.server_name}/bans"
 
     # Permitted server reads successfully
     res = await unauth_client.get(base + "/get", headers=headers)
@@ -96,7 +96,7 @@ async def test_integration_token_bans_permissions_and_isolation(
     if scoped:
         # Addressing another server is denied without disclosing its ban list
         cross_res = await unauth_client.get(
-            "/api/server/other_inaccessible_server/bans/get",
+            "/api/v1/server/other_inaccessible_server/bans/get",
             headers=headers,
         )
         assert cross_res.status_code == 403
@@ -118,7 +118,7 @@ async def test_integration_token_bans_permissions_and_isolation(
 async def test_invalid_ban_does_not_write_database(
     admin_auth_client, real_bedrock_server, payload
 ):
-    base = f"/api/server/{real_bedrock_server.server_name}/bans"
+    base = f"/api/v1/server/{real_bedrock_server.server_name}/bans"
     response = await admin_auth_client.post(base + "/add", json=payload)
     assert response.status_code == 422
     assert not (await admin_auth_client.get(base + "/get")).json()["bans"]

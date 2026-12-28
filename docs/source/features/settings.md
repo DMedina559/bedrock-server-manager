@@ -4,13 +4,13 @@ Application settings control BSM as a whole. Per-server Bedrock properties are c
 
 ## Bootstrap configuration
 
-Startup configuration selects the configuration directory, data directory, database URL, and DB-free logging configuration. Resolution follows command-line options, environment variables, the bootstrap configuration file (`<config_dir>/bootstrap/bedrock_server_manager.json`), then defaults. Supported environment variables include `BSM_CONFIG_DIR`, `BSM_DATA_DIR`, `BSM_DB_URL`, `BSM_LOG_LEVEL` (default `DEBUG` for log files), `BSM_CONSOLE_LOG_LEVEL` (default `INFO` for console output), `BSM_LOG_KEEP`, `BSM_LOG_MAX_BYTES`, and `BSM_LOG_BACKUP_COUNT`. Logging settings can also be inspected and updated live via `GET/PUT /api/logs/config` without requiring database access.
+Startup configuration selects the configuration directory, data directory, database URL, and DB-free logging configuration. Resolution follows command-line options, environment variables, the bootstrap configuration file (`<config_dir>/bootstrap/bedrock_server_manager.json`), then defaults. Supported environment variables include `BSM_CONFIG_DIR`, `BSM_DATA_DIR`, `BSM_DB_URL`, `BSM_LOG_LEVEL` (default `DEBUG` for log files), `BSM_CONSOLE_LOG_LEVEL` (default `INFO` for console output), `BSM_LOG_KEEP`, `BSM_LOG_MAX_BYTES`, and `BSM_LOG_BACKUP_COUNT`. Logging settings can also be inspected and updated live via `GET/PUT /api/v1/logs/config` without requiring database access.
 
 The default configuration directory is platform-specific. Keep services, manual commands, and maintenance tools pointed at the same directory. Do not assume it is a `.config` folder beside your checkout.
 
 ## Stored settings
 
-Application and plugin settings use typed state backed by the database. Administrators can inspect and change supported settings under **Global Settings** (`GET /api/settings/get`, `POST /api/settings/set`, and `PUT /api/settings/reload`). Modifying global settings requires `settings:manage` and a recent interactive login or step-up verification. Invalid values are rejected rather than silently becoming runtime configuration.
+Application and plugin settings use typed state backed by the database. Administrators can inspect and change supported settings under **Global Settings** (`GET /api/v1/settings/get`, `POST /api/v1/settings/set`, and `PUT /api/v1/settings/reload`). Modifying global settings requires `settings:manage` and a recent interactive login or step-up verification. Invalid values are rejected rather than silently becoming runtime configuration.
 
 ```{figure} ../../images/web_global_settings.png
 :alt: Global settings showing backup retention and monitoring intervals
@@ -101,7 +101,7 @@ drains; a deadline does not imply that an underlying disk write has disappeared.
 | `web.token_expires_weeks` | `4` | `> 0` | Lifetime in weeks for `"remember_me"` bearer tokens |
 | `web.frame_ancestors` | `null` (unset) | Optional CSP source string | When set (e.g., `"'self' https://home.example.com"`), emits `Content-Security-Policy: frame-ancestors ...`. Leave unset (`null`) to allow cross-origin framing such as Home Assistant dashboards |
 | `web.csp_report_only` | `null` (unset) | Optional CSP policy string | When set to a full policy string, emits `Content-Security-Policy-Report-Only` for testing proxy or ingress policies |
-| `web.max_content_upload_bytes` | `4294967296` (4 GiB) | `>= 1` | Maximum upload size in bytes for `/api/content/upload` and `/api/downloads/custom/upload` (`413` if exceeded) |
+| `web.max_content_upload_bytes` | `4294967296` (4 GiB) | `>= 1` | Maximum upload size in bytes for `/api/v1/content/upload` and `/api/v1/downloads/custom/upload` (`413` if exceeded) |
 
 `web.cors_origins` entries must omit URL paths, credentials, queries, and fragments. Same-origin browser access does not require a CORS entry. Changes to `web.cors_origins` or `web.forwarded_allow_ips` take effect after restarting the web server. Existing bootstrap JSON `web.cors_origins` values are imported only when no database policy exists; once imported, the database is authoritative and the legacy JSON entry can be removed.
 
@@ -144,7 +144,7 @@ Increasing a lifecycle deadline may also require a longer OS service stop allowa
 ### Custom and plugin settings
 
 - **`custom.*`:** Stores user-defined custom global keys (`custom.<key>`) as well as plugin-declared global settings models (`custom.<plugin_name>`).
-- **`plugin_settings`:** Plugin-local settings are stored in a dedicated `plugin_settings` database table and managed through `/api/plugins/{plugin_name}/settings` (**Plugins → Plugin Settings**), rather than through `POST /api/settings/set`. See [Install and manage plugins](../plugins/introduction.md) and [bundled plugins](default_plugins.md).
+- **`plugin_settings`:** Plugin-local settings are stored in a dedicated `plugin_settings` database table and managed through `/api/v1/plugins/{plugin_name}/settings` (**Plugins → Plugin Settings**), rather than through `POST /api/v1/settings/set`. See [Install and manage plugins](../plugins/introduction.md) and [bundled plugins](default_plugins.md).
 
 ## Directory layout and private credentials
 
@@ -159,7 +159,7 @@ The `--config-dir` option (or `BSM_CONFIG_DIR`) identifies BSM's configuration r
 - `<config_dir>/credentials/` — Restricted private key directory (`backup.key` for backup encryption, `jwt.key` for session signing, and `mfa.key` for TOTP secret encryption), plus isolated per-plugin credential directories at `<config_dir>/credentials/plugins/<plugin-id>/` (`scope="credentials"` in the plugin runtime file API). Protected by restrictive host permissions (`0700` directories / `0600` files on POSIX, restricted DACLs on Windows), excluded from server backups, diagnostics, settings exports, and static mounts, and backed up/restored via offline `.bsmappbackup` archives. Core credential files remain unreachable from plugin file APIs.
 - `<config_dir>/plugins/<plugin-id>/` — Private per-plugin file storage (`scope="private"` in the plugin file API).
 - `<config_dir>/plugins/public/` — Shared plugin file storage (`scope="public"` in the plugin file API).
-- `<config_dir>/panorama.{jpeg,jpg,png,webp}` — Optional custom background panorama image served by `GET /api/panorama`.
+- `<config_dir>/panorama.{jpeg,jpg,png,webp}` — Optional custom background panorama image served by `GET /api/v1/panorama`.
 
 On first access, BSM moves recognized legacy bootstrap, log, runtime, and private plugin data directories into their dedicated locations. Existing legacy SQLite databases remain in place, including their WAL/SHM files; explicit database URLs are always preserved. If both legacy and nested default databases exist without an explicit database URL, startup reports a conflict and preserves both files. Select the intended database with `db_url` or `BSM_DB_URL`. Relocate databases only while BSM is stopped, using a consistent SQLite backup.
 

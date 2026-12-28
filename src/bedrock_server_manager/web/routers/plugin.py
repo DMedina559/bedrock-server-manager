@@ -78,7 +78,7 @@ def settings_alternatives(index):
 
 # --- API Route ---
 @router.get(
-    "/api/plugins/pages",
+    "/plugins/pages",
     operation_id="get_plugin_pages",
     response_model=PluginPagesResponse,
 )
@@ -94,7 +94,7 @@ async def get_plugin_pages(
 
 
 @router.get(
-    "/api/plugins",
+    "/plugins",
     operation_id="list_plugins",
     response_model=GetPluginStatusesResponse,
 )
@@ -113,7 +113,7 @@ async def get_plugins_status(
 
 
 @router.post(
-    "/api/plugins/trigger_event",
+    "/plugins/trigger_event",
     operation_id="trigger_plugin_event",
     response_model=TriggerExternalAppEventResponse,
 )
@@ -143,7 +143,7 @@ async def post_trigger_event(
 
 
 @router.post(
-    "/api/plugins/upload",
+    "/plugins/upload",
     operation_id="upload_plugin",
     response_model=PluginUploadResponse,
 )
@@ -215,7 +215,7 @@ async def post_upload_plugin(
 
 
 @router.delete(
-    "/api/plugins/{plugin_name}",
+    "/plugins/{plugin_name}",
     operation_id="delete_plugin",
     response_model=DeletePluginResponse,
 )
@@ -263,7 +263,7 @@ async def delete_plugin(
 
 
 @router.post(
-    "/api/plugins/{plugin_name}",
+    "/plugins/{plugin_name}",
     operation_id="set_plugin_status",
     response_model=SetPluginStatusResponse,
 )
@@ -291,7 +291,7 @@ async def post_set_plugin_status(
 
 
 @router.post(
-    "/api/plugins/{plugin_name}/reload",
+    "/plugins/{plugin_name}/reload",
     operation_id="reload_plugin",
     response_model=ReloadSinglePluginResponse,
 )
@@ -315,7 +315,7 @@ async def post_reload_single_plugin(
 
 
 @router.put(
-    "/api/plugins/reload",
+    "/plugins/reload",
     operation_id="reload_plugins",
     response_model=ReloadPluginsResponse,
 )
@@ -337,7 +337,7 @@ async def put_reload_plugins(
 
 
 @router.get(
-    "/api/plugins/{plugin_name}/settings",
+    "/plugins/{plugin_name}/settings",
     operation_id="get_plugin_settings",
     response_model=GetPluginSettingsResponse,
 )
@@ -368,7 +368,7 @@ async def get_plugin_settings(
 
 
 @router.put(
-    "/api/plugins/{plugin_name}/settings",
+    "/plugins/{plugin_name}/settings",
     operation_id="update_plugin_settings",
     response_model=SetPluginSettingResponse,
 )

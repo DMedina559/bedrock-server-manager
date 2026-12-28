@@ -29,6 +29,7 @@ from ...foundation.concurrency import run_in_thread
 from ...models.plugins import DeletePluginResponse, PluginUploadResponse
 from ..sdk.plugin_base import PluginBase
 from ..sdk.scopes import plugin_permissions
+from ..sdk.version import check_plugin_api_compatibility
 from .files import RESERVED_PLUGIN_NAMES, plugin_path, purge_plugin_credentials
 
 if TYPE_CHECKING:
@@ -51,6 +52,9 @@ class ValidatedPluginMetadata:
     author: str
     description: str
     permissions: list[str]
+    plugin_api_version: str | None = None
+    api_compatibility: Literal["compatible", "legacy_deprecated"] = "compatible"
+    api_compatibility_message: str | None = None
 
 
 def validate_plugin_identifier(name: str) -> str:
@@ -244,6 +248,14 @@ def _inspect_staged_plugin(
                 f"Plugin '{plugin_name}' must define a non-empty 'version' class attribute (not 'N/A')."
             )
 
+        compat = check_plugin_api_compatibility(
+            getattr(plugin_class, "plugin_api_version", None)
+        )
+        if not compat.compatible:
+            raise UserInputError(
+                f"Plugin '{plugin_name}' is incompatible with this installation: {compat.reason}"
+            )
+
         try:
             permissions = sorted(plugin_permissions(plugin_class, validate_known=True))
         except (TypeError, ValueError) as error:
@@ -292,6 +304,9 @@ def _inspect_staged_plugin(
             else str(getattr(plugin_class, "description", "") or "").strip()
         )
         author = str(getattr(plugin_class, "author", "") or "")
+        compat_status: Literal["compatible", "legacy_deprecated"] = (
+            "legacy_deprecated" if compat.deprecated_legacy else "compatible"
+        )
         return ValidatedPluginMetadata(
             plugin_name=plugin_name,
             plugin_type="package" if is_package else "standalone",
@@ -299,6 +314,9 @@ def _inspect_staged_plugin(
             author=author,
             description=description,
             permissions=permissions,
+            plugin_api_version=compat.declared,
+            api_compatibility=compat_status,
+            api_compatibility_message=compat.reason,
         )
     finally:
         _cleanup()
@@ -421,6 +439,7 @@ async def install_uploaded_plugin(
                 shutil.move(str(staged_artifact), str(installed_target))
                 plugin_manager._runtime_records.pop(plugin_name, None)
                 plugin_manager._discovery_failed_plugins.discard(plugin_name)
+                plugin_manager._incompatible_plugins.discard(plugin_name)
                 await plugin_manager._synchronize_config_with_disk()
 
                 if was_enabled:
@@ -443,6 +462,7 @@ async def install_uploaded_plugin(
                 try:
                     plugin_manager._runtime_records.pop(plugin_name, None)
                     plugin_manager._discovery_failed_plugins.discard(plugin_name)
+                    plugin_manager._incompatible_plugins.discard(plugin_name)
                     await plugin_manager._synchronize_config_with_disk()
                     if was_enabled and was_loaded:
                         await plugin_manager.load_plugin_by_name(plugin_name)
@@ -472,6 +492,9 @@ async def install_uploaded_plugin(
             description=metadata.description,
             permissions=metadata.permissions,
             enabled=was_enabled,
+            plugin_api_version=metadata.plugin_api_version,
+            api_compatibility=metadata.api_compatibility,
+            api_compatibility_message=metadata.api_compatibility_message,
             message=msg,
         )
     finally:

@@ -64,6 +64,7 @@ class AutoBackupOnStart(PluginBase):
     settings_model = PluginSettings
 
     version = "1.5.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = [
         PluginScope.BACKUPS_CREATE,
         PluginScope.BACKUPS_READ,

@@ -25,14 +25,14 @@ async def test_legacy_bcrypt_login_upgrades_hash_without_revoking_existing_sessi
         ).decode()
         revision = user.auth_revision
     login = await auth_client.post(
-        "/auth/token", data={"username": "testuser", "password": "testpassword"}
+        "/api/v1/auth/token", data={"username": "testuser", "password": "testpassword"}
     )
     assert login.status_code == 200, login.text
     async with app_context.storage.transaction() as session:
         user = await session.scalar(select(User).where(User.username == "testuser"))
         assert user.hashed_password.startswith("$argon2id$")
         assert user.auth_revision == revision
-    assert (await auth_client.get("/api/account")).status_code == 200
+    assert (await auth_client.get("/api/v1/account")).status_code == 200
 
 
 async def test_unknown_accounts_do_not_skip_password_verification(
@@ -54,7 +54,8 @@ async def test_new_password_policy_keeps_legacy_login_and_accepts_long_passphras
 ):
     assert (
         await auth_client.post(
-            "/auth/token", data={"username": "testuser", "password": "testpassword"}
+            "/api/v1/auth/token",
+            data={"username": "testuser", "password": "testpassword"},
         )
     ).status_code == 200
     for weak in [
@@ -65,30 +66,31 @@ async def test_new_password_policy_keeps_legacy_login_and_accepts_long_passphras
         "aaaaaaaaaaaaaaaa",
     ]:
         rejected = await auth_client.post(
-            "/api/account/change-password",
+            "/api/v1/account/change-password",
             json={"current_password": "testpassword", "new_password": weak},
         )
         assert rejected.status_code == 422
         assert weak not in rejected.text
     changed = await auth_client.post(
-        "/api/account/change-password",
+        "/api/v1/account/change-password",
         json={"current_password": "testpassword", "new_password": "Otter42!"},
     )
     assert changed.status_code == 200, changed.text
     assert (
         await auth_client.post(
-            "/auth/token", data={"username": "testuser", "password": "Otter42!"}
+            "/api/v1/auth/token", data={"username": "testuser", "password": "Otter42!"}
         )
     ).status_code == 200
     long_password = "a long memorable Unicode passphrase 🦊 " * 4
     changed = await auth_client.post(
-        "/api/account/change-password",
+        "/api/v1/account/change-password",
         json={"current_password": "Otter42!", "new_password": long_password},
     )
     assert changed.status_code == 200, changed.text
     assert (
         await auth_client.post(
-            "/auth/token", data={"username": "testuser", "password": long_password}
+            "/api/v1/auth/token",
+            data={"username": "testuser", "password": long_password},
         )
     ).status_code == 200
 
@@ -97,7 +99,7 @@ async def test_required_admin_mfa_allows_only_enrollment_until_completed(
     admin_auth_client, app_context, test_app
 ):
     token_response = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "existing integration", "permissions": ["settings:read"]},
     )
     assert token_response.status_code == 201, token_response.text
@@ -109,29 +111,29 @@ async def test_required_admin_mfa_allows_only_enrollment_until_completed(
 
     await app_context.settings.set("security.require_admin_mfa", True)
     assert app_context.settings.get("security.require_admin_mfa") is True
-    account = (await admin_auth_client.get("/api/account")).json()
+    account = (await admin_auth_client.get("/api/v1/account")).json()
     assert account["mfa_enrollment_required"] is True
     assert (await admin_auth_client.get("/_enrollment_escape")).status_code == 403
     assert set(account["permissions"]) == {"account:read", "sessions:manage"}
-    assert (await admin_auth_client.get("/api/settings/get")).status_code == 403
+    assert (await admin_auth_client.get("/api/v1/settings/get")).status_code == 403
     assert (
         await admin_auth_client.get(
-            "/api/settings/get", headers={"Authorization": f"Bearer {integration}"}
+            "/api/v1/settings/get", headers={"Authorization": f"Bearer {integration}"}
         )
     ).status_code == 200
-    enrollment = await admin_auth_client.post("/api/account/security/mfa/enroll")
+    enrollment = await admin_auth_client.post("/api/v1/account/security/mfa/enroll")
     assert enrollment.status_code == 200, enrollment.text
     confirmed = await admin_auth_client.post(
-        "/api/account/security/mfa/confirm",
+        "/api/v1/account/security/mfa/confirm",
         json={"code": pyotp.TOTP(enrollment.json()["secret"]).now()},
     )
     assert confirmed.status_code == 200, confirmed.text
-    assert (await admin_auth_client.get("/api/account")).json()[
+    assert (await admin_auth_client.get("/api/v1/account")).json()[
         "mfa_enrollment_required"
     ] is False
-    assert (await admin_auth_client.get("/api/settings/get")).status_code == 200
+    assert (await admin_auth_client.get("/api/v1/settings/get")).status_code == 200
     assert (
-        await admin_auth_client.delete("/api/account/security/mfa")
+        await admin_auth_client.delete("/api/v1/account/security/mfa")
     ).status_code == 403
 
 
@@ -154,22 +156,24 @@ async def test_mfa_enrollment_invalidates_inflight_password_only_proof(
             if operation == "login":
                 pending = asyncio.create_task(
                     auth_client.post(
-                        "/auth/token",
+                        "/api/v1/auth/token",
                         data={"username": "testuser", "password": "testpassword"},
                     )
                 )
             else:
                 pending = asyncio.create_task(
                     auth_client.post(
-                        "/api/account/security/verify",
+                        "/api/v1/account/security/verify",
                         json={"password": "testpassword"},
                     )
                 )
             try:
                 await asyncio.wait_for(verified.wait(), 5)
-                enrollment = await auth_client.post("/api/account/security/mfa/enroll")
+                enrollment = await auth_client.post(
+                    "/api/v1/account/security/mfa/enroll"
+                )
                 confirmed = await auth_client.post(
-                    "/api/account/security/mfa/confirm",
+                    "/api/v1/account/security/mfa/confirm",
                     json={"code": pyotp.TOTP(enrollment.json()["secret"]).now()},
                 )
                 assert confirmed.status_code == 200, confirmed.text
@@ -178,7 +182,7 @@ async def test_mfa_enrollment_invalidates_inflight_password_only_proof(
             result = await pending
             assert result.status_code == 401, result.text
         # Reset MFA for second iteration
-        await auth_client.delete("/api/account/security/mfa")
+        await auth_client.delete("/api/v1/account/security/mfa")
 
 
 async def test_successful_recent_verification_resets_its_attempt_budget(
@@ -188,7 +192,7 @@ async def test_successful_recent_verification_resets_its_attempt_budget(
     for _ in range(4):
         assert (
             await auth_client.post(
-                "/api/account/security/verify", json={"password": "testpassword"}
+                "/api/v1/account/security/verify", json={"password": "testpassword"}
             )
         ).status_code == 200
 
@@ -216,7 +220,7 @@ async def test_idle_expired_sessions_do_not_exhaust_active_login_limit(
                 )
             )
     login = await auth_client.post(
-        "/auth/token", data={"username": "testuser", "password": "testpassword"}
+        "/api/v1/auth/token", data={"username": "testuser", "password": "testpassword"}
     )
     assert login.status_code == 200, login.text
 
@@ -270,7 +274,7 @@ async def test_role_change_revokes_sessions_even_if_connection_cleanup_fails(
         await app_context.user_service.update_account(
             action="role", username="testuser", values=AccountPatch(role="moderator")
         )
-    assert (await auth_client.get("/api/account")).status_code == 401
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
     async with app_context.storage.transaction() as session:
         owner = await session.scalar(select(User).where(User.username == "testuser"))
         assert owner.auth_revision > 0

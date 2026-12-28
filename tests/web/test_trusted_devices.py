@@ -15,10 +15,10 @@ from tests.web.helpers import login as login_request
 
 @pytest.fixture
 async def enrolled(auth_client):
-    enrollment = await auth_client.post("/api/account/security/mfa/enroll")
+    enrollment = await auth_client.post("/api/v1/account/security/mfa/enroll")
     assert enrollment.status_code == 200, enrollment.text
     confirmed = await auth_client.post(
-        "/api/account/security/mfa/confirm",
+        "/api/v1/account/security/mfa/confirm",
         json={"code": pyotp.TOTP(enrollment.json()["secret"]).now()},
     )
     assert confirmed.status_code == 200, confirmed.text
@@ -78,7 +78,7 @@ async def test_fresh_factor_opt_in_stores_only_digest_and_never_renews_from_trus
     assert explicit_bad_otp.status_code == 401
     assert (
         await auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {proof}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {proof}"}
         )
     ).status_code == 401
 
@@ -129,25 +129,25 @@ async def test_trust_allows_password_reverification_and_keeps_only_current_devic
             update(LoginSession).where(LoginSession.id == sid).values(verified_at=0)
         )
     denied = await auth_client.post(
-        "/api/account/security/mfa/recovery-codes", headers=auth
+        "/api/v1/account/security/mfa/recovery-codes", headers=auth
     )
     assert (
         denied.status_code == 403 and denied.headers["X-BSM-Recent-Auth"] == "required"
     )
     wrong = await auth_client.post(
-        "/api/account/security/verify",
+        "/api/v1/account/security/verify",
         headers=auth,
         json={"password": "wrong", "trusted_device_token": proof},
     )
     assert wrong.status_code == 401
     verified = await auth_client.post(
-        "/api/account/security/verify",
+        "/api/v1/account/security/verify",
         headers=auth,
         json={"password": "testpassword", "trusted_device_token": proof},
     )
     assert verified.status_code == 200, verified.text
     rotated = await auth_client.post(
-        "/api/account/security/mfa/recovery-codes", headers=auth
+        "/api/v1/account/security/mfa/recovery-codes", headers=auth
     )
     assert rotated.status_code == 200 and len(rotated.json()["recovery_codes"]) == 10
     assert (await login(auth_client, proof=proof)).status_code == 200
@@ -163,18 +163,20 @@ async def test_device_revocation_invalidates_recent_proof_but_not_the_login(
     remembered = await login(auth_client, otp=enrolled[0], remember=True)
     proof = remembered.json()["trusted_device_token"]
     auth = headers(await login(auth_client, proof=proof), proof)
-    devices = await auth_client.get("/api/account/security/devices", headers=auth)
+    devices = await auth_client.get("/api/v1/account/security/devices", headers=auth)
     assert devices.status_code == 200 and devices.json()[0]["current"]
     assert proof not in devices.text and "token_digest" not in devices.text
     device_id = devices.json()[0]["id"]
     revoked = await auth_client.delete(
-        f"/api/account/security/devices/{device_id}", headers=auth
+        f"/api/v1/account/security/devices/{device_id}", headers=auth
     )
     assert revoked.status_code == 200
     assert "set-cookie" not in revoked.headers
-    assert (await auth_client.get("/api/account", headers=auth)).status_code == 200
+    assert (await auth_client.get("/api/v1/account", headers=auth)).status_code == 200
     assert (
-        await auth_client.post("/api/account/security/mfa/recovery-codes", headers=auth)
+        await auth_client.post(
+            "/api/v1/account/security/mfa/recovery-codes", headers=auth
+        )
     ).status_code == 403
     assert (await login(auth_client, proof=proof)).status_code == 401
 
@@ -222,7 +224,7 @@ async def test_expired_or_invalidated_credentials_never_skip_otp(
 
 async def test_reverify_can_remember_after_a_fresh_recovery_code(auth_client, enrolled):
     response = await auth_client.post(
-        "/api/account/security/verify",
+        "/api/v1/account/security/verify",
         json={"password": "testpassword", "otp": enrolled[0], "remember_device": True},
         headers={
             "Authorization": headers(await login(auth_client, otp=enrolled[1]))[
@@ -241,7 +243,7 @@ async def test_forgetting_other_devices_preserves_current_absolute_expiry(
     second = await login(auth_client, otp=enrolled[1], remember=True)
     proof = first.json()["trusted_device_token"]
     response = await auth_client.post(
-        "/api/account/security/devices/revoke",
+        "/api/v1/account/security/devices/revoke",
         headers=headers(first, proof),
         json={"mode": "others"},
     )
@@ -251,13 +253,13 @@ async def test_forgetting_other_devices_preserves_current_absolute_expiry(
         await login(auth_client, proof=second.json()["trusted_device_token"])
     ).status_code == 401
     devices = await auth_client.get(
-        "/api/account/security/devices", headers=headers(first, proof)
+        "/api/v1/account/security/devices", headers=headers(first, proof)
     )
     current = next(row for row in devices.json() if row["current"])
     assert current["expires_at"] == first.json()["trusted_device_expires_at"]
     assert (
         await auth_client.post(
-            "/api/account/security/devices/revoke",
+            "/api/v1/account/security/devices/revoke",
             headers=headers(first, proof),
             json={"mode": "all"},
         )
@@ -285,7 +287,7 @@ async def test_revocation_after_factor_check_rejects_inflight_device_proof(
             response = await login(auth_client, proof=proof)
         else:
             response = await auth_client.post(
-                "/api/account/security/verify",
+                "/api/v1/account/security/verify",
                 headers=headers(remembered, proof),
                 json={"password": "testpassword"},
             )
@@ -316,11 +318,15 @@ async def test_revoking_trust_preserves_independent_fresh_otp_verification(
     auth = headers(remembered, proof)
     assert (
         await auth_client.post(
-            "/api/account/security/devices/revoke", headers=auth, json={"mode": "all"}
+            "/api/v1/account/security/devices/revoke",
+            headers=auth,
+            json={"mode": "all"},
         )
     ).status_code == 200
     assert (
-        await auth_client.post("/api/account/security/mfa/recovery-codes", headers=auth)
+        await auth_client.post(
+            "/api/v1/account/security/mfa/recovery-codes", headers=auth
+        )
     ).status_code == 200
 
 
@@ -333,7 +339,7 @@ async def test_device_expiry_removes_derived_recent_verification(
     async with app_context.storage.transaction() as session:
         await session.execute(update(TrustedDevice).values(expires_at=int(time.time())))
     response = await auth_client.post(
-        "/api/account/security/mfa/recovery-codes",
+        "/api/v1/account/security/mfa/recovery-codes",
         headers=headers(remembered_login, proof),
     )
     assert (

@@ -4,7 +4,7 @@ Bedrock Server Manager lets plugins define native web UI pages with a JSON schem
 
 - **Interactive Playground:** Open `/app/playground` in the Web UI to build schemas visually, validate them against the Draft-07 JSON Schema, dry-run actions, inspect live `formState`, and simulate WebSocket streams without calling live endpoints.
 - **Machine-readable references (in `bsm-frontend`):** `docs/plugin-ui/COMPONENTS.md`, `docs/plugin-ui/component-registry.json`, and `docs/plugin-ui/page-schema.json`.
-- **Runnable backend examples:** `plugins/dynamic_page_test.py`, `plugins/config_editor.py`, and `plugins/event_sender_plugin/routes.py`.
+- **Runnable marketplace examples (in `bsm-market`):** `plugins/dynamic_page_test.py`, `plugins/config_editor.py`, `plugins/friends_list.py`, and `plugins/gamertag_lookup.py`.
 
 ## How it works
 
@@ -34,7 +34,7 @@ Wrap your page in a top-level envelope to configure headings, initial form state
 Include a unique `operation_id`, declare any capability `permissions` your route calls on `self.api`, and guard the route with `Security(require_permissions, scopes=["plugins:pages"])` (or a custom `plugin:<plugin_name>:<perm>` scope):
 
 ```python
-from fastapi import APIRouter, Depends, Request, Security
+from fastapi import Depends, Request, Security
 from fastapi.responses import JSONResponse
 from bedrock_server_manager import (
     PluginBase,
@@ -46,17 +46,18 @@ from bedrock_server_manager import (
 
 class MyPlugin(PluginBase):
     version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = ["servers:read"]
 
     @app_event("on_load")
     async def plugin_loaded(self, **kwargs):
-        self.router = APIRouter(
+        self.router = self.create_router(
             tags=["My Plugin"],
             dependencies=[Depends(get_current_user)],
         )
 
         @self.router.get(
-            "/my_plugin/ui",
+            "/ui",
             operation_id="my_plugin_native_ui",
             response_class=JSONResponse,
             name="My Plugin UI",
@@ -220,7 +221,7 @@ Every action accepts an optional `confirm` prompt (`string`, `true`, or `{"title
   {
     "type": "api_call",
     "method": "POST",
-    "endpoint": "/api/my_plugin/save",
+    "endpoint": "/api/v1/ext/my_plugin/save",
     "includeFormState": true,
     "refresh": true,
     "closeModal": true,
@@ -314,7 +315,7 @@ Icon names are matched case-sensitively against the **44 curated Lucide icons** 
               "onClickAction": {
                 "type": "api_call",
                 "method": "PUT",
-                "endpoint": "/api/my_plugin/settings",
+                "endpoint": "/api/v1/ext/my_plugin/settings",
                 "includeFormState": true,
                 "refresh": true
               }

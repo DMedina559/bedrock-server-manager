@@ -2,6 +2,7 @@
 """Plugin base class and extension hooks."""
 
 import json
+from dataclasses import dataclass
 from logging import Logger
 from typing import Any, cast
 
@@ -29,6 +30,40 @@ from ...models import (
 from ..bridge.api_bridge import AppAPI
 from .generic import GenericPluginBase
 from .settings import prune_dropped_fields
+from .version import (
+    PLUGIN_API_VERSION,
+    get_active_plugin_ext_prefix,
+    validate_plugin_route_path,
+)
+
+
+@dataclass(frozen=True)
+class PluginContext:
+    """Immutable host facade passed to plugins for version-aware capabilities."""
+
+    plugin_id: str
+    api: AppAPI
+    logger: Logger
+    api_version: str = PLUGIN_API_VERSION
+    api_prefix: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.api_prefix:
+            mount_base = get_active_plugin_ext_prefix().rstrip("/")
+            object.__setattr__(self, "api_prefix", f"{mount_base}/{self.plugin_id}")
+
+    def create_router(self, *, prefix: str = "", **kwargs: Any) -> Any:
+        """Create a relative FastAPI ``APIRouter`` for core-managed mounting.
+
+        Routes added to this router are automatically mounted under
+        :attr:`api_prefix` (``/api/v1/ext/<plugin_id>``). Do not pass an
+        absolute ``/api`` prefix.
+        """
+        from fastapi import APIRouter
+
+        if prefix:
+            validate_plugin_route_path(prefix, self.api_prefix, label="router prefix")
+        return APIRouter(prefix=prefix, **kwargs)
 
 
 class PluginBase(GenericPluginBase[AppAPI]):
@@ -71,9 +106,26 @@ class PluginBase(GenericPluginBase[AppAPI]):
                 self.name,
             )
         self.version: str = class_version
+        mount_base = get_active_plugin_ext_prefix().rstrip("/")
+        self.context: PluginContext = PluginContext(
+            plugin_id=self._plugin_id,
+            api=api,
+            logger=logger,
+            api_version=PLUGIN_API_VERSION,
+            api_prefix=f"{mount_base}/{self._plugin_id}",
+        )
 
         # Construction precedes on_load; activation is reported by the manager.
         self.logger.debug("Plugin '%s' v%s initialized.", self.name, self.version)
+
+    @property
+    def api_prefix(self) -> str:
+        """Core-managed HTTP prefix under which this plugin's routers are mounted."""
+        return self.context.api_prefix
+
+    def create_router(self, *, prefix: str = "", **kwargs: Any) -> Any:
+        """Create a relative FastAPI ``APIRouter`` mounted under :attr:`api_prefix`."""
+        return self.context.create_router(prefix=prefix, **kwargs)
 
     async def get_plugin_setting(
         self,

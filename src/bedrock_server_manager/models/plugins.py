@@ -33,6 +33,12 @@ class PluginInfo(APIResponse):
     installed_source_name: str | None = None
     installed_ref: str | None = None
     installed_sha256: str | None = None
+    plugin_api_version: str | None = None
+    api_compatibility: Literal[
+        "compatible", "legacy_deprecated", "incompatible", "unknown"
+    ] = "unknown"
+    api_compatibility_message: str | None = None
+    error_message: str | None = None
 
 
 class PluginUploadResponse(SuccessResponse):
@@ -47,6 +53,9 @@ class PluginUploadResponse(SuccessResponse):
     description: str = ""
     permissions: list[str] = Field(default_factory=list)
     enabled: bool = False
+    plugin_api_version: str | None = None
+    api_compatibility: Literal["compatible", "legacy_deprecated"] = "compatible"
+    api_compatibility_message: str | None = None
 
 
 class DeletePluginResponse(ActionResponse):

@@ -7,6 +7,7 @@ from ...failures import classify_failure
 from ...models.common import APIErrorResponse, ErrorEnvelope
 from ...services.lifecycle import LifecyclePhase
 from ..hosting.runtime import WebRuntime
+from ..versions import strip_api_version
 from .ingress import route_path
 
 _EXEMPT_LIFECYCLE_PATHS = frozenset({"/api/runtime/shutdown", "/api/runtime/restart"})
@@ -14,7 +15,7 @@ _EXEMPT_LIFECYCLE_PATHS = frozenset({"/api/runtime/shutdown", "/api/runtime/rest
 
 async def reject_new_mutations(request, call_next):
     control = getattr(request.app.state, "web_runtime", None)
-    path = route_path(request.scope)
+    path = strip_api_version(route_path(request.scope))
     if isinstance(control, WebRuntime):
         snapshot = control.snapshot()
         if (

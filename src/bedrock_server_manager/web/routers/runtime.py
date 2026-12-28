@@ -29,7 +29,7 @@ from ..hosting.runtime import (
 from ..security.access_metadata import describe_access
 from ..security.access_policy import Permission
 
-router = APIRouter(prefix="/api/runtime", tags=["Runtime"])
+router = APIRouter(prefix="/runtime", tags=["Runtime"])
 HEALTH_PERMISSION = Permission.HEALTH_READ
 SHUTDOWN_PERMISSION = Permission.RUNTIME_SHUTDOWN
 RESTART_PERMISSION = Permission.RUNTIME_RESTART

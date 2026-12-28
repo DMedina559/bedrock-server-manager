@@ -383,7 +383,7 @@ async def test_restart_local_posts_restart_token_and_awaits_new_instance(
             return False
 
         async def post(self, url, json=None, headers=None):
-            assert url == "http://127.0.0.1:11325/api/runtime/restart"
+            assert url == "http://127.0.0.1:11325/api/v1/runtime/restart"
             assert json == {}
             assert headers == {"X-BSM-Restart-Token": "restart-tok"}
             # Publish new generation control record after acceptance.

@@ -16,8 +16,12 @@ if TYPE_CHECKING:
     from .sdk.decorators import diagnostic_provider as diagnostic_provider
     from .sdk.decorators import scheduled_task as scheduled_task
     from .sdk.plugin_base import PluginBase as PluginBase
+    from .sdk.plugin_base import PluginContext as PluginContext
     from .sdk.scopes import PluginScope as PluginScope
     from .sdk.task_loop import task_loop as task_loop
+    from .sdk.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
+    from .sdk.version import PLUGIN_EXT_API_PREFIX as PLUGIN_EXT_API_PREFIX
+    from .sdk.version import PluginApiCompatibility as PluginApiCompatibility
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     "GeneratedSecret": ("..credentials.generators", "GeneratedSecret"),
@@ -32,8 +36,12 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "diagnostic_provider": (".sdk.decorators", "diagnostic_provider"),
     "scheduled_task": (".sdk.decorators", "scheduled_task"),
     "PluginBase": (".sdk.plugin_base", "PluginBase"),
+    "PluginContext": (".sdk.plugin_base", "PluginContext"),
     "PluginScope": (".sdk.scopes", "PluginScope"),
     "task_loop": (".sdk.task_loop", "task_loop"),
+    "PLUGIN_API_VERSION": (".sdk.version", "PLUGIN_API_VERSION"),
+    "PLUGIN_EXT_API_PREFIX": (".sdk.version", "PLUGIN_EXT_API_PREFIX"),
+    "PluginApiCompatibility": (".sdk.version", "PluginApiCompatibility"),
 }
 
 
@@ -47,7 +55,11 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "PLUGIN_API_VERSION",
+    "PLUGIN_EXT_API_PREFIX",
+    "PluginApiCompatibility",
     "PluginBase",
+    "PluginContext",
     "PluginFileStat",
     "PluginManager",
     "PluginScope",

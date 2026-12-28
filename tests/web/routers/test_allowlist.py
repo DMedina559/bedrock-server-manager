@@ -7,7 +7,7 @@ import pytest
 async def test_allowlist_round_trip_persists_players(
     admin_auth_client, real_bedrock_server
 ):
-    base = f"/api/server/{real_bedrock_server.server_name}/allowlist"
+    base = f"/api/v1/server/{real_bedrock_server.server_name}/allowlist"
     response = await admin_auth_client.post(
         base + "/add",
         json={
@@ -85,7 +85,7 @@ async def test_allowlist_requires_authentication(
 ):
     response = await unauth_client.request(
         method,
-        f"/api/server/{real_bedrock_server.server_name}/allowlist{suffix}",
+        f"/api/v1/server/{real_bedrock_server.server_name}/allowlist{suffix}",
         **({"json": payload} if payload else {}),
     )
     assert response.status_code == 401
@@ -105,7 +105,7 @@ async def test_allowlist_invalid_input_preserves_file(
     path = Path(real_bedrock_server.paths.server_dir) / "allowlist.json"
     original = path.read_bytes()
     response = await admin_auth_client.post(
-        f"/api/server/{real_bedrock_server.server_name}/allowlist/add",
+        f"/api/v1/server/{real_bedrock_server.server_name}/allowlist/add",
         json=payload,
     )
     assert response.status_code == 422
@@ -118,7 +118,7 @@ async def test_allowlist_corrupt_file_returns_safe_error(
     path = Path(real_bedrock_server.paths.server_dir) / "allowlist.json"
     path.write_text("private broken JSON")
     response = await admin_auth_client.get(
-        f"/api/server/{real_bedrock_server.server_name}/allowlist/get"
+        f"/api/v1/server/{real_bedrock_server.server_name}/allowlist/get"
     )
     assert response.status_code == 500
     assert "private broken JSON" not in response.text

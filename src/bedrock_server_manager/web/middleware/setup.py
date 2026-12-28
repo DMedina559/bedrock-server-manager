@@ -12,17 +12,10 @@ async def setup_check_middleware(request: Request, call_next):
     """
     # Paths that should be accessible even if setup is not complete
     allowed_paths = (
-        "/setup/status",
-        "/setup/create-first-user",
         "/themes",
         "/favicon.ico",
         "/site.webmanifest",
-        "/auth/token",
-        "/auth/passkey/options",
-        "/auth/passkey/verify",
-        "/audit-log",
         "/docs",
-        "/openapi.json",
         "/image",
         "/api",
         "/app",

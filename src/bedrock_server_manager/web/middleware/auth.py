@@ -10,6 +10,7 @@ from ..deps.auth import get_current_user_optional
 from ..security.auth import get_jwt_secret_key
 from ..security.cookies import clear_session_cookie
 from ..security.origin import browser_origin
+from ..versions import strip_api_version
 from .ingress import route_path
 
 
@@ -19,6 +20,7 @@ async def add_user_to_request(request: Request, call_next):
     """
 
     path = route_path(request.scope)
+    canonical_path = strip_api_version(path)
 
     # 1. Bypass database lookup for static files to prevent SQLite locking
     static_roots = (
@@ -78,10 +80,10 @@ async def add_user_to_request(request: Request, call_next):
                 else []
             )
         )
-        establishing = path in {
-            "/auth/token",
-            "/auth/passkey/options",
-            "/auth/passkey/verify",
+        establishing = canonical_path in {
+            "/api/auth/token",
+            "/api/auth/passkey/options",
+            "/api/auth/passkey/verify",
             "/api/setup/create-first-user",
         }
         cookie_mutation = (
@@ -115,8 +117,10 @@ async def add_user_to_request(request: Request, call_next):
             request.method in {"GET", "HEAD"}
             and (path in {"/", "/app"} or path.startswith(("/app/", "/themes/")))
         )
-        and path
+        and canonical_path
         not in {
+            "/api/versions",
+            "/api/openapi.json",
             "/api/account",
             "/api/access/policy",
             "/api/account/security",
@@ -131,8 +135,8 @@ async def add_user_to_request(request: Request, call_next):
             "/api/info",
             "/api/themes",
             "/api/panorama",
-            "/auth/logout",
-            "/auth/reauth",
+            "/api/auth/logout",
+            "/api/auth/reauth",
             "/api/setup/status",
         }
     ):

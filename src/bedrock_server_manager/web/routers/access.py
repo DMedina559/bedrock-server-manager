@@ -40,7 +40,7 @@ router = APIRouter(tags=["Access Management"], dependencies=[Depends(no_store)])
 
 
 @router.get(
-    "/api/access/policy",
+    "/access/policy",
     operation_id="get_access_policy",
     response_model=AccessPolicyInfo,
 )
@@ -65,7 +65,7 @@ async def get_access_policy(
 
 
 @router.get(
-    "/api/access/servers",
+    "/access/servers",
     operation_id="list_access_servers",
     response_model=list[AccessServerInfo],
 )
@@ -102,7 +102,7 @@ async def list_access_servers(
 
 
 @router.get(
-    "/api/account/tokens",
+    "/account/tokens",
     operation_id="list_integration_tokens",
     response_model=list[IntegrationTokenInfo],
 )
@@ -122,7 +122,7 @@ async def list_tokens(
 
 
 @router.post(
-    "/api/account/tokens",
+    "/account/tokens",
     operation_id="create_integration_token",
     response_model=CreatedIntegrationToken,
     status_code=201,
@@ -144,7 +144,7 @@ async def create_token(
 
 
 @router.post(
-    "/api/account/tokens/{token_id}/rotate",
+    "/account/tokens/{token_id}/rotate",
     operation_id="rotate_integration_token",
     response_model=CreatedIntegrationToken,
 )
@@ -165,7 +165,7 @@ async def rotate_token(
 
 
 @router.delete(
-    "/api/account/tokens/{token_id}",
+    "/account/tokens/{token_id}",
     operation_id="revoke_integration_token",
     response_model=BaseApiResponse,
 )
@@ -182,7 +182,7 @@ async def revoke_token(
 
 
 @router.post(
-    "/api/account/tokens/revoke-all",
+    "/account/tokens/revoke-all",
     operation_id="revoke_all_integration_tokens",
     response_model=BaseApiResponse,
 )
@@ -206,7 +206,7 @@ async def revoke_credentials(
 
 
 @router.get(
-    "/api/access/users/{user_id}/servers",
+    "/access/users/{user_id}/servers",
     operation_id="get_account_server_access",
     response_model=AccountServerAccessInfo,
 )
@@ -221,7 +221,7 @@ async def get_server_access(
 
 
 @router.put(
-    "/api/access/users/{user_id}/servers",
+    "/access/users/{user_id}/servers",
     operation_id="set_account_server_access",
     response_model=AccountServerAccessInfo,
 )
@@ -237,7 +237,7 @@ async def set_server_access(
 
 
 @router.get(
-    "/api/access/users/{user_id}/tokens",
+    "/access/users/{user_id}/tokens",
     operation_id="list_account_integration_tokens",
     response_model=list[IntegrationTokenInfo],
 )
@@ -257,7 +257,7 @@ async def list_user_tokens(
 
 
 @router.delete(
-    "/api/access/users/{user_id}/tokens/{token_id}",
+    "/access/users/{user_id}/tokens/{token_id}",
     operation_id="revoke_account_integration_token",
     response_model=BaseApiResponse,
 )
@@ -274,7 +274,7 @@ async def revoke_user_token(
 
 
 @router.post(
-    "/api/account/tokens/preview",
+    "/account/tokens/preview",
     operation_id="preview_integration_token",
     response_model=AccessPreview,
 )
@@ -294,7 +294,7 @@ async def preview_token(
 
 
 @router.post(
-    "/api/access/users/{user_id}/servers/preview",
+    "/access/users/{user_id}/servers/preview",
     operation_id="preview_account_server_access",
     response_model=AccessPreview,
 )
@@ -313,7 +313,7 @@ async def preview_server_access(
 
 
 @router.get(
-    "/api/access/users/{user_id}/permissions",
+    "/access/users/{user_id}/permissions",
     operation_id="get_account_permissions",
     response_model=AccountPermissionsInfo,
 )
@@ -329,7 +329,7 @@ async def get_account_permissions(
 
 
 @router.put(
-    "/api/access/users/{user_id}/permissions",
+    "/access/users/{user_id}/permissions",
     operation_id="set_account_permissions",
     response_model=AccountPermissionsInfo,
 )
@@ -346,7 +346,7 @@ async def set_account_permissions(
 
 
 @router.post(
-    "/api/access/users/{user_id}/permissions/preview",
+    "/access/users/{user_id}/permissions/preview",
     operation_id="preview_account_permissions",
     response_model=AccessPreview,
 )

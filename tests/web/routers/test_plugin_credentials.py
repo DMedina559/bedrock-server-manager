@@ -66,33 +66,33 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
     plain = await plugin_factory("plain_demo", NO_CREDENTIAL_PLUGIN_CODE)
 
     # 1. GET /api/plugins reports has_credentials accurately
-    listed = (await admin_auth_client.get("/api/plugins")).json()["plugins"]
+    listed = (await admin_auth_client.get("/api/v1/plugins")).json()["plugins"]
     assert listed["cred_demo"]["has_credentials"] is True
     assert listed["plain_demo"]["has_credentials"] is False
 
     # 2. Auth enforcement on /api/credentials/plugins/*
     assert (
-        await unauth_client.get("/api/credentials/plugins/cred_demo")
+        await unauth_client.get("/api/v1/credentials/plugins/cred_demo")
     ).status_code == 401
     assert (
         await auth_client.put(
-            "/api/credentials/plugins/cred_demo",
+            "/api/v1/credentials/plugins/cred_demo",
             json={"credentials": {"api_token": "secret-1234"}},
         )
     ).status_code == 403
     assert (
-        await auth_client.delete("/api/credentials/plugins/cred_demo")
+        await auth_client.delete("/api/v1/credentials/plugins/cred_demo")
     ).status_code == 403
 
     # 2b. GET /api/credentials/plugins lists only plugins with credentials_model
-    all_plugins_resp = await admin_auth_client.get("/api/credentials/plugins")
+    all_plugins_resp = await admin_auth_client.get("/api/v1/credentials/plugins")
     assert all_plugins_resp.status_code == 200
     listed_ids = [item["plugin_id"] for item in all_plugins_resp.json()["plugins"]]
     assert "cred_demo" in listed_ids
     assert "plain_demo" not in listed_ids
 
     # 3. Initial GET returns unset status and sanitized write-only schema
-    initial_resp = await admin_auth_client.get("/api/credentials/plugins/cred_demo")
+    initial_resp = await admin_auth_client.get("/api/v1/credentials/plugins/cred_demo")
     assert initial_resp.status_code == 200
     initial = initial_resp.json()
     assert initial["readiness"] == "unconfigured"
@@ -117,7 +117,7 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # 4. Validation errors report field paths without echoing submitted values
     bad_val = await admin_auth_client.put(
-        "/api/credentials/plugins/cred_demo",
+        "/api/v1/credentials/plugins/cred_demo",
         json={"credentials": {"api_token": "ab"}},
     )
     assert bad_val.status_code == 400
@@ -125,7 +125,7 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
     assert '"ab"' not in bad_val.text
 
     unknown_field = await admin_auth_client.put(
-        "/api/credentials/plugins/cred_demo",
+        "/api/v1/credentials/plugins/cred_demo",
         json={"credentials": {"rogue": "super-secret-rogue-val"}},
     )
     assert unknown_field.status_code == 400
@@ -134,7 +134,7 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # 5. PUT writes credentials to secured storage without returning secret values
     put_resp = await admin_auth_client.put(
-        "/api/credentials/plugins/cred_demo",
+        "/api/v1/credentials/plugins/cred_demo",
         json={
             "credentials": {
                 "api_token": "tok-alpha-9999",
@@ -176,14 +176,14 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
     # 5b. POST /api/credentials/plugins/cred_demo/generate
     # Rejects non-generatable field
     bad_gen = await admin_auth_client.post(
-        "/api/credentials/plugins/cred_demo/generate",
+        "/api/v1/credentials/plugins/cred_demo/generate",
         json={"fields": ["api_token"], "force": True},
     )
     assert bad_gen.status_code == 400
 
     # force=False skips already-configured webhook_secret
     noop_gen = await admin_auth_client.post(
-        "/api/credentials/plugins/cred_demo/generate",
+        "/api/v1/credentials/plugins/cred_demo/generate",
         json={"fields": ["webhook_secret"], "force": False},
     )
     assert noop_gen.status_code == 200
@@ -192,7 +192,7 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # force=True rotates webhook_secret and returns reveal_once plaintext with no-store
     rot_gen = await admin_auth_client.post(
-        "/api/credentials/plugins/cred_demo/generate",
+        "/api/v1/credentials/plugins/cred_demo/generate",
         json={"fields": ["webhook_secret"], "force": True},
     )
     assert rot_gen.status_code == 200
@@ -206,21 +206,21 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
     assert loaded_after_gen.webhook_secret.get_secret_value() == revealed_secret
 
     # GET still never leaks secrets
-    status_resp = await admin_auth_client.get("/api/credentials/plugins/cred_demo")
+    status_resp = await admin_auth_client.get("/api/v1/credentials/plugins/cred_demo")
     assert status_resp.status_code == 200
     assert "tok-alpha-9999" not in status_resp.text
     assert revealed_secret not in status_resp.text
     assert status_resp.json()["configured"] is True
 
     # Settings & diagnostics never expose credentials
-    settings_resp = await admin_auth_client.get("/api/plugins/cred_demo/settings")
+    settings_resp = await admin_auth_client.get("/api/v1/plugins/cred_demo/settings")
     assert "tok-alpha-9999" not in settings_resp.text
     diag_report = await app_context.diagnostics.report()
     assert "tok-alpha-9999" not in diag_report.model_dump_json()
 
     # 6. Merge update (replace=False) rotates one field while keeping others
     rotate_resp = await admin_auth_client.put(
-        "/api/credentials/plugins/cred_demo",
+        "/api/v1/credentials/plugins/cred_demo",
         json={"credentials": {"webhook_secret": "whsec-rotated-2222"}},
     )
     assert rotate_resp.status_code == 200
@@ -231,7 +231,7 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # 7. Full replace (replace=True) drops omitted optional fields
     replace_resp = await admin_auth_client.put(
-        "/api/credentials/plugins/cred_demo",
+        "/api/v1/credentials/plugins/cred_demo",
         json={
             "credentials": {"api_token": "tok-replaced-3333"},
             "replace": True,
@@ -246,12 +246,12 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # 8. Delete individual field and delete all credentials
     del_bad_field = await admin_auth_client.delete(
-        "/api/credentials/plugins/cred_demo", params={"field": "nonexistent"}
+        "/api/v1/credentials/plugins/cred_demo", params={"field": "nonexistent"}
     )
     assert del_bad_field.status_code == 400
 
     del_req_field = await admin_auth_client.delete(
-        "/api/credentials/plugins/cred_demo", params={"field": "api_token"}
+        "/api/v1/credentials/plugins/cred_demo", params={"field": "api_token"}
     )
     assert del_req_field.status_code == 200
     assert del_req_field.json()["deleted"] is True
@@ -262,10 +262,10 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # Re-write and delete all
     await admin_auth_client.put(
-        "/api/credentials/plugins/cred_demo",
+        "/api/v1/credentials/plugins/cred_demo",
         json={"credentials": {"api_token": "tok-final-4444"}},
     )
-    del_all = await admin_auth_client.delete("/api/credentials/plugins/cred_demo")
+    del_all = await admin_auth_client.delete("/api/v1/credentials/plugins/cred_demo")
     assert del_all.status_code == 200
     assert del_all.json()["deleted"] is True
     assert del_all.json()["configured"] is False
@@ -273,16 +273,16 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
     assert not cred_file.exists()
 
     # Repeating delete all is idempotent
-    del_again = await admin_auth_client.delete("/api/credentials/plugins/cred_demo")
+    del_again = await admin_auth_client.delete("/api/v1/credentials/plugins/cred_demo")
     assert del_again.status_code == 200
     assert del_again.json()["deleted"] is False
 
     # 9. Plugins without credentials_model and unknown plugins return 400
     assert (
-        await admin_auth_client.get("/api/credentials/plugins/plain_demo")
+        await admin_auth_client.get("/api/v1/credentials/plugins/plain_demo")
     ).status_code == 400
     assert (
-        await admin_auth_client.get("/api/credentials/plugins/unknown_plugin")
+        await admin_auth_client.get("/api/v1/credentials/plugins/unknown_plugin")
     ).status_code == 400
     assert await plain.has_plugin_credentials() is False
 
@@ -301,7 +301,7 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 
     # 11. Upload validation rejects invalid credentials_model declarations
     bad_upload = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "broken_creds_plugin.py",
@@ -317,10 +317,10 @@ async def test_declarative_credentials_lifecycle_and_write_only_contract(
 async def test_host_credentials_endpoints_and_backup_emergency_kit(
     admin_auth_client, auth_client, unauth_client
 ):
-    assert (await unauth_client.get("/api/credentials/host")).status_code == 401
-    assert (await auth_client.get("/api/credentials/host")).status_code == 403
+    assert (await unauth_client.get("/api/v1/credentials/host")).status_code == 401
+    assert (await auth_client.get("/api/v1/credentials/host")).status_code == 403
 
-    overview_resp = await admin_auth_client.get("/api/credentials/host")
+    overview_resp = await admin_auth_client.get("/api/v1/credentials/host")
     assert overview_resp.status_code == 200
     overview = overview_resp.json()
     assert "jwt" in overview
@@ -328,7 +328,7 @@ async def test_host_credentials_endpoints_and_backup_emergency_kit(
     assert "backup" in overview
 
     # Rotate backup key via centralized route
-    rot_backup = await admin_auth_client.post("/api/credentials/host/backup/rotate")
+    rot_backup = await admin_auth_client.post("/api/v1/credentials/host/backup/rotate")
     assert rot_backup.status_code == 200
     rot_data = rot_backup.json()
     assert rot_data["kind"] == "backup"
@@ -337,7 +337,7 @@ async def test_host_credentials_endpoints_and_backup_emergency_kit(
 
     # Export emergency kit via centralized route
     kit_resp = await admin_auth_client.get(
-        f"/api/credentials/host/backup/{rot_data['active_key_id']}/emergency-kit"
+        f"/api/v1/credentials/host/backup/{rot_data['active_key_id']}/emergency-kit"
     )
     assert kit_resp.status_code == 200
     assert kit_resp.headers.get("cache-control") == "no-store"

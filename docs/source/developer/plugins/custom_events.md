@@ -106,8 +106,8 @@ listener failures, delivery counts, and correlation IDs.
 Payloads and exception messages are not retained. History is bounded and held in
 memory; it is not a replay log and does not survive a restart.
 
-Clients with `diagnostics:read` (`admin` by default) can read `GET /api/events` for the event catalog and JSON payload
-schemas, and `GET /api/events/activity` for diagnostics. The external trigger endpoint accepts only custom
+Clients with `diagnostics:read` (`admin` by default) can read `GET /api/v1/events` for the event catalog and JSON payload
+schemas, and `GET /api/v1/events/activity` for diagnostics. The external trigger endpoint accepts only custom
 events and returns a typed dispatch summary.
 
 The `events` settings section controls `history_limit` (200), `max_active` (256),
@@ -154,7 +154,7 @@ The limit bounds each returned list; recent history keeps its chronological orde
 and includes the newest matching records. Counters remain totals for the bus.
 
 ```text
-GET /api/events/activity?owner=plugin:dashboard&status=partial&limit=20
+GET /api/v1/events/activity?owner=plugin:dashboard&status=partial&limit=20
 ```
 
 Plugins can apply the same validated filters:

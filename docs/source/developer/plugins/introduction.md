@@ -14,6 +14,7 @@ class MyPlugin(PluginBase):
     """Log successful server starts."""
 
     version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
     description = "Log successful server starts."
 
     @app_event("on_load")
@@ -30,7 +31,7 @@ Discover and enable the plugin through management, then check its load log. Inte
 
 ### Discovery and naming rules
 
-- **Required metadata:** Your `PluginBase` subclass must define a non-empty `version` (other than `"N/A"`). Put the human-readable description in the class docstring (or `description = "..."`), and optionally define `author`, `dependencies`, and `optional_dependencies`.
+- **Required metadata:** Your `PluginBase` subclass must define a non-empty `version` (other than `"N/A"`). Declare `plugin_api_version = ">=1.0,<2.0"` to target Plugin API `1.0` explicitly (plugins omitting `plugin_api_version` fall back to legacy `1.x` compatibility with a deprecation warning; incompatible specifiers are marked `INCOMPATIBLE` and blocked from loading). Put the human-readable description in the class docstring (or `description = "..."`), and optionally define `author`, `dependencies`, and `optional_dependencies`.
 - **Allowed plugin names:** Files or directories starting with `_` or `.` are ignored during discovery. The names `public`, `shared`, and `private` are reserved by the plugin file storage system and are never discovered as plugins. If your plugin declares `global_settings_model` or `server_settings_model`, `<plugin_name>` must also be a single safe namespace segment (no `.` or `__`).
 - **Package vs. single-file layout:** Single-file plugins (`<data_dir>/plugins/my_plugin.py`) work for most hooks, tasks, and API routes. If your plugin mounts local static web assets via `static_mounts`, use a package directory (`<data_dir>/plugins/my_plugin/__init__.py`) so its assets reside inside `<data_dir>/plugins/my_plugin/...`.
 - **Dependencies:** `dependencies` and `optional_dependencies` list other BSM plugin identities (their file/package stems), not PyPI package names. Install third-party Python packages into BSM's Python environment separately.
@@ -47,7 +48,7 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 | Scheduled API tasks | `scheduled_apis = [...]` | Expose existing `@api_method` APIs or dotted API paths in the scheduler |
 | Diagnostic providers | `@diagnostic_provider(...)` | Contribute bounded async numeric/boolean telemetry to `plugin:<plugin_name>:<name>` |
 | WebSocket data providers | `@data_provider("topic")` | Handle WebSocket `request` messages for `topic` (use `"<plugin_name>:..."` by convention) |
-| FastAPI routes | `router = APIRouter(...)` or `routers = [...]` | Mount custom authenticated HTTP/UI routes on the web application |
+| FastAPI routes | `self.router = self.create_router(...)` or `routers = [...]` | Mount custom authenticated HTTP/UI routes under `/api/v1/ext/<plugin_id>/...` |
 | Static asset mounts | `static_mounts = [(prefix, path, name)]` | Mount static directories under the plugin web namespace |
 | Capability permissions | `permissions = ["path:servers", "servers:read", ...]` | Declare required API and filesystem capability scopes |
 | HTTP permissions | `http_permissions = [(perm, description, roles[, server_scoped])]` | Register custom `plugin:<plugin_name>:<perm>` HTTP scopes |
@@ -58,7 +59,7 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 
 ### Diagnostic providers (`@diagnostic_provider`)
 
-Decorate an `async def` method with `@diagnostic_provider("name")` (or `@diagnostic_provider()` with parentheses to use the method name) to expose live plugin telemetry in `GET /api/diagnostics` and `GET /api/diagnostics/plugin:<plugin_name>:<name>`.
+Decorate an `async def` method with `@diagnostic_provider("name")` (or `@diagnostic_provider()` with parentheses to use the method name) to expose live plugin telemetry in `GET /api/v1/diagnostics` and `GET /api/v1/diagnostics/plugin:<plugin_name>:<name>`.
 
 - Providers **must be asynchronous** (`async def`). Synchronous functions raise a `ValueError` during registration.
 - Providers **must return** a `PluginValues(health=..., values={...}, units={...})` instance (plain `dict` returns are rejected) with at most **50 keys**, each key 1–80 characters long. Only booleans, finite numbers (`int`, `float`), and `None` (to represent an unknown/unavailable reading) are accepted in `values`; strings, nested objects, `NaN`, and `Infinity` are rejected so diagnostic snapshots cannot leak secrets or unbounded payloads.
@@ -74,6 +75,7 @@ class MyTelemetryPlugin(PluginBase):
     """Publish bounded plugin health metrics."""
 
     version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
 
     @diagnostic_provider("queue_stats")
     async def queue_stats(self) -> PluginValues:
@@ -93,7 +95,7 @@ class MyTelemetryPlugin(PluginBase):
 
 ### WebSocket data providers (`@data_provider`)
 
-Decorate an `async def` or synchronous method with `@data_provider("my_plugin:stats")` to answer client `{"action": "request", "topic": "my_plugin:stats", "data": {...}, "request_id": "req-1"}` frames over `/ws`.
+Decorate an `async def` or synchronous method with `@data_provider("my_plugin:stats")` to answer client `{"action": "request", "topic": "my_plugin:stats", "data": {...}, "request_id": "req-1"}` frames over `/api/v1/ws`.
 
 - The `topic` string is registered verbatim in the WebSocket connection manager. Prefix custom topics with `<plugin_name>:` (for example, `"my_plugin:stats"`) so they do not collide with core topics or other plugins.
 - BSM inspects the handler signature and supplies matching parameters from `topic`, `data` (or `payload`), `client_id`, and `user` (or passes them positionally if none of those names are present). The JSON-serializable return value is sent back to the requesting client as `{"status": "success", "type": "response", "topic": ..., "data": ..., "request_id": ...}` (or `status: "error"` on failure).
@@ -104,6 +106,7 @@ from bedrock_server_manager import PluginBase, data_provider
 
 class MyStatsPlugin(PluginBase):
     version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
 
     @data_provider("my_stats_plugin:status")
     async def get_status(self, data: dict | None = None, user=None):

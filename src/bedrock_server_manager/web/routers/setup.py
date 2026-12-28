@@ -18,7 +18,7 @@ from ..security.auth import (
 )
 from ..security.cookies import deliver_session
 
-router = APIRouter(prefix="/api/setup", tags=["Application Setup"])
+router = APIRouter(prefix="/setup", tags=["Application Setup"])
 
 
 @router.get(

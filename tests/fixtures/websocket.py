@@ -38,7 +38,7 @@ async def websocket_client(running_app, unauth_client):
                 await asyncio.sleep(0.01)
 
         @asynccontextmanager
-        async def open_socket(path="/ws", additional_headers=None):
+        async def open_socket(path="/api/v1/ws", additional_headers=None):
             cookies = "; ".join(
                 f"{name}={value}" for name, value in unauth_client.cookies.items()
             )

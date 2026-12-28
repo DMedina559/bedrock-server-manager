@@ -11,7 +11,7 @@ BSM ships built-in plugins for common server lifecycle and maintenance automatio
 | World operation notifications (`world_operation_notifications`) | Enabled | Warns connected players before world export, import, or reset operations |
 | Auto reload configuration (`auto_reload_config`) | Enabled | Sends supported Bedrock reload commands after access-file changes |
 
-Content upload and download are built-in core endpoints (`/api/content/...`), not plugins.
+Content upload and download are built-in core endpoints (`/api/v1/content/...`), not plugins.
 
 ## Review automation before maintenance
 

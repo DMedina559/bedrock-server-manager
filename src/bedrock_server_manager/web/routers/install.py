@@ -137,7 +137,7 @@ async def _resolve_existing_custom_zip(
 
 
 @router.get(
-    "/api/downloads/list",
+    "/downloads/list",
     operation_id="list_downloads",
     tags=["Downloads"],
     response_model=CustomZipsResponse,
@@ -158,7 +158,7 @@ async def get_custom_zips(
 
 
 @router.post(
-    "/api/downloads/custom/upload",
+    "/downloads/custom/upload",
     operation_id="upload_custom_zip",
     tags=["Downloads"],
     response_model=CustomZipUploadResponse,
@@ -263,7 +263,7 @@ async def post_upload_custom_zip(
 
 
 @router.delete(
-    "/api/downloads/custom/{filename}",
+    "/downloads/custom/{filename}",
     operation_id="delete_custom_zip",
     tags=["Downloads"],
     response_model=BaseApiResponse,
@@ -302,7 +302,7 @@ async def delete_custom_zip(
 
 
 @router.put(
-    "/api/downloads/prune",
+    "/downloads/prune",
     operation_id="prune_downloads",
     tags=["Downloads"],
     response_model=PruneDownloadCacheResponse,
@@ -362,7 +362,7 @@ async def put_prune_downloads(
 
 
 @router.post(
-    "/api/server/install",
+    "/server/install",
     operation_id="install_server",
     tags=["Server Management"],
     response_model=InstallServerResponse,

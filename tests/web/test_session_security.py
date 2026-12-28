@@ -24,24 +24,26 @@ async def test_sessions_refresh_same_family_and_revoke_individually(
     first = await login(auth_client)
     second = await login(auth_client)
     first_headers, second_headers = bearer(first), bearer(second)
-    one = (await auth_client.get("/api/account", headers=first_headers)).json()[
+    one = (await auth_client.get("/api/v1/account", headers=first_headers)).json()[
         "session_id"
     ]
-    refreshed = await auth_client.post("/auth/reauth", headers=first_headers)
+    refreshed = await auth_client.post("/api/v1/auth/reauth", headers=first_headers)
     assert refreshed.status_code == 200
     assert jwt.get_unverified_claims(refreshed.json()["access_token"])["sid"] == one
     assert refreshed.json()["access_token"] != first.json()["access_token"]
     assert (
-        await auth_client.delete(f"/api/account/sessions/{one}", headers=second_headers)
+        await auth_client.delete(
+            f"/api/v1/account/sessions/{one}", headers=second_headers
+        )
     ).status_code == 200
     assert (
-        await auth_client.get("/api/account", headers=first_headers)
+        await auth_client.get("/api/v1/account", headers=first_headers)
     ).status_code == 401
     assert (
-        await auth_client.get("/api/account", headers=bearer(refreshed))
+        await auth_client.get("/api/v1/account", headers=bearer(refreshed))
     ).status_code == 401
     assert (
-        await auth_client.get("/api/account", headers=second_headers)
+        await auth_client.get("/api/v1/account", headers=second_headers)
     ).status_code == 200
 
 
@@ -49,21 +51,21 @@ async def test_logout_revokes_only_current_and_bearer_does_not_clear_cookie(
     auth_client,
 ):
     first, second = await login(auth_client), await login(auth_client)
-    response = await auth_client.post("/auth/logout", headers=bearer(first))
+    response = await auth_client.post("/api/v1/auth/logout", headers=bearer(first))
     assert response.status_code == 200
     assert "set-cookie" not in response.headers
     assert (
-        await auth_client.get("/api/account", headers=bearer(first))
+        await auth_client.get("/api/v1/account", headers=bearer(first))
     ).status_code == 401
     assert (
-        await auth_client.get("/api/account", headers=bearer(second))
+        await auth_client.get("/api/v1/account", headers=bearer(second))
     ).status_code == 200
 
 
 async def test_cookie_mode_never_returns_jwt_and_requires_csrf(auth_client):
     auth_client.cookies.clear()
     response = await auth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": "testuser", "password": "testpassword"},
         headers={"X-BSM-Auth-Mode": "cookie", "Origin": "http://testserver"},
     )
@@ -73,22 +75,22 @@ async def test_cookie_mode_never_returns_jwt_and_requires_csrf(auth_client):
     # Explicitly override the fixture's older session CSRF proof.
     assert (
         await auth_client.post(
-            "/api/account/theme",
+            "/api/v1/account/theme",
             json={"theme": "default"},
             headers={"X-CSRF-Token": ""},
         )
     ).status_code == 403
     assert (
         await auth_client.post(
-            "/api/account/theme",
+            "/api/v1/account/theme",
             json={"theme": "default"},
             headers={"X-CSRF-Token": token},
         )
     ).status_code == 200
     assert (
-        await auth_client.post("/auth/logout", headers={"X-CSRF-Token": token})
+        await auth_client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": token})
     ).status_code == 200
-    assert (await auth_client.get("/api/account")).status_code == 401
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
 
 
 async def test_bearer_mutations_never_require_csrf_and_cookie_login_rejects_foreign_origin(
@@ -98,13 +100,13 @@ async def test_bearer_mutations_never_require_csrf_and_cookie_login_rejects_fore
     assert "set-cookie" not in response.headers
     assert (
         await auth_client.post(
-            "/api/account/theme",
+            "/api/v1/account/theme",
             headers={**bearer(response), "Origin": "https://remote-ui.example"},
             json={"theme": "default"},
         )
     ).status_code == 200
     response = await auth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         headers={"X-BSM-Auth-Mode": "cookie", "Origin": "https://evil.example"},
         data={"username": "testuser", "password": "testpassword"},
     )
@@ -114,21 +116,22 @@ async def test_bearer_mutations_never_require_csrf_and_cookie_login_rejects_fore
 async def test_recent_verification_cannot_be_renewed_by_token_refresh(
     auth_client, app_context
 ):
-    account = (await auth_client.get("/api/account")).json()
+    account = (await auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         row = await session.get(LoginSession, account["session_id"])
         row.verified_at = int(time.time()) - 301
     response = await auth_client.post(
-        "/api/account/tokens", json={"name": "blocked", "permissions": ["servers:read"]}
+        "/api/v1/account/tokens",
+        json={"name": "blocked", "permissions": ["servers:read"]},
     )
     assert response.status_code == 403
     assert response.headers["X-BSM-Recent-Auth"] == "required"
 
     # Refreshing the access token must not renew recent verification
-    reauth = await auth_client.post("/auth/reauth")
+    reauth = await auth_client.post("/api/v1/auth/reauth")
     assert reauth.status_code == 200
     still_blocked = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "still-blocked", "permissions": ["servers:read"]},
     )
     assert still_blocked.status_code == 403
@@ -136,12 +139,12 @@ async def test_recent_verification_cannot_be_renewed_by_token_refresh(
 
     assert (
         await auth_client.post(
-            "/api/account/security/verify", json={"password": "testpassword"}
+            "/api/v1/account/security/verify", json={"password": "testpassword"}
         )
     ).status_code == 200
     assert (
         await auth_client.post(
-            "/api/account/tokens",
+            "/api/v1/account/tokens",
             json={"name": "allowed", "permissions": ["servers:read"]},
         )
     ).status_code == 201
@@ -151,16 +154,16 @@ async def test_mfa_enrollment_encryption_replay_recovery_and_revocation(
     auth_client, app_context
 ):
     before = bearer(await login(auth_client))
-    enrollment = await auth_client.post("/api/account/security/mfa/enroll")
+    enrollment = await auth_client.post("/api/v1/account/security/mfa/enroll")
     assert enrollment.status_code == 200, enrollment.text
     secret = enrollment.json()["secret"]
     code = pyotp.TOTP(secret).now()
     confirmed = await auth_client.post(
-        "/api/account/security/mfa/confirm", json={"code": code}
+        "/api/v1/account/security/mfa/confirm", json={"code": code}
     )
     assert confirmed.status_code == 200, confirmed.text
     recovery = confirmed.json()["recovery_codes"][0]
-    assert (await auth_client.get("/api/account", headers=before)).status_code == 401
+    assert (await auth_client.get("/api/v1/account", headers=before)).status_code == 401
     challenge = await login(auth_client)
     assert challenge.status_code == 401
     assert challenge.headers["X-BSM-MFA"] == "required"
@@ -177,9 +180,10 @@ async def test_mfa_enrollment_encryption_replay_recovery_and_revocation(
         assert row.totp_secret != secret
         assert secret not in row.totp_secret
         assert recovery not in str(row.recovery_hashes)
-    assert secret not in (await auth_client.get("/api/account/security")).text
+    assert secret not in (await auth_client.get("/api/v1/account/security")).text
     assert (
-        recovery not in (await auth_client.get("/api/account/security/activity")).text
+        recovery
+        not in (await auth_client.get("/api/v1/account/security/activity")).text
     )
 
 
@@ -187,37 +191,39 @@ async def test_password_reset_ends_existing_logins_without_revoking_integration_
     auth_client, app_context
 ):
     issued = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "independent", "permissions": ["account:read"]},
     )
     assert issued.status_code == 201
     assert await app_context.user_service.reset_password(
         "testuser", "replacementpassword"
     )
-    assert (await auth_client.get("/api/account")).status_code == 401
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
     headers = {"Authorization": f"Bearer {issued.json()['token']}"}
-    assert (await auth_client.get("/api/account", headers=headers)).status_code == 200
+    assert (
+        await auth_client.get("/api/v1/account", headers=headers)
+    ).status_code == 200
 
 
 async def test_server_enforces_idle_and_absolute_expiry(auth_client, app_context):
-    account = (await auth_client.get("/api/account")).json()
+    account = (await auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         row = await session.get(LoginSession, account["session_id"])
         row.last_seen_at = (
             int(time.time()) - app_context.session_service.idle_seconds() - 1
         )
-    assert (await auth_client.get("/api/account")).status_code == 401
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
 
 
 async def test_account_scope_and_throttle(
     auth_client, admin_auth_client, test_admin_user, app_context, monkeypatch
 ):
     assert (
-        await auth_client.get(f"/api/access/users/{test_admin_user.id}/sessions")
+        await auth_client.get(f"/api/v1/access/users/{test_admin_user.id}/sessions")
     ).status_code == 403
-    own = (await auth_client.get("/api/account/sessions")).json()[0]["id"]
+    own = (await auth_client.get("/api/v1/account/sessions")).json()[0]["id"]
     assert (
-        await admin_auth_client.delete(f"/api/account/sessions/{own}")
+        await admin_auth_client.delete(f"/api/v1/account/sessions/{own}")
     ).status_code == 404
     # Keep the attempts in a single fixed window even on a slow CI runner.
     now = int(time.time())
@@ -245,7 +251,7 @@ async def test_rotation_replaces_only_the_selected_credential_and_preserves_limi
     auth_client,
 ):
     issued = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={
             "name": "rotation",
             "permissions": ["account:read"],
@@ -254,7 +260,7 @@ async def test_rotation_replaces_only_the_selected_credential_and_preserves_limi
     )
     original = issued.json()
     response = await auth_client.post(
-        f"/api/account/tokens/{original['credential']['id']}/rotate"
+        f"/api/v1/account/tokens/{original['credential']['id']}/rotate"
     )
     assert response.status_code == 200, response.text
     rotated = response.json()
@@ -262,17 +268,17 @@ async def test_rotation_replaces_only_the_selected_credential_and_preserves_limi
     assert rotated["credential"]["permissions"] == original["credential"]["permissions"]
     assert (
         await auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {original['token']}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {original['token']}"}
         )
     ).status_code == 401
     assert (
         await auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {rotated['token']}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {rotated['token']}"}
         )
     ).status_code == 200
     assert (
         await auth_client.post(
-            "/api/account/tokens",
+            "/api/v1/account/tokens",
             json={"name": "not delegable", "permissions": ["sessions:manage"]},
         )
     ).status_code == 422
@@ -308,7 +314,7 @@ async def test_session_revocation_closes_its_live_socket(auth_client, websocket_
         await socket.send(json.dumps({"action": "authenticate", "token": token}))
         assert json.loads(await socket.recv())["status"] == "success"
         assert (
-            await auth_client.delete(f"/api/account/sessions/{identifier}")
+            await auth_client.delete(f"/api/v1/account/sessions/{identifier}")
         ).status_code == 200
         assert json.loads(await socket.recv())["type"] == "access_changed"
         with pytest.raises(ConnectionClosed):
@@ -330,7 +336,7 @@ async def test_legacy_untracked_jwts_require_a_fresh_login(
         algorithm="HS256",
     )
     response = await auth_client.get(
-        "/api/account", headers={"Authorization": f"Bearer {legacy}"}
+        "/api/v1/account", headers={"Authorization": f"Bearer {legacy}"}
     )
     assert response.status_code == 401
     assert response.headers["X-BSM-Session-Invalid"] == "1"
@@ -356,7 +362,7 @@ async def test_trusted_proxy_origin_for_cookie_mode_and_untrusted_header_rejecti
             base_url="http://internal",
         ) as client:
             response = await client.post(
-                "/auth/token",
+                "/api/v1/auth/token",
                 headers=headers,
                 data={"username": test_user.username, "password": "testpassword"},
             )
@@ -384,7 +390,7 @@ async def test_missing_mfa_key_cannot_be_replaced_by_another_enrollment(
             )
         )
     response = await auth_client.post(
-        "/api/account/security/mfa/enroll", headers=headers
+        "/api/v1/account/security/mfa/enroll", headers=headers
     )
     assert response.status_code == 503
 
@@ -393,7 +399,7 @@ async def test_cookie_session_cannot_downgrade_to_bearer_via_reauth(
     unauth_client, test_user
 ):
     login_resp = await unauth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": "testuser", "password": "testpassword"},
         headers={"X-BSM-Auth-Mode": "cookie"},
     )
@@ -402,7 +408,7 @@ async def test_cookie_session_cannot_downgrade_to_bearer_via_reauth(
     csrf_token = login_resp.headers["X-BSM-CSRF-Token"]
 
     reauth_resp = await unauth_client.post(
-        "/auth/reauth",
+        "/api/v1/auth/reauth",
         json={"password": "testpassword"},
         headers={
             "X-BSM-Auth-Mode": "bearer",

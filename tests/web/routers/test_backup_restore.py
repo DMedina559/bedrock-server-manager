@@ -9,25 +9,25 @@ async def test_restore_rejects_unsafe_or_missing_files_and_enforces_roles(
     name = real_bedrock_server.server_name
     assert (
         await admin_auth_client.post(
-            f"/api/server/{name}/restore/action",
+            f"/api/v1/server/{name}/restore/action",
             json={"restore_type": "properties", "backup_file": "backup.properties"},
         )
     ).status_code == 404
     assert (
-        await admin_auth_client.get(f"/api/server/{name}/backup/list/all")
+        await admin_auth_client.get(f"/api/v1/server/{name}/backup/list/all")
     ).status_code == 404
     assert (
         await auth_client.post(
-            f"/api/server/{name}/backup/action",
+            f"/api/v1/server/{name}/backup/action",
             json={"backup_type": "all"},
         )
     ).status_code == 404
     assert (
-        await auth_client.post(f"/api/server/{name}/backups", json={})
+        await auth_client.post(f"/api/v1/server/{name}/backups", json={})
     ).status_code == 403
-    assert (await auth_client.get("/api/credentials/host")).status_code == 403
+    assert (await auth_client.get("/api/v1/credentials/host")).status_code == 403
     assert (
-        await auth_client.get(f"/api/server/{name}/backups/report")
+        await auth_client.get(f"/api/v1/server/{name}/backups/report")
     ).status_code == 403
 
 
@@ -35,7 +35,7 @@ async def test_http_create_inspect_plan_restore(
     admin_auth_client, app_context, populated_server, wait_for_task
 ):
     client = admin_auth_client
-    base = f"/api/server/{populated_server.server_name}/backups"
+    base = f"/api/v1/server/{populated_server.server_name}/backups"
     created = await task_result(
         client, app_context, await client.post(base, json={}), wait_for_task
     )
@@ -93,7 +93,7 @@ async def test_recovery_key_is_not_in_tasks_or_diagnostics(
     admin_auth_client, app_context, populated_server, wait_for_task
 ):
     key = populated_server.backups.credentials.rotate()
-    base = f"/api/server/{populated_server.server_name}/backups"
+    base = f"/api/v1/server/{populated_server.server_name}/backups"
     created = await task_result(
         admin_auth_client,
         app_context,
@@ -107,12 +107,12 @@ async def test_recovery_key_is_not_in_tasks_or_diagnostics(
     )
     result = await task_result(admin_auth_client, app_context, response, wait_for_task)
     assert result["backup"]["encrypted"]
-    tasks = await admin_auth_client.get("/api/tasks/list")
+    tasks = await admin_auth_client.get("/api/v1/tasks/list")
     assert key.secret.get_secret_value() not in tasks.text
-    metadata = await admin_auth_client.get("/api/credentials/host")
+    metadata = await admin_auth_client.get("/api/v1/credentials/host")
     assert key.secret.get_secret_value() not in metadata.text
     kit = await admin_auth_client.get(
-        f"/api/credentials/host/backup/{key.key_id}/emergency-kit"
+        f"/api/v1/credentials/host/backup/{key.key_id}/emergency-kit"
     )
     assert key.secret.get_secret_value() in kit.text
     assert kit.headers["cache-control"] == "no-store"
@@ -130,7 +130,7 @@ async def test_http_recovery_inspection_and_retry(
     replacement = tmp_path / "replacement"
     replacement.write_text('[{"name":"changed"}]')
     journal.replace(0, replacement)
-    endpoint = f"/api/server/{server.server_name}/backups/recovery"
+    endpoint = f"/api/v1/server/{server.server_name}/backups/recovery"
     status = await admin_auth_client.get(endpoint)
     assert status.json()["recovery"]["active"]
     result = await task_result(
@@ -147,7 +147,7 @@ async def test_backup_health_management_and_native_upload_limit(
     admin_auth_client, app_context, populated_server, wait_for_task
 ):
     client = admin_auth_client
-    base = f"/api/server/{populated_server.server_name}/backups"
+    base = f"/api/v1/server/{populated_server.server_name}/backups"
     created = await task_result(
         client, app_context, await client.post(base, json={}), wait_for_task
     )
@@ -173,7 +173,7 @@ async def test_recovery_report_download_is_redacted_and_not_cached(
 ):
     snapshot = await populated_server.backups.create_snapshot()
     response = await admin_auth_client.get(
-        f"/api/server/{populated_server.server_name}/backups/report"
+        f"/api/v1/server/{populated_server.server_name}/backups/report"
     )
     assert response.status_code == 200
     assert (
@@ -214,7 +214,7 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
 
     monkeypatch.setattr(implementation, "verify_staging", slow)
     client = admin_auth_client
-    base = f"/api/server/{server.server_name}/backups"
+    base = f"/api/v1/server/{server.server_name}/backups"
     response = await client.post(
         f"{base}/{snapshot.backup_id}/manage", json={"action": "drill"}
     )
@@ -230,11 +230,11 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
 
         waiting = asyncio.create_task(mutate())
         for url in (
-            "/api/account",
-            "/api/servers",
+            "/api/v1/account",
+            "/api/v1/servers",
             base,
             f"{base}/health",
-            f"/api/tasks/status/{task_id}",
+            f"/api/v1/tasks/status/{task_id}",
         ):
             observed = await asyncio.wait_for(client.get(url), 2)
             assert observed.status_code == 200, observed.text
@@ -244,7 +244,7 @@ async def test_slow_drill_keeps_reads_responsive_and_mutations_serialized(
         await wait_for_task(app_context, task_id)
         if waiting is not None:
             await waiting
-    result = await client.get(f"/api/tasks/status/{task_id}")
+    result = await client.get(f"/api/v1/tasks/status/{task_id}")
     assert result.json()["status"] == "completed"
 
 
@@ -260,7 +260,7 @@ async def test_http_create_backup_stop_start_server_flag(
     dummy_server_args(server, "--startup-delay-ms=0", "--save-files-from-disk")
     await server.start()
     original_process = server.process._process
-    base = f"/api/server/{server.server_name}/backups"
+    base = f"/api/v1/server/{server.server_name}/backups"
 
     default_created = await task_result(
         admin_auth_client,

@@ -156,7 +156,7 @@ async def test_integration_token_rejected_when_passed_in_cookie(
     admin_auth_client, unauth_client
 ):
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Cookie Rejected", "permissions": ["servers:read"]},
     )
     assert issued.status_code == 201, issued.text
@@ -165,7 +165,7 @@ async def test_integration_token_rejected_when_passed_in_cookie(
 
     unauth_client.cookies.set("access_token_cookie", token)
     try:
-        res = await unauth_client.get("/api/account")
+        res = await unauth_client.get("/api/v1/account")
         assert res.status_code == 401
     finally:
         unauth_client.cookies.clear()
@@ -181,7 +181,7 @@ async def test_inactive_user_rejected_with_valid_password(
         await authenticate_user(app_context, test_user.username, "testpassword") is None
     )
     res = await unauth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": test_user.username, "password": "testpassword"},
     )
     assert res.status_code == 401

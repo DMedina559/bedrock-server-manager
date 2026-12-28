@@ -20,7 +20,7 @@ from ..schemas import UserResponse
 from ..security.access_policy import Permission
 
 router = APIRouter(
-    prefix="/api/scheduler",
+    prefix="/scheduler",
     tags=["Scheduler"],
 )
 

@@ -15,7 +15,7 @@ def attach_runtime(app_context, test_app):
 
 
 async def issue_token(client, payload):
-    response = await client.post("/api/account/tokens", json=payload)
+    response = await client.post("/api/v1/account/tokens", json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -24,7 +24,7 @@ async def login(
     client, username="testuser", password="testpassword", *, headers=None, **data
 ):
     return await client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": username, "password": password, **data},
         headers=headers,
     )
@@ -41,11 +41,11 @@ async def expire_recent_auth(app_context, session_id=None):
 
 async def enroll_totp(client):
     """Enroll and confirm TOTP MFA for the authenticated client; return (secret, recovery_codes)."""
-    enroll = await client.post("/api/account/security/mfa/enroll")
+    enroll = await client.post("/api/v1/account/security/mfa/enroll")
     assert enroll.status_code == 200, enroll.text
     secret = enroll.json()["secret"]
     confirm = await client.post(
-        "/api/account/security/mfa/confirm",
+        "/api/v1/account/security/mfa/confirm",
         json={"code": pyotp.TOTP(secret).now()},
     )
     assert confirm.status_code == 200, confirm.text
@@ -57,7 +57,7 @@ async def task_result(client, context, response, wait_for_task):
     assert response.status_code == 202, response.text
     identifier = response.json()["task_id"]
     await wait_for_task(context, identifier)
-    snapshot = await client.get(f"/api/tasks/status/{identifier}")
+    snapshot = await client.get(f"/api/v1/tasks/status/{identifier}")
     body = snapshot.json()
     assert body["status"] == "completed", body
     return body["result"]

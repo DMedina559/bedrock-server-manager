@@ -5,11 +5,11 @@ async def test_http_plugin_lifecycle_persists_configuration(
         "integration",
         "from bedrock_server_manager import PluginBase\nclass Integration(PluginBase):\n    version = '1.0'\n",
     )
-    response = await admin_auth_client.get("/api/plugins")
+    response = await admin_auth_client.get("/api/v1/plugins")
     assert response.status_code == 200
     assert response.json()["plugins"]["integration"]["enabled"] is True
     response = await admin_auth_client.post(
-        "/api/plugins/integration", json={"enabled": False}
+        "/api/v1/plugins/integration", json={"enabled": False}
     )
     assert response.status_code == 200
     assert not any(
@@ -19,7 +19,7 @@ async def test_http_plugin_lifecycle_persists_configuration(
     await app_context.plugin_manager._synchronize_config_with_disk()
     assert app_context.plugin_manager.plugin_config["integration"]["enabled"] is False
     response = await admin_auth_client.post(
-        "/api/plugins/integration", json={"enabled": True}
+        "/api/v1/plugins/integration", json={"enabled": True}
     )
     assert response.status_code == 200
     assert (
@@ -35,7 +35,7 @@ async def test_http_plugin_lifecycle_persists_configuration(
         for item in app_context.plugin_manager.plugins
         if item.api._plugin_name == "integration"
     )
-    response = await admin_auth_client.post("/api/plugins/integration/reload")
+    response = await admin_auth_client.post("/api/v1/plugins/integration/reload")
     assert response.status_code == 200
     assert (
         next(
@@ -45,7 +45,7 @@ async def test_http_plugin_lifecycle_persists_configuration(
         )
         is not previous
     )
-    assert (await admin_auth_client.put("/api/plugins/reload")).status_code == 200
+    assert (await admin_auth_client.put("/api/v1/plugins/reload")).status_code == 200
     assert any(
         item.api._plugin_name == "integration"
         for item in app_context.plugin_manager.plugins
@@ -66,7 +66,7 @@ async def test_http_external_event_reaches_real_plugin(
 
     plugin.api.events.listen("integration_event", listener)
     response = await admin_auth_client.post(
-        "/api/plugins/trigger_event",
+        "/api/v1/plugins/trigger_event",
         json={"event_name": "integration_event", "payload": {"value": 7}},
     )
     assert response.status_code == 200
@@ -77,10 +77,10 @@ async def test_http_external_event_reaches_real_plugin(
 async def test_plugin_management_requires_admin_and_rejects_unknown(
     unauth_client, auth_client, admin_auth_client
 ):
-    assert (await unauth_client.get("/api/plugins")).status_code == 401
-    assert (await auth_client.get("/api/plugins")).status_code == 403
+    assert (await unauth_client.get("/api/v1/plugins")).status_code == 401
+    assert (await auth_client.get("/api/v1/plugins")).status_code == 403
     assert (
-        await admin_auth_client.post("/api/plugins/missing", json={"enabled": True})
+        await admin_auth_client.post("/api/v1/plugins/missing", json={"enabled": True})
     ).status_code == 400
 
 
@@ -106,9 +106,9 @@ class TypedPlugin(PluginBase):
     settings_model = Settings
 """
     )
-    listed = (await admin_auth_client.get("/api/plugins")).json()
+    listed = (await admin_auth_client.get("/api/v1/plugins")).json()
     assert listed["plugins"]["typed_settings"]["has_settings"] is True
-    path = "/api/plugins/typed_settings/settings"
+    path = "/api/v1/plugins/typed_settings/settings"
     assert (await unauth_client.get(path)).status_code == 401
     response = await admin_auth_client.get(path)
     assert response.status_code == 200
@@ -156,10 +156,10 @@ async def test_settings_availability_for_untyped_plugins(
         "no_settings",
         "from bedrock_server_manager import PluginBase\nclass Empty(PluginBase):\n    version = '1.0'\n",
     )
-    response = await admin_auth_client.get("/api/plugins")
+    response = await admin_auth_client.get("/api/v1/plugins")
     assert response.json()["plugins"]["no_settings"]["has_settings"] is False
     await app_context.plugin_service.set_setting("no_settings", "enabled_feature", True)
-    response = await admin_auth_client.get("/api/plugins")
+    response = await admin_auth_client.get("/api/v1/plugins")
     assert response.json()["plugins"]["no_settings"]["has_settings"] is True
 
 
@@ -185,7 +185,7 @@ async def test_bundled_notification_settings(admin_auth_client, plugin_factory):
         plugin = await plugin_factory(
             filename, (Path(bundled.__file__).parent / (filename + ".py")).read_text()
         )
-        path = f"/api/plugins/{filename}/settings"
+        path = f"/api/v1/plugins/{filename}/settings"
         response = await admin_auth_client.get(path)
         assert response.status_code == 200
         assert response.json()["settings_schema"]["additionalProperties"] is False
@@ -219,7 +219,7 @@ async def test_backup_settings_use_live_valid_server_choices(
         (Path(bundled.__file__).parent / "backup_on_start.py").read_text(),
     )
     name = real_bedrock_server.server_name
-    path = "/api/plugins/backup_settings/settings"
+    path = "/api/v1/plugins/backup_settings/settings"
     data = (await admin_auth_client.get(path)).json()
     assert data["settings"]["servers"] == []
     assert name in data["settings_schema"]["properties"]["servers"]["items"]["enum"]
@@ -267,7 +267,7 @@ async def test_backup_components_share_valid_schema_and_save_from_plugin_form(
         "backup_on_start",
         (Path(bundled.__file__).parent / "backup_on_start.py").read_text(),
     )
-    path = "/api/plugins/backup_on_start/settings"
+    path = "/api/v1/plugins/backup_on_start/settings"
     response = await admin_auth_client.get(path)
     assert response.status_code == 200, response.text
     data = response.json()

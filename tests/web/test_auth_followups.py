@@ -39,7 +39,7 @@ async def test_server_probes_never_run_for_anonymous_or_unprivileged_tokens(
     }
     if assigned:
         payload["server_ids"] = [allowed]
-    issued = await admin_auth_client.post("/api/account/tokens", json=payload)
+    issued = await admin_auth_client.post("/api/v1/account/tokens", json=payload)
     assert issued.status_code == 201
     token = issued.json()["token"]
     # Register a real identity so the same denial must hold for known and absent names.
@@ -89,21 +89,23 @@ async def test_cookie_mutations_fail_closed_when_authenticated_proof_is_missing(
         return UserResponse(id=1, username="testuser", role="user", is_active=True)
 
     monkeypatch.setattr(auth, "get_current_user_optional", identity)
-    response = await auth_client.post("/api/account/theme", json={"theme": "default"})
+    response = await auth_client.post(
+        "/api/v1/account/theme", json={"theme": "default"}
+    )
     assert response.status_code == 403
     assert "CSRF" in response.text
 
 
 async def test_invalid_cookie_clears_only_cookie_authentication(auth_client):
     cookie = {"Cookie": "access_token_cookie=invalid-token"}
-    response = await auth_client.get("/api/account", headers=cookie)
+    response = await auth_client.get("/api/v1/account", headers=cookie)
     assert response.status_code == 401
     assert response.headers["X-BSM-Session-Invalid"] == "1"
     assert 'access_token_cookie=""' in response.headers["set-cookie"]
     assert "Max-Age=0" in response.headers["set-cookie"]
     assert "HttpOnly" in response.headers["set-cookie"]
     bearer = await auth_client.get(
-        "/api/account", headers={**cookie, "Authorization": "Bearer invalid-token"}
+        "/api/v1/account", headers={**cookie, "Authorization": "Bearer invalid-token"}
     )
     assert bearer.status_code == 401
     assert "set-cookie" not in bearer.headers
@@ -136,7 +138,7 @@ async def test_administrative_recent_proof_checked_once(
     recent = AsyncMock(wraps=service.require_recent)
     monkeypatch.setattr(service, "require_recent", recent)
     response = await admin_auth_client.post(
-        f"/api/access/users/{test_user.id}/sessions/revoke"
+        f"/api/v1/access/users/{test_user.id}/sessions/revoke"
     )
     assert response.status_code == 200, response.text
     recent.assert_awaited_once()
@@ -144,7 +146,7 @@ async def test_administrative_recent_proof_checked_once(
         await session.execute(update(LoginSession).values(verified_at=0))
     recent.reset_mock()
     response = await admin_auth_client.post(
-        f"/api/access/users/{test_user.id}/sessions/revoke"
+        f"/api/v1/access/users/{test_user.id}/sessions/revoke"
     )
     assert response.status_code == 403
     assert response.headers["X-BSM-Recent-Auth"] == "required"
@@ -160,7 +162,7 @@ async def test_private_images_accept_bearer_credentials_and_prevent_caching(
     from bedrock_server_manager.web.routers import addon
 
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Icons", "permissions": ["worlds:read", "addons:read"]},
     )
     assert issued.status_code == 201
@@ -189,8 +191,8 @@ async def test_private_images_accept_bearer_credentials_and_prevent_caching(
     )
     headers = {"Authorization": f"Bearer {issued.json()['token']}"}
     for path in (
-        "/api/server/private/world/icon",
-        "/api/server/private/addon/icon?pack_type=behavior&uuid=pack",
+        "/api/v1/server/private/world/icon",
+        "/api/v1/server/private/addon/icon?pack_type=behavior&uuid=pack",
     ):
         response = await admin_auth_client.get(path, headers=headers)
         assert response.status_code == 200, response.text

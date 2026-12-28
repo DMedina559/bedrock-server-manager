@@ -30,7 +30,7 @@ router = APIRouter(tags=["Server Settings"])
 
 # --- API Route: Get All Settings for a Server ---
 @router.get(
-    "/api/server/{server_name}/settings/get",
+    "/server/{server_name}/settings/get",
     operation_id="get_server_settings",
     response_model=GetAllServerSettingsResponse,
 )
@@ -52,7 +52,7 @@ async def get_server_settings(
 
 # --- API Route: Set a Setting for a Server ---
 @router.post(
-    "/api/server/{server_name}/settings/set",
+    "/server/{server_name}/settings/set",
     operation_id="set_server_setting",
     response_model=SetServerSettingResponse,
 )
