@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import unquote
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -15,6 +16,63 @@ from packaging.version import InvalidVersion, Version
 PLUGIN_API_VERSION: str = "1.0"
 DEFAULT_LEGACY_PLUGIN_API_SPECIFIER: str = ">=1.0,<2.0"
 PLUGIN_EXT_API_PREFIX: str = "/api/v1/ext"
+FORBIDDEN_PLUGIN_ROUTE_PREFIXES: tuple[str, ...] = (
+    "/api",
+    "/auth",
+    "/audit-log",
+    "/ws",
+    "/docs",
+    "/app",
+    "/static",
+    "/themes",
+    "/image",
+)
+
+
+def validate_plugin_route_path(
+    path: str,
+    mount_prefix: str,
+    *,
+    label: str = "router prefix",
+) -> None:
+    """Reject unsafe characters, traversal, or core-reserved prefixes on plugin routes.
+
+    :param path: Relative router prefix or route path declared by a plugin.
+    :param mount_prefix: Core-managed mount prefix (``/api/v1/ext/<plugin_id>``).
+    :param label: Human-readable descriptor for error messages.
+    :raises ValueError: If ``path`` is malformed or attempts to claim a reserved prefix.
+    """
+    if not path:
+        return
+    if not path.startswith("/"):
+        raise ValueError(
+            f"Plugin {label} '{path}' must start with '/' (core mounts routes under '{mount_prefix}')."
+        )
+    if (
+        "//" in path
+        or any(c in path for c in "\\?#")
+        or any(ord(c) <= 32 or ord(c) == 127 for c in path)
+    ):
+        raise ValueError(f"Plugin {label} '{path}' contains invalid path characters.")
+    decoded = unquote(path)
+    if (
+        "//" in decoded
+        or any(c in decoded for c in "\\?#")
+        or any(ord(c) <= 32 or ord(c) == 127 for c in decoded)
+        or any(segment in (".", "..") for segment in decoded.split("/"))
+    ):
+        raise ValueError(
+            f"Plugin {label} '{path}' contains unsafe path traversal or control characters."
+        )
+    lowered = decoded.lower()
+    if any(
+        lowered == reserved or lowered.startswith(reserved + "/")
+        for reserved in FORBIDDEN_PLUGIN_ROUTE_PREFIXES
+    ):
+        raise ValueError(
+            f"Plugin {label} '{path}' must be relative; core mounts plugin routes "
+            f"automatically under '{mount_prefix}'."
+        )
 
 
 @dataclass(frozen=True)
@@ -161,9 +219,11 @@ def check_plugin_api_compatibility(
 
 __all__ = [
     "DEFAULT_LEGACY_PLUGIN_API_SPECIFIER",
+    "FORBIDDEN_PLUGIN_ROUTE_PREFIXES",
     "PLUGIN_API_VERSION",
     "PLUGIN_EXT_API_PREFIX",
     "PluginApiCompatibility",
     "check_plugin_api_compatibility",
     "parse_plugin_api_specifier",
+    "validate_plugin_route_path",
 ]

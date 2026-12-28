@@ -143,6 +143,13 @@ async def reload_single_plugin(
     pm = app_context.plugin_manager
     success = await pm.reload_plugin(plugin_name)
     if not success:
+        if pm.get_plugin_status(plugin_name) == "INCOMPATIBLE":
+            compat = pm.get_plugin_compatibility(plugin_name)
+            detail = (
+                compat.get("api_compatibility_message")
+                or f"Plugin '{plugin_name}' is incompatible with this Plugin API version."
+            )
+            raise UserInputError(detail)
         raise BSMError(f"Failed to reload plugin '{plugin_name}'.")
     logger.info("Plugin '%s' reloaded successfully.", plugin_name)
     return ReloadSinglePluginResponse(

@@ -450,7 +450,12 @@ class PluginManager:
                         continue
 
                     if self.ui_render_tags["json"] in tags:
-                        full_path = f"{ext_prefix}{route.path}"
+                        rel_path = route.path.lstrip("/")
+                        full_path = (
+                            f"{ext_prefix.rstrip('/')}/{rel_path}"
+                            if rel_path
+                            else ext_prefix.rstrip("/")
+                        )
                         route_name = route.name or getattr(route, "summary", full_path)
                         ui_routes.append(
                             {"name": route_name, "path": full_path, "type": "json"}
@@ -1325,6 +1330,38 @@ class PluginManager:
         self._web_lifespan_base = app.router.lifespan_context
         self._web_startup_handlers = list(app.router.on_startup)
         self._web_shutdown_handlers = list(app.router.on_shutdown)
+        # Validate each plugin's pre-registered routers individually so one
+        # misbehaving plugin cannot prevent the web application from starting.
+        valid_owners: dict[str, list[APIRouter]] = {}
+        for owner, routers in list(self._router_owners.items()):
+            try:
+                validate_web_routers(
+                    self._web_app,
+                    self._mounted_routes,
+                    valid_owners,
+                    self.access_policy,
+                    extra_owner=owner,
+                    extra=routers,
+                    validator=self._route_validator,
+                )
+            except Exception as error:
+                log_operation_error(
+                    logger,
+                    "Plugin '%s' HTTP routers failed validation during web app bind; isolating plugin: %s",
+                    owner,
+                    error,
+                    error=error,
+                )
+                for router in self._router_owners.pop(owner, []):
+                    if router in self.plugin_fastapi_routers:
+                        self.plugin_fastapi_routers.remove(router)
+                self._set_runtime_status(
+                    owner,
+                    "ERROR",
+                    error_message="Plugin HTTP routes failed contract validation.",
+                )
+            else:
+                valid_owners[owner] = routers
         self._sync_web_routes("")
 
     @asynccontextmanager
@@ -1777,7 +1814,7 @@ class PluginManager:
         if plugin_name in self._runtime_records:
             return self._runtime_records[plugin_name].status
         if isinstance(cfg, dict):
-            if cfg.get("status") in ("ERROR", "DISABLED", "UNLOADED"):
+            if cfg.get("status") in ("ERROR", "INCOMPATIBLE", "DISABLED", "UNLOADED"):
                 return PluginRuntime(
                     plugin_name=plugin_name, status=cfg["status"]
                 ).status

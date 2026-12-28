@@ -227,3 +227,59 @@ class BadPrefixPlugin(PluginBase):
     assert loaded is False
     assert app_context.plugin_manager.get_plugin_status("bad_prefix") == "ERROR"
     assert (await admin_auth_client.get("/api/hijack/test")).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "bad_prefix",
+    [
+        "/API/hijack",
+        "//api/hijack",
+        "/Auth/token",
+        "/WS/stream",
+        "/themes/custom",
+        "/%2e%2e/escape",
+        "no-leading-slash",
+        "/sub/../escape",
+    ],
+)
+def test_validate_plugin_route_path_blocks_case_and_traversal_bypasses(bad_prefix):
+    from bedrock_server_manager.plugins.sdk.version import validate_plugin_route_path
+
+    with pytest.raises(ValueError):
+        validate_plugin_route_path(bad_prefix, "/api/v1/ext/demo")
+
+
+async def test_reload_incompatible_plugin_returns_400_and_bind_isolates_bad_router(
+    app_context, admin_auth_client
+):
+    from fastapi import APIRouter
+
+    from bedrock_server_manager.web.app import create_web_app
+
+    # 1. Reloading an incompatible plugin returns 400 (UserInputError), not 500.
+    incompat_path = app_context.plugin_manager.user_plugin_dir / "incompat_reload.py"
+    incompat_path.write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class IncompatReload(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=9.0"
+""",
+        encoding="utf-8",
+    )
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    res = await admin_auth_client.post("/api/v1/plugins/incompat_reload/reload")
+    assert res.status_code == 400
+    assert "9.0" in res.text
+
+    # 2. A plugin router with a core-colliding operationId pre-registered before
+    # bind_web_app is isolated rather than crashing create_web_app().
+    bad_router = APIRouter()
+    bad_router.add_api_route("/dup", lambda: {"ok": True}, operation_id="get_account")
+    app_context.plugin_manager._router_owners["preloaded_bad"] = [bad_router]
+    app_context.plugin_manager.plugin_fastapi_routers.append(bad_router)
+    app = create_web_app(app_context)
+    assert app is not None
+    assert "preloaded_bad" not in app_context.plugin_manager._router_owners
+    assert app_context.plugin_manager.get_plugin_status("preloaded_bad") == "ERROR"

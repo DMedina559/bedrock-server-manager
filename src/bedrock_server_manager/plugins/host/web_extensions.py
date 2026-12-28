@@ -8,20 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from ...credentials.storage import CREDENTIALS_DIR_NAME
-from ..sdk.version import PLUGIN_EXT_API_PREFIX
+from ..sdk.version import PLUGIN_EXT_API_PREFIX, validate_plugin_route_path
 from .files import plugin_path
 from .protocols import PluginRouteValidator
 
 logger = logging.getLogger(__name__)
-
-_FORBIDDEN_PLUGIN_ROUTE_PREFIXES = (
-    "/api",
-    "/auth",
-    "/audit-log",
-    "/ws",
-    "/docs",
-    "/app",
-)
 
 
 def plugin_ext_prefix(plugin_id: str) -> str:
@@ -29,42 +20,19 @@ def plugin_ext_prefix(plugin_id: str) -> str:
     return f"{PLUGIN_EXT_API_PREFIX}/{plugin_id}"
 
 
-def _is_forbidden_plugin_path(path: str) -> bool:
-    return any(
-        path == prefix or path.startswith(prefix + "/")
-        for prefix in _FORBIDDEN_PLUGIN_ROUTE_PREFIXES
-    )
-
-
 def validate_plugin_router_prefixes(plugin_id: str, routers: Iterable[Any]) -> None:
     """Reject plugin routers that declare absolute core prefixes or unsafe path segments."""
     mount_prefix = plugin_ext_prefix(plugin_id)
     for router in routers:
         prefix = str(getattr(router, "prefix", "") or "")
-        if (
-            any(c in prefix for c in "\\?#")
-            or any(ord(c) <= 32 or ord(c) == 127 for c in prefix)
-            or ".." in prefix.split("/")
-        ):
-            raise ValueError(
-                f"Plugin '{plugin_id}' router prefix '{prefix}' contains invalid path characters."
-            )
-        if prefix and _is_forbidden_plugin_path(prefix):
-            raise ValueError(
-                f"Plugin '{plugin_id}' router must not declare absolute prefix '{prefix}'; "
-                f"core mounts plugin routes automatically under '{mount_prefix}'."
-            )
+        validate_plugin_route_path(
+            prefix, mount_prefix, label=f"'{plugin_id}' router prefix"
+        )
         for route in getattr(router, "routes", ()):
             route_path = str(getattr(route, "path", "") or "")
-            if any(c in route_path for c in "\\?#") or ".." in route_path.split("/"):
-                raise ValueError(
-                    f"Plugin '{plugin_id}' route '{route_path}' contains invalid path characters."
-                )
-            if route_path and _is_forbidden_plugin_path(route_path):
-                raise ValueError(
-                    f"Plugin '{plugin_id}' route '{route_path}' must be relative; "
-                    f"core mounts plugin routes automatically under '{mount_prefix}'."
-                )
+            validate_plugin_route_path(
+                route_path, mount_prefix, label=f"'{plugin_id}' route"
+            )
 
 
 def validate_static_mounts(

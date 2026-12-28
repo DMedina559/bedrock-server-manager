@@ -30,7 +30,11 @@ from ...models import (
 from ..bridge.api_bridge import AppAPI
 from .generic import GenericPluginBase
 from .settings import prune_dropped_fields
-from .version import PLUGIN_API_VERSION, PLUGIN_EXT_API_PREFIX
+from .version import (
+    PLUGIN_API_VERSION,
+    PLUGIN_EXT_API_PREFIX,
+    validate_plugin_route_path,
+)
 
 
 @dataclass(frozen=True)
@@ -58,16 +62,8 @@ class PluginContext:
         """
         from fastapi import APIRouter
 
-        if prefix and (
-            prefix == "/api"
-            or prefix.startswith("/api/")
-            or prefix == "/auth"
-            or prefix.startswith("/auth/")
-        ):
-            raise ValueError(
-                f"Plugin router prefix '{prefix}' must be relative; core mounts "
-                f"plugin routes automatically under '{self.api_prefix}'."
-            )
+        if prefix:
+            validate_plugin_route_path(prefix, self.api_prefix, label="router prefix")
         return APIRouter(prefix=prefix, **kwargs)
 
 
