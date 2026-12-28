@@ -72,6 +72,8 @@ from .lifespan import RouterLifespan
 from .protocols import PluginRouteValidator
 from .runtime import PluginRuntime, PluginStatus
 from .web_extensions import (
+    extract_core_api_roots,
+    normalize_legacy_plugin_routers,
     plugin_ext_prefix,
     validate_static_mounts,
     validate_web_routers,
@@ -201,6 +203,7 @@ class PluginManager:
         self.diagnostics_provider = diagnostics_provider or (lambda: None)
         self.plugin_fastapi_routers: List[APIRouter] = []
         self._router_owners: dict[str, list[APIRouter]] = {}
+        self._legacy_router_aliases: dict[str, dict[str, str]] = {}
         self._mount_owners: dict[str, list[Tuple[str, Path, str]]] = {}
         self._mounted_routes: dict[str, list[BaseRoute]] = {}
         self._plugin_ext_prefixes: tuple[str, ...] = (PLUGIN_EXT_API_PREFIX,)
@@ -1394,9 +1397,19 @@ class PluginManager:
                     )
         # Validate each plugin's pre-registered routers individually so one
         # misbehaving plugin cannot prevent the web application from starting.
+        core_roots = extract_core_api_roots(self._web_app, self._mounted_routes)
         valid_owners: dict[str, list[APIRouter]] = {}
         for owner, routers in list(self._router_owners.items()):
             try:
+                # Re-verify any pre-registered legacy aliases against live core roots.
+                owner_aliases = self._legacy_router_aliases.get(owner, {})
+                for legacy_prefix in owner_aliases:
+                    slug = legacy_prefix.removeprefix("/api/").split("/", 1)[0].lower()
+                    if slug in core_roots:
+                        raise ValueError(
+                            f"Legacy plugin '{owner}' cannot claim reserved core API "
+                            f"prefix '{legacy_prefix}'."
+                        )
                 validate_web_routers(
                     self._web_app,
                     self._mounted_routes,
@@ -1418,6 +1431,7 @@ class PluginManager:
                 for router in self._router_owners.pop(owner, []):
                     if router in self.plugin_fastapi_routers:
                         self.plugin_fastapi_routers.remove(router)
+                self._legacy_router_aliases.pop(owner, None)
                 self._set_runtime_status(
                     owner,
                     "ERROR",
@@ -1685,10 +1699,51 @@ class PluginManager:
             if valid_mounts:
                 self._register_mounts(plugin_name, valid_mounts)
 
+    def _other_legacy_router_aliases(self, exclude_owner: str) -> dict[str, str]:
+        merged: dict[str, str] = {}
+        for owner, mapping in self._legacy_router_aliases.items():
+            if owner != exclude_owner:
+                merged.update(mapping)
+        return merged
+
+    def _publish_legacy_router_aliases(self) -> None:
+        if self._web_app is None:
+            return
+        merged: dict[str, str] = {}
+        for mapping in self._legacy_router_aliases.values():
+            merged.update(mapping)
+        self._web_app.state.legacy_plugin_router_aliases = merged
+
     async def _register_routers(self, name: str, routers: list[APIRouter]) -> None:
-        self._validate_web_routers(routers, extra_owner=name)
-        self._router_owners.setdefault(name, []).extend(routers)
-        self.plugin_fastapi_routers.extend(routers)
+        compat = self._api_compatibility.get(name)
+        aliases: dict[str, str] = {}
+        effective_routers = routers
+        if compat is not None and compat.deprecated_legacy:
+            effective_routers, aliases = normalize_legacy_plugin_routers(
+                name,
+                routers,
+                core_api_roots=extract_core_api_roots(
+                    self._web_app, self._mounted_routes
+                ),
+                existing_aliases=self._other_legacy_router_aliases(name),
+                mount_base=self._primary_plugin_ext_prefix,
+            )
+            if aliases:
+                alias_summary = ", ".join(
+                    f"{old} -> {new}" for old, new in sorted(aliases.items())
+                )
+                logger.warning(
+                    "Legacy plugin '%s' registered absolute '/api/...' router prefix(es) "
+                    "(%s). Normalized temporarily for 4.2.x compatibility; migrate to "
+                    "plugin_api_version = '>=1.0,<2.0', self.create_router(), and self.api_prefix.",
+                    name,
+                    alias_summary,
+                )
+        self._validate_web_routers(effective_routers, extra_owner=name)
+        self._router_owners.setdefault(name, []).extend(effective_routers)
+        if aliases:
+            self._legacy_router_aliases.setdefault(name, {}).update(aliases)
+        self.plugin_fastapi_routers.extend(effective_routers)
         if self._web_started:
             await self._start_router_lifespans(name)
         self._sync_web_routes(name)
@@ -1709,10 +1764,13 @@ class PluginManager:
 
     def _remove_web_routes(self, name: str) -> None:
         routes = self._mounted_routes.pop(name, [])
+        if name not in self._router_owners:
+            self._legacy_router_aliases.pop(name, None)
         if self._web_app is not None:
             self._web_app.router.routes[:] = [
                 route for route in self._web_app.router.routes if route not in routes
             ]
+            self._publish_legacy_router_aliases()
             self._invalidate_web_openapi()
 
     def _sync_web_routes(self, name: str) -> None:
@@ -1744,6 +1802,7 @@ class PluginManager:
                 self._web_app.router.lifespan_context = self._web_lifespan
                 self._web_app.router.on_startup[:] = self._web_startup_handlers
                 self._web_app.router.on_shutdown[:] = self._web_shutdown_handlers
+        self._publish_legacy_router_aliases()
 
     def _set_runtime_status(
         self,
@@ -2012,6 +2071,7 @@ class PluginManager:
             for router in self._router_owners.pop(plugin_key, []):
                 if router in self.plugin_fastapi_routers:
                     self.plugin_fastapi_routers.remove(router)
+            self._legacy_router_aliases.pop(plugin_key, None)
             for mount in self._mount_owners.pop(plugin_key, []):
                 if mount in self.plugin_static_mounts:
                     self.plugin_static_mounts.remove(mount)

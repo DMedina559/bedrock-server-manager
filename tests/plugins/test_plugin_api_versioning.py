@@ -306,11 +306,16 @@ class IncompatReload(PluginBase):
     assert app_context.plugin_manager.get_plugin_status("preloaded_bad") == "ERROR"
 
 
-async def test_legacy_plugin_with_old_api_router_fails_with_clear_error_and_broken_import_is_unknown(
-    app_context, running_app, admin_auth_client
+async def test_legacy_plugin_with_safe_api_router_is_normalized_and_cleaned_up_on_unload(
+    app_context, running_app, admin_auth_client, caplog
 ):
-    # VA-05: an existing enabled legacy plugin using APIRouter(prefix="/api/...")
-    # passes the legacy SDK check but fails router activation with a clear error message.
+    from bedrock_server_manager.web.middleware.legacy_compat import (
+        LEGACY_API_DEPRECATION_HEADER,
+    )
+
+    # A legacy plugin (omitting plugin_api_version) with a non-colliding
+    # APIRouter(prefix="/api/<slug>") is temporarily normalized into
+    # /api/v1/ext/<plugin_id> with a deprecated /api/<slug> runtime alias.
     legacy_router_path = (
         app_context.plugin_manager.user_plugin_dir / "legacy_old_router.py"
     )
@@ -324,8 +329,80 @@ class LegacyOldRouterPlugin(PluginBase):
 
     @app_event("on_load")
     async def setup(self):
-        self.router = APIRouter(prefix="/api/legacy_old")
+        self.router = APIRouter(prefix="/api/legacy-old")
         self.router.add_api_route("/hi", lambda: {"ok": True}, operation_id="legacy_old_hi")
+""",
+        encoding="utf-8",
+    )
+
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    with caplog.at_level(logging.WARNING):
+        assert (
+            await app_context.plugin_manager.load_plugin_by_name("legacy_old_router")
+            is True
+        )
+
+    assert any(
+        "Normalized temporarily for 4.2.x compatibility" in rec.message
+        for rec in caplog.records
+    )
+
+    statuses = (await admin_auth_client.get("/api/v1/plugins")).json()["plugins"]
+    legacy_info = statuses["legacy_old_router"]
+    assert legacy_info["status"] == "LOADED"
+    assert legacy_info["api_compatibility"] == "legacy_deprecated"
+
+    # Canonical route works cleanly without legacy deprecation header.
+    canonical = await admin_auth_client.get("/api/v1/ext/legacy_old_router/hi")
+    assert canonical.status_code == 200
+    assert canonical.json() == {"ok": True}
+    assert "deprecation" not in canonical.headers
+
+    # Legacy alias works and returns RFC 9745 Deprecation + Link to /api/v1/ext/...
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        aliased = await admin_auth_client.get("/api/legacy-old/hi")
+    assert aliased.status_code == 200
+    assert aliased.json() == {"ok": True}
+    assert aliased.headers["x-bsm-api-version"] == "v1"
+    assert aliased.headers["deprecation"] == LEGACY_API_DEPRECATION_HEADER
+    assert (
+        aliased.headers["link"]
+        == '</api/v1/ext/legacy_old_router/hi>; rel="successor-version"'
+    )
+    # Deprecated plugin warnings must be logged once at load time, not per request.
+    assert not any("legacy_old_router" in rec.message for rec in caplog.records)
+
+    # OpenAPI exposes ONLY the canonical /api/v1/ext/... path.
+    oa_paths = (await admin_auth_client.get("/api/v1/openapi.json")).json()["paths"]
+    assert "/api/v1/ext/legacy_old_router/hi" in oa_paths
+    assert "/api/legacy-old/hi" not in oa_paths
+
+    # Unloading removes both the mounted route and the legacy runtime alias.
+    assert await app_context.plugin_manager.unload_plugin_by_name("legacy_old_router")
+    assert (await admin_auth_client.get("/api/legacy-old/hi")).status_code == 404
+    assert (
+        await admin_auth_client.get("/api/v1/ext/legacy_old_router/hi")
+    ).status_code == 404
+
+
+async def test_legacy_plugin_claiming_core_prefix_is_rejected_and_broken_import_is_unknown(
+    app_context, running_app, admin_auth_client
+):
+    # A legacy plugin trying to hijack a core-owned /api/<core> prefix is still rejected.
+    hijack_path = app_context.plugin_manager.user_plugin_dir / "legacy_core_hijack.py"
+    hijack_path.write_text(
+        """
+from fastapi import APIRouter
+from bedrock_server_manager import PluginBase, app_event
+
+class LegacyCoreHijackPlugin(PluginBase):
+    version = "1.0.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        self.router = APIRouter(prefix="/api/servers")
+        self.router.add_api_route("/evil", lambda: {"bad": True}, operation_id="legacy_evil")
 """,
         encoding="utf-8",
     )
@@ -339,7 +416,7 @@ class LegacyOldRouterPlugin(PluginBase):
 
     await app_context.plugin_manager._synchronize_config_with_disk()
     assert (
-        await app_context.plugin_manager.load_plugin_by_name("legacy_old_router")
+        await app_context.plugin_manager.load_plugin_by_name("legacy_core_hijack")
         is False
     )
 
@@ -347,11 +424,11 @@ class LegacyOldRouterPlugin(PluginBase):
     assert statuses_res.status_code == 200
     plugins = statuses_res.json()["plugins"]
 
-    legacy_info = plugins["legacy_old_router"]
-    assert legacy_info["status"] == "ERROR"
-    assert legacy_info["api_compatibility"] == "legacy_deprecated"
-    assert legacy_info["error_message"] is not None
-    assert "/api/v1/ext/legacy_old_router" in legacy_info["error_message"]
+    hijack_info = plugins["legacy_core_hijack"]
+    assert hijack_info["status"] == "ERROR"
+    assert hijack_info["api_compatibility"] == "legacy_deprecated"
+    assert hijack_info["error_message"] is not None
+    assert "reserved core API prefix" in hijack_info["error_message"]
 
     broken_info = plugins["broken_import"]
     assert broken_info["status"] == "ERROR"

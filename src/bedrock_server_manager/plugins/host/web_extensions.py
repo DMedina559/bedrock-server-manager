@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
+
+from starlette.routing import compile_path
 
 from ...credentials.storage import CREDENTIALS_DIR_NAME
 from ..sdk.version import PLUGIN_EXT_API_PREFIX, validate_plugin_route_path
@@ -13,6 +18,212 @@ from .files import plugin_path
 from .protocols import PluginRouteValidator
 
 logger = logging.getLogger(__name__)
+
+_LEGACY_API_SLUG_RE = re.compile(r"^/api/([A-Za-z0-9][A-Za-z0-9_-]*)(/.*)?$")
+_VERSION_SLUG_RE = re.compile(r"^v\d+$", re.IGNORECASE)
+_RESERVED_LEGACY_API_SLUGS: frozenset[str] = frozenset(
+    {
+        "access",
+        "account",
+        "audit-log",
+        "auth",
+        "content",
+        "diagnostics",
+        "downloads",
+        "events",
+        "ext",
+        "health",
+        "info",
+        "logs",
+        "marketplace",
+        "metrics",
+        "openapi.json",
+        "panorama",
+        "players",
+        "plugins",
+        "register",
+        "runtime",
+        "scheduler",
+        "server",
+        "servers",
+        "settings",
+        "setup",
+        "tasks",
+        "themes",
+        "users",
+        "versions",
+        "ws",
+    }
+)
+
+
+def extract_core_api_roots(
+    web_app: Any,
+    mounted_routes: Mapping[str, list[Any]] | None = None,
+) -> frozenset[str]:
+    """Collect core-owned top-level ``/api/vN/<segment>`` roots to protect from legacy aliases."""
+    roots = set(_RESERVED_LEGACY_API_SLUGS)
+    if web_app is None:
+        return frozenset(roots)
+    mounted_ids = (
+        {id(r) for routes in mounted_routes.values() for r in routes}
+        if mounted_routes
+        else set()
+    )
+    for route in getattr(web_app, "routes", ()):
+        if id(route) in mounted_ids:
+            continue
+        path = str(getattr(route, "path", "") or "")
+        match = re.match(r"^/api/(?:v\d+/)?([^/]+)", path)
+        if match:
+            roots.add(match.group(1).lower())
+    return frozenset(roots)
+
+
+def _check_safe_legacy_api_path(path: str, label: str) -> None:
+    if (
+        "//" in path
+        or any(c in path for c in "\\?#")
+        or any(ord(c) <= 32 or ord(c) == 127 for c in path)
+    ):
+        raise ValueError(f"Plugin {label} '{path}' contains invalid path characters.")
+    decoded = unquote(path)
+    if (
+        "//" in decoded
+        or any(c in decoded for c in "\\?#")
+        or any(ord(c) <= 32 or ord(c) == 127 for c in decoded)
+        or any(segment in (".", "..") for segment in decoded.split("/"))
+    ):
+        raise ValueError(
+            f"Plugin {label} '{path}' contains unsafe path traversal or control characters."
+        )
+
+
+def _validate_legacy_api_slug(
+    plugin_id: str,
+    slug: str,
+    *,
+    core_api_roots: frozenset[str],
+    existing_aliases: Mapping[str, str],
+    mount_prefix: str,
+) -> str:
+    slug_lower = slug.lower()
+    if slug_lower in core_api_roots or _VERSION_SLUG_RE.match(slug_lower):
+        raise ValueError(
+            f"Legacy plugin '{plugin_id}' cannot claim reserved core API prefix "
+            f"'/api/{slug}'; use relative paths under '{mount_prefix}'."
+        )
+    legacy_prefix = f"/api/{slug}"
+    for existing in existing_aliases:
+        if existing.lower() == legacy_prefix.lower():
+            raise ValueError(
+                f"Legacy plugin '{plugin_id}' prefix '{legacy_prefix}' collides with "
+                f"another plugin's legacy route alias."
+            )
+    return legacy_prefix
+
+
+def _rebase_route_path(route: Any, strip_prefix: str) -> Any:
+    copied = copy.copy(route)
+    raw_path = str(getattr(copied, "path", "") or "")
+    remainder = (
+        raw_path[len(strip_prefix) :] if raw_path.startswith(strip_prefix) else raw_path
+    )  # noqa: E203
+    new_path = (
+        remainder
+        if remainder.startswith("/")
+        else f"/{remainder}" if remainder else "/"
+    )
+    copied.path = new_path
+    path_regex, path_format, param_convertors = compile_path(new_path)
+    copied.path_regex = path_regex
+    copied.path_format = path_format
+    copied.param_convertors = param_convertors
+    return copied
+
+
+def normalize_legacy_plugin_routers(
+    plugin_id: str,
+    routers: Iterable[Any],
+    *,
+    core_api_roots: frozenset[str] = _RESERVED_LEGACY_API_SLUGS,
+    existing_aliases: Mapping[str, str] | None = None,
+    mount_base: str = PLUGIN_EXT_API_PREFIX,
+) -> tuple[list[Any], dict[str, str]]:
+    """Safely normalize historical ``/api/<slug>`` routers for legacy plugins.
+
+    Only intended for legacy plugins omitting ``plugin_api_version``. Strips
+    non-colliding ``/api/<slug>`` prefixes into relative routers mounted under
+    ``/api/v1/ext/<plugin_id>`` and returns ``(normalized_routers, legacy_aliases)``
+    mapping ``/api/<slug>`` to ``/api/v1/ext/<plugin_id>``.
+    """
+    existing = dict(existing_aliases or {})
+    target_v1_prefix = plugin_ext_prefix(plugin_id, mount_base=PLUGIN_EXT_API_PREFIX)
+    mount_prefix = plugin_ext_prefix(plugin_id, mount_base=mount_base)
+    normalized: list[Any] = []
+    aliases: dict[str, str] = {}
+
+    for router in routers:
+        prefix = str(getattr(router, "prefix", "") or "")
+        prefix_match = _LEGACY_API_SLUG_RE.match(prefix)
+        if prefix_match is not None:
+            _check_safe_legacy_api_path(prefix, f"'{plugin_id}' router prefix")
+            slug = prefix_match.group(1)
+            sub_prefix = prefix_match.group(2) or ""
+            legacy_prefix = _validate_legacy_api_slug(
+                plugin_id,
+                slug,
+                core_api_roots=core_api_roots,
+                existing_aliases={**existing, **aliases},
+                mount_prefix=mount_prefix,
+            )
+            new_router = copy.copy(router)
+            new_router.prefix = sub_prefix
+            new_routes = []
+            for route in getattr(router, "routes", ()):
+                route_path = str(getattr(route, "path", "") or "")
+                _check_safe_legacy_api_path(route_path, f"'{plugin_id}' route")
+                new_routes.append(_rebase_route_path(route, legacy_prefix))
+            new_router.routes = new_routes
+            normalized.append(new_router)
+            aliases[legacy_prefix] = target_v1_prefix
+            continue
+
+        # Also support legacy routers with empty prefix whose individual routes
+        # declare /api/<slug>/... paths.
+        routes = list(getattr(router, "routes", ()))
+        if not prefix and any(
+            _LEGACY_API_SLUG_RE.match(str(getattr(r, "path", "") or "")) is not None
+            for r in routes
+        ):
+            new_router = copy.copy(router)
+            new_routes = []
+            for route in routes:
+                route_path = str(getattr(route, "path", "") or "")
+                r_match = _LEGACY_API_SLUG_RE.match(route_path)
+                if r_match is not None:
+                    _check_safe_legacy_api_path(route_path, f"'{plugin_id}' route")
+                    slug = r_match.group(1)
+                    legacy_prefix = f"/api/{slug}"
+                    if legacy_prefix not in aliases:
+                        legacy_prefix = _validate_legacy_api_slug(
+                            plugin_id,
+                            slug,
+                            core_api_roots=core_api_roots,
+                            existing_aliases={**existing, **aliases},
+                            mount_prefix=mount_prefix,
+                        )
+                        aliases[legacy_prefix] = target_v1_prefix
+                    new_routes.append(_rebase_route_path(route, legacy_prefix))
+                else:
+                    new_routes.append(route)
+            new_router.routes = new_routes
+            normalized.append(new_router)
+            continue
+
+        normalized.append(router)
+
+    return normalized, aliases
 
 
 def plugin_ext_prefix(
