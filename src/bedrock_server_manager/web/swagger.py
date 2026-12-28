@@ -1,13 +1,14 @@
 """An explicit bearer-only Swagger session, isolated from browser cookies."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 
-from .versions import LATEST_API_VERSION, get_api_versions
+from .versions import ApiVersionSpec, get_api_versions, resolve_latest_api_version
 
 _ASSETS = Path(__file__).with_name("assets")
 _SWAGGER_PRESENTATION = (
@@ -31,14 +32,23 @@ _SWAGGER_CSS_SRI = (
 )
 
 
-def configure_swagger(app: FastAPI) -> None:
+def configure_swagger(
+    app: FastAPI,
+    *,
+    versions: Mapping[str, ApiVersionSpec] | None = None,
+) -> None:
     presentation = _SWAGGER_PRESENTATION
 
     @app.get("/docs", include_in_schema=False)
     async def swagger(request: Request) -> HTMLResponse:
         prefix = request.scope.get("root_path", "").rstrip("/")
-        versions = get_api_versions()
-        latest_spec = versions[LATEST_API_VERSION]
+        registry = (
+            versions
+            if versions is not None
+            else (getattr(app.state, "api_versions", None) or get_api_versions())
+        )
+        latest_version = resolve_latest_api_version(registry)
+        latest_spec = registry[latest_version]
         version_options = [
             {
                 "version": spec.version,
@@ -46,7 +56,7 @@ def configure_swagger(app: FastAPI) -> None:
                 "url": f"{prefix}{spec.openapi_url}",
                 "sunset": spec.sunset,
             }
-            for spec in versions.values()
+            for spec in registry.values()
         ]
         response = get_swagger_ui_html(
             openapi_url=f"{prefix}{latest_spec.openapi_url}",

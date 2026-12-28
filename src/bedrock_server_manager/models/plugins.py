@@ -34,9 +34,9 @@ class PluginInfo(APIResponse):
     installed_ref: str | None = None
     installed_sha256: str | None = None
     plugin_api_version: str | None = None
-    api_compatibility: Literal["compatible", "legacy_deprecated", "incompatible"] = (
-        "compatible"
-    )
+    api_compatibility: Literal[
+        "compatible", "legacy_deprecated", "incompatible", "unknown"
+    ] = "unknown"
     api_compatibility_message: str | None = None
     error_message: str | None = None
 

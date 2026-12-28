@@ -21,6 +21,27 @@ def test_plugin_api_specifier_parsing_and_compatibility():
 
     assert str(parse_plugin_api_specifier(">=1.0,<2.0")) == "<2.0,>=1.0"
     assert str(parse_plugin_api_specifier("1.0")) == "<2.0,>=1.0"
+    # VA-01: qualified bare versions must NOT silently discard qualifiers.
+    assert str(parse_plugin_api_specifier("1.0rc1")) == "==1.0rc1"
+    assert str(parse_plugin_api_specifier("1!1.0")) == "==1!1.0"
+    assert str(parse_plugin_api_specifier("1.0.post1")) == "==1.0.post1"
+    assert str(parse_plugin_api_specifier("1.0+local")) == "==1.0+local"
+    assert check_plugin_api_compatibility("1.0", core_version="1.2").compatible is True
+    assert check_plugin_api_compatibility("1.0", core_version="2.0").compatible is False
+    assert (
+        check_plugin_api_compatibility("1.0rc1", core_version="1.0").compatible is False
+    )
+    assert (
+        check_plugin_api_compatibility("1!1.0", core_version="1.0").compatible is False
+    )
+    assert (
+        check_plugin_api_compatibility("1.0.post1", core_version="1.0").compatible
+        is False
+    )
+    assert (
+        check_plugin_api_compatibility("1.0+local", core_version="1.0").compatible
+        is False
+    )
     with pytest.raises(ValueError):
         parse_plugin_api_specifier("")
     with pytest.raises(ValueError):
@@ -283,3 +304,188 @@ class IncompatReload(PluginBase):
     assert app is not None
     assert "preloaded_bad" not in app_context.plugin_manager._router_owners
     assert app_context.plugin_manager.get_plugin_status("preloaded_bad") == "ERROR"
+
+
+async def test_legacy_plugin_with_old_api_router_fails_with_clear_error_and_broken_import_is_unknown(
+    app_context, running_app, admin_auth_client
+):
+    # VA-05: an existing enabled legacy plugin using APIRouter(prefix="/api/...")
+    # passes the legacy SDK check but fails router activation with a clear error message.
+    legacy_router_path = (
+        app_context.plugin_manager.user_plugin_dir / "legacy_old_router.py"
+    )
+    legacy_router_path.write_text(
+        """
+from fastapi import APIRouter
+from bedrock_server_manager import PluginBase, app_event
+
+class LegacyOldRouterPlugin(PluginBase):
+    version = "1.0.0"
+
+    @app_event("on_load")
+    async def setup(self):
+        self.router = APIRouter(prefix="/api/legacy_old")
+        self.router.add_api_route("/hi", lambda: {"ok": True}, operation_id="legacy_old_hi")
+""",
+        encoding="utf-8",
+    )
+
+    # VA-10: a plugin that fails to import reports api_compatibility == "unknown".
+    broken_path = app_context.plugin_manager.user_plugin_dir / "broken_import.py"
+    broken_path.write_text(
+        "import nonexistent_module_xyz_999\n",
+        encoding="utf-8",
+    )
+
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    assert (
+        await app_context.plugin_manager.load_plugin_by_name("legacy_old_router")
+        is False
+    )
+
+    statuses_res = await admin_auth_client.get("/api/v1/plugins")
+    assert statuses_res.status_code == 200
+    plugins = statuses_res.json()["plugins"]
+
+    legacy_info = plugins["legacy_old_router"]
+    assert legacy_info["status"] == "ERROR"
+    assert legacy_info["api_compatibility"] == "legacy_deprecated"
+    assert legacy_info["error_message"] is not None
+    assert "/api/v1/ext/legacy_old_router" in legacy_info["error_message"]
+
+    broken_info = plugins["broken_import"]
+    assert broken_info["status"] == "ERROR"
+    assert broken_info["api_compatibility"] == "unknown"
+    assert broken_info["error_message"]
+
+    # Fixing the broken plugin and reloading recovers to LOADED + compatible.
+    broken_path.write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class FixedPlugin(PluginBase):
+    version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
+""",
+        encoding="utf-8",
+    )
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    assert await app_context.plugin_manager.load_plugin_by_name("broken_import") is True
+    recovered = (await admin_auth_client.get("/api/v1/plugins")).json()["plugins"][
+        "broken_import"
+    ]
+    assert recovered["status"] == "LOADED"
+    assert recovered["api_compatibility"] == "compatible"
+
+
+async def test_marketplace_catalog_evaluates_plugin_api_version_and_blocks_incompatible_install(
+    app_context, tmp_path
+):
+    import json
+
+    from bedrock_server_manager.error import UserInputError
+
+    source_dir = tmp_path / "market_api_compat"
+    source_dir.mkdir()
+    (source_dir / "ok_plugin.py").write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class OkPlugin(PluginBase):
+    name = "OK Plugin"
+    version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
+""",
+        encoding="utf-8",
+    )
+    (source_dir / "future_plugin.py").write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class FuturePlugin(PluginBase):
+    name = "Future Plugin"
+    version = "2.0.0"
+    plugin_api_version = ">=2.0,<3.0"
+""",
+        encoding="utf-8",
+    )
+    (source_dir / "undeclared_plugin.py").write_text(
+        """
+from bedrock_server_manager import PluginBase
+
+class UndeclaredPlugin(PluginBase):
+    name = "Undeclared Plugin"
+    version = "1.0.0"
+""",
+        encoding="utf-8",
+    )
+    (source_dir / "catalog.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "kind": "plugin",
+                        "id": "ok_plugin",
+                        "name": "OK Plugin",
+                        "version": "1.0.0",
+                        "artifact": "ok_plugin.py",
+                        "plugin_api_version": ">=1.0,<2.0",
+                    },
+                    {
+                        "kind": "plugin",
+                        "id": "future_plugin",
+                        "name": "Future Plugin",
+                        "version": "2.0.0",
+                        "artifact": "future_plugin.py",
+                        "plugin_api_version": ">=2.0,<3.0",
+                    },
+                    {
+                        "kind": "plugin",
+                        "id": "undeclared_plugin",
+                        "name": "Undeclared Plugin",
+                        "version": "1.0.0",
+                        "artifact": "undeclared_plugin.py",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    svc = app_context.marketplace
+    created = await svc.create_source(
+        name="compat-test-local",
+        source_type="local",
+        mode="catalog",
+        location=str(source_dir),
+        sync_immediately=True,
+    )
+    catalog = await svc.get_marketplace_catalog()
+    by_id = {
+        item["plugin_id"]: item
+        for item in catalog["plugins"]
+        if item["source_id"] == created["id"]
+    }
+
+    assert by_id["ok_plugin"]["plugin_api_version"] == ">=1.0,<2.0"
+    assert by_id["ok_plugin"]["api_compatibility"] == "compatible"
+    assert by_id["ok_plugin"]["compatible"] is True
+
+    assert by_id["undeclared_plugin"]["plugin_api_version"] is None
+    assert by_id["undeclared_plugin"]["api_compatibility"] == "unknown"
+    assert by_id["undeclared_plugin"]["compatible"] is True
+
+    assert by_id["future_plugin"]["plugin_api_version"] == ">=2.0,<3.0"
+    assert by_id["future_plugin"]["api_compatibility"] == "incompatible"
+    assert by_id["future_plugin"]["compatible"] is False
+    assert "2.0" in (by_id["future_plugin"]["api_compatibility_message"] or "")
+
+    # Even with force=True (which only bypasses min_bsm_version), incompatible
+    # plugin_api_version fails fast before installation.
+    with pytest.raises(UserInputError, match="2.0"):
+        await svc.install_from_source(
+            created["id"],
+            "future_plugin",
+            kind="plugin",
+            force=True,
+        )

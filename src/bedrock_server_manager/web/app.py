@@ -1,5 +1,7 @@
 """Compose the web application, registered routers, and plugin extensions."""
 
+from collections.abc import Mapping
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from starlette.routing import BaseRoute
@@ -18,7 +20,13 @@ from .security.access_metadata import configure_access_schema, validate_core_acc
 from .security.access_policy import AccessPolicy
 from .static import mount_static
 from .swagger import configure_swagger
-from .versions import build_version_router, get_api_versions
+from .versions import (
+    ApiVersionSpec,
+    build_version_router,
+    get_api_versions,
+    get_plugin_ext_prefixes,
+    get_primary_plugin_ext_prefix,
+)
 
 _CORE_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     code: {"model": ErrorEnvelope}
@@ -27,12 +35,14 @@ _CORE_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 _CORE_ROUTER_CACHE: tuple[tuple[object, ...], list[BaseRoute]] | None = None
 
 
-def _get_core_routes() -> list[BaseRoute]:
+def _get_core_routes(
+    versions: Mapping[str, ApiVersionSpec] | None = None,
+) -> list[BaseRoute]:
     global _CORE_ROUTER_CACHE
-    versions = get_api_versions()
+    registry = versions if versions is not None else get_api_versions()
     signature: tuple[object, ...] = (
         tuple(routers.root_routers),
-        tuple((name, spec.prefix, spec.routers) for name, spec in versions.items()),
+        tuple((name, spec.prefix, spec.routers) for name, spec in registry.items()),
     )
     if _CORE_ROUTER_CACHE is None or _CORE_ROUTER_CACHE[0] != signature:
         template = FastAPI(
@@ -44,16 +54,18 @@ def _get_core_routes() -> list[BaseRoute]:
         )
         for router in routers.root_routers:
             template.include_router(router)
-        for spec in versions.values():
+        for spec in registry.values():
             template.include_router(build_version_router(spec))
         validate_core_access(template, AccessPolicy())
         _CORE_ROUTER_CACHE = (signature, list(template.router.routes))
     return list(_CORE_ROUTER_CACHE[1])
 
 
-def _register_openapi_routes(app: FastAPI) -> None:
+def _register_openapi_routes(
+    app: FastAPI, versions: Mapping[str, ApiVersionSpec]
+) -> None:
     """Expose a dedicated OpenAPI JSON endpoint for each registered API version."""
-    for version_name, spec in get_api_versions().items():
+    for version_name, spec in versions.items():
 
         def _make_openapi_handler(target_version: str):
             async def _openapi_endpoint() -> JSONResponse:
@@ -71,9 +83,13 @@ def _register_openapi_routes(app: FastAPI) -> None:
 
 
 def create_web_app(
-    app_context: AppContext, runtime: WebRuntime | None = None
+    app_context: AppContext,
+    runtime: WebRuntime | None = None,
+    *,
+    api_versions: Mapping[str, ApiVersionSpec] | None = None,
 ) -> FastAPI:
     """Build the web application without starting runtime services."""
+    versions = dict(api_versions) if api_versions is not None else get_api_versions()
     app = FastAPI(
         title="Bedrock Server Manager",
         version=get_installed_version(),
@@ -92,22 +108,30 @@ def create_web_app(
     configure_errors(app)
     app.state.app_context = app_context
     app.state.web_runtime = runtime
+    app.state.api_versions = versions
     app_context._web_runtime = runtime
     mount_static(app, app_context.settings.get("paths.themes"))
     configure_middleware(
         app,
         app_context.settings.get("web.cors_origins", DEFAULT_ORIGINS),
         app_context.settings.get("web.forwarded_allow_ips", "127.0.0.1"),
+        api_versions=versions,
     )
-    app.router.routes.extend(_get_core_routes())
+    app.router.routes.extend(_get_core_routes(versions))
     app.state.access_policy = getattr(
         app_context.plugin_manager, "access_policy", AccessPolicy()
     )
     app.state.access_policy.bind_schema(app)
-    configure_access_schema(app, app.state.access_policy, versioned=True)
-    _register_openapi_routes(app)
-    configure_swagger(app)
-    app_context.plugin_manager.bind_web_app(app)
+    configure_access_schema(
+        app, app.state.access_policy, versioned=True, versions=versions
+    )
+    _register_openapi_routes(app, versions)
+    configure_swagger(app, versions=versions)
+    app_context.plugin_manager.bind_web_app(
+        app,
+        plugin_ext_prefixes=get_plugin_ext_prefixes(versions),
+        primary_plugin_ext_prefix=get_primary_plugin_ext_prefix(versions),
+    )
     return app
 
 

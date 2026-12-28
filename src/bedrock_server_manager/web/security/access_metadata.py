@@ -1,5 +1,6 @@
 """Generate access descriptions and per-version OpenAPI schemas from route declarations."""
 
+from collections.abc import Mapping
 from typing import Any, cast
 
 from fastapi import FastAPI, routing
@@ -10,7 +11,13 @@ from ..deps.auth import (
     get_current_user,
     require_permissions,
 )
-from ..versions import LATEST_API_VERSION, get_api_version
+from ..versions import (
+    LATEST_API_VERSION,
+    ApiVersionSpec,
+    get_api_version,
+    get_api_versions,
+    resolve_latest_api_version,
+)
 from .access_policy import ROLE_GRANTS, AccessPolicy
 from .authorization import NON_DELEGATABLE, STEP_UP_PERMISSIONS
 
@@ -146,6 +153,7 @@ def access_for(route: APIRoute, policy: AccessPolicy) -> dict:
 def invalidate_openapi_schemas(app: FastAPI) -> None:
     """Clear cached OpenAPI documents across all mounted API versions."""
     app.openapi_schema = None
+    app.state._openapi_latest_schema_ref = None
     schemas = getattr(app.state, "openapi_schemas", None)
     if isinstance(schemas, dict):
         schemas.clear()
@@ -155,9 +163,17 @@ def build_version_openapi(
     app: FastAPI,
     policy: AccessPolicy,
     version: str | None = LATEST_API_VERSION,
+    *,
+    versions: Mapping[str, ApiVersionSpec] | None = None,
 ) -> dict:
     """Build and cache the OpenAPI document for a specific API version (or all routes if ``version`` is ``None``)."""
-    spec = get_api_version(version) if version is not None else None
+    registry = (
+        versions
+        if versions is not None
+        else (getattr(app.state, "api_versions", None) or get_api_versions())
+    )
+    latest_version = resolve_latest_api_version(registry)
+    spec = get_api_version(version, versions=registry) if version is not None else None
     cache_key = spec.version if spec is not None else "__all__"
     cache = getattr(app.state, "openapi_schemas", None)
     if not isinstance(cache, dict):
@@ -225,29 +241,49 @@ def build_version_openapi(
         if spec is not None:
             password_flow["tokenUrl"] = f"{spec.prefix.lstrip('/')}/auth/token"
     cache[cache_key] = document
-    if spec is None or spec.version == LATEST_API_VERSION:
+    if spec is None or spec.version == latest_version:
         app.openapi_schema = document
+        app.state._openapi_latest_schema_ref = document
     return cast(dict[str, Any], document)
 
 
 def configure_access_schema(
-    app: FastAPI, policy: AccessPolicy, *, versioned: bool = False
+    app: FastAPI,
+    policy: AccessPolicy,
+    *,
+    versioned: bool = False,
+    versions: Mapping[str, ApiVersionSpec] | None = None,
 ) -> None:
     """Attach per-version OpenAPI generation and default ``app.openapi()`` to ``app``."""
+    registry = (
+        versions
+        if versions is not None
+        else (getattr(app.state, "api_versions", None) or get_api_versions())
+    )
+    latest_version = resolve_latest_api_version(registry)
     app.state.openapi_schemas = {}
+    app.state._openapi_latest_schema_ref = None
 
-    def schema(version: str | None = LATEST_API_VERSION if versioned else None):
+    def schema(version: str | None = latest_version if versioned else None):
         target = version if versioned else None
-        if app.openapi_schema is None:
+        # Only clear per-version caches if app.openapi_schema was previously populated
+        # and then explicitly invalidated (set back to None) by a caller.
+        if (
+            app.openapi_schema is None
+            and getattr(app.state, "_openapi_latest_schema_ref", None) is not None
+        ):
+            app.state._openapi_latest_schema_ref = None
             schemas = getattr(app.state, "openapi_schemas", None)
             if isinstance(schemas, dict):
                 schemas.clear()
-        elif target is None or target == LATEST_API_VERSION:
+        elif app.openapi_schema is not None and (
+            target is None or target == latest_version
+        ):
             return app.openapi_schema
-        return build_version_openapi(app, policy, version=target)
+        return build_version_openapi(app, policy, version=target, versions=registry)
 
     app.state.get_version_openapi = schema
-    setattr(app, "openapi", lambda: schema(LATEST_API_VERSION if versioned else None))
+    setattr(app, "openapi", lambda: schema(latest_version if versioned else None))
 
 
 def validate_core_access(app: FastAPI, policy: AccessPolicy) -> None:

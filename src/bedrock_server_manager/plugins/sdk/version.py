@@ -6,8 +6,10 @@ and the HTTP version registry can import it without crossing layer boundaries.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal
+from typing import Iterator, Literal
 from urllib.parse import unquote
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -16,6 +18,28 @@ from packaging.version import InvalidVersion, Version
 PLUGIN_API_VERSION: str = "1.0"
 DEFAULT_LEGACY_PLUGIN_API_SPECIFIER: str = ">=1.0,<2.0"
 PLUGIN_EXT_API_PREFIX: str = "/api/v1/ext"
+_ACTIVE_PLUGIN_EXT_PREFIX: ContextVar[str] = ContextVar(
+    "bsm_active_plugin_ext_prefix", default=PLUGIN_EXT_API_PREFIX
+)
+
+
+def get_active_plugin_ext_prefix() -> str:
+    """Return the active HTTP mount base for plugin extensions."""
+    return _ACTIVE_PLUGIN_EXT_PREFIX.get()
+
+
+@contextmanager
+def use_plugin_ext_prefix(mount_base: str) -> Iterator[None]:
+    """Temporarily override the HTTP mount base used when constructing ``PluginContext``."""
+    token = _ACTIVE_PLUGIN_EXT_PREFIX.set(
+        mount_base.rstrip("/") or PLUGIN_EXT_API_PREFIX
+    )
+    try:
+        yield
+    finally:
+        _ACTIVE_PLUGIN_EXT_PREFIX.reset(token)
+
+
 FORBIDDEN_PLUGIN_ROUTE_PREFIXES: tuple[str, ...] = (
     "/api",
     "/auth",
@@ -85,16 +109,20 @@ class PluginApiCompatibility:
     core_version: str = PLUGIN_API_VERSION
     deprecated_legacy: bool = False
     reason: str | None = None
-    status: Literal["compatible", "legacy_deprecated", "incompatible"] = "compatible"
+    status: Literal["compatible", "legacy_deprecated", "incompatible", "unknown"] = (
+        "compatible"
+    )
 
 
 def parse_plugin_api_specifier(raw: str) -> SpecifierSet:
     """Parse a plugin API version declaration into a PEP 440 ``SpecifierSet``.
 
     Accepts standard PEP 440 specifiers (for example ``">=1.0,<2.0"`` or
-    ``"~=1.0"``) as well as a bare major.minor version string (for example
-    ``"1.0"``), which is normalized to ``"==1.0.*"`` if it has two segments or
-    ``"==<version>"`` otherwise.
+    ``"~=1.0"``) as well as a bare version string. A plain two-segment
+    ``major.minor`` version (for example ``"1.0"`` with no epoch, prerelease,
+    post-release, dev, or local qualifiers) is expanded to the major-line
+    range ``">=major.minor,<(major+1).0"``; any qualified or 3+-segment bare
+    version is preserved verbatim as ``"==<version>"``.
 
     :param raw: Raw ``plugin_api_version`` string declared by a plugin.
     :returns: Parsed :class:`packaging.specifiers.SpecifierSet`.
@@ -112,7 +140,15 @@ def parse_plugin_api_specifier(raw: str) -> SpecifierSet:
             raise ValueError(
                 f"Invalid plugin_api_version specifier '{raw}': must be a valid PEP 440 specifier (e.g. '>=1.0,<2.0')."
             ) from error
-        if len(parsed.release) == 2:
+        is_plain_major_minor = (
+            len(parsed.release) == 2
+            and parsed.epoch == 0
+            and not parsed.is_prerelease
+            and not parsed.is_postrelease
+            and not parsed.is_devrelease
+            and parsed.local is None
+        )
+        if is_plain_major_minor:
             return SpecifierSet(
                 f">={parsed.major}.{parsed.minor},<{parsed.major + 1}.0"
             )
@@ -224,6 +260,8 @@ __all__ = [
     "PLUGIN_EXT_API_PREFIX",
     "PluginApiCompatibility",
     "check_plugin_api_compatibility",
+    "get_active_plugin_ext_prefix",
     "parse_plugin_api_specifier",
+    "use_plugin_ext_prefix",
     "validate_plugin_route_path",
 ]

@@ -1,13 +1,14 @@
 """Compose HTTP middleware in a stable execution order."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from ...state.settings import DEFAULT_CORS_ORIGINS
-from ..versions import api_version_headers, strip_api_version
+from ..versions import ApiVersionSpec, api_version_headers, strip_api_version
 from .auth import add_user_to_request
 from .auth_body import AuthBodyLimit
 from .ingress import IngressMiddleware, route_path
@@ -30,12 +31,42 @@ async def registration_privacy(request: Request, call_next):
     return response
 
 
-async def api_version_headers_middleware(request: Request, call_next):
-    """Attach version and deprecation/sunset metadata headers on versioned API routes."""
-    response = await call_next(request)
-    for header, value in api_version_headers(route_path(request.scope)).items():
-        response.headers.setdefault(header, value)
-    return response
+class ApiVersionHeadersMiddleware:
+    """Attach API version and RFC 9745/8594 deprecation headers on all versioned HTTP responses."""
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        versions: Mapping[str, ApiVersionSpec] | None = None,
+    ) -> None:
+        self.app = app
+        self.versions = versions
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        extra_headers = api_version_headers(route_path(scope), versions=self.versions)
+        if not extra_headers:
+            await self.app(scope, receive, send)
+            return
+        encoded = [
+            (name.lower().encode("latin-1"), value.encode("latin-1"))
+            for name, value in extra_headers.items()
+        ]
+
+        async def send_with_version_headers(message: dict[str, Any]) -> None:
+            if message.get("type") == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {k.lower() for k, _ in headers}
+                for name, value in encoded:
+                    if name not in existing:
+                        headers.append((name, value))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_version_headers)
 
 
 async def security_headers(request: Request, call_next):
@@ -73,7 +104,11 @@ def normalize_cors_origins(origins: Any) -> list[str]:
 
 
 def configure_middleware(
-    app: FastAPI, origins: Any, trusted_proxies: str = "127.0.0.1"
+    app: FastAPI,
+    origins: Any,
+    trusted_proxies: str = "127.0.0.1",
+    *,
+    api_versions: Mapping[str, ApiVersionSpec] | None = None,
 ) -> None:
     """Register ingress, CORS, identity, setup, and shutdown admission layers."""
     app.middleware("http")(reject_new_mutations)
@@ -94,12 +129,14 @@ def configure_middleware(
     app.middleware("http")(setup_check_middleware)
     app.middleware("http")(add_user_to_request)
 
-    app.middleware("http")(api_version_headers_middleware)
     app.middleware("http")(registration_privacy)
     app.middleware("http")(security_headers)
 
     app.add_middleware(MultipartUploadLimit)
     app.add_middleware(AuthBodyLimit)
+    # Wrap outer body/upload limits so 413/400 responses still carry API version headers,
+    # while staying inside CORS (expose_headers) and Ingress (root_path stripping).
+    app.add_middleware(ApiVersionHeadersMiddleware, versions=api_versions)
 
     # Add CORS Middleware
     cors_kwargs: dict[str, Any] = {

@@ -10,7 +10,7 @@ PluginStatus = Literal[
     "LOADED", "DISABLED", "ERROR", "INCOMPATIBLE", "UNLOADED", "UNKNOWN"
 ]
 PluginApiCompatibilityStatus = Literal[
-    "compatible", "legacy_deprecated", "incompatible"
+    "compatible", "legacy_deprecated", "incompatible", "unknown"
 ]
 
 
@@ -21,7 +21,7 @@ class PluginRuntime(PersistentRecord):
     module_name: str | None = None
     error_message: str | None = None
     plugin_api_version: str | None = None
-    api_compatibility: PluginApiCompatibilityStatus = "compatible"
+    api_compatibility: PluginApiCompatibilityStatus = "unknown"
     api_compatibility_message: str | None = None
     registered_events: list[str] = Field(default_factory=list)
     active_tasks: list[str] = Field(default_factory=list)

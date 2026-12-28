@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,14 +15,22 @@ from .protocols import PluginRouteValidator
 logger = logging.getLogger(__name__)
 
 
-def plugin_ext_prefix(plugin_id: str) -> str:
+def plugin_ext_prefix(
+    plugin_id: str,
+    mount_base: str = PLUGIN_EXT_API_PREFIX,
+) -> str:
     """Return the core-managed HTTP prefix for ``plugin_id``'s custom routes."""
-    return f"{PLUGIN_EXT_API_PREFIX}/{plugin_id}"
+    return f"{mount_base.rstrip('/')}/{plugin_id}"
 
 
-def validate_plugin_router_prefixes(plugin_id: str, routers: Iterable[Any]) -> None:
+def validate_plugin_router_prefixes(
+    plugin_id: str,
+    routers: Iterable[Any],
+    *,
+    mount_base: str = PLUGIN_EXT_API_PREFIX,
+) -> None:
     """Reject plugin routers that declare absolute core prefixes or unsafe path segments."""
-    mount_prefix = plugin_ext_prefix(plugin_id)
+    mount_prefix = plugin_ext_prefix(plugin_id, mount_base=mount_base)
     for router in routers:
         prefix = str(getattr(router, "prefix", "") or "")
         validate_plugin_route_path(
@@ -138,19 +146,28 @@ def validate_web_routers(
     extra_owner: str | None = None,
     extra: Iterable[Any] = (),
     validator: PluginRouteValidator | None = None,
+    mount_bases: Sequence[str] | None = None,
 ) -> None:
-    """Validate plugin FastAPI routers under their core-managed prefixes."""
+    """Validate plugin FastAPI routers under all configured core-managed mount prefixes."""
     if validator is None:
         from ...web.router_validation import validate_plugin_routes
 
         validator = validate_plugin_routes
 
+    bases = tuple(
+        dict.fromkeys(
+            b.rstrip("/") for b in (mount_bases or (PLUGIN_EXT_API_PREFIX,)) if b
+        )
+    ) or (PLUGIN_EXT_API_PREFIX,)
+    primary_base = bases[-1]
+
     prefixed_routers: list[tuple[str, Any]] = []
     for owner, routers in owner_routers.items():
-        validate_plugin_router_prefixes(owner, routers)
-        mount_prefix = plugin_ext_prefix(owner)
-        for router in routers:
-            prefixed_routers.append((mount_prefix, router))
+        validate_plugin_router_prefixes(owner, routers, mount_base=primary_base)
+        for mount_base in bases:
+            mount_prefix = plugin_ext_prefix(owner, mount_base=mount_base)
+            for router in routers:
+                prefixed_routers.append((mount_prefix, router))
 
     extra_list = list(extra)
     if extra_list:
@@ -158,10 +175,13 @@ def validate_web_routers(
             raise ValueError(
                 "extra_owner is required when validating extra plugin routers"
             )
-        validate_plugin_router_prefixes(extra_owner, extra_list)
-        extra_prefix = plugin_ext_prefix(extra_owner)
-        for router in extra_list:
-            prefixed_routers.append((extra_prefix, router))
+        validate_plugin_router_prefixes(
+            extra_owner, extra_list, mount_base=primary_base
+        )
+        for mount_base in bases:
+            extra_prefix = plugin_ext_prefix(extra_owner, mount_base=mount_base)
+            for router in extra_list:
+                prefixed_routers.append((extra_prefix, router))
 
     mounted = {id(route) for routes in mounted_routes.values() for route in routes}
     base = (

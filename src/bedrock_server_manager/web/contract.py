@@ -61,7 +61,7 @@ def export_contract(version: str = LATEST_API_VERSION) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="bsm-contract-") as directory:
         context = SimpleNamespace(
             settings={"paths.themes": directory},
-            plugin_manager=SimpleNamespace(bind_web_app=lambda _app: None),
+            plugin_manager=SimpleNamespace(bind_web_app=lambda _app, **_kwargs: None),
         )
         app = create_web_app(cast(AppContext, context))
         schema = normalize_contract(app.state.get_version_openapi(spec.version))

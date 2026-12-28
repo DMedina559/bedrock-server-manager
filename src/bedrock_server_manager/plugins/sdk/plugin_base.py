@@ -32,7 +32,7 @@ from .generic import GenericPluginBase
 from .settings import prune_dropped_fields
 from .version import (
     PLUGIN_API_VERSION,
-    PLUGIN_EXT_API_PREFIX,
+    get_active_plugin_ext_prefix,
     validate_plugin_route_path,
 )
 
@@ -49,9 +49,8 @@ class PluginContext:
 
     def __post_init__(self) -> None:
         if not self.api_prefix:
-            object.__setattr__(
-                self, "api_prefix", f"{PLUGIN_EXT_API_PREFIX}/{self.plugin_id}"
-            )
+            mount_base = get_active_plugin_ext_prefix().rstrip("/")
+            object.__setattr__(self, "api_prefix", f"{mount_base}/{self.plugin_id}")
 
     def create_router(self, *, prefix: str = "", **kwargs: Any) -> Any:
         """Create a relative FastAPI ``APIRouter`` for core-managed mounting.
@@ -107,12 +106,13 @@ class PluginBase(GenericPluginBase[AppAPI]):
                 self.name,
             )
         self.version: str = class_version
+        mount_base = get_active_plugin_ext_prefix().rstrip("/")
         self.context: PluginContext = PluginContext(
             plugin_id=self._plugin_id,
             api=api,
             logger=logger,
             api_version=PLUGIN_API_VERSION,
-            api_prefix=f"{PLUGIN_EXT_API_PREFIX}/{self._plugin_id}",
+            api_prefix=f"{mount_base}/{self._plugin_id}",
         )
 
         # Construction precedes on_load; activation is reported by the manager.
