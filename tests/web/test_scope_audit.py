@@ -32,28 +32,29 @@ from tests.web.helpers import issue_token
 async def test_bearer_login_and_failures_are_not_cacheable(unauth_client, test_user):
     for password, status in (("testpassword", 200), ("incorrect", 401)):
         response = await unauth_client.post(
-            "/auth/token", data={"username": test_user.username, "password": password}
+            "/api/v1/auth/token",
+            data={"username": test_user.username, "password": password},
         )
         assert response.status_code == status, response.text
         assert response.headers["Cache-Control"] == "no-store"
         assert response.headers["Pragma"] == "no-cache"
-    response = await unauth_client.get("/api/setup/status")
+    response = await unauth_client.get("/api/v1/setup/status")
     assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_conditional_access_contract_has_actual_capabilities(core_openapi_schema):
     document = core_openapi_schema
     for path, method, permission, local in (
-        ("/api/health", "get", "health:read", "LocalReadiness"),
-        ("/api/runtime/shutdown", "post", "runtime:shutdown", "APIKeyHeader"),
-        ("/api/runtime/restart", "post", "runtime:restart", "LocalRestart"),
+        ("/api/v1/health", "get", "health:read", "LocalReadiness"),
+        ("/api/v1/runtime/shutdown", "post", "runtime:shutdown", "APIKeyHeader"),
+        ("/api/v1/runtime/restart", "post", "runtime:restart", "LocalRestart"),
     ):
         operation = document["paths"][path][method]
         alternatives = operation["x-bsm-access"]["credential_alternatives"]
         assert any(item["permissions"] == [permission] for item in alternatives)
         assert {"OAuth2PasswordBearer": [permission]} in operation["security"]
         assert {local: []} in operation["security"]
-    operation = document["paths"]["/api/logs/history"]["get"]
+    operation = document["paths"]["/api/v1/logs/history"]["get"]
     assert {"OAuth2PasswordBearer": ["application:logs"]} in operation["security"]
     assert {"OAuth2PasswordBearer": ["servers:logs"]} in operation["security"]
 
@@ -76,13 +77,13 @@ async def test_application_log_http_and_socket_scopes_agree(
     )
     monkeypatch.setattr(app_context.log_streamer, "read_history", read)
     response = await admin_auth_client.get(
-        "/api/logs/history?topic=app_log", headers=headers
+        "/api/v1/logs/history?topic=app_log", headers=headers
     )
     assert response.status_code == 200, response.text
     assert response.json()["data"] == "safe"
     assert (
         await admin_auth_client.get(
-            "/api/logs/history?topic=server_log:private", headers=headers
+            "/api/v1/logs/history?topic=server_log:private", headers=headers
         )
     ).status_code == 403
     _, authorization = await app_context.access_service.authenticate(token["token"])
@@ -103,10 +104,10 @@ async def test_scheduler_management_explicitly_delegates_application_jobs(
     name = populated_server.server_name
     # The credential cannot directly reset worlds, but can configure a core reset job.
     denied = await admin_auth_client.delete(
-        f"/api/server/{name}/world/reset", headers=headers
+        f"/api/v1/server/{name}/world/reset", headers=headers
     )
     assert denied.status_code == 403
-    path = "/api/scheduler/schedules/delegated-reset"
+    path = "/api/v1/scheduler/schedules/delegated-reset"
     response = await admin_auth_client.put(
         path,
         headers=headers,
@@ -151,7 +152,7 @@ async def test_server_log_http_and_socket_scopes_respect_token_server_ids(
         ("app_log", 403),
     ):
         response = await admin_auth_client.get(
-            "/api/logs/history", params={"topic": topic}, headers=headers
+            "/api/v1/logs/history", params={"topic": topic}, headers=headers
         )
         assert response.status_code == expected, response.text
     _, authorization = await app_context.access_service.authenticate(issued["token"])
@@ -203,14 +204,16 @@ async def test_token_history_pagination_retention_and_nonexpiring_credentials(
         for _ in range(3)
     ]
     ids = {item["credential"]["id"] for item in tokens}
-    first = await auth_client.get("/api/account/tokens?limit=2")
-    second = await auth_client.get("/api/account/tokens?limit=2&offset=2")
+    first = await auth_client.get("/api/v1/account/tokens?limit=2")
+    second = await auth_client.get("/api/v1/account/tokens?limit=2&offset=2")
     assert len(first.json()) == 2 and len(second.json()) == 1
     assert {item["id"] for item in first.json() + second.json()} == ids
     assert not (
         {item["id"] for item in first.json()} & {item["id"] for item in second.json()}
     )
-    assert (await auth_client.get("/api/account/tokens?limit=501")).status_code == 422
+    assert (
+        await auth_client.get("/api/v1/account/tokens?limit=501")
+    ).status_code == 422
     now = int(time.time())
     async with app_context.storage.transaction() as session:
         await session.execute(
@@ -224,11 +227,11 @@ async def test_token_history_pagination_retention_and_nonexpiring_credentials(
             .values(expires_at=now - 91 * 86400)
         )
     await app_context.session_service.cleanup()
-    response = await auth_client.get("/api/account/tokens")
+    response = await auth_client.get("/api/v1/account/tokens")
     assert [item["id"] for item in response.json()] == [tokens[2]["credential"]["id"]]
     assert (
         await auth_client.get(
-            "/api/account", headers={"Authorization": f"Bearer {tokens[2]['token']}"}
+            "/api/v1/account", headers={"Authorization": f"Bearer {tokens[2]['token']}"}
         )
     ).status_code == 200
 
@@ -303,7 +306,7 @@ async def test_access_previews_explain_role_and_resource_ceilings(
         identity = await session.scalar(
             select(Server.access_id).where(Server.server_name == "alpha")
         )
-    path = f"/api/access/users/{test_user.id}/servers"
+    path = f"/api/v1/access/users/{test_user.id}/servers"
     payload = {
         "mode": "assigned",
         "grants": [
@@ -320,7 +323,7 @@ async def test_access_previews_explain_role_and_resource_ceilings(
     assert (await admin_auth_client.get(path)).json()["mode"] == "all"
     assert (await auth_client.post(path + "/preview", json=payload)).status_code == 403
     response = await admin_auth_client.post(
-        "/api/account/tokens/preview",
+        "/api/v1/account/tokens/preview",
         json={
             "name": "Preview",
             "permissions": ["servers:read", "settings:read", "users:manage"],
@@ -333,7 +336,7 @@ async def test_access_previews_explain_role_and_resource_ceilings(
         "settings:read",
         "users:manage",
     ]
-    assert (await admin_auth_client.get("/api/account/tokens")).json() == []
+    assert (await admin_auth_client.get("/api/v1/account/tokens")).json() == []
 
 
 async def test_outbound_delivery_authorizes_once_under_lock_and_encodes_filtered_data(
@@ -415,7 +418,7 @@ async def test_queued_http_work_rechecks_credential_at_start(auth_client, app_co
 async def test_backup_recovery_secret_requires_recent_interactive_auth(
     admin_auth_client, app_context, monkeypatch
 ):
-    account = (await admin_auth_client.get("/api/account")).json()
+    account = (await admin_auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as session:
         await session.execute(
             update(LoginSession)
@@ -425,7 +428,7 @@ async def test_backup_recovery_secret_requires_recent_interactive_auth(
     export = AsyncMock(return_value="private-key")
     monkeypatch.setattr(app_context.credentials, "backup_emergency_kit", export)
     response = await admin_auth_client.get(
-        "/api/credentials/host/backup/example/emergency-kit"
+        "/api/v1/credentials/host/backup/example/emergency-kit"
     )
     assert response.status_code == 403
     assert response.headers["X-BSM-Recent-Auth"] == "required"
@@ -433,9 +436,9 @@ async def test_backup_recovery_secret_requires_recent_interactive_auth(
 
     # Plugin credential mutations also require recent interactive verification
     for method, path, body in (
-        ("PUT", "/api/credentials/plugins/demo", {"credentials": {"k": "v"}}),
-        ("DELETE", "/api/credentials/plugins/demo", None),
-        ("POST", "/api/credentials/plugins/demo/generate", {"force": False}),
+        ("PUT", "/api/v1/credentials/plugins/demo", {"credentials": {"k": "v"}}),
+        ("DELETE", "/api/v1/credentials/plugins/demo", None),
+        ("POST", "/api/v1/credentials/plugins/demo/generate", {"force": False}),
     ):
         resp = await admin_auth_client.request(method, path, json=body)
         assert resp.status_code == 403, (method, path, resp.text)
@@ -454,13 +457,13 @@ async def test_queued_work_cannot_outlive_assignment_resource_or_session(
     await app_context.server_service.register_or_update_server(
         "alpha", status="STOPPED"
     )
-    account = (await auth_client.get("/api/account")).json()
+    account = (await auth_client.get("/api/v1/account")).json()
     user = UserResponse.model_validate(test_user, from_attributes=True)
 
     for change in ("assignment", "server_identity", "session"):
         if change != "assignment":
             await admin_auth_client.put(
-                f"/api/access/users/{user.id}/servers",
+                f"/api/v1/access/users/{user.id}/servers",
                 json={"mode": "all", "grants": []},
             )
         authorization = await app_context.access_service.snapshot(
@@ -488,7 +491,7 @@ async def test_queued_work_cannot_outlive_assignment_resource_or_session(
         await asyncio.sleep(0)
         if change == "assignment":
             response = await admin_auth_client.put(
-                f"/api/access/users/{user.id}/servers",
+                f"/api/v1/access/users/{user.id}/servers",
                 json={"mode": "assigned", "grants": []},
             )
             assert response.status_code == 200, response.text
@@ -580,7 +583,7 @@ async def test_credentials_manage_is_not_delegatable_to_integration_tokens(
     admin_auth_client,
 ):
     response = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={
             "name": "cred-attempt",
             "permissions": ["credentials:manage"],

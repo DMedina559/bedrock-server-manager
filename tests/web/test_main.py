@@ -168,7 +168,7 @@ async def test_run_web_server_restarts_into_fresh_generation_and_rotates_control
                     if rec is not None and rec.readiness_token is not None:
                         try:
                             resp = await client.get(
-                                f"http://127.0.0.1:{port}/api/health",
+                                f"http://127.0.0.1:{port}/api/v1/health",
                                 headers={
                                     "X-BSM-Readiness-Token": rec.readiness_token.get_secret_value()
                                 },
@@ -214,7 +214,7 @@ async def test_run_web_server_restarts_into_fresh_generation_and_rotates_control
                     ):
                         try:
                             resp = await client.get(
-                                f"http://127.0.0.1:{port}/api/health",
+                                f"http://127.0.0.1:{port}/api/v1/health",
                                 headers={
                                     "X-BSM-Readiness-Token": rec.readiness_token.get_secret_value()
                                 },

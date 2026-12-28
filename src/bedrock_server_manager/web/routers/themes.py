@@ -66,7 +66,7 @@ def _get_themes_dir(app_context: AppContext) -> Path:
 
 
 @router.get(
-    "/api/themes",
+    "/themes",
     operation_id="list_themes",
     response_model=ThemeListResponse,
 )
@@ -97,7 +97,7 @@ async def get_themes(
 
 
 @router.post(
-    "/api/themes/upload",
+    "/themes/upload",
     operation_id="upload_theme",
     response_model=ThemeUploadResponse,
 )
@@ -187,7 +187,7 @@ async def post_upload_theme(
 
 
 @router.delete(
-    "/api/themes/{theme_name}",
+    "/themes/{theme_name}",
     operation_id="delete_theme",
     response_model=BaseApiResponse,
 )

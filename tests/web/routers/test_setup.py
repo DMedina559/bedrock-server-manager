@@ -12,11 +12,11 @@ async def test_setup_status_and_create_first_user(
 ):
     """Test setup status and first-user creation when users exist vs when DB is empty."""
     # Users exist (from test_user fixture)
-    status_resp = await unauth_client.get("/api/setup/status")
+    status_resp = await unauth_client.get("/api/v1/setup/status")
     assert status_resp.status_code == 200 and status_resp.json()["needs_setup"] is False
 
     exists_resp = await unauth_client.post(
-        "/api/setup/create-first-user",
+        "/api/v1/setup/create-first-user",
         json={"username": "admin2", "password": "secure setup passphrase"},
     )
     assert exists_resp.status_code == 400
@@ -30,11 +30,11 @@ async def test_setup_status_and_create_first_user(
         await db.commit()
     app_context._needs_setup = None
 
-    empty_resp = await unauth_client.get("/api/setup/status")
+    empty_resp = await unauth_client.get("/api/v1/setup/status")
     assert empty_resp.status_code == 200 and empty_resp.json()["needs_setup"] is True
 
     create_resp = await unauth_client.post(
-        "/api/setup/create-first-user",
+        "/api/v1/setup/create-first-user",
         json={"username": "admin", "password": "secure setup passphrase"},
     )
     assert create_resp.status_code == 200
@@ -46,9 +46,10 @@ async def test_setup_status_and_create_first_user(
 def test_setup_operations_are_in_openapi(core_openapi_schema):
     schema = core_openapi_schema
     assert (
-        schema["paths"]["/api/setup/status"]["get"]["operationId"] == "get_setup_status"
+        schema["paths"]["/api/v1/setup/status"]["get"]["operationId"]
+        == "get_setup_status"
     )
-    create = schema["paths"]["/api/setup/create-first-user"]["post"]
+    create = schema["paths"]["/api/v1/setup/create-first-user"]["post"]
     assert create["operationId"] == "create_first_user"
     assert create["responses"]["200"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/TokenResponse"
@@ -70,7 +71,7 @@ async def test_setup_storage_outage_returns_unavailable(
     ) as client:
         with monkeypatch.context() as fault:
             fault.setattr(type(app_context.db.engine), "connect", unavailable)
-            response = await client.get("/api/setup/status")
+            response = await client.get("/api/v1/setup/status")
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "unavailable"
     assert "private database diagnostic" not in response.text

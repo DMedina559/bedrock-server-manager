@@ -16,8 +16,8 @@ from bedrock_server_manager.services.metrics_service import MetricsService
 async def test_metrics_endpoint_requires_login_and_returns_shared_snapshot(
     auth_client, unauth_client, app_context
 ):
-    assert (await unauth_client.get("/api/metrics")).status_code == 401
-    response = await auth_client.get("/api/metrics")
+    assert (await unauth_client.get("/api/v1/metrics")).status_code == 401
+    response = await auth_client.get("/api/v1/metrics")
     assert response.status_code == 200
     data = GetApplicationMetricsResponse.model_validate(response.json())
     assert data.latest.app_ram_mb is None or data.latest.app_ram_mb > 0

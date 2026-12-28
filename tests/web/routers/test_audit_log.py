@@ -14,13 +14,13 @@ async def test_list_audit_logs_unauthorized(
     """Test getting audit logs without authentication."""
     # Need to mock needs_setup because unauth_client doesn't create a user,
     # causing the auth middleware to trigger setup bypass.
-    response = await unauth_client.get("/audit-log/list")
+    response = await unauth_client.get("/api/v1/audit-log/list")
     assert response.status_code == 401
 
 
 async def test_list_audit_logs_forbidden(auth_client: AsyncClient):
     """Test getting audit logs with standard user permissions."""
-    response = await auth_client.get("/audit-log/list")
+    response = await auth_client.get("/api/v1/audit-log/list")
     assert response.status_code == 403
 
 
@@ -50,7 +50,7 @@ async def test_list_audit_logs_success(
             )
         )
 
-    response = await admin_auth_client.get("/audit-log/list")
+    response = await admin_auth_client.get("/api/v1/audit-log/list")
     assert response.status_code == 200
 
     data = response.json()
@@ -91,18 +91,22 @@ async def test_audit_pages_are_bounded_and_ties_have_stable_order(
                 for i in range(505)
             ]
         )
-    default = await admin_auth_client.get("/audit-log/list")
+    default = await admin_auth_client.get("/api/v1/audit-log/list")
     assert len(default.json()) == 100
-    first = (await admin_auth_client.get("/audit-log/list?limit=500&offset=0")).json()
-    last = (await admin_auth_client.get("/audit-log/list?limit=500&offset=500")).json()
+    first = (
+        await admin_auth_client.get("/api/v1/audit-log/list?limit=500&offset=0")
+    ).json()
+    last = (
+        await admin_auth_client.get("/api/v1/audit-log/list?limit=500&offset=500")
+    ).json()
     assert len(first) == 500 and len(last) == 5
     ids = [row["id"] for row in first + last]
     assert len(set(ids)) == 505
     assert ids == sorted(ids, reverse=True)
     assert (
-        await admin_auth_client.get("/audit-log/list?limit=100&offset=505")
+        await admin_auth_client.get("/api/v1/audit-log/list?limit=100&offset=505")
     ).json() == []
     for query in ("limit=0", "limit=501", "offset=-1"):
         assert (
-            await admin_auth_client.get(f"/audit-log/list?{query}")
+            await admin_auth_client.get(f"/api/v1/audit-log/list?{query}")
         ).status_code == 422

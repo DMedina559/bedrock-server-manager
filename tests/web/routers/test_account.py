@@ -9,13 +9,13 @@ from bedrock_server_manager.db.models import User as UserModel
 
 async def test_get_account_api_unauthorized(unauth_client: AsyncClient):
     """Test getting account details without authentication."""
-    response = await unauth_client.get("/api/account")
+    response = await unauth_client.get("/api/v1/account")
     assert response.status_code == 401
 
 
 async def test_get_account_api_success(auth_client: AsyncClient, test_user: UserModel):
     """Test getting account details with valid authentication."""
-    response = await auth_client.get("/api/account")
+    response = await auth_client.get("/api/v1/account")
     assert response.status_code == 200
     data = response.json()
     assert data["username"] == test_user.username
@@ -27,7 +27,7 @@ async def test_post_update_theme_success(
 ):
     """Test updating user theme successfully."""
     response = await auth_client.post(
-        "/api/account/theme",
+        "/api/v1/account/theme",
         json={"theme": "dark"},
     )
     assert response.status_code == 200
@@ -43,7 +43,7 @@ async def test_post_update_profile_success(
 ):
     """Test updating user profile successfully."""
     response = await auth_client.post(
-        "/api/account/profile",
+        "/api/v1/account/profile",
         json={"full_name": "Test User Full", "email": "test@example.com"},
     )
     assert response.status_code == 200
@@ -60,7 +60,7 @@ async def test_post_change_password_success(
 ):
     """Test changing user password successfully."""
     response = await auth_client.post(
-        "/api/account/change-password",
+        "/api/v1/account/change-password",
         json={
             "current_password": "testpassword",
             "new_password": "new secure passphrase",
@@ -80,7 +80,7 @@ async def test_post_change_password_incorrect_current(
 ):
     """Test changing password with incorrect current password."""
     response = await auth_client.post(
-        "/api/account/change-password",
+        "/api/v1/account/change-password",
         json={
             "current_password": "wrongpassword",
             "new_password": "new secure passphrase",
@@ -93,7 +93,7 @@ async def test_post_change_password_incorrect_current(
 async def test_post_change_password_validation_error(auth_client: AsyncClient):
     """Test changing password with missing fields."""
     response = await auth_client.post(
-        "/api/account/change-password",
+        "/api/v1/account/change-password",
         json={"current_password": "testpassword"},  # missing new_password
     )
     assert response.status_code == 422

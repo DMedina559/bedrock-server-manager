@@ -46,7 +46,7 @@ router = APIRouter()
 
 
 @router.put(
-    "/api/players/scan",
+    "/players/scan",
     operation_id="scan_players",
     tags=["Player Management"],
     response_model=ScanAndUpdatePlayerDbResponse,
@@ -66,7 +66,7 @@ async def put_scan_players(
 
 
 @router.get(
-    "/api/players/get",
+    "/players/get",
     operation_id="list_players",
     tags=["Player Management"],
     response_model=GetAllKnownPlayersResponse,
@@ -92,7 +92,7 @@ async def get_all_players(
 
 
 @router.post(
-    "/api/players/add",
+    "/players/add",
     operation_id="add_players",
     tags=["Player Management"],
     response_model=AddPlayersManuallyResponse,
@@ -118,7 +118,7 @@ async def post_add_players(
 
 
 @router.delete(
-    "/api/players/remove",
+    "/players/remove",
     operation_id="remove_players",
     tags=["Player Management"],
     response_model=RemovePlayersResponse,
@@ -144,7 +144,7 @@ async def delete_remove_players(
 
 
 @router.get(
-    "/api/players/{player_id}",
+    "/players/{player_id}",
     operation_id="get_player",
     tags=["Player Management"],
     response_model=GetPlayerResponse,
@@ -168,7 +168,7 @@ async def get_single_player(
 
 
 @router.get(
-    "/api/players/{player_id}/history",
+    "/players/{player_id}/history",
     operation_id="get_player_history",
     tags=["Player Management"],
     response_model=GetPlayerHistoryResponse,
@@ -195,7 +195,7 @@ async def get_single_player_history(
 
 
 @router.put(
-    "/api/players/{player_id}",
+    "/players/{player_id}",
     operation_id="update_player",
     tags=["Player Management"],
     response_model=UpdatePlayerResponse,
@@ -224,7 +224,7 @@ async def put_update_player(
 
 
 @router.put(
-    "/api/players/{player_id}/user",
+    "/players/{player_id}/user",
     operation_id="link_player_user",
     tags=["Player Management"],
     response_model=LinkPlayerUserResponse,
@@ -251,7 +251,7 @@ async def put_link_player_user(
 
 
 @router.get(
-    "/api/players/{player_id}/custom/{key:path}",
+    "/players/{player_id}/custom/{key:path}",
     operation_id="get_player_custom_value",
     tags=["Player Management"],
     response_model=GetPlayerCustomValueResponse,
@@ -272,7 +272,7 @@ async def get_player_custom(
 
 
 @router.put(
-    "/api/players/{player_id}/custom",
+    "/players/{player_id}/custom",
     operation_id="set_player_custom_value",
     tags=["Player Management"],
     response_model=SetPlayerCustomValueResponse,
@@ -295,7 +295,7 @@ async def put_player_custom(
 
 
 @router.delete(
-    "/api/players/{player_id}/custom/{key:path}",
+    "/players/{player_id}/custom/{key:path}",
     operation_id="delete_player_custom_value",
     tags=["Player Management"],
     response_model=DeletePlayerCustomValueResponse,

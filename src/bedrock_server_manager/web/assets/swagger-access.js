@@ -106,6 +106,56 @@ function SwaggerAccessPlugin(system) {
       },
     },
     wrapComponents: {
+      InfoContainer: (Original, sys) =>
+        function VersionedInfo(props) {
+          const versions = Array.isArray(window.__BSM_API_VERSIONS__)
+            ? window.__BSM_API_VERSIONS__
+            : [];
+          const initial =
+            window.__BSM_LATEST_API_VERSION__ || versions[0]?.version || "v1";
+          const [selected, setSelected] = React.useState(initial);
+          if (versions.length === 0) return h(Original, props);
+          return h(
+            React.Fragment,
+            null,
+            h(
+              "div",
+              { className: "bsm-doc-version-bar" },
+              h(
+                "label",
+                { htmlFor: "bsm-api-version-select" },
+                "HTTP API version",
+              ),
+              h(
+                "select",
+                {
+                  id: "bsm-api-version-select",
+                  value: selected,
+                  onChange: (event) => {
+                    const next = event.target.value;
+                    const entry = versions.find((item) => item.version === next);
+                    if (!entry) return;
+                    setSelected(next);
+                    sys.specActions.updateUrl(entry.url);
+                    sys.specActions.download(entry.url);
+                  },
+                },
+                versions.map((item) =>
+                  h(
+                    "option",
+                    { key: item.version, value: item.version },
+                    item.version +
+                      " (" +
+                      item.status +
+                      (item.sunset ? ", sunset " + item.sunset : "") +
+                      ")",
+                  ),
+                ),
+              ),
+            ),
+            h(Original, props),
+          );
+        },
       oauth2: (Original) =>
         function PasswordFactor(props) {
           const [value, setValue] = React.useState("");

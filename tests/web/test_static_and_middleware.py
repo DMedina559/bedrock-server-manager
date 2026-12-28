@@ -100,7 +100,7 @@ async def test_auth_body_limit_middleware_edges():
 
     # Invalid Content-Length header falls back to streaming byte count and replays small body
     sent = await run_request(
-        "/api/account/security/verify",
+        "/api/v1/account/security/verify",
         [(b"content-length", b"not-a-number")],
         [b"hello", b" world"],
     )
@@ -109,7 +109,7 @@ async def test_auth_body_limit_middleware_edges():
 
     # Oversized streamed body on /api/account/security/* returns 413 with Cache-Control: no-store
     oversized = await run_request(
-        "/api/account/security/verify",
+        "/api/v1/account/security/verify",
         [(b"content-length", b"not-a-number")],
         [b"a" * (AUTH_BODY_LIMIT // 2), b"b" * (AUTH_BODY_LIMIT // 2 + 1)],
     )
@@ -119,7 +119,7 @@ async def test_auth_body_limit_middleware_edges():
 
     # Declared Content-Length over limit rejects immediately with 413
     declared_big = await run_request(
-        "/auth/token",
+        "/api/v1/auth/token",
         [(b"content-length", str(AUTH_BODY_LIMIT + 1).encode())],
         [b"x"],
     )

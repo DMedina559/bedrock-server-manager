@@ -1,4 +1,6 @@
-"""Generate access descriptions from dependency declarations, never URL heuristics."""
+"""Generate access descriptions and per-version OpenAPI schemas from route declarations."""
+
+from typing import Any, cast
 
 from fastapi import FastAPI, routing
 from fastapi.openapi.utils import get_openapi
@@ -8,8 +10,11 @@ from ..deps.auth import (
     get_current_user,
     require_permissions,
 )
+from ..versions import LATEST_API_VERSION, get_api_version
 from .access_policy import ROLE_GRANTS, AccessPolicy
 from .authorization import NON_DELEGATABLE, STEP_UP_PERMISSIONS
+
+_DISCOVERY_PATHS = frozenset({"/api/versions"})
 
 
 def describe_access(
@@ -60,6 +65,18 @@ def api_routes(app):
             for context in iterator(app.routes)
             if isinstance(context.original_route, APIRoute)
         )
+
+
+def _route_belongs_to_version(route: object, version_prefix: str) -> bool:
+    """Return True if ``route`` should appear in the OpenAPI schema for ``version_prefix``."""
+    path_format = getattr(route, "path_format", None)
+    if not isinstance(path_format, str):
+        return False
+    return (
+        path_format == version_prefix
+        or path_format.startswith(version_prefix + "/")
+        or path_format in _DISCOVERY_PATHS
+    )
 
 
 def access_for(route: APIRoute, policy: AccessPolicy) -> dict:
@@ -126,61 +143,109 @@ def access_for(route: APIRoute, policy: AccessPolicy) -> dict:
     return metadata
 
 
-def configure_access_schema(app: FastAPI, policy: AccessPolicy) -> None:
-    def schema():
-        if app.openapi_schema is not None:
-            return app.openapi_schema
-        document = get_openapi(
-            title=app.title,
-            version=app.version,
-            description=app.description,
-            routes=app.routes,
-            tags=app.openapi_tags,
-            servers=app.servers,
-            openapi_version=app.openapi_version,
-        )
-        for route in api_routes(app):
-            if not route.include_in_schema:
-                continue
-            metadata = access_for(route, policy)
-            for method in sorted(route.methods):
-                operation = document["paths"][route.path_format][method.lower()]
-                operation["x-bsm-access"] = metadata
-                alternatives = metadata.get("credential_alternatives", [])
-                if alternatives:
-                    operation["security"] = [
-                        {
-                            scheme: (
-                                alternative["permissions"]
-                                if scheme == "OAuth2PasswordBearer"
-                                else []
-                            )
-                        }
-                        for alternative in alternatives
-                        for scheme in alternative["schemes"]
-                    ]
-                # Cookie credentials authorize the same capabilities, but API keys
-                # cannot carry OAuth scopes. Preserve all alternative schemes.
-                if metadata["integration_tokens"] == "unsupported":
-                    operation["security"] = [
-                        alternative
-                        for alternative in operation.get("security", [])
-                        if "IntegrationToken" not in alternative
-                    ]
-                for alternative in operation.get("security", []):
-                    if "IntegrationToken" in alternative:
-                        alternative["IntegrationToken"] = []
-                    if "APIKeyCookie" in alternative:
-                        alternative["APIKeyCookie"] = []
-        schemes = document.get("components", {}).get("securitySchemes", {})
-        if "OAuth2PasswordBearer" in schemes:
-            schemes["OAuth2PasswordBearer"]["flows"]["password"][
-                "scopes"
-            ] = policy.descriptions
-        app.openapi_schema = document
-        return document
+def invalidate_openapi_schemas(app: FastAPI) -> None:
+    """Clear cached OpenAPI documents across all mounted API versions."""
+    app.openapi_schema = None
+    schemas = getattr(app.state, "openapi_schemas", None)
+    if isinstance(schemas, dict):
+        schemas.clear()
 
-    setattr(app, "openapi", schema)
+
+def build_version_openapi(
+    app: FastAPI,
+    policy: AccessPolicy,
+    version: str | None = LATEST_API_VERSION,
+) -> dict:
+    """Build and cache the OpenAPI document for a specific API version (or all routes if ``version`` is ``None``)."""
+    spec = get_api_version(version) if version is not None else None
+    cache_key = spec.version if spec is not None else "__all__"
+    cache = getattr(app.state, "openapi_schemas", None)
+    if not isinstance(cache, dict):
+        cache = {}
+        app.state.openapi_schemas = cache
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict):
+        return cached
+
+    version_routes = [
+        route
+        for route in api_routes(app)
+        if spec is None or _route_belongs_to_version(route, spec.prefix)
+    ]
+    document = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=version_routes,
+        tags=app.openapi_tags,
+        servers=app.servers,
+        openapi_version=app.openapi_version,
+    )
+    if spec is not None:
+        document.setdefault("info", {})["x-bsm-api-version"] = spec.version
+    for route in api_routes(app):
+        if not route.include_in_schema:
+            continue
+        if spec is not None and not _route_belongs_to_version(route, spec.prefix):
+            continue
+        metadata = access_for(route, policy)
+        for method in sorted(route.methods):
+            operation = document["paths"][route.path_format][method.lower()]
+            operation["x-bsm-access"] = metadata
+            alternatives = metadata.get("credential_alternatives", [])
+            if alternatives:
+                operation["security"] = [
+                    {
+                        scheme: (
+                            alternative["permissions"]
+                            if scheme == "OAuth2PasswordBearer"
+                            else []
+                        )
+                    }
+                    for alternative in alternatives
+                    for scheme in alternative["schemes"]
+                ]
+            # Cookie credentials authorize the same capabilities, but API keys
+            # cannot carry OAuth scopes. Preserve all alternative schemes.
+            if metadata["integration_tokens"] == "unsupported":
+                operation["security"] = [
+                    alternative
+                    for alternative in operation.get("security", [])
+                    if "IntegrationToken" not in alternative
+                ]
+            for alternative in operation.get("security", []):
+                if "IntegrationToken" in alternative:
+                    alternative["IntegrationToken"] = []
+                if "APIKeyCookie" in alternative:
+                    alternative["APIKeyCookie"] = []
+    schemes = document.get("components", {}).get("securitySchemes", {})
+    if "OAuth2PasswordBearer" in schemes:
+        password_flow = schemes["OAuth2PasswordBearer"]["flows"]["password"]
+        password_flow["scopes"] = policy.descriptions
+        if spec is not None:
+            password_flow["tokenUrl"] = f"{spec.prefix.lstrip('/')}/auth/token"
+    cache[cache_key] = document
+    if spec is None or spec.version == LATEST_API_VERSION:
+        app.openapi_schema = document
+    return cast(dict[str, Any], document)
+
+
+def configure_access_schema(
+    app: FastAPI, policy: AccessPolicy, *, versioned: bool = False
+) -> None:
+    """Attach per-version OpenAPI generation and default ``app.openapi()`` to ``app``."""
+    app.state.openapi_schemas = {}
+
+    def schema(version: str | None = LATEST_API_VERSION if versioned else None):
+        target = version if versioned else None
+        if (target is None or target == LATEST_API_VERSION) and (
+            app.openapi_schema is not None
+        ):
+            return app.openapi_schema
+        return build_version_openapi(app, policy, version=target)
+
+    app.state.get_version_openapi = schema
+    setattr(app, "openapi", lambda: schema(LATEST_API_VERSION if versioned else None))
 
 
 def validate_core_access(app: FastAPI, policy: AccessPolicy) -> None:

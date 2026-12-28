@@ -126,7 +126,7 @@ async def resolve_content_file(
 
 
 @router.post(
-    "/api/content/upload",
+    "/content/upload",
     operation_id="upload_content_file",
     response_model=ContentUploadResponse,
 )
@@ -205,7 +205,7 @@ async def upload_content_file(
 
 
 @router.get(
-    "/api/content/{category}/{filename}/download",
+    "/content/{category}/{filename}/download",
     operation_id="download_content_file",
     response_class=FileResponse,
     responses={
@@ -237,7 +237,7 @@ async def download_content_file(
 
 
 @router.delete(
-    "/api/content/{category}/{filename}",
+    "/content/{category}/{filename}",
     operation_id="delete_content_file",
     response_model=BaseApiResponse,
 )

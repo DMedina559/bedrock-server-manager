@@ -17,6 +17,7 @@ from typing import Any, cast
 
 from ..context import AppContext
 from .app import create_web_app
+from .versions import LATEST_API_VERSION, get_api_version, get_api_versions
 
 HTTP_METHODS = frozenset(
     {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
@@ -40,24 +41,30 @@ def normalize_contract(schema: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-_CONTRACT_CACHE: tuple[tuple[object, ...], dict[str, Any]] | None = None
+_CONTRACT_CACHE: dict[str, tuple[tuple[object, ...], dict[str, Any]]] = {}
 
 
-def export_contract() -> dict[str, Any]:
-    """Build registered core routers with no database, plugins, or lifespan."""
-    global _CONTRACT_CACHE
+def export_contract(version: str = LATEST_API_VERSION) -> dict[str, Any]:
+    """Build registered core routers for ``version`` with no database, plugins, or lifespan."""
     from . import routers
 
-    signature = tuple(routers.all_routers)
-    if _CONTRACT_CACHE is not None and _CONTRACT_CACHE[0] == signature:
-        return copy.deepcopy(_CONTRACT_CACHE[1])
+    spec = get_api_version(version)
+    versions = get_api_versions()
+    signature: tuple[object, ...] = (
+        spec.version,
+        tuple(routers.root_routers),
+        tuple((name, item.prefix, item.routers) for name, item in versions.items()),
+    )
+    cached = _CONTRACT_CACHE.get(spec.version)
+    if cached is not None and cached[0] == signature:
+        return copy.deepcopy(cached[1])
     with tempfile.TemporaryDirectory(prefix="bsm-contract-") as directory:
         context = SimpleNamespace(
             settings={"paths.themes": directory},
             plugin_manager=SimpleNamespace(bind_web_app=lambda _app: None),
         )
         app = create_web_app(cast(AppContext, context))
-        schema = normalize_contract(app.openapi())
+        schema = normalize_contract(app.state.get_version_openapi(spec.version))
     operation_ids: set[str] = set()
     for path, item in schema["paths"].items():
         for method, operation in item.items():
@@ -67,7 +74,7 @@ def export_contract() -> dict[str, Any]:
             if not identifier or identifier in operation_ids:
                 raise ValueError(f"Missing or duplicate operationId: {method} {path}")
             operation_ids.add(identifier)
-    _CONTRACT_CACHE = (signature, schema)
+    _CONTRACT_CACHE[spec.version] = (signature, schema)
     return copy.deepcopy(schema)
 
 
@@ -111,10 +118,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check", type=Path)
+    parser.add_argument("--version", default=LATEST_API_VERSION)
     args = parser.parse_args()
     if args.output is None and args.check is None:
         parser.error("provide --output and/or --check")
-    actual = export_contract()
+    actual = export_contract(version=args.version)
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(

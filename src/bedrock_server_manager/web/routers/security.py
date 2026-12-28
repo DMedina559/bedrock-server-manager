@@ -56,7 +56,7 @@ async def owner(context, user_id):
 
 
 @router.get(
-    "/api/account/sessions",
+    "/account/sessions",
     operation_id="list_login_sessions",
     response_model=list[LoginSessionInfo],
 )
@@ -74,7 +74,7 @@ async def sessions(
 
 
 @router.patch(
-    "/api/account/sessions/{session_id}",
+    "/account/sessions/{session_id}",
     operation_id="rename_login_session",
     response_model=BaseApiResponse,
 )
@@ -94,7 +94,7 @@ async def rename(
 
 
 @router.delete(
-    "/api/account/sessions/{session_id}",
+    "/account/sessions/{session_id}",
     operation_id="revoke_login_session",
     response_model=BaseApiResponse,
 )
@@ -117,7 +117,7 @@ async def revoke(
 
 
 @router.post(
-    "/api/account/sessions/revoke",
+    "/account/sessions/revoke",
     operation_id="revoke_login_sessions",
     response_model=BaseApiResponse,
 )
@@ -141,7 +141,7 @@ async def revoke_many(
 
 
 @router.get(
-    "/api/account/security",
+    "/account/security",
     operation_id="get_account_security",
     response_model=SecurityStatus,
 )
@@ -180,7 +180,7 @@ async def status(
 
 
 @router.post(
-    "/api/account/security/verify",
+    "/account/security/verify",
     operation_id="verify_account_security",
     response_model=VerifiedSecurity,
 )
@@ -220,7 +220,7 @@ async def verify(
 
 
 @router.get(
-    "/api/account/security/activity",
+    "/account/security/activity",
     operation_id="list_security_activity",
     response_model=list[SecurityEventInfo],
 )
@@ -235,7 +235,7 @@ async def activity(
 
 
 @router.post(
-    "/api/account/security/mfa/enroll",
+    "/account/security/mfa/enroll",
     operation_id="enroll_account_mfa",
     response_model=FactorEnrollment,
 )
@@ -254,7 +254,7 @@ async def enroll(
 
 
 @router.post(
-    "/api/account/security/mfa/confirm",
+    "/account/security/mfa/confirm",
     operation_id="confirm_account_mfa",
     response_model=RecoveryCodes,
 )
@@ -281,7 +281,7 @@ async def confirm(
 
 
 @router.post(
-    "/api/account/security/mfa/recovery-codes",
+    "/account/security/mfa/recovery-codes",
     operation_id="rotate_account_recovery_codes",
     response_model=RecoveryCodes,
 )
@@ -307,7 +307,7 @@ async def recovery(
 
 
 @router.delete(
-    "/api/account/security/mfa",
+    "/account/security/mfa",
     operation_id="disable_account_mfa",
     response_model=BaseApiResponse,
 )
@@ -344,7 +344,7 @@ async def disable(
 
 
 @router.get(
-    "/api/access/users/{user_id}/sessions",
+    "/access/users/{user_id}/sessions",
     operation_id="list_account_login_sessions",
     response_model=list[LoginSessionInfo],
 )
@@ -359,7 +359,7 @@ async def admin_sessions(
 
 
 @router.delete(
-    "/api/access/users/{user_id}/sessions/{session_id}",
+    "/access/users/{user_id}/sessions/{session_id}",
     operation_id="revoke_account_login_session",
     response_model=BaseApiResponse,
 )
@@ -383,7 +383,7 @@ async def admin_revoke(
 
 
 @router.delete(
-    "/api/access/users/{user_id}/mfa",
+    "/access/users/{user_id}/mfa",
     operation_id="reset_account_mfa",
     response_model=BaseApiResponse,
 )
@@ -413,7 +413,7 @@ async def admin_reset_mfa(
 
 
 @router.post(
-    "/api/access/users/{user_id}/sessions/revoke",
+    "/access/users/{user_id}/sessions/revoke",
     operation_id="revoke_account_login_sessions",
     response_model=BaseApiResponse,
 )
@@ -434,7 +434,7 @@ async def admin_revoke_all(
 
 
 @router.get(
-    "/api/account/security/devices",
+    "/account/security/devices",
     operation_id="list_trusted_devices",
     response_model=list[TrustedDeviceInfo],
 )
@@ -452,7 +452,7 @@ async def trusted_devices(
 
 
 @router.delete(
-    "/api/account/security/devices/{device_id}",
+    "/account/security/devices/{device_id}",
     operation_id="revoke_trusted_device",
     response_model=BaseApiResponse,
 )
@@ -480,7 +480,7 @@ async def revoke_trusted_device(
 
 
 @router.post(
-    "/api/account/security/devices/revoke",
+    "/account/security/devices/revoke",
     operation_id="revoke_trusted_devices",
     response_model=BaseApiResponse,
 )
@@ -509,7 +509,7 @@ async def revoke_trusted_devices(
 
 
 @router.get(
-    "/api/account/security/passkeys",
+    "/account/security/passkeys",
     operation_id="list_passkeys",
     response_model=list[PasskeyInfo],
 )
@@ -524,7 +524,7 @@ async def list_passkeys(
 
 
 @router.post(
-    "/api/account/security/passkeys/register/options",
+    "/account/security/passkeys/register/options",
     operation_id="begin_passkey_registration",
     response_model=PasskeyOptionsResponse,
 )
@@ -545,7 +545,7 @@ async def begin_passkey_registration(
 
 
 @router.post(
-    "/api/account/security/passkeys/register/verify",
+    "/account/security/passkeys/register/verify",
     operation_id="complete_passkey_registration",
     response_model=PasskeyInfo,
     status_code=201,
@@ -568,7 +568,7 @@ async def complete_passkey_registration(
 
 
 @router.patch(
-    "/api/account/security/passkeys/{passkey_id}",
+    "/account/security/passkeys/{passkey_id}",
     operation_id="rename_passkey",
     response_model=PasskeyInfo,
 )
@@ -587,7 +587,7 @@ async def rename_passkey(
 
 
 @router.delete(
-    "/api/account/security/passkeys/{passkey_id}",
+    "/account/security/passkeys/{passkey_id}",
     operation_id="revoke_passkey",
     response_model=BaseApiResponse,
 )
@@ -618,7 +618,7 @@ async def revoke_passkey(
 
 
 @router.post(
-    "/api/account/security/passkeys/verify/options",
+    "/account/security/passkeys/verify/options",
     operation_id="begin_passkey_step_up",
     response_model=PasskeyOptionsResponse,
 )
@@ -636,7 +636,7 @@ async def begin_passkey_step_up(
 
 
 @router.post(
-    "/api/account/security/passkeys/verify",
+    "/account/security/passkeys/verify",
     operation_id="verify_account_security_passkey",
     response_model=VerifiedSecurity,
 )
@@ -656,7 +656,7 @@ async def verify_passkey_step_up(
 
 
 @router.get(
-    "/api/access/users/{user_id}/passkeys",
+    "/access/users/{user_id}/passkeys",
     operation_id="list_account_passkeys",
     response_model=list[PasskeyInfo],
 )

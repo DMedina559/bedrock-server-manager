@@ -65,7 +65,7 @@ def test_export_matches_registered_core_routes_without_loading_runtime(
     expected = normalize_contract(create_web_app(app_context).openapi())
     assert actual == expected
     assert (
-        actual["paths"]["/api/server/{server_name}/properties/raw"]["get"][
+        actual["paths"]["/api/v1/server/{server_name}/properties/raw"]["get"][
             "operationId"
         ]
         == "get_raw_properties"

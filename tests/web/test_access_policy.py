@@ -119,7 +119,7 @@ def test_nested_dependencies_and_plugin_invalidation():
 async def test_explicit_invalid_header_never_uses_cookie(auth_client):
     for header in ("Basic abc", "Bearer", "Bearer bad", "Bearer one two", ""):
         response = await auth_client.get(
-            "/api/account", headers={"Authorization": header}
+            "/api/v1/account", headers={"Authorization": header}
         )
         assert response.status_code == 401
 
@@ -129,11 +129,11 @@ async def test_bearer_wins_over_cookie(
 ):
     token = await create_access_token(app_context, {"sub": test_admin_user.username})
     response = await auth_client.get(
-        "/api/account", headers={"Authorization": f"Bearer {token}"}
+        "/api/v1/account", headers={"Authorization": f"Bearer {token}"}
     )
     assert response.status_code == 200
     assert response.json()["username"] == test_admin_user.username
-    account = await auth_client.get("/api/account")
+    account = await auth_client.get("/api/v1/account")
     assert account.json()["username"] == test_user.username
     assert account.json()["permissions"] == sorted(AccessPolicy().resolve("user"))
 

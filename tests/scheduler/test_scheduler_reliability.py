@@ -306,9 +306,9 @@ async def test_control_endpoint_is_admin_only_and_exposes_revision(
     admin_auth_client, auth_client, app_context, populated_server, monkeypatch
 ):
     service, config = await setup_job(app_context, populated_server, monkeypatch)
-    path = "/api/scheduler/schedules/job/action"
+    path = "/api/v1/scheduler/schedules/job/action"
     assert (await auth_client.post(path, json={"action": "pause"})).status_code == 403
-    listed = (await admin_auth_client.get("/api/scheduler/schedules")).json()
+    listed = (await admin_auth_client.get("/api/v1/scheduler/schedules")).json()
     revision = listed["schedules"][0]["revision"]
     result = await admin_auth_client.post(
         path, json={"action": "pause", "revision": revision}

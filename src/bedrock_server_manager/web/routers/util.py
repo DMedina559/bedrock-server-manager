@@ -34,7 +34,7 @@ router = APIRouter(tags=["Appearance"])
 # --- Route: Serve Custom Panorama ---
 # --- Route: Serve Custom Panorama ---
 @router.get(
-    "/api/panorama",
+    "/panorama",
     operation_id="get_panorama",
     response_class=FileResponse,
     responses={

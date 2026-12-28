@@ -35,11 +35,11 @@ class ControlRecord(BaseModel):
 
     @property
     def url(self) -> str:
-        return f"{self.base_url}/api/runtime/shutdown"
+        return f"{self.base_url}/api/v1/runtime/shutdown"
 
     @property
     def restart_url(self) -> str:
-        return f"{self.base_url}/api/runtime/restart"
+        return f"{self.base_url}/api/v1/runtime/restart"
 
 
 class ControlFiles:

@@ -31,7 +31,7 @@ async def test_scoped_defaults_isolation_and_http_schema(
     plugin = await plugin_factory("profiles", SOURCE)
     await app_context.server_service.register_or_update_server("one")
     await app_context.server_service.register_or_update_server("two")
-    path = "/api/plugins/profiles/settings"
+    path = "/api/v1/plugins/profiles/settings"
     own = (await admin_auth_client.get(path)).json()
     assert own["settings"] == {"enabled": True}
     assert await plugin.get_plugin_settings(scope="global") == {"a": 1, "b": False}

@@ -50,7 +50,7 @@ router = APIRouter()
 
 
 @router.get(
-    "/api/server/{server_name}/summary",
+    "/server/{server_name}/summary",
     operation_id="get_server_summary",
     tags=["Server Management"],
     response_model=ServerSummary,
@@ -77,7 +77,7 @@ async def get_server_summary(
 
 
 @router.get(
-    "/api/server/{server_name}/process",
+    "/server/{server_name}/process",
     operation_id="get_server_process",
     tags=["Server Management"],
     response_model=GetServerProcessResponse,
@@ -97,7 +97,7 @@ async def get_server_process(
 
 # --- API Route: Start Server ---
 @router.post(
-    "/api/server/{server_name}/start",
+    "/server/{server_name}/start",
     operation_id="start_server",
     tags=["Server Processes"],
     response_model=StartServerResponse,
@@ -123,7 +123,7 @@ async def post_start_server(
 
 
 @router.post(
-    "/api/server/{server_name}/stop",
+    "/server/{server_name}/stop",
     operation_id="stop_server",
     tags=["Server Processes"],
     response_model=StopServerResponse,
@@ -147,7 +147,7 @@ async def post_stop_server(
 
 
 @router.post(
-    "/api/server/{server_name}/restart",
+    "/server/{server_name}/restart",
     operation_id="restart_server",
     tags=["Server Processes"],
     response_model=RestartServerResponse,
@@ -173,7 +173,7 @@ async def post_restart_server(
 
 
 @router.post(
-    "/api/server/{server_name}/send_command",
+    "/server/{server_name}/send_command",
     operation_id="send_command",
     tags=["Server Processes"],
     response_model=SendCommandResponse,
@@ -206,7 +206,7 @@ async def post_send_command(
 
 
 @router.post(
-    "/api/server/{server_name}/update",
+    "/server/{server_name}/update",
     operation_id="update_server",
     tags=["Server Management"],
     response_model=TaskAcceptedResponse,
@@ -242,7 +242,7 @@ async def post_update_server(
 
 
 @router.delete(
-    "/api/server/{server_name}/delete",
+    "/server/{server_name}/delete",
     operation_id="delete_server",
     tags=["Server Management"],
     response_model=TaskAcceptedResponse,
@@ -286,7 +286,7 @@ async def delete_server(
 
 
 @router.get(
-    "/api/server/{server_name}/status",
+    "/server/{server_name}/status",
     operation_id="get_server_status",
     tags=["Server Processes"],
     response_model=GetServerRunningStatusResponse,
@@ -312,7 +312,7 @@ async def get_server_running_status(
 
 
 @router.get(
-    "/api/server/{server_name}/validate",
+    "/server/{server_name}/validate",
     operation_id="validate_server",
     tags=["Server Management"],
     response_model=BaseApiResponse,
@@ -341,7 +341,7 @@ async def get_validate_server(
 
 
 @router.get(
-    "/api/server/{server_name}/process_info",
+    "/server/{server_name}/process_info",
     operation_id="get_server_process_info",
     tags=["Server Processes"],
     response_model=GetBedrockProcessInfoResponse,
@@ -361,7 +361,7 @@ async def get_server_process_info(
 
 
 @router.get(
-    "/api/servers",
+    "/servers",
     operation_id="list_servers",
     tags=["Server Management"],
     response_model=GetAllServersDataResponse,

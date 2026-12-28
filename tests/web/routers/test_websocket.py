@@ -347,7 +347,7 @@ async def test_websocket_bearer_jwt_and_rejected_header_and_cookie_integration_t
 
     # 3. Integration token (bsm_it_) passed via cookie without explicit auth is rejected
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "WS Cookie Rejected", "permissions": ["servers:read"]},
     )
     assert issued.status_code == 201

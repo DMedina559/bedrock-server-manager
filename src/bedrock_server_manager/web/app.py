@@ -1,6 +1,7 @@
 """Compose the web application, registered routers, and plugin extensions."""
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from starlette.routing import BaseRoute
 
 from ..config import get_installed_version
@@ -17,6 +18,7 @@ from .security.access_metadata import configure_access_schema, validate_core_acc
 from .security.access_policy import AccessPolicy
 from .static import mount_static
 from .swagger import configure_swagger
+from .versions import build_version_router, get_api_versions
 
 _CORE_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     code: {"model": ErrorEnvelope}
@@ -27,7 +29,11 @@ _CORE_ROUTER_CACHE: tuple[tuple[object, ...], list[BaseRoute]] | None = None
 
 def _get_core_routes() -> list[BaseRoute]:
     global _CORE_ROUTER_CACHE
-    signature = tuple(routers.all_routers)
+    versions = get_api_versions()
+    signature: tuple[object, ...] = (
+        tuple(routers.root_routers),
+        tuple((name, spec.prefix, spec.routers) for name, spec in versions.items()),
+    )
     if _CORE_ROUTER_CACHE is None or _CORE_ROUTER_CACHE[0] != signature:
         template = FastAPI(
             redoc_url=None,
@@ -36,11 +42,32 @@ def _get_core_routes() -> list[BaseRoute]:
             openapi_tags=OPENAPI_TAGS,
             responses=_CORE_ERROR_RESPONSES,
         )
-        for router in signature:
+        for router in routers.root_routers:
             template.include_router(router)
+        for spec in versions.values():
+            template.include_router(build_version_router(spec))
         validate_core_access(template, AccessPolicy())
         _CORE_ROUTER_CACHE = (signature, list(template.router.routes))
     return list(_CORE_ROUTER_CACHE[1])
+
+
+def _register_openapi_routes(app: FastAPI) -> None:
+    """Expose a dedicated OpenAPI JSON endpoint for each registered API version."""
+    for version_name, spec in get_api_versions().items():
+
+        def _make_openapi_handler(target_version: str):
+            async def _openapi_endpoint() -> JSONResponse:
+                return JSONResponse(app.state.get_version_openapi(target_version))
+
+            _openapi_endpoint.__name__ = f"openapi_{target_version}"
+            return _openapi_endpoint
+
+        app.add_api_route(
+            spec.openapi_url,
+            _make_openapi_handler(version_name),
+            methods=["GET"],
+            include_in_schema=False,
+        )
 
 
 def create_web_app(
@@ -52,7 +79,7 @@ def create_web_app(
         version=get_installed_version(),
         redoc_url=None,
         docs_url=None,
-        openapi_url="/api/openapi.json",
+        openapi_url=None,
         openapi_tags=OPENAPI_TAGS,
         swagger_ui_parameters={
             "defaultModelsExpandDepth": -1,
@@ -77,7 +104,8 @@ def create_web_app(
         app_context.plugin_manager, "access_policy", AccessPolicy()
     )
     app.state.access_policy.bind_schema(app)
-    configure_access_schema(app, app.state.access_policy)
+    configure_access_schema(app, app.state.access_policy, versioned=True)
+    _register_openapi_routes(app)
     configure_swagger(app)
     app_context.plugin_manager.bind_web_app(app)
     return app

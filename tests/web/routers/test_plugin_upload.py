@@ -59,7 +59,7 @@ async def test_standalone_and_package_plugin_upload_and_delete(
 
     # Upload standalone .py plugin
     resp = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "sample_standalone.py",
@@ -80,7 +80,7 @@ async def test_standalone_and_package_plugin_upload_and_delete(
 
     # Duplicate upload without overwrite returns 409
     dup = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "sample_standalone.py",
@@ -94,7 +94,7 @@ async def test_standalone_and_package_plugin_upload_and_delete(
     # Overwrite with updated version succeeds
     updated = VALID_STANDALONE_PLUGIN.replace("1.2.3", "1.2.4")
     ow = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         params={"overwrite": "true"},
         files={
             "file": (
@@ -115,7 +115,7 @@ async def test_standalone_and_package_plugin_upload_and_delete(
         }
     )
     pkg_resp = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={"file": ("ignored_name.zip", pkg_zip, "application/zip")},
     )
     assert pkg_resp.status_code == 200
@@ -133,7 +133,7 @@ async def test_standalone_and_package_plugin_upload_and_delete(
         }
     )
     root_resp = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={"file": ("root_pkg.zip", root_zip, "application/zip")},
     )
     assert root_resp.status_code == 200
@@ -141,7 +141,7 @@ async def test_standalone_and_package_plugin_upload_and_delete(
     assert root_resp.json()["plugin_type"] == "package"
 
     # Verify list_plugins reports origin metadata
-    listed = await admin_auth_client.get("/api/plugins")
+    listed = await admin_auth_client.get("/api/v1/plugins")
     assert listed.status_code == 200
     plugins_map = listed.json()["plugins"]
     assert plugins_map["sample_standalone"]["source"] == "user"
@@ -152,21 +152,21 @@ async def test_standalone_and_package_plugin_upload_and_delete(
     assert plugins_map["builtin_sample"]["overrides_builtin"] is False
 
     # Delete uploaded plugins
-    del_standalone = await admin_auth_client.delete("/api/plugins/sample_standalone")
+    del_standalone = await admin_auth_client.delete("/api/v1/plugins/sample_standalone")
     assert del_standalone.status_code == 200
     assert del_standalone.json()["reverted_to_builtin"] is False
     assert not (user_plugins_dir / "sample_standalone.py").exists()
 
-    del_pkg = await admin_auth_client.delete("/api/plugins/sample_pkg")
+    del_pkg = await admin_auth_client.delete("/api/v1/plugins/sample_pkg")
     assert del_pkg.status_code == 200
     assert not (user_plugins_dir / "sample_pkg").exists()
 
     # Built-in-only plugin cannot be deleted
-    del_builtin = await admin_auth_client.delete("/api/plugins/builtin_sample")
+    del_builtin = await admin_auth_client.delete("/api/v1/plugins/builtin_sample")
     assert del_builtin.status_code == 400
 
     # Missing plugin returns 404
-    del_missing = await admin_auth_client.delete("/api/plugins/does_not_exist")
+    del_missing = await admin_auth_client.delete("/api/v1/plugins/does_not_exist")
     assert del_missing.status_code == 404
 
 
@@ -196,7 +196,7 @@ class CustomAutostartOverride(PluginBase):
         pass
 '''
     upload = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "autostart_plugin.py",
@@ -213,17 +213,17 @@ class CustomAutostartOverride(PluginBase):
     assert data["version"] == "9.9.9"
 
     # GET /api/plugins reflects the override version and label
-    listed = (await admin_auth_client.get("/api/plugins")).json()["plugins"]
+    listed = (await admin_auth_client.get("/api/v1/plugins")).json()["plugins"]
     assert listed["autostart_plugin"]["version"] == "9.9.9"
     assert listed["autostart_plugin"]["source"] == "user"
     assert listed["autostart_plugin"]["overrides_builtin"] is True
 
     # Deleting the override reverts back to the built-in plugin
-    reverted = await admin_auth_client.delete("/api/plugins/autostart_plugin")
+    reverted = await admin_auth_client.delete("/api/v1/plugins/autostart_plugin")
     assert reverted.status_code == 200
     assert reverted.json()["reverted_to_builtin"] is True
 
-    listed_after = (await admin_auth_client.get("/api/plugins")).json()["plugins"]
+    listed_after = (await admin_auth_client.get("/api/v1/plugins")).json()["plugins"]
     assert listed_after["autostart_plugin"]["source"] == "builtin"
     assert listed_after["autostart_plugin"]["overrides_builtin"] is False
     assert listed_after["autostart_plugin"]["version"] != "9.9.9"
@@ -235,7 +235,7 @@ async def test_plugin_upload_validation_errors_and_permissions(
     # Non-admin rejected with 403
     assert (
         await auth_client.post(
-            "/api/plugins/upload",
+            "/api/v1/plugins/upload",
             files={
                 "file": (
                     "no_access.py",
@@ -246,7 +246,7 @@ async def test_plugin_upload_validation_errors_and_permissions(
         )
     ).status_code == 403
     assert (
-        await auth_client.delete("/api/plugins/autostart_plugin")
+        await auth_client.delete("/api/v1/plugins/autostart_plugin")
     ).status_code == 403
 
     invalid_cases = [
@@ -279,7 +279,7 @@ async def test_plugin_upload_validation_errors_and_permissions(
     ]
     for filename, content in invalid_cases:
         resp = await admin_auth_client.post(
-            "/api/plugins/upload",
+            "/api/v1/plugins/upload",
             files={"file": (filename, content, "application/octet-stream")},
         )
         assert (
@@ -289,7 +289,7 @@ async def test_plugin_upload_validation_errors_and_permissions(
     # Size limit returns 413
     await app_context.settings.set("web.max_plugin_upload_bytes", 64)
     too_big = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "big_plugin.py",
@@ -316,7 +316,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
 
     # 1. Upload plugin and store credentials; default delete retains credentials
     resp = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "retain_cred_plugin.py",
@@ -343,7 +343,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
         format="key",
     )
 
-    deleted = await admin_auth_client.delete("/api/plugins/retain_cred_plugin")
+    deleted = await admin_auth_client.delete("/api/v1/plugins/retain_cred_plugin")
     assert deleted.status_code == 200
     assert deleted.json()["credentials_purged"] is False
     assert (
@@ -353,7 +353,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
 
     # 2. Re-upload and delete with ?purge_credentials=true removes only this plugin's credentials
     reup = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "retain_cred_plugin.py",
@@ -365,7 +365,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
     assert reup.status_code == 200
 
     purged = await admin_auth_client.delete(
-        "/api/plugins/retain_cred_plugin", params={"purge_credentials": "true"}
+        "/api/v1/plugins/retain_cred_plugin", params={"purge_credentials": "true"}
     )
     assert purged.status_code == 200
     assert purged.json()["credentials_purged"] is True
@@ -394,7 +394,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
         "    version = '9.9.9'\n"
     )
     up_override = await admin_auth_client.post(
-        "/api/plugins/upload",
+        "/api/v1/plugins/upload",
         files={
             "file": (
                 "autostart_plugin.py",
@@ -415,7 +415,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
     )
 
     reject_purge = await admin_auth_client.delete(
-        "/api/plugins/autostart_plugin", params={"purge_credentials": "true"}
+        "/api/v1/plugins/autostart_plugin", params={"purge_credentials": "true"}
     )
     assert reject_purge.status_code == 400
     assert (
@@ -423,7 +423,7 @@ async def test_delete_plugin_retains_credentials_unless_purged(
         is True
     )
 
-    reverted = await admin_auth_client.delete("/api/plugins/autostart_plugin")
+    reverted = await admin_auth_client.delete("/api/v1/plugins/autostart_plugin")
     assert reverted.status_code == 200
     assert reverted.json()["reverted_to_builtin"] is True
     assert reverted.json()["credentials_purged"] is False

@@ -15,10 +15,10 @@ async def test_http_addon_install_and_activation(
     content.mkdir(parents=True, exist_ok=True)
     archive = content / "integration.mcpack"
     shutil.copyfile(valid_behavior_pack_zip, archive)
-    available = await admin_auth_client.get("/api/content/addons")
+    available = await admin_auth_client.get("/api/v1/content/addons")
     assert available.status_code == 200
     assert archive.name in available.json()["files"]
-    base = f"/api/server/{populated_server.server_name}"
+    base = f"/api/v1/server/{populated_server.server_name}"
     response = await admin_auth_client.post(
         base + "/addon/install", json={"files": [archive.name]}
     )
@@ -67,7 +67,7 @@ async def test_http_addon_rejects_unavailable_archive(
     admin_auth_client, populated_server, filename, expected_status
 ):
     response = await admin_auth_client.post(
-        f"/api/server/{populated_server.server_name}/addon/install",
+        f"/api/v1/server/{populated_server.server_name}/addon/install",
         json={"files": [filename]},
     )
     assert response.status_code == expected_status
@@ -75,11 +75,11 @@ async def test_http_addon_rejects_unavailable_archive(
 
 async def test_addon_mutations_require_admin(auth_client, populated_server):
     response = await auth_client.post(
-        f"/api/server/{populated_server.server_name}/addon/install",
+        f"/api/v1/server/{populated_server.server_name}/addon/install",
         json={"files": ["integration.mcpack"]},
     )
     assert response.status_code == 403
 
 
 async def test_addon_listing_requires_authentication(unauth_client):
-    assert (await unauth_client.get("/api/content/addons")).status_code == 401
+    assert (await unauth_client.get("/api/v1/content/addons")).status_code == 401

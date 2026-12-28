@@ -26,15 +26,17 @@ async def test_generate_validate_and_register_user_lifecycle(
 ):
     # Authorization checks on generate-token
     assert (
-        await unauth_client.post("/api/register/generate-token", json={"role": "user"})
+        await unauth_client.post(
+            "/api/v1/register/generate-token", json={"role": "user"}
+        )
     ).status_code == 401
     assert (
-        await auth_client.post("/api/register/generate-token", json={"role": "user"})
+        await auth_client.post("/api/v1/register/generate-token", json={"role": "user"})
     ).status_code == 403
 
     # Admin generates token; only digest stored
     response = await admin_auth_client.post(
-        "/api/register/generate-token", json={"role": "user"}
+        "/api/v1/register/generate-token", json={"role": "user"}
     )
     assert response.status_code == 200
     data = response.json()
@@ -53,7 +55,7 @@ async def test_generate_validate_and_register_user_lifecycle(
 
     # Validate valid, missing, and expired tokens + cache/referrer headers
     for path in (
-        "/api/register/validate/private-invite",
+        "/api/v1/register/validate/private-invite",
         "/app/register/private-invite",
     ):
         hdr_resp = await unauth_client.get(path)
@@ -61,10 +63,10 @@ async def test_generate_validate_and_register_user_lifecycle(
         assert hdr_resp.headers["Referrer-Policy"] == "no-referrer"
 
     assert (
-        await unauth_client.get(f"/api/register/validate/{raw_token}")
+        await unauth_client.get(f"/api/v1/register/validate/{raw_token}")
     ).status_code == 200
     assert (
-        await unauth_client.get("/api/register/validate/invalid_token")
+        await unauth_client.get("/api/v1/register/validate/invalid_token")
     ).status_code == 404
 
     expired_str = "expired_token_123"
@@ -79,7 +81,7 @@ async def test_generate_validate_and_register_user_lifecycle(
         )
         await db.commit()
     assert (
-        await unauth_client.get(f"/api/register/validate/{expired_str}")
+        await unauth_client.get(f"/api/v1/register/validate/{expired_str}")
     ).status_code == 404
 
     # Pre-hash invitation validation skips expensive hashing on expired/missing tokens
@@ -89,13 +91,13 @@ async def test_generate_validate_and_register_user_lifecycle(
     ) as mock_hash:
         assert (
             await unauth_client.post(
-                f"/api/register/{expired_str}",
+                f"/api/v1/register/{expired_str}",
                 json={"username": "cheap_user1", "password": "secure passphrase 123"},
             )
         ).status_code == 404
         assert (
             await unauth_client.post(
-                "/api/register/nonexistent_invite_token",
+                "/api/v1/register/nonexistent_invite_token",
                 json={"username": "cheap_user2", "password": "secure passphrase 123"},
             )
         ).status_code == 404
@@ -103,7 +105,7 @@ async def test_generate_validate_and_register_user_lifecycle(
 
     # Duplicate username rejected without consuming valid token
     dup_resp = await unauth_client.post(
-        f"/api/register/{raw_token}",
+        f"/api/v1/register/{raw_token}",
         json={"username": test_user.username, "password": "new password passphrase"},
     )
     assert dup_resp.status_code == 400
@@ -111,7 +113,7 @@ async def test_generate_validate_and_register_user_lifecycle(
 
     # Successful registration consumes token and creates user
     reg_resp = await unauth_client.post(
-        f"/api/register/{raw_token}",
+        f"/api/v1/register/{raw_token}",
         json={"username": "new_user", "password": "new password passphrase"},
     )
     assert reg_resp.status_code == 200 and reg_resp.json()["status"] == "success"
@@ -156,11 +158,11 @@ async def test_concurrent_invitation_redemption_allows_only_one_user(
     )
     responses = await asyncio.gather(
         unauth_client.post(
-            f"/api/register/{token_str}",
+            f"/api/v1/register/{token_str}",
             json={"username": "concurrent_a", "password": "long valid passphrase 123"},
         ),
         unauth_client.post(
-            f"/api/register/{token_str}",
+            f"/api/v1/register/{token_str}",
             json={"username": "concurrent_b", "password": "long valid passphrase 123"},
         ),
     )
@@ -202,10 +204,10 @@ async def test_registration_peer_throttling_and_post_protection(
     token = await app_context.user_service.create_registration_token("user")
 
     for i in range(10):
-        res = await unauth_client.get(f"/api/register/validate/probe_{i}")
+        res = await unauth_client.get(f"/api/v1/register/validate/probe_{i}")
         assert res.status_code == 404
 
-    throttled_res = await unauth_client.get("/api/register/validate/probe_blocked")
+    throttled_res = await unauth_client.get("/api/v1/register/validate/probe_blocked")
     assert throttled_res.status_code == 429
     assert "Retry-After" in throttled_res.headers
 
@@ -214,7 +216,7 @@ async def test_registration_peer_throttling_and_post_protection(
         new_callable=AsyncMock,
     ) as hasher:
         response = await unauth_client.post(
-            f"/api/register/{token}",
+            f"/api/v1/register/{token}",
             json={
                 "username": "throttled_invitee",
                 "password": "valid registration passphrase",
@@ -265,10 +267,10 @@ async def test_migrated_legacy_invitation_registers_once(
         assert record.expires == deadline
 
     assert (
-        await unauth_client.get(f"/api/register/validate/{raw_token}")
+        await unauth_client.get(f"/api/v1/register/validate/{raw_token}")
     ).status_code == 200
     response = await unauth_client.post(
-        f"/api/register/{raw_token}",
+        f"/api/v1/register/{raw_token}",
         json={
             "username": "legacy_invitee",
             "password": "migrated invitation passphrase",
@@ -287,11 +289,11 @@ async def test_migrated_legacy_invitation_registers_once(
             is None
         )
     assert (
-        await unauth_client.get(f"/api/register/validate/{raw_token}")
+        await unauth_client.get(f"/api/v1/register/validate/{raw_token}")
     ).status_code == 404
     assert (
         await unauth_client.post(
-            f"/api/register/{raw_token}",
+            f"/api/v1/register/{raw_token}",
             json={
                 "username": "legacy_second",
                 "password": "another invitation passphrase",

@@ -24,7 +24,7 @@ router = APIRouter(tags=["Server Access"])
 
 
 @router.post(
-    "/api/server/{server_name}/permissions/set",
+    "/server/{server_name}/permissions/set",
     operation_id="set_permissions",
     response_model=SetPermissionsResponse,
     status_code=status.HTTP_200_OK,
@@ -47,7 +47,7 @@ async def post_permissions_set(
 
 
 @router.delete(
-    "/api/server/{server_name}/permissions/remove",
+    "/server/{server_name}/permissions/remove",
     operation_id="remove_permissions",
     response_model=RemovePermissionsResponse,
     status_code=status.HTTP_200_OK,
@@ -70,7 +70,7 @@ async def delete_permissions_remove(
 
 
 @router.get(
-    "/api/server/{server_name}/permissions/get",
+    "/server/{server_name}/permissions/get",
     operation_id="get_permissions",
     response_model=GetPermissionsResponse,
 )

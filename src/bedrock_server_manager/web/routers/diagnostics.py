@@ -24,7 +24,7 @@ from ..deps.context import get_app_context
 from ..security.access_policy import Permission
 
 router = APIRouter(
-    prefix="/api/diagnostics",
+    prefix="/diagnostics",
     tags=["Diagnostics"],
     dependencies=[Security(require_permissions, scopes=[Permission.DIAGNOSTICS_READ])],
 )

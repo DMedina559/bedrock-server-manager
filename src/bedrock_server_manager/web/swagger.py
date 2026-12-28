@@ -7,6 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 
+from .versions import LATEST_API_VERSION, get_api_versions
+
 _ASSETS = Path(__file__).with_name("assets")
 _SWAGGER_PRESENTATION = (
     "<style>"
@@ -35,8 +37,19 @@ def configure_swagger(app: FastAPI) -> None:
     @app.get("/docs", include_in_schema=False)
     async def swagger(request: Request) -> HTMLResponse:
         prefix = request.scope.get("root_path", "").rstrip("/")
+        versions = get_api_versions()
+        latest_spec = versions[LATEST_API_VERSION]
+        version_options = [
+            {
+                "version": spec.version,
+                "status": spec.status,
+                "url": f"{prefix}{spec.openapi_url}",
+                "sunset": spec.sunset,
+            }
+            for spec in versions.values()
+        ]
         response = get_swagger_ui_html(
-            openapi_url=f"{prefix}{app.openapi_url}",
+            openapi_url=f"{prefix}{latest_spec.openapi_url}",
             title=f"{app.title} - Swagger UI",
             swagger_js_url=_SWAGGER_JS_URL,
             swagger_css_url=_SWAGGER_CSS_URL,
@@ -50,9 +63,13 @@ def configure_swagger(app: FastAPI) -> None:
         # FastAPI serializes parameters as JSON. Inject an actual JS function,
         # and wrap fetch before Swagger loads so token and operation requests
         # have the same verified browser transport policy.
-        transport = """<script>
+        versions_json = json.dumps(version_options).replace("<", "\\u003c")
+        latest_json = json.dumps(latest_spec.version).replace("<", "\\u003c")
+        transport = f"""<script>
+window.__BSM_API_VERSIONS__ = {versions_json};
+window.__BSM_LATEST_API_VERSION__ = {latest_json};
 const swaggerFetch = window.fetch.bind(window);
-window.fetch = (input, init = {}) => swaggerFetch(input, {...init, credentials: 'omit'});
+window.fetch = (input, init = {{}}) => swaggerFetch(input, {{...init, credentials: 'omit'}});
 </script>"""
         body = bytes(response.body).decode()
         body = body.replace(

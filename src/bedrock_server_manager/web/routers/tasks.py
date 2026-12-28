@@ -14,7 +14,7 @@ router = APIRouter(tags=["Background Tasks"])
 
 
 @router.get(
-    "/api/tasks/status/{task_id}",
+    "/tasks/status/{task_id}",
     operation_id="get_task_status",
     response_model=TaskSnapshot,
 )
@@ -45,7 +45,7 @@ async def get_task_status(
 
 
 @router.get(
-    "/api/tasks/list",
+    "/tasks/list",
     operation_id="list_tasks",
     response_model=list[TaskSnapshot],
 )

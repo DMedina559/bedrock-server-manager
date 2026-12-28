@@ -12,7 +12,8 @@ def test_create_web_app_initialization(app_context):
     app = create_web_app(app_context)
     assert app.title == "Bedrock Server Manager"
     assert app.state.app_context is app_context
-    assert app.openapi_url == "/api/openapi.json"
+    assert app.openapi_url is None
+    assert callable(app.state.get_version_openapi)
 
 
 def test_core_route_cache_returns_independent_lists():
@@ -26,7 +27,12 @@ def test_core_route_cache_returns_independent_lists():
 
 @pytest.mark.parametrize(
     "path,expected",
-    [("/", 307), ("/docs", 200), ("/api/users", 404), ("/app/assets/missing.js", 404)],
+    [
+        ("/", 307),
+        ("/docs", 200),
+        ("/api/v1/users", 404),
+        ("/app/assets/missing.js", 404),
+    ],
 )
 async def test_setup_middleware_with_actual_empty_database(
     unauth_client, path, expected
@@ -65,18 +71,18 @@ async def test_validation_errors_have_safe_envelopes(test_app, auth_client):
     class Output(BaseModel):
         value: int
 
-    @test_app.get("/api/test-input")
+    @test_app.get("/api/v1/test-input")
     async def input_route(value: int):
         return {"value": value}
 
-    @test_app.get("/api/test-output", response_model=Output)
+    @test_app.get("/api/v1/test-output", response_model=Output)
     async def output_route():
         return {"value": "private-invalid-value"}
 
-    response = await auth_client.get("/api/test-input?value=invalid")
+    response = await auth_client.get("/api/v1/test-input?value=invalid")
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
-    response = await auth_client.get("/api/test-output")
+    response = await auth_client.get("/api/v1/test-output")
     assert response.status_code == 500
     assert "private-invalid-value" not in response.text
 
@@ -132,11 +138,12 @@ def test_core_openapi_routes_have_explicit_unique_ids_and_one_documented_group(
             assert len(tags) == 1, path
             assert tags[0] in groups, path
     assert (
-        schema["paths"]["/api/metrics"]["get"]["operationId"]
+        schema["paths"]["/api/v1/metrics"]["get"]["operationId"]
         == "get_application_metrics"
     )
     assert (
-        schema["paths"]["/api/health"]["get"]["operationId"] == "get_application_health"
+        schema["paths"]["/api/v1/health"]["get"]["operationId"]
+        == "get_application_health"
     )
 
 

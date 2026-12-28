@@ -22,7 +22,7 @@ from ..schemas import UserResponse as UserSchema
 from ..security.access_policy import Permission
 
 router = APIRouter(
-    prefix="/api/users",
+    prefix="/users",
     tags=["User Management"],
     dependencies=[Depends(no_store)],
 )

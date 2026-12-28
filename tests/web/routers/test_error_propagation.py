@@ -53,7 +53,7 @@ async def test_plugin_cancellation_preserves_conflict_response(
     plugin.api.events.listen(event_name, cancel)
     response = await admin_auth_client.request(
         method,
-        f"/api/server/{real_bedrock_server.server_name}/{suffix}",
+        f"/api/v1/server/{real_bedrock_server.server_name}/{suffix}",
         json=payload,
     )
     assert response.status_code == 409
@@ -64,7 +64,7 @@ async def test_plugin_cancellation_preserves_conflict_response(
 async def test_command_domain_failures_keep_http_classification(
     admin_auth_client, real_bedrock_server
 ):
-    path = f"/api/server/{real_bedrock_server.server_name}/send_command"
+    path = f"/api/v1/server/{real_bedrock_server.server_name}/send_command"
     blocked = await admin_auth_client.post(path, json={"command": "stop"})
     assert blocked.status_code == 403
     assert blocked.json()["error"]["code"] == "forbidden"

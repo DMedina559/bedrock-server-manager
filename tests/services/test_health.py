@@ -35,8 +35,8 @@ async def running_health_services(app_context):
 async def test_health_requires_login_and_checks_database_and_state(
     auth_client, unauth_client, running_health_services
 ):
-    assert (await unauth_client.get("/api/health")).status_code == 401
-    response = await auth_client.get("/api/health")
+    assert (await unauth_client.get("/api/v1/health")).status_code == 401
+    response = await auth_client.get("/api/v1/health")
     assert response.status_code == 200
     health = GetApplicationHealthResponse.model_validate(response.json())
     assert health.checks["database"].healthy
@@ -72,7 +72,7 @@ async def test_subsystem_degrades_then_recovers(
             "health_test_untracked_server", running=True, pid=123
         )
 
-    degraded = (await auth_client.get("/api/health")).json()
+    degraded = (await auth_client.get("/api/v1/health")).json()
     assert degraded["health"] == "degraded"
     assert not degraded["checks"][check_name]["healthy"]
     if check_name == "process_manager":
@@ -91,7 +91,7 @@ async def test_subsystem_degrades_then_recovers(
             "health_test_untracked_server", running=False, pid=None
         )
 
-    recovered = (await auth_client.get("/api/health")).json()
+    recovered = (await auth_client.get("/api/v1/health")).json()
     assert recovered["checks"][check_name]["healthy"]
     assert recovered["health"] == "healthy"
 
@@ -101,7 +101,7 @@ async def test_database_failure_is_sanitized(auth_client, app_context, monkeypat
         raise RuntimeError("secret database connection string")
 
     monkeypatch.setattr(app_context.db, "check_health", fail)
-    response = await auth_client.get("/api/health")
+    response = await auth_client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json()["health"] == "degraded"
     assert not response.json()["checks"]["database"]["healthy"]
@@ -118,16 +118,16 @@ async def test_health_and_diagnostics_share_web_readiness(auth_client, app_conte
     app_context._web_runtime = runtime
     try:
         assert app_context.lifecycle_phase == LifecyclePhase.READY
-        health = (await auth_client.get("/api/health")).json()
+        health = (await auth_client.get("/api/v1/health")).json()
         diagnostics = await app_context.diagnostics.snapshot("runtime")
         assert not health["ready"] and not health["checks"]["lifecycle"]["healthy"]
         assert diagnostics.summary.ready is False
         runtime.ready()
-        health = (await auth_client.get("/api/health")).json()
+        health = (await auth_client.get("/api/v1/health")).json()
         diagnostics = await app_context.diagnostics.snapshot("runtime")
         assert health["ready"] and diagnostics.summary.ready is True
         runtime.request_shutdown("signal")
-        assert not (await auth_client.get("/api/health")).json()["ready"]
+        assert not (await auth_client.get("/api/v1/health")).json()["ready"]
         assert (
             await app_context.diagnostics.snapshot("runtime")
         ).summary.ready is False

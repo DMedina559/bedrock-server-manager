@@ -34,7 +34,7 @@ router = APIRouter(tags=["Account Management"], dependencies=[Depends(no_store)]
 
 
 @router.get(
-    "/api/account", operation_id="get_account", response_model=CurrentAccountResponse
+    "/account", operation_id="get_account", response_model=CurrentAccountResponse
 )
 async def get_account_api(
     request: Request,
@@ -77,7 +77,7 @@ async def get_account_api(
 
 
 @router.post(
-    "/api/account/theme",
+    "/account/theme",
     operation_id="update_account_theme",
     response_model=BaseApiResponse,
 )
@@ -104,7 +104,7 @@ async def post_update_theme(
 
 
 @router.post(
-    "/api/account/profile",
+    "/account/profile",
     operation_id="update_account_profile",
     response_model=BaseApiResponse,
 )
@@ -132,7 +132,7 @@ async def post_update_profile(
 
 
 @router.post(
-    "/api/account/change-password",
+    "/account/change-password",
     operation_id="change_password",
     response_model=BaseApiResponse,
 )

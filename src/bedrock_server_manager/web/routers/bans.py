@@ -19,7 +19,7 @@ from ..schemas import UserResponse
 from ..security.access_policy import Permission
 
 router = APIRouter(
-    prefix="/api/server/{server_name}/bans",
+    prefix="/server/{server_name}/bans",
     tags=["Server Access"],
 )
 

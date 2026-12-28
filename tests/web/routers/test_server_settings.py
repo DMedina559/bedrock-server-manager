@@ -12,7 +12,7 @@ async def test_server_settings_round_trip_roles_and_websocket_notifications(
     subscribed_socket,
 ):
     name = real_bedrock_server.server_name
-    base = f"/api/server/{name}/settings"
+    base = f"/api/v1/server/{name}/settings"
 
     # User can read but not change server settings
     assert (await auth_client.get(base + "/get")).status_code == 200

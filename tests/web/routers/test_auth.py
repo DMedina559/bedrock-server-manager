@@ -14,7 +14,7 @@ async def test_api_login_flows_and_cookies(
     """Test login success, remember_me, failures, and cookie Secure flag handling."""
     # Standard bearer login
     response = await unauth_client.post(
-        "/auth/token", data={"username": "testuser", "password": "testpassword"}
+        "/api/v1/auth/token", data={"username": "testuser", "password": "testpassword"}
     )
     assert response.status_code == 200
     data = response.json()
@@ -23,7 +23,7 @@ async def test_api_login_flows_and_cookies(
 
     # Remember me login
     rem_resp = await unauth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={
             "username": "testuser",
             "password": "testpassword",
@@ -35,20 +35,20 @@ async def test_api_login_flows_and_cookies(
 
     # Wrong password
     bad_resp = await unauth_client.post(
-        "/auth/token", data={"username": "testuser", "password": "wrongpassword"}
+        "/api/v1/auth/token", data={"username": "testuser", "password": "wrongpassword"}
     )
     assert bad_resp.status_code == 401
     assert "Incorrect username or password" in bad_resp.json()["error"]["message"]
 
     # Missing username
     missing_resp = await unauth_client.post(
-        "/auth/token", data={"password": "testpassword"}
+        "/api/v1/auth/token", data={"password": "testpassword"}
     )
     assert missing_resp.status_code == 422
 
     # Cookie login with https (Secure) and http (insecure)
     sec_resp = await unauth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": "testuser", "password": "testpassword"},
         headers={"X-Forwarded-Proto": "https", "X-BSM-Auth-Mode": "cookie"},
     )
@@ -57,7 +57,7 @@ async def test_api_login_flows_and_cookies(
 
     unauth_client.cookies.clear()
     insec_resp = await unauth_client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": "testuser", "password": "testpassword"},
         headers={"X-BSM-Auth-Mode": "cookie"},
     )
@@ -69,14 +69,14 @@ async def test_reauth_and_logout_flows(
     auth_client: AsyncClient, unauth_client: AsyncClient, test_admin_user
 ):
     """Test reauth, remember_me reauth, logout, and unauthorized access."""
-    assert (await unauth_client.get("/auth/logout")).status_code == 405
-    assert (await unauth_client.post("/auth/logout")).status_code == 401
-    unauth_reauth = await unauth_client.post("/auth/reauth")
+    assert (await unauth_client.get("/api/v1/auth/logout")).status_code == 405
+    assert (await unauth_client.post("/api/v1/auth/logout")).status_code == 401
+    unauth_reauth = await unauth_client.post("/api/v1/auth/reauth")
     assert unauth_reauth.status_code == 401
     assert "Not authenticated" in unauth_reauth.json()["error"]["message"]
 
     old_cookie = auth_client.cookies.get("access_token_cookie")
-    response = await auth_client.post("/auth/reauth")
+    response = await auth_client.post("/api/v1/auth/reauth")
     assert response.status_code == 200
     data = response.json()
     assert "access_token" in data and data["token_type"] == "bearer"
@@ -84,12 +84,14 @@ async def test_reauth_and_logout_flows(
     new_cookie = response.cookies.get("access_token_cookie")
     assert new_cookie is not None and old_cookie != new_cookie
 
-    rem_reauth = await auth_client.post("/auth/reauth", data={"remember_me": "true"})
+    rem_reauth = await auth_client.post(
+        "/api/v1/auth/reauth", data={"remember_me": "true"}
+    )
     assert rem_reauth.status_code == 200
     assert "access_token" in rem_reauth.json()
     assert "access_token_cookie" in rem_reauth.cookies
 
-    logout_resp = await auth_client.post("/auth/logout")
+    logout_resp = await auth_client.post("/api/v1/auth/logout")
     assert logout_resp.status_code == 200
     assert logout_resp.json()["status"] == "success"
     set_cookie_header = logout_resp.headers.get("set-cookie", "")
@@ -112,7 +114,7 @@ async def test_account_authentication_storage_outage_is_not_invalid_token(
         with monkeypatch.context() as fault:
             fault.setattr(app_context.storage, "transaction", unavailable)
             response = await client.get(
-                "/api/account", headers={"Authorization": f"Bearer {token}"}
+                "/api/v1/account", headers={"Authorization": f"Bearer {token}"}
             )
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "unavailable"

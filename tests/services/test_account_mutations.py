@@ -244,7 +244,7 @@ async def test_competing_password_updates_have_one_atomic_winner(
     winner = results.index(True)
     assert await original_verify(passwords[winner], stored_hash)
     assert not await original_verify(passwords[1 - winner], stored_hash)
-    assert (await auth_client.get("/api/account")).status_code == 401
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
 
 
 @pytest.mark.parametrize("mode", ["change", "reset"])

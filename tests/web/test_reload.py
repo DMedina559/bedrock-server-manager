@@ -208,7 +208,7 @@ def test_create_app_consumes_reload_launch_state_and_sanitizes_debug_errors(
 
     app = web_app_module.create_app(configure_logging=False)
 
-    @app.get("/api/_test_boom")
+    @app.get("/api/v1/_test_boom")
     async def _boom():
         raise RuntimeError("sensitive internal detail")
 
@@ -234,21 +234,21 @@ def test_create_app_consumes_reload_launch_state_and_sanitizes_debug_errors(
 
         # Restart is rejected with 503 in reload mode.
         restart_resp = client.post(
-            "/api/runtime/restart",
+            "/api/v1/runtime/restart",
             json={},
             headers={"X-BSM-Restart-Token": record.restart_token.get_secret_value()},
         )
         assert restart_resp.status_code == 503
 
         # Debug mode must never leak Python tracebacks in HTTP error responses.
-        boom_resp = client.get("/api/_test_boom")
+        boom_resp = client.get("/api/v1/_test_boom")
         assert boom_resp.status_code == 500
         assert "Traceback" not in boom_resp.text
         assert "sensitive internal detail" not in boom_resp.text
 
         # Shutdown triggers the attached worker exit hook.
         stop_resp = client.post(
-            "/api/runtime/shutdown",
+            "/api/v1/runtime/shutdown",
             json={},
             headers={"X-BSM-Shutdown-Token": record.token.get_secret_value()},
         )

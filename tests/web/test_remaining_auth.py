@@ -67,7 +67,7 @@ async def test_active_credential_filter_keeps_old_active_token_visible(
     auth_client, app_context
 ):
     response = await auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={
             "name": "Old active",
             "permissions": ["account:read"],
@@ -98,14 +98,14 @@ async def test_active_credential_filter_keeps_old_active_token_visible(
                     revoked_at=now,
                 )
             )
-    current = await auth_client.get("/api/account/tokens?status=active&limit=51")
+    current = await auth_client.get("/api/v1/account/tokens?status=active&limit=51")
     assert [row["id"] for row in current.json()] == [active]
-    history = await auth_client.get("/api/account/tokens?status=inactive&limit=51")
+    history = await auth_client.get("/api/v1/account/tokens?status=inactive&limit=51")
     assert len(history.json()) == 51 and all(
         row["revoked_at"] for row in history.json()
     )
     assert (
-        await auth_client.get("/api/account/tokens?status=invalid")
+        await auth_client.get("/api/v1/account/tokens?status=invalid")
     ).status_code == 422
 
 

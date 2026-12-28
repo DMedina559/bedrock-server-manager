@@ -67,7 +67,7 @@ async def _require_any_marketplace_manage(request: Request, user: UserResponse) 
 
 
 @router.get(
-    "/api/marketplace/sources",
+    "/marketplace/sources",
     operation_id="list_marketplace_sources",
     response_model=MarketplaceSourcesListResponse,
 )
@@ -86,7 +86,7 @@ async def get_marketplace_sources(
 
 
 @router.post(
-    "/api/marketplace/sources",
+    "/marketplace/sources",
     operation_id="create_marketplace_source",
     response_model=MarketplaceSourceResponse,
     status_code=status.HTTP_201_CREATED,
@@ -129,7 +129,7 @@ async def post_create_marketplace_source(
 
 
 @router.post(
-    "/api/marketplace/sources/sync",
+    "/marketplace/sources/sync",
     operation_id="sync_all_marketplace_sources",
     response_model=MarketplaceSourcesListResponse,
 )
@@ -152,7 +152,7 @@ async def post_sync_all_marketplace_sources(
 
 
 @router.patch(
-    "/api/marketplace/sources/{source_id}",
+    "/marketplace/sources/{source_id}",
     operation_id="update_marketplace_source",
     response_model=MarketplaceSourceResponse,
 )
@@ -190,7 +190,7 @@ async def patch_update_marketplace_source(
 
 
 @router.delete(
-    "/api/marketplace/sources/{source_id}",
+    "/marketplace/sources/{source_id}",
     operation_id="delete_marketplace_source",
     response_model=ActionResponse,
 )
@@ -212,7 +212,7 @@ async def delete_marketplace_source(
 
 
 @router.post(
-    "/api/marketplace/sources/{source_id}/sync",
+    "/marketplace/sources/{source_id}/sync",
     operation_id="sync_marketplace_source",
     response_model=MarketplaceSourceResponse,
 )
@@ -241,7 +241,7 @@ async def post_sync_marketplace_source(
 
 
 @router.get(
-    "/api/marketplace/catalog",
+    "/marketplace/catalog",
     operation_id="get_marketplace_catalog",
     response_model=MarketplaceCatalogResponse,
 )
@@ -275,7 +275,7 @@ async def get_marketplace_catalog(
 
 
 @router.post(
-    "/api/marketplace/install",
+    "/marketplace/install",
     operation_id="install_marketplace_item",
     response_model=MarketplaceInstallResponse,
 )
@@ -330,7 +330,7 @@ async def post_install_marketplace_item(
 
 
 @router.post(
-    "/api/marketplace/{item_id}/upgrade",
+    "/marketplace/{item_id}/upgrade",
     operation_id="upgrade_marketplace_item",
     response_model=MarketplaceInstallResponse,
 )

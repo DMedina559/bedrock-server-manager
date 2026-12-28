@@ -49,7 +49,7 @@ async def test_migration_preserves_old_jwt_and_removes_database_secret(
     assert await get_jwt_secret_key(app_context.settings) == secret
     assert (
         await unauth_client.get(
-            "/api/account", headers={"Authorization": "Bearer " + token}
+            "/api/v1/account", headers={"Authorization": "Bearer " + token}
         )
     ).status_code == 200
     async with app_context.storage.transaction() as db:
@@ -159,12 +159,12 @@ async def test_http_settings_keep_scope_boundaries(
         {"public": "server-field"},
     )
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Settings reader", "permissions": ["settings:read"]},
     )
     assert issued.status_code == 201, issued.text
     response = await admin_auth_client.get(
-        "/api/settings/get",
+        "/api/v1/settings/get",
         headers={"Authorization": "Bearer " + issued.json()["token"]},
     )
     values = response.json()["settings"]
@@ -175,7 +175,7 @@ async def test_http_settings_keep_scope_boundaries(
     assert "plugin_settings" not in values
     assert values["custom"]["scope_audit"]["public"] == "global-field"
     server = await auth_client.get(
-        f"/api/server/{real_bedrock_server.server_name}/settings/get"
+        f"/api/v1/server/{real_bedrock_server.server_name}/settings/get"
     )
     assert (
         server.json()["settings"]["custom"]["scope_audit"]["public"] == "server-field"
@@ -188,7 +188,7 @@ async def test_http_settings_keep_scope_boundaries(
         ("private_scope.own", "replacement"),
     ]:
         bad = await admin_auth_client.post(
-            "/api/settings/set", json={"key": key, "value": value}
+            "/api/v1/settings/set", json={"key": key, "value": value}
         )
         assert bad.status_code in (400, 403), (key, bad.text)
     await app_context.settings.set("web", {"host": "127.0.0.1"})
@@ -202,14 +202,14 @@ async def test_plugin_settings_use_their_own_scope(
 
     await plugin_factory("profiles", SOURCE)
     await app_context.server_service.register_or_update_server("one")
-    path = "/api/plugins/profiles/settings"
+    path = "/api/v1/plugins/profiles/settings"
     assert (
         await auth_client.get(path, params={"scope": "server", "server_name": "one"})
     ).status_code == 200
     assert (await auth_client.get(path)).status_code == 403
     assert (await auth_client.get(path, params={"scope": "global"})).status_code == 403
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Global profiles", "permissions": ["settings:read"]},
     )
     headers = {"Authorization": "Bearer " + issued.json()["token"]}
@@ -234,12 +234,32 @@ async def test_plugin_routes_reject_collisions_without_mounting(app_context, tes
     assert "collision" not in manager._router_owners
     another = APIRouter()
 
-    @another.get("/api/server/{different}/status", operation_id="different_operation")
-    async def same_binding(user=Security(require_permissions, scopes=["servers:read"])):
+    @another.get("/items/{first}/status", operation_id="first_operation")
+    async def first_binding(
+        user=Security(require_permissions, scopes=["servers:read"])
+    ):
+        return {}
+
+    @another.get("/items/{second}/status", operation_id="second_operation")
+    async def second_binding(
+        user=Security(require_permissions, scopes=["servers:read"])
+    ):
         return {}
 
     with pytest.raises(ValueError, match="Duplicate HTTP route"):
         await manager._register_routers("alias", [another])
+    assert list(test_app.routes) == original
+
+    hijack = APIRouter()
+
+    @hijack.get("/api/v1/server/{different}/status", operation_id="hijack_operation")
+    async def hijack_binding(
+        user=Security(require_permissions, scopes=["servers:read"])
+    ):
+        return {}
+
+    with pytest.raises(ValueError, match="must be relative"):
+        await manager._register_routers("hijack", [hijack])
     assert list(test_app.routes) == original
 
 
@@ -250,14 +270,14 @@ async def test_preview_is_not_a_mutation_step_up_exception(
 
     from bedrock_server_manager.db.models import LoginSession
 
-    account = (await admin_auth_client.get("/api/account")).json()
+    account = (await admin_auth_client.get("/api/v1/account")).json()
     async with app_context.storage.transaction() as db:
         await db.execute(
             update(LoginSession)
             .where(LoginSession.id == account["session_id"])
             .values(verified_at=0)
         )
-    path = f"/api/access/users/{test_user.id}/servers"
+    path = f"/api/v1/access/users/{test_user.id}/servers"
     payload = {"mode": "assigned", "grants": []}
     assert (
         await admin_auth_client.post(path + "/preview", json=payload)
@@ -269,11 +289,11 @@ def test_contextual_access_metadata(core_openapi_schema):
     schema = core_openapi_schema
     assert (
         "recent-interactive-verification"
-        in schema["paths"]["/api/account/tokens"]["post"]["x-bsm-access"][
+        in schema["paths"]["/api/v1/account/tokens"]["post"]["x-bsm-access"][
             "additional_checks"
         ]
     )
-    assert schema["paths"]["/api/plugins/{plugin_name}/settings"]["get"][
+    assert schema["paths"]["/api/v1/plugins/{plugin_name}/settings"]["get"][
         "x-bsm-access"
     ]["credential_alternatives"]
 
@@ -288,7 +308,7 @@ async def test_server_scoped_plugin_tokens_cannot_cross_servers(
         await app_context.server_service.register_or_update_server(name)
     identity = (await app_context.access_service.server_identities())["one"]
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={
             "name": "One profile",
             "permissions": ["servers:read", "servers:configure"],
@@ -297,7 +317,7 @@ async def test_server_scoped_plugin_tokens_cannot_cross_servers(
     )
     assert issued.status_code == 201, issued.text
     headers = {"Authorization": "Bearer " + issued.json()["token"]}
-    path = "/api/plugins/profiles/settings"
+    path = "/api/v1/plugins/profiles/settings"
     for name, code in [("one", 200), ("two", 403)]:
         assert (
             await admin_auth_client.get(
@@ -350,12 +370,12 @@ async def test_content_read_inventory_is_safe_and_does_not_grant_mutations(
         ),
     )
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Inventory", "permissions": ["addons:read"]},
     )
     assert issued.status_code == 201, issued.text
     headers = {"Authorization": "Bearer " + issued.json()["token"]}
-    prefix = f"/api/server/{real_bedrock_server.server_name}"
+    prefix = f"/api/v1/server/{real_bedrock_server.server_name}"
     response = await admin_auth_client.get(prefix + "/addons", headers=headers)
     assert response.status_code == 200, response.text
     pack = response.json()["addons"]["behavior_packs"][0]
@@ -372,16 +392,16 @@ async def test_content_read_inventory_is_safe_and_does_not_grant_mutations(
 
 async def test_core_content_routes_enforce_permissions(auth_client, admin_auth_client):
     assert (
-        await auth_client.get("/api/content/worlds/sample.mcworld/download")
+        await auth_client.get("/api/v1/content/worlds/sample.mcworld/download")
     ).status_code == 403
     issued = await admin_auth_client.post(
-        "/api/account/tokens",
+        "/api/v1/account/tokens",
         json={"name": "Content files", "permissions": ["content:read"]},
     )
     headers = {"Authorization": "Bearer " + issued.json()["token"]}
     # content:read cannot upload or delete content
     response = await admin_auth_client.delete(
-        "/api/content/worlds/sample.mcworld",
+        "/api/v1/content/worlds/sample.mcworld",
         headers=headers,
     )
     assert response.status_code == 403, response.text
@@ -395,7 +415,7 @@ async def test_delete_server_snapshot_route(admin_auth_client, real_bedrock_serv
     archive.write_bytes(b"backup-data")
 
     response = await admin_auth_client.delete(
-        f"/api/server/{server_name}/backups/{archive.name}"
+        f"/api/v1/server/{server_name}/backups/{archive.name}"
     )
     assert response.status_code == 200, response.text
     assert not archive.exists()

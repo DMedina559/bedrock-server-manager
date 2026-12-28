@@ -14,9 +14,9 @@ async def test_task_lifecycle_visibility_and_auth(
     wait_for_task,
 ):
     # Unauthenticated and missing task checks
-    for path in ("/api/tasks/status/missing", "/api/tasks/list"):
+    for path in ("/api/v1/tasks/status/missing", "/api/v1/tasks/list"):
         assert (await unauth_client.get(path)).status_code == 401
-    assert (await auth_client.get("/api/tasks/status/missing")).status_code == 404
+    assert (await auth_client.get("/api/v1/tasks/status/missing")).status_code == 404
 
     # Real API work tracked and scoped to user
     user_task_id = await app_context.task_manager.run_task(
@@ -26,11 +26,11 @@ async def test_task_lifecycle_visibility_and_auth(
         app_context=app_context,
     )
     await wait_for_task(app_context, user_task_id)
-    response = await auth_client.get(f"/api/tasks/status/{user_task_id}")
+    response = await auth_client.get(f"/api/v1/tasks/status/{user_task_id}")
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
     assert response.json()["result"]["value"] == app_context.settings.get("web.port")
-    tasks = (await auth_client.get("/api/tasks/list")).json()
+    tasks = (await auth_client.get("/api/v1/tasks/list")).json()
     assert [task["id"] for task in tasks] == [user_task_id]
 
     admin_task_id = await app_context.task_manager.run_task(
@@ -41,10 +41,10 @@ async def test_task_lifecycle_visibility_and_auth(
     )
     await wait_for_task(app_context, admin_task_id)
     assert (
-        await auth_client.get(f"/api/tasks/status/{admin_task_id}")
+        await auth_client.get(f"/api/v1/tasks/status/{admin_task_id}")
     ).status_code == 404
     assert (
-        await admin_auth_client.get(f"/api/tasks/status/{admin_task_id}")
+        await admin_auth_client.get(f"/api/v1/tasks/status/{admin_task_id}")
     ).status_code == 200
 
     # Running then completed transition
@@ -59,12 +59,12 @@ async def test_task_lifecycle_visibility_and_auth(
     run_task_id = await app_context.task_manager.run_task(work, test_user.username)
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        assert (await auth_client.get(f"/api/tasks/status/{run_task_id}")).json()[
+        assert (await auth_client.get(f"/api/v1/tasks/status/{run_task_id}")).json()[
             "status"
         ] == "running"
     finally:
         release.set()
     await wait_for_task(app_context, run_task_id)
-    assert (await auth_client.get(f"/api/tasks/status/{run_task_id}")).json()[
+    assert (await auth_client.get(f"/api/v1/tasks/status/{run_task_id}")).json()[
         "result"
     ] == {"finished": True}

@@ -16,7 +16,7 @@ from ..security.access_policy import CORE_DESCRIPTIONS, policy_for
 logger = logging.getLogger(__name__)
 
 oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="auth/token", scopes=dict(CORE_DESCRIPTIONS), auto_error=False
+    tokenUrl="api/v1/auth/token", scopes=dict(CORE_DESCRIPTIONS), auto_error=False
 )
 cookie_scheme = APIKeyCookie(name="access_token_cookie", auto_error=False)
 integration_scheme = HTTPBearer(

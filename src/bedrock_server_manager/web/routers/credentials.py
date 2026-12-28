@@ -39,7 +39,7 @@ router = APIRouter(tags=["Credentials"])
 
 
 @router.get(
-    "/api/credentials/host",
+    "/credentials/host",
     operation_id="list_host_credentials",
     response_model=ListHostCredentialsResponse,
 )
@@ -57,7 +57,7 @@ async def get_host_credentials(
 
 
 @router.post(
-    "/api/credentials/host/{credential_kind}/rotate",
+    "/credentials/host/{credential_kind}/rotate",
     operation_id="rotate_host_credential",
     response_model=RotateHostCredentialResponse,
 )
@@ -81,7 +81,7 @@ async def post_rotate_host_credential(
 
 
 @router.get(
-    "/api/credentials/host/backup/{key_id}/emergency-kit",
+    "/credentials/host/backup/{key_id}/emergency-kit",
     operation_id="download_credential_backup_emergency_kit",
     response_class=Response,
     responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}},
@@ -117,7 +117,7 @@ async def get_credential_backup_emergency_kit(
 
 
 @router.get(
-    "/api/credentials/plugins",
+    "/credentials/plugins",
     operation_id="list_plugin_credentials",
     response_model=ListPluginCredentialsResponse,
 )
@@ -135,7 +135,7 @@ async def get_all_plugin_credentials(
 
 
 @router.get(
-    "/api/credentials/plugins/{plugin_name}",
+    "/credentials/plugins/{plugin_name}",
     operation_id="get_plugin_credentials",
     response_model=GetPluginCredentialsResponse,
 )
@@ -159,7 +159,7 @@ async def get_plugin_credentials(
 
 
 @router.put(
-    "/api/credentials/plugins/{plugin_name}",
+    "/credentials/plugins/{plugin_name}",
     operation_id="update_plugin_credentials",
     response_model=UpdatePluginCredentialsResponse,
 )
@@ -190,7 +190,7 @@ async def update_plugin_credentials(
 
 
 @router.delete(
-    "/api/credentials/plugins/{plugin_name}",
+    "/credentials/plugins/{plugin_name}",
     operation_id="delete_plugin_credentials",
     response_model=DeletePluginCredentialsResponse,
 )
@@ -219,7 +219,7 @@ async def delete_plugin_credentials(
 
 
 @router.post(
-    "/api/credentials/plugins/{plugin_name}/generate",
+    "/credentials/plugins/{plugin_name}/generate",
     operation_id="generate_plugin_credentials",
     response_model=GeneratePluginCredentialsResponse,
 )

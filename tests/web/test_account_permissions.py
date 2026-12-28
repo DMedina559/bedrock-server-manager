@@ -10,7 +10,7 @@ from bedrock_server_manager.web.security.auth import get_password_hash
 
 async def _login(client, username: str, password: str) -> dict[str, str]:
     resp = await client.post(
-        "/auth/token",
+        "/api/v1/auth/token",
         data={"username": username, "password": password},
     )
     assert resp.status_code == 200, resp.text
@@ -34,7 +34,7 @@ async def test_account_permissions_crud_preview_and_enforcement(
         member_id = member.id
 
     # Default mode is role
-    res = await admin_auth_client.get(f"/api/access/users/{member_id}/permissions")
+    res = await admin_auth_client.get(f"/api/v1/access/users/{member_id}/permissions")
     assert res.status_code == 200
     body = res.json()
     assert body["mode"] == "role"
@@ -43,7 +43,7 @@ async def test_account_permissions_crud_preview_and_enforcement(
 
     # Preview custom permissions
     preview_res = await admin_auth_client.post(
-        f"/api/access/users/{member_id}/permissions/preview",
+        f"/api/v1/access/users/{member_id}/permissions/preview",
         json={
             "mode": "custom",
             "permissions": [Permission.SERVERS_READ, Permission.SERVERS_LIFECYCLE],
@@ -57,7 +57,7 @@ async def test_account_permissions_crud_preview_and_enforcement(
 
     # Apply custom permissions (granting servers:lifecycle to a role=user account)
     set_res = await admin_auth_client.put(
-        f"/api/access/users/{member_id}/permissions",
+        f"/api/v1/access/users/{member_id}/permissions",
         json={
             "mode": "custom",
             "permissions": [Permission.SERVERS_READ, Permission.SERVERS_LIFECYCLE],
@@ -70,14 +70,14 @@ async def test_account_permissions_crud_preview_and_enforcement(
     assert Permission.ACCOUNT_READ in updated["effective_permissions"]
 
     # Users list exposes permission_mode="custom"
-    users_res = await admin_auth_client.get("/api/users/list")
+    users_res = await admin_auth_client.get("/api/v1/users/list")
     assert users_res.status_code == 200
     member_entry = next(u for u in users_res.json() if u["id"] == member_id)
     assert member_entry["permission_mode"] == "custom"
 
     # Member's own /api/account reflects custom permissions and mode
     member_headers = await _login(unauth_client, "perm_member", "UserPass123!@#")
-    acct_res = await unauth_client.get("/api/account", headers=member_headers)
+    acct_res = await unauth_client.get("/api/v1/account", headers=member_headers)
     assert acct_res.status_code == 200
     acct = acct_res.json()
     assert acct["permission_mode"] == "custom"
@@ -85,7 +85,7 @@ async def test_account_permissions_crud_preview_and_enforcement(
 
     # Reset back to role mode
     reset_res = await admin_auth_client.put(
-        f"/api/access/users/{member_id}/permissions",
+        f"/api/v1/access/users/{member_id}/permissions",
         json={"mode": "role", "permissions": []},
     )
     assert reset_res.status_code == 200
@@ -99,14 +99,14 @@ async def test_self_edit_and_unknown_permissions_rejected(
 ):
     # Cannot edit own permissions
     self_res = await admin_auth_client.put(
-        f"/api/access/users/{test_admin_user.id}/permissions",
+        f"/api/v1/access/users/{test_admin_user.id}/permissions",
         json={"mode": "custom", "permissions": [Permission.ACCOUNT_READ]},
     )
     assert self_res.status_code == 409
 
     # Unknown permissions rejected with 422
     bad_res = await admin_auth_client.put(
-        f"/api/access/users/{test_user.id}/permissions",
+        f"/api/v1/access/users/{test_user.id}/permissions",
         json={"mode": "custom", "permissions": ["not:a:real:permission"]},
     )
     assert bad_res.status_code == 422
@@ -130,7 +130,7 @@ async def test_last_admin_lockout_guard_and_role_change_reset(
 
     # Restrict second_admin to non-admin permissions -> allowed because primary admin still has full admin
     res = await admin_auth_client.put(
-        f"/api/access/users/{second_admin_id}/permissions",
+        f"/api/v1/access/users/{second_admin_id}/permissions",
         json={"mode": "custom", "permissions": [Permission.SERVERS_READ]},
     )
     assert res.status_code == 200
@@ -138,7 +138,7 @@ async def test_last_admin_lockout_guard_and_role_change_reset(
 
     # Now primary admin is the ONLY active admin holding users:manage + access:manage.
     # Attempting to demote or disable primary admin via another actor would fail; test via UserService directly
-    primary_id = (await admin_auth_client.get("/api/account")).json()["id"]
+    primary_id = (await admin_auth_client.get("/api/v1/account")).json()["id"]
     with pytest.raises(Exception, match="last active admin"):
         await app_context.user_service.update_account(
             action="role",
@@ -148,12 +148,12 @@ async def test_last_admin_lockout_guard_and_role_change_reset(
 
     # Changing second_admin's role resets permission_mode back to "role"
     role_res = await admin_auth_client.post(
-        f"/api/users/{second_admin_id}/role",
+        f"/api/v1/users/{second_admin_id}/role",
         json={"role": "moderator"},
     )
     assert role_res.status_code == 200
     perm_res = await admin_auth_client.get(
-        f"/api/access/users/{second_admin_id}/permissions"
+        f"/api/v1/access/users/{second_admin_id}/permissions"
     )
     assert perm_res.status_code == 200
     assert perm_res.json()["mode"] == "role"
@@ -174,7 +174,7 @@ async def test_server_access_preview_uses_custom_account_permissions(
 
     # Grant custom servers:lifecycle to test_user (role=user doesn't normally have it)
     set_res = await admin_auth_client.put(
-        f"/api/access/users/{test_user.id}/permissions",
+        f"/api/v1/access/users/{test_user.id}/permissions",
         json={
             "mode": "custom",
             "permissions": [Permission.SERVERS_READ, Permission.SERVERS_LIFECYCLE],
@@ -184,7 +184,7 @@ async def test_server_access_preview_uses_custom_account_permissions(
 
     # Preview per-server grant -> servers:lifecycle should now be effective!
     preview = await admin_auth_client.post(
-        f"/api/access/users/{test_user.id}/servers/preview",
+        f"/api/v1/access/users/{test_user.id}/servers/preview",
         json={
             "mode": "assigned",
             "grants": [
@@ -209,7 +209,7 @@ async def test_invitation_with_custom_permissions_applied_on_register(
     admin_auth_client, unauth_client
 ):
     gen = await admin_auth_client.post(
-        "/api/register/generate-token",
+        "/api/v1/register/generate-token",
         json={
             "role": "user",
             "permission_mode": "custom",
@@ -221,13 +221,13 @@ async def test_invitation_with_custom_permissions_applied_on_register(
     token = url.rstrip("/").split("/")[-1]
 
     reg = await unauth_client.post(
-        f"/api/register/{token}",
+        f"/api/v1/register/{token}",
         json={"username": "invited_custom", "password": "CustomUser123!@#"},
     )
     assert reg.status_code == 200, reg.text
 
     headers = await _login(unauth_client, "invited_custom", "CustomUser123!@#")
-    acct = await unauth_client.get("/api/account", headers=headers)
+    acct = await unauth_client.get("/api/v1/account", headers=headers)
     assert acct.status_code == 200
     data = acct.json()
     assert data["role"] == "user"
@@ -243,7 +243,7 @@ async def test_delegation_ceiling_prevents_granting_unheld_permissions(
 ):
     # Give test_user access:manage + users:manage + servers:read, but NOT settings:write
     grant = await admin_auth_client.put(
-        f"/api/access/users/{test_user.id}/permissions",
+        f"/api/v1/access/users/{test_user.id}/permissions",
         json={
             "mode": "custom",
             "permissions": [
@@ -257,11 +257,11 @@ async def test_delegation_ceiling_prevents_granting_unheld_permissions(
 
     # Create a target user
     target_reg = await admin_auth_client.post(
-        "/api/register/generate-token", json={"role": "user"}
+        "/api/v1/register/generate-token", json={"role": "user"}
     )
     token = target_reg.json()["registration_url"].rstrip("/").split("/")[-1]
     await unauth_client.post(
-        f"/api/register/{token}",
+        f"/api/v1/register/{token}",
         json={"username": "target_user", "password": "TargetUser123!@#"},
     )
     users = await app_context.user_service.list_users()
@@ -271,7 +271,7 @@ async def test_delegation_ceiling_prevents_granting_unheld_permissions(
 
     # Trying to grant settings:manage (which test_user does not hold) must fail with 403
     escalate = await unauth_client.put(
-        f"/api/access/users/{target.id}/permissions",
+        f"/api/v1/access/users/{target.id}/permissions",
         headers=headers,
         json={
             "mode": "custom",
@@ -282,7 +282,7 @@ async def test_delegation_ceiling_prevents_granting_unheld_permissions(
 
     # Same ceiling applies to custom invitation tokens
     escalate_invite = await unauth_client.post(
-        "/api/register/generate-token",
+        "/api/v1/register/generate-token",
         headers=headers,
         json={
             "role": "user",
@@ -298,7 +298,7 @@ async def test_custom_privileged_permissions_require_mfa_when_enforced(
     admin_auth_client, unauth_client, test_user, app_context
 ):
     grant = await admin_auth_client.put(
-        f"/api/access/users/{test_user.id}/permissions",
+        f"/api/v1/access/users/{test_user.id}/permissions",
         json={
             "mode": "custom",
             "permissions": [Permission.USERS_MANAGE, Permission.SERVERS_READ],
@@ -309,7 +309,7 @@ async def test_custom_privileged_permissions_require_mfa_when_enforced(
     await app_context.settings.set("security.require_admin_mfa", True)
     try:
         headers = await _login(unauth_client, test_user.username, "testpassword")
-        acct = await unauth_client.get("/api/account", headers=headers)
+        acct = await unauth_client.get("/api/v1/account", headers=headers)
         assert acct.status_code == 200
         data = acct.json()
         assert Permission.USERS_MANAGE not in data["permissions"]
@@ -337,7 +337,7 @@ async def test_role_mode_delegation_ceiling_and_credential_cap(
 
     # Give test_user access:manage + servers:read (NOT full admin)
     grant = await admin_auth_client.put(
-        f"/api/access/users/{test_user.id}/permissions",
+        f"/api/v1/access/users/{test_user.id}/permissions",
         json={
             "mode": "custom",
             "permissions": [Permission.ACCESS_MANAGE, Permission.SERVERS_READ],
@@ -347,17 +347,17 @@ async def test_role_mode_delegation_ceiling_and_credential_cap(
 
     # Create a second admin and restrict it to custom mode
     reg = await admin_auth_client.post(
-        "/api/register/generate-token", json={"role": "admin"}
+        "/api/v1/register/generate-token", json={"role": "admin"}
     )
     token = reg.json()["registration_url"].rstrip("/").split("/")[-1]
     await unauth_client.post(
-        f"/api/register/{token}",
+        f"/api/v1/register/{token}",
         json={"username": "restricted_admin", "password": "RestrictedAdmin123!@#"},
     )
     users = await app_context.user_service.list_users()
     target_admin = next(u for u in users if u.username == "restricted_admin")
     restrict = await admin_auth_client.put(
-        f"/api/access/users/{target_admin.id}/permissions",
+        f"/api/v1/access/users/{target_admin.id}/permissions",
         json={"mode": "custom", "permissions": [Permission.SERVERS_READ]},
     )
     assert restrict.status_code == 200, restrict.text
@@ -365,7 +365,7 @@ async def test_role_mode_delegation_ceiling_and_credential_cap(
     # PR01: Restricted manager cannot restore target_admin to full admin role mode
     headers = await _login(unauth_client, test_user.username, "testpassword")
     restore = await unauth_client.put(
-        f"/api/access/users/{target_admin.id}/permissions",
+        f"/api/v1/access/users/{target_admin.id}/permissions",
         headers=headers,
         json={"mode": "role"},
     )

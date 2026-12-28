@@ -30,7 +30,9 @@ async def test_app_log_files_entries_content_and_download(
     )
 
     # 1. List app log files
-    list_res = await admin_auth_client.get("/api/logs/files", params={"scope": "app"})
+    list_res = await admin_auth_client.get(
+        "/api/v1/logs/files", params={"scope": "app"}
+    )
     assert list_res.status_code == 200
     assert list_res.headers.get("cache-control") == "no-store"
     listed = list_res.json()
@@ -42,7 +44,7 @@ async def test_app_log_files_entries_content_and_download(
 
     # 2. Structured entries with level + search filtering
     entries_res = await admin_auth_client.get(
-        f"/api/logs/files/{app_file.name}/entries",
+        f"/api/v1/logs/files/{app_file.name}/entries",
         params={"scope": "app", "levels": "ERROR,WARNING", "search": "boom"},
     )
     assert entries_res.status_code == 200
@@ -57,7 +59,7 @@ async def test_app_log_files_entries_content_and_download(
 
     # 3. Raw content paging
     content_res = await admin_auth_client.get(
-        f"/api/logs/files/{app_file.name}/content",
+        f"/api/v1/logs/files/{app_file.name}/content",
         params={"scope": "app"},
     )
     assert content_res.status_code == 200
@@ -67,7 +69,7 @@ async def test_app_log_files_entries_content_and_download(
 
     # 4. Download full file with safe headers
     dl_res = await admin_auth_client.get(
-        f"/api/logs/files/{app_file.name}/download",
+        f"/api/v1/logs/files/{app_file.name}/download",
         params={"scope": "app"},
     )
     assert dl_res.status_code == 200
@@ -79,7 +81,7 @@ async def test_app_log_files_entries_content_and_download(
 
     # 5. Path traversal and non-log names are rejected
     bad_res = await admin_auth_client.get(
-        "/api/logs/files/..%2Fsecret.txt/download",
+        "/api/v1/logs/files/..%2Fsecret.txt/download",
         params={"scope": "app"},
     )
     assert bad_res.status_code in (400, 404)
@@ -119,13 +121,13 @@ async def test_server_log_files_search_download_and_permissions(
     ) as moderator_auth_client:
         # Moderator can list, search, and download server logs
         mod_list = await moderator_auth_client.get(
-            "/api/logs/files", params={"scope": "server", "server_name": server_name}
+            "/api/v1/logs/files", params={"scope": "server", "server_name": server_name}
         )
         assert mod_list.status_code == 200
         assert any(f["filename"] == s_log.name for f in mod_list.json()["files"])
 
         mod_search = await moderator_auth_client.get(
-            f"/api/logs/files/{s_log.name}/search",
+            f"/api/v1/logs/files/{s_log.name}/search",
             params={"scope": "server", "server_name": server_name, "search": "steve"},
         )
         assert mod_search.status_code == 200
@@ -133,14 +135,14 @@ async def test_server_log_files_search_download_and_permissions(
         assert mod_search.json()["matches"][0]["line_number"] == 2
 
         mod_dl = await moderator_auth_client.get(
-            f"/api/logs/files/{s_log.name}/download",
+            f"/api/v1/logs/files/{s_log.name}/download",
             params={"scope": "server", "server_name": server_name},
         )
         assert mod_dl.status_code == 200
         assert "Player Steve connected" in mod_dl.text
 
         mod_entries = await moderator_auth_client.get(
-            f"/api/logs/files/{s_log.name}/entries",
+            f"/api/v1/logs/files/{s_log.name}/entries",
             params={"scope": "server", "server_name": server_name},
         )
         assert mod_entries.status_code == 200
@@ -153,23 +155,27 @@ async def test_server_log_files_search_download_and_permissions(
 
         # Moderator cannot access app logs or logging config
         assert (
-            await moderator_auth_client.get("/api/logs/files", params={"scope": "app"})
+            await moderator_auth_client.get(
+                "/api/v1/logs/files", params={"scope": "app"}
+            )
         ).status_code == 403
-        assert (await moderator_auth_client.get("/api/logs/config")).status_code == 403
+        assert (
+            await moderator_auth_client.get("/api/v1/logs/config")
+        ).status_code == 403
 
     # Regular user cannot access server or app logs
     assert (
         await auth_client.get(
-            "/api/logs/files", params={"scope": "server", "server_name": server_name}
+            "/api/v1/logs/files", params={"scope": "server", "server_name": server_name}
         )
     ).status_code == 403
     assert (
-        await auth_client.get("/api/logs/files", params={"scope": "app"})
+        await auth_client.get("/api/v1/logs/files", params={"scope": "app"})
     ).status_code == 403
 
     # Missing server_name for scope=server returns 400
     assert (
-        await admin_auth_client.get("/api/logs/files", params={"scope": "server"})
+        await admin_auth_client.get("/api/v1/logs/files", params={"scope": "server"})
     ).status_code == 400
 
 
@@ -177,7 +183,7 @@ async def test_logging_config_get_and_put_db_free(
     admin_auth_client: AsyncClient,
     app_context: AppContext,
 ):
-    get_res = await admin_auth_client.get("/api/logs/config")
+    get_res = await admin_auth_client.get("/api/v1/logs/config")
     assert get_res.status_code == 200
     initial = get_res.json()
     assert initial["logging_level"] in (
@@ -191,7 +197,7 @@ async def test_logging_config_get_and_put_db_free(
     assert initial["console_logging_level"] == "INFO"
 
     put_res = await admin_auth_client.put(
-        "/api/logs/config",
+        "/api/v1/logs/config",
         json={
             "logging_level": "WARNING",
             "console_logging_level": "ERROR",

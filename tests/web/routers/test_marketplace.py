@@ -162,7 +162,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Create local source
     created = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Local Dev",
             "source_type": "local",
@@ -180,7 +180,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Duplicate source name returns 409
     dup_src = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Local Dev",
             "source_type": "local",
@@ -191,7 +191,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
     assert dup_src.status_code == 409
 
     # Browse marketplace
-    market = await admin_auth_client.get("/api/marketplace/catalog")
+    market = await admin_auth_client.get("/api/v1/marketplace/catalog")
     assert market.status_code == 200
     plugins = {p["plugin_id"]: p for p in market.json()["plugins"]}
     assert set(plugins) == {"market_sample", "market_pkg"}
@@ -201,7 +201,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Install standalone plugin from source
     inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "market_sample"},
     )
     assert inst.status_code == 200, inst.text
@@ -214,21 +214,21 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
 
     # Duplicate install without overwrite returns 409
     dup_inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "market_sample"},
     )
     assert dup_inst.status_code == 409
 
     # Install package directory plugin (repacked as zip internally)
     inst_pkg = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "market_pkg"},
     )
     assert inst_pkg.status_code == 200, inst_pkg.text
     assert inst_pkg.json()["plugin_type"] == "package"
 
     # Provenance appears in GET /api/plugins
-    listed = await admin_auth_client.get("/api/plugins")
+    listed = await admin_auth_client.get("/api/v1/plugins")
     assert listed.status_code == 200
     sample_info = listed.json()["plugins"]["market_sample"]
     assert sample_info["installed_source_id"] == source_id
@@ -239,35 +239,37 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
     (local_dir / "market_sample.py").write_text(
         STANDALONE_TEMPLATE.format(version="2.0.0"), encoding="utf-8"
     )
-    synced = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    synced = await admin_auth_client.post(
+        f"/api/v1/marketplace/sources/{source_id}/sync"
+    )
     assert synced.status_code == 200
 
-    market_after = await admin_auth_client.get("/api/marketplace/catalog")
+    market_after = await admin_auth_client.get("/api/v1/marketplace/catalog")
     plugins_after = {p["plugin_id"]: p for p in market_after.json()["plugins"]}
     assert plugins_after["market_sample"]["installed"] is True
     assert plugins_after["market_sample"]["installed_version"] == "1.0.0"
     assert plugins_after["market_sample"]["update_available"] is True
 
     # 1-click upgrade
-    upgraded = await admin_auth_client.post("/api/marketplace/market_sample/upgrade")
+    upgraded = await admin_auth_client.post("/api/v1/marketplace/market_sample/upgrade")
     assert upgraded.status_code == 200, upgraded.text
     assert upgraded.json()["version"] == "2.0.0"
 
     # After upgrade, update_available is False
-    market_upgraded = await admin_auth_client.get("/api/marketplace/catalog")
+    market_upgraded = await admin_auth_client.get("/api/v1/marketplace/catalog")
     plugins_up = {p["plugin_id"]: p for p in market_upgraded.json()["plugins"]}
     assert plugins_up["market_sample"]["update_available"] is False
     assert plugins_up["market_sample"]["installed_version"] == "2.0.0"
 
     # Deleting the user plugin clears provenance
-    deleted_plugin = await admin_auth_client.delete("/api/plugins/market_sample")
+    deleted_plugin = await admin_auth_client.delete("/api/v1/plugins/market_sample")
     assert deleted_plugin.status_code == 200
-    listed_after_del = await admin_auth_client.get("/api/plugins")
+    listed_after_del = await admin_auth_client.get("/api/v1/plugins")
     assert "market_sample" not in listed_after_del.json()["plugins"]
 
     # Update & delete source
     patched = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{source_id}",
+        f"/api/v1/marketplace/sources/{source_id}",
         json={"name": "Local Dev Renamed", "enabled": False},
     )
     assert patched.status_code == 200
@@ -275,7 +277,7 @@ async def test_local_source_autodiscovery_install_upgrade_and_delete(
     assert patched.json()["source"]["enabled"] is False
 
     deleted_src = await admin_auth_client.delete(
-        f"/api/marketplace/sources/{source_id}"
+        f"/api/v1/marketplace/sources/{source_id}"
     )
     assert deleted_src.status_code == 200
 
@@ -312,7 +314,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
     (local_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
 
     res = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Manifest Source",
             "source_type": "local",
@@ -325,7 +327,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
 
     # min_bsm_version mismatch blocks without force=True
     blocked = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "compat_plugin"},
     )
     assert blocked.status_code == 400
@@ -333,7 +335,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
 
     # Succeeds with force=True (and verifies good SHA-256)
     forced = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "compat_plugin", "force": True},
     )
     assert forced.status_code == 200
@@ -341,7 +343,7 @@ async def test_local_catalog_manifest_sha256_and_min_bsm_version(
 
     # Bad SHA-256 is rejected
     bad = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "bad_hash"},
     )
     assert bad.status_code == 400
@@ -423,7 +425,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
         # 1. Private repo via Releases + PAT
         created = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "Private GitHub",
                 "source_type": "github",
@@ -448,7 +450,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
         # Install release asset (and verify redirect did NOT receive Authorization header)
         inst = await admin_auth_client.post(
-            "/api/marketplace/install",
+            "/api/v1/marketplace/install",
             json={"source_id": source_id, "plugin_id": "private_rel"},
         )
         assert inst.status_code == 200, inst.text
@@ -457,7 +459,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
         # Clear token via PATCH
         cleared = await admin_auth_client.patch(
-            f"/api/marketplace/sources/{source_id}",
+            f"/api/v1/marketplace/sources/{source_id}",
             json={"clear_token": True},
         )
         assert cleared.status_code == 200
@@ -466,7 +468,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
         # 2. Branch/zipball fallback repo
         branch_src = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "Branch Repo",
                 "source_type": "github",
@@ -479,7 +481,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
         branch_id = branch_src.json()["source"]["id"]
 
         inst_branch = await admin_auth_client.post(
-            "/api/marketplace/install",
+            "/api/v1/marketplace/install",
             json={"source_id": branch_id, "plugin_id": "branch_plugin"},
         )
         assert inst_branch.status_code == 200, inst_branch.text
@@ -492,7 +494,7 @@ async def test_github_private_repo_releases_etag_and_branch_fallback(
 
 async def test_non_admin_cannot_manage_plugin_sources(auth_client, tmp_path):
     resp = await auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Blocked",
             "source_type": "local",
@@ -578,7 +580,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # Without allow_insecure=True, http:// and loopback URLs are rejected
         rejected = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "Rejected HTTP",
                 "source_type": "http_catalog",
@@ -590,7 +592,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # Even with allow_insecure=True, cloud link-local metadata IP is still blocked
         metadata_blocked = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "Blocked Metadata",
                 "source_type": "http_catalog",
@@ -603,7 +605,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # With allow_insecure=True, self-hosted HTTP/LAN catalog works end-to-end
         created = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "HTTP Registry",
                 "source_type": "http_catalog",
@@ -620,7 +622,7 @@ async def test_http_catalog_provider_and_install_with_enable(
 
         # Install with enable=True
         inst = await admin_auth_client.post(
-            "/api/marketplace/install",
+            "/api/v1/marketplace/install",
             json={
                 "source_id": source_id,
                 "plugin_id": "http_sample",
@@ -631,7 +633,7 @@ async def test_http_catalog_provider_and_install_with_enable(
         assert inst.json()["enabled"] is True
         assert inst.json()["sha256"] == plugin_sha
 
-        market = await admin_auth_client.get("/api/marketplace/catalog")
+        market = await admin_auth_client.get("/api/v1/marketplace/catalog")
         plugins = {p["plugin_id"]: p for p in market.json()["plugins"]}
         assert plugins["http_sample"]["installed"] is True
         assert plugins["http_sample"]["installed_enabled"] is True
@@ -669,7 +671,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
 
     created = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Theme Market",
             "source_type": "local",
@@ -681,7 +683,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     source_id = created.json()["source"]["id"]
 
     # Filter marketplace by kind=theme
-    market = await admin_auth_client.get("/api/marketplace/catalog?kind=theme")
+    market = await admin_auth_client.get("/api/v1/marketplace/catalog?kind=theme")
     assert market.status_code == 200
     items = market.json()["plugins"]
     assert len(items) == 1
@@ -691,7 +693,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
 
     # Install theme
     inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={
             "source_id": source_id,
             "plugin_id": "amethyst_test",
@@ -703,7 +705,7 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     assert inst.json()["plugin_type"] == "theme"
 
     # Theme now appears in GET /api/themes
-    themes_resp = await admin_auth_client.get("/api/themes")
+    themes_resp = await admin_auth_client.get("/api/v1/themes")
     assert "amethyst_test" in themes_resp.json()["themes"]
 
     # Bump theme to v2.0.0, sync, verify update_available, and upgrade
@@ -711,23 +713,23 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     catalog["items"][0]["version"] = "2.0.0"
     catalog["items"][0]["sha256"] = hashlib.sha256(css_v2.encode("utf-8")).hexdigest()
     (market_dir / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
-    await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    await admin_auth_client.post(f"/api/v1/marketplace/sources/{source_id}/sync")
 
-    market_v2 = await admin_auth_client.get("/api/marketplace/catalog?kind=theme")
+    market_v2 = await admin_auth_client.get("/api/v1/marketplace/catalog?kind=theme")
     assert market_v2.json()["plugins"][0]["update_available"] is True
 
     upgraded = await admin_auth_client.post(
-        "/api/marketplace/amethyst_test/upgrade",
+        "/api/v1/marketplace/amethyst_test/upgrade",
         json={"kind": "theme"},
     )
     assert upgraded.status_code == 200, upgraded.text
     assert upgraded.json()["version"] == "2.0.0"
 
     # Delete theme clears provenance
-    deleted = await admin_auth_client.delete("/api/themes/amethyst_test")
+    deleted = await admin_auth_client.delete("/api/v1/themes/amethyst_test")
     assert deleted.status_code == 200
     market_after_del = await admin_auth_client.get(
-        "/api/marketplace/catalog?kind=theme"
+        "/api/v1/marketplace/catalog?kind=theme"
     )
     assert market_after_del.json()["plugins"][0]["installed"] is False
 
@@ -742,7 +744,7 @@ async def test_create_source_validates_before_saving_and_extracts_theme_palette(
     (bad_dir / "catalog.json").write_text("{not valid json", encoding="utf-8")
 
     bad_resp = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Broken Market",
             "source_type": "local",
@@ -752,7 +754,7 @@ async def test_create_source_validates_before_saving_and_extracts_theme_palette(
     )
     assert bad_resp.status_code == 400
 
-    sources = await admin_auth_client.get("/api/marketplace/sources")
+    sources = await admin_auth_client.get("/api/v1/marketplace/sources")
     assert sources.status_code == 200
     assert all(s["name"] != "Broken Market" for s in sources.json()["sources"])
 
@@ -794,7 +796,7 @@ async def test_create_source_validates_before_saving_and_extracts_theme_palette(
     )
 
     created = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Palette Market",
             "source_type": "local",
@@ -803,7 +805,7 @@ async def test_create_source_validates_before_saving_and_extracts_theme_palette(
         },
     )
     assert created.status_code == 201, created.text
-    market = await admin_auth_client.get("/api/marketplace/catalog?kind=theme")
+    market = await admin_auth_client.get("/api/v1/marketplace/catalog?kind=theme")
     items = market.json()["plugins"]
     assert len(items) == 1
     assert items[0]["preview_colors"] == {
@@ -1006,7 +1008,7 @@ async def test_http_catalog_ssrf_redirects_themes_key_and_size_bounds(
 
         # Catalog redirect to cloud metadata IP is blocked even with allow_insecure=True.
         ssrf_cat = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "SSRF Redirect Catalog",
                 "source_type": "http_catalog",
@@ -1019,7 +1021,7 @@ async def test_http_catalog_ssrf_redirects_themes_key_and_size_bounds(
 
         # Themes-only catalog works, strips javascript: license_url, and strips Authorization on redirect.
         created = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "HTTP Themes",
                 "source_type": "http_catalog",
@@ -1033,7 +1035,7 @@ async def test_http_catalog_ssrf_redirects_themes_key_and_size_bounds(
         source_id = created.json()["source"]["id"]
 
         market = await admin_auth_client.get(
-            f"/api/marketplace/catalog?source_id={source_id}&kind=theme"
+            f"/api/v1/marketplace/catalog?source_id={source_id}&kind=theme"
         )
         assert market.status_code == 200
         by_id = {item["plugin_id"]: item for item in market.json()["plugins"]}
@@ -1041,7 +1043,7 @@ async def test_http_catalog_ssrf_redirects_themes_key_and_size_bounds(
         assert by_id["remote_violet"]["license_url"] is None
 
         inst = await admin_auth_client.post(
-            "/api/marketplace/install",
+            "/api/v1/marketplace/install",
             json={
                 "source_id": source_id,
                 "plugin_id": "remote_violet",
@@ -1053,7 +1055,7 @@ async def test_http_catalog_ssrf_redirects_themes_key_and_size_bounds(
 
         # 2-hop redirect to link-local metadata IP is blocked.
         ssrf_dl = await admin_auth_client.post(
-            "/api/marketplace/install",
+            "/api/v1/marketplace/install",
             json={
                 "source_id": source_id,
                 "plugin_id": "ssrf_two_hop",
@@ -1133,7 +1135,7 @@ async def test_github_release_manifest_redirect_strips_pat_and_blocks_cross_repo
         )
 
         created = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": "Scoped GitHub",
                 "source_type": "github",
@@ -1147,7 +1149,7 @@ async def test_github_release_manifest_redirect_strips_pat_and_blocks_cross_repo
 
         source_id = created.json()["source"]["id"]
         inst = await admin_auth_client.post(
-            "/api/marketplace/install",
+            "/api/v1/marketplace/install",
             json={"source_id": source_id, "plugin_id": "cross_repo_plugin"},
         )
         assert inst.status_code == 200, inst.text
@@ -1198,7 +1200,7 @@ async def test_marketplace_theme_and_delete_permissions(
 
     async def _token_headers(name: str, perms: list[Permission]) -> dict[str, str]:
         resp = await admin_auth_client.post(
-            "/api/account/tokens", json={"name": name, "permissions": perms}
+            "/api/v1/account/tokens", json={"name": name, "permissions": perms}
         )
         assert resp.status_code == 201, resp.text
         return {"Authorization": f"Bearer {resp.json()['token']}"}
@@ -1223,11 +1225,11 @@ async def test_marketplace_theme_and_delete_permissions(
 
     # marketplace:read can browse, cannot create sources.
     assert (
-        await admin_auth_client.get("/api/marketplace/sources", headers=read_headers)
+        await admin_auth_client.get("/api/v1/marketplace/sources", headers=read_headers)
     ).status_code == 200
     assert (
         await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             headers=read_headers,
             json={
                 "name": "Denied Source",
@@ -1240,7 +1242,7 @@ async def test_marketplace_theme_and_delete_permissions(
 
     # marketplace:manage can create & sync sources, cannot delete them.
     created = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         headers=manage_headers,
         json={
             "name": "Perm Market",
@@ -1253,7 +1255,7 @@ async def test_marketplace_theme_and_delete_permissions(
     source_id = created.json()["source"]["id"]
     assert (
         await admin_auth_client.delete(
-            f"/api/marketplace/sources/{source_id}", headers=manage_headers
+            f"/api/v1/marketplace/sources/{source_id}", headers=manage_headers
         )
     ).status_code == 403
 
@@ -1263,44 +1265,46 @@ async def test_marketplace_theme_and_delete_permissions(
         {"source_id": source_id, "plugin_id": "perm_theme"},
     ):
         denied = await admin_auth_client.post(
-            "/api/marketplace/install", json=body, headers=plugin_headers
+            "/api/v1/marketplace/install", json=body, headers=plugin_headers
         )
         assert denied.status_code == 403, denied.text
 
     # Plugin-only token CAN install a plugin, but cannot delete it without plugins:delete.
     ok_plug = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "perm_plug", "kind": "plugin"},
         headers=plugin_headers,
     )
     assert ok_plug.status_code == 200, ok_plug.text
     assert (
-        await admin_auth_client.delete("/api/plugins/perm_plug", headers=plugin_headers)
+        await admin_auth_client.delete(
+            "/api/v1/plugins/perm_plug", headers=plugin_headers
+        )
     ).status_code == 403
 
     # plugins:delete cannot purge credentials without credentials:delete (non-delegatable).
     assert (
         await admin_auth_client.delete(
-            "/api/plugins/perm_plug?purge_credentials=true",
+            "/api/v1/plugins/perm_plug?purge_credentials=true",
             headers=plugin_del_headers,
         )
     ).status_code == 403
     assert (
         await admin_auth_client.delete(
-            "/api/plugins/perm_plug", headers=plugin_del_headers
+            "/api/v1/plugins/perm_plug", headers=plugin_del_headers
         )
     ).status_code == 200
 
     # Theme-only token cannot install a plugin, CAN install/upgrade themes, cannot delete themes.
     denied_plug = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "perm_plug"},
         headers=theme_headers,
     )
     assert denied_plug.status_code == 403, denied_plug.text
 
     ok_theme = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "perm_theme", "kind": "theme"},
         headers=theme_headers,
     )
@@ -1308,31 +1312,33 @@ async def test_marketplace_theme_and_delete_permissions(
 
     assert (
         await admin_auth_client.post(
-            "/api/marketplace/perm_theme/upgrade",
+            "/api/v1/marketplace/perm_theme/upgrade",
             json={"kind": "theme"},
             headers=plugin_headers,
         )
     ).status_code == 403
     assert (
         await admin_auth_client.post(
-            "/api/marketplace/perm_theme/upgrade",
+            "/api/v1/marketplace/perm_theme/upgrade",
             json={"kind": "theme"},
             headers=theme_headers,
         )
     ).status_code == 200
     assert (
-        await admin_auth_client.delete("/api/themes/perm_theme", headers=theme_headers)
+        await admin_auth_client.delete(
+            "/api/v1/themes/perm_theme", headers=theme_headers
+        )
     ).status_code == 403
     assert (
         await admin_auth_client.delete(
-            "/api/themes/perm_theme", headers=theme_del_headers
+            "/api/v1/themes/perm_theme", headers=theme_del_headers
         )
     ).status_code == 200
 
     # marketplace:delete can delete the source.
     assert (
         await admin_auth_client.delete(
-            f"/api/marketplace/sources/{source_id}", headers=delete_market_headers
+            f"/api/v1/marketplace/sources/{source_id}", headers=delete_market_headers
         )
     ).status_code == 200
 
@@ -1351,7 +1357,7 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
         STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
     )
     created = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Prov Source",
             "source_type": "local",
@@ -1365,24 +1371,24 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
 
     # Contradictory clear_token + token is rejected with 422.
     bad_patch = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{source_id}",
+        f"/api/v1/marketplace/sources/{source_id}",
         json={"token": "abc", "clear_token": True},
     )
     assert bad_patch.status_code == 422
 
     # Install plugin, rename source, verify provenance source_name updates.
     inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "prov_plug"},
     )
     assert inst.status_code == 200, inst.text
 
     renamed = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{source_id}",
+        f"/api/v1/marketplace/sources/{source_id}",
         json={"name": "Prov Source Renamed"},
     )
     assert renamed.status_code == 200
-    plugins_list = await admin_auth_client.get("/api/plugins")
+    plugins_list = await admin_auth_client.get("/api/v1/plugins")
     assert (
         plugins_list.json()["plugins"]["prov_plug"]["installed_source_name"]
         == "Prov Source Renamed"
@@ -1390,7 +1396,7 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
 
     # Manually uploading over the plugin clears stale marketplace provenance.
     manual_upload = await admin_auth_client.post(
-        "/api/plugins/upload?overwrite=true",
+        "/api/v1/plugins/upload?overwrite=true",
         files={
             "file": (
                 "prov_plug.py",
@@ -1400,7 +1406,7 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
         },
     )
     assert manual_upload.status_code == 200, manual_upload.text
-    plugins_after = await admin_auth_client.get("/api/plugins")
+    plugins_after = await admin_auth_client.get("/api/v1/plugins")
     assert plugins_after.json()["plugins"]["prov_plug"]["installed_source_id"] is None
 
     # Ambiguous plugin + theme with identical ID requires explicit kind.
@@ -1437,7 +1443,7 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
         encoding="utf-8",
     )
     ambig_src = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Ambig Source",
             "source_type": "local",
@@ -1449,7 +1455,7 @@ async def test_provenance_cleanup_on_manual_overwrite_rename_and_ambiguous_kind(
     ambig_id = ambig_src.json()["source"]["id"]
 
     ambig_inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": ambig_id, "plugin_id": "shared_id"},
     )
     assert ambig_inst.status_code == 400
@@ -1461,7 +1467,7 @@ async def test_default_marketplace_source_seeded_once_and_respects_deletion(
 ):
     """First access seeds DMedina559/bsm-market; it cannot be deleted or retargeted, only disabled/enabled."""
     del app_context
-    list_resp = await admin_auth_client.get("/api/marketplace/sources")
+    list_resp = await admin_auth_client.get("/api/v1/marketplace/sources")
     assert list_resp.status_code == 200, list_resp.text
     sources = list_resp.json()["sources"]
     assert len(sources) == 1
@@ -1475,21 +1481,21 @@ async def test_default_marketplace_source_seeded_once_and_respects_deletion(
 
     # Deleting the default source is rejected; users disable it instead.
     del_resp = await admin_auth_client.delete(
-        f"/api/marketplace/sources/{default_src['id']}"
+        f"/api/v1/marketplace/sources/{default_src['id']}"
     )
     assert del_resp.status_code == 400, del_resp.text
     assert "disable" in del_resp.text.lower()
 
     # Retargeting the default source repository is also rejected.
     retarget_resp = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{default_src['id']}",
+        f"/api/v1/marketplace/sources/{default_src['id']}",
         json={"location": "other/repo"},
     )
     assert retarget_resp.status_code == 400, retarget_resp.text
 
     # Disabling and re-enabling the default source works cleanly.
     disable_resp = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{default_src['id']}",
+        f"/api/v1/marketplace/sources/{default_src['id']}",
         json={"enabled": False},
     )
     assert disable_resp.status_code == 200, disable_resp.text
@@ -1497,7 +1503,7 @@ async def test_default_marketplace_source_seeded_once_and_respects_deletion(
     assert disable_resp.json()["source"]["is_default"] is True
 
     enable_resp = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{default_src['id']}",
+        f"/api/v1/marketplace/sources/{default_src['id']}",
         json={"enabled": True},
     )
     assert enable_resp.status_code == 200, enable_resp.text
@@ -1516,7 +1522,7 @@ async def test_marketplace_internet_connectivity_precheck(
 
     # Creating a remote GitHub source with sync_immediately=True fails fast with 503.
     create_remote = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Offline GitHub",
             "source_type": "github",
@@ -1529,7 +1535,7 @@ async def test_marketplace_internet_connectivity_precheck(
 
     # Creating a remote source with sync_immediately=False succeeds (no network needed).
     create_deferred = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Offline GitHub Deferred",
             "source_type": "github",
@@ -1543,7 +1549,7 @@ async def test_marketplace_internet_connectivity_precheck(
 
     # Explicit single-source sync on the remote source returns 503.
     sync_remote = await admin_auth_client.post(
-        f"/api/marketplace/sources/{remote_id}/sync"
+        f"/api/v1/marketplace/sources/{remote_id}/sync"
     )
     assert sync_remote.status_code == 503, sync_remote.text
 
@@ -1554,7 +1560,7 @@ async def test_marketplace_internet_connectivity_precheck(
         STANDALONE_TEMPLATE.format(version="1.0.0"), encoding="utf-8"
     )
     create_local = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Offline Local",
             "source_type": "local",
@@ -1565,7 +1571,7 @@ async def test_marketplace_internet_connectivity_precheck(
     assert create_local.status_code == 201, create_local.text
 
     # Batch sync skips remote sources cleanly (recording last_error) while syncing local sources.
-    sync_all = await admin_auth_client.post("/api/marketplace/sources/sync")
+    sync_all = await admin_auth_client.post("/api/v1/marketplace/sources/sync")
     assert sync_all.status_code == 200, sync_all.text
     by_name = {s["name"]: s for s in sync_all.json()["sources"]}
     assert by_name["Offline Local"]["last_error"] is None
@@ -1573,7 +1579,7 @@ async def test_marketplace_internet_connectivity_precheck(
     assert "internet" in by_name["Offline GitHub Deferred"]["last_error"].lower()
 
     # Browsing the catalog does not fail offline and still returns the local plugin.
-    catalog = await admin_auth_client.get("/api/marketplace/catalog")
+    catalog = await admin_auth_client.get("/api/v1/marketplace/catalog")
     assert catalog.status_code == 200, catalog.text
     ids = [item["plugin_id"] for item in catalog.json()["plugins"]]
     assert "offline_plug" in ids
@@ -1587,7 +1593,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Authenticated GitHub source (sync_immediately=False to avoid network calls).
     gh_create = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Bound GitHub",
             "source_type": "github",
@@ -1603,7 +1609,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Changing repository without clearing or replacing token must be rejected.
     gh_retarget = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{gh_id}",
+        f"/api/v1/marketplace/sources/{gh_id}",
         json={"location": "evil/repo"},
     )
     assert gh_retarget.status_code == 400, gh_retarget.text
@@ -1611,7 +1617,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Replacing token explicitly allows changing the repository.
     gh_replace = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{gh_id}",
+        f"/api/v1/marketplace/sources/{gh_id}",
         json={"location": "other/repo", "token": "ghp_new_secret"},
     )
     assert gh_replace.status_code == 200, gh_replace.text
@@ -1619,7 +1625,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Authenticated HTTP catalog source (allow_insecure=True so localhost URL validates).
     http_create = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Bound HTTP",
             "source_type": "http_catalog",
@@ -1635,7 +1641,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Same origin, different path: allowed while keeping token.
     same_origin = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{http_id}",
+        f"/api/v1/marketplace/sources/{http_id}",
         json={"location": "http://127.0.0.1:8081/v2/catalog.json"},
     )
     assert same_origin.status_code == 200, same_origin.text
@@ -1643,7 +1649,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Different origin (port changed) without clear_token/token: rejected.
     diff_origin = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{http_id}",
+        f"/api/v1/marketplace/sources/{http_id}",
         json={"location": "http://127.0.0.1:9090/catalog.json"},
     )
     assert diff_origin.status_code == 400, diff_origin.text
@@ -1651,7 +1657,7 @@ async def test_credential_origin_binding_on_source_update(
 
     # Different origin with clear_token=True: allowed and token deleted.
     diff_cleared = await admin_auth_client.patch(
-        f"/api/marketplace/sources/{http_id}",
+        f"/api/v1/marketplace/sources/{http_id}",
         json={"location": "http://127.0.0.1:9090/catalog.json", "clear_token": True},
     )
     assert diff_cleared.status_code == 200, diff_cleared.text
@@ -1731,7 +1737,7 @@ async def test_batch_and_lazy_sync_probe_connectivity_once(
 
     for idx in (1, 2):
         resp = await admin_auth_client.post(
-            "/api/marketplace/sources",
+            "/api/v1/marketplace/sources",
             json={
                 "name": f"Remote Batch {idx}",
                 "source_type": "github",
@@ -1744,13 +1750,13 @@ async def test_batch_and_lazy_sync_probe_connectivity_once(
 
     # 1. Lazy catalog refresh across 2 stale remote sources probes connectivity exactly once.
     probe_calls = 0
-    cat_resp = await admin_auth_client.get("/api/marketplace/catalog")
+    cat_resp = await admin_auth_client.get("/api/v1/marketplace/catalog")
     assert cat_resp.status_code == 200, cat_resp.text
     assert probe_calls == 1
 
     # 2. Explicit batch sync across 2 remote sources also probes connectivity exactly once.
     probe_calls = 0
-    sync_resp = await admin_auth_client.post("/api/marketplace/sources/sync")
+    sync_resp = await admin_auth_client.post("/api/v1/marketplace/sources/sync")
     assert sync_resp.status_code == 200, sync_resp.text
     assert probe_calls == 1
 
@@ -1771,7 +1777,7 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
     )
 
     create = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Retargetable Local",
             "source_type": "local",
@@ -1784,7 +1790,7 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
 
     # First install v1.0.0 normally so a tracked provenance record already exists.
     initial = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "retarget_plug"},
     )
     assert initial.status_code == 200, initial.text
@@ -1794,7 +1800,9 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
     (dir_a / "retarget_plug.py").write_text(
         STANDALONE_TEMPLATE.format(version="1.1.0"), encoding="utf-8"
     )
-    sync_a = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    sync_a = await admin_auth_client.post(
+        f"/api/v1/marketplace/sources/{source_id}/sync"
+    )
     assert sync_a.status_code == 200, sync_a.text
 
     local_provider = app_context.marketplace.get_provider("local")
@@ -1809,7 +1817,7 @@ async def test_mid_install_source_retarget_skips_stale_provenance(
     monkeypatch.setattr(local_provider, "download_artifact", _download_and_retarget)
 
     inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "retarget_plug", "overwrite": True},
     )
     assert inst.status_code == 200, inst.text
@@ -1854,7 +1862,7 @@ class RepairMarketPlugin(PluginBase):
     )
 
     created = await admin_auth_client.post(
-        "/api/marketplace/sources",
+        "/api/v1/marketplace/sources",
         json={
             "name": "Repair Source",
             "source_type": "local",
@@ -1868,7 +1876,7 @@ class RepairMarketPlugin(PluginBase):
 
     # Install v1.0.0, enable it, and save plugin/global/server settings
     inst = await admin_auth_client.post(
-        "/api/marketplace/install",
+        "/api/v1/marketplace/install",
         json={"source_id": source_id, "plugin_id": "repair_plug", "enable": True},
     )
     assert inst.status_code == 200, inst.text
@@ -1892,7 +1900,7 @@ class RepairMarketPlugin(PluginBase):
     await app_context.plugin_manager.reload()
 
     # GET /api/plugins still shows the plugin as installed, enabled, and in ERROR state
-    statuses = await admin_auth_client.get("/api/plugins")
+    statuses = await admin_auth_client.get("/api/v1/plugins")
     assert statuses.status_code == 200
     plug_info = statuses.json()["plugins"]["repair_plug"]
     assert plug_info["status"] == "ERROR"
@@ -1903,11 +1911,13 @@ class RepairMarketPlugin(PluginBase):
     (local_dir / "repair_plug.py").write_text(
         plugin_template.format(version="1.1.0"), encoding="utf-8"
     )
-    synced = await admin_auth_client.post(f"/api/marketplace/sources/{source_id}/sync")
+    synced = await admin_auth_client.post(
+        f"/api/v1/marketplace/sources/{source_id}/sync"
+    )
     assert synced.status_code == 200, synced.text
 
     # Marketplace catalog must still report installed=True and update_available=True
-    catalog = await admin_auth_client.get("/api/marketplace/catalog")
+    catalog = await admin_auth_client.get("/api/v1/marketplace/catalog")
     assert catalog.status_code == 200
     items = {p["plugin_id"]: p for p in catalog.json()["plugins"]}
     assert items["repair_plug"]["installed"] is True
@@ -1915,7 +1925,7 @@ class RepairMarketPlugin(PluginBase):
     assert items["repair_plug"]["update_available"] is True
 
     # Upgrade repairs the plugin, preserves enabled=True, loads it, and keeps all settings
-    upgraded = await admin_auth_client.post("/api/marketplace/repair_plug/upgrade")
+    upgraded = await admin_auth_client.post("/api/v1/marketplace/repair_plug/upgrade")
     assert upgraded.status_code == 200, upgraded.text
     assert upgraded.json()["version"] == "1.1.0"
     assert upgraded.json()["enabled"] is True

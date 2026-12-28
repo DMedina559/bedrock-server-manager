@@ -44,7 +44,7 @@ async def test_content_upload_within_configured_limit_succeeds(
     payload = _make_valid_mcworld()
     await app_context.settings.set("web.max_content_upload_bytes", len(payload) + 1024)
     response = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": ("small_world.mcworld", payload, "application/octet-stream")},
     )
     assert response.status_code == 200, response.text
@@ -57,7 +57,7 @@ async def test_content_upload_oversized_content_length_returns_413_envelope(
 ):
     await app_context.settings.set("web.max_content_upload_bytes", 1)
     response = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": ("huge.mcworld", b"x" * 70000, "application/octet-stream")},
     )
     assert response.status_code == 413
@@ -79,7 +79,7 @@ async def test_content_upload_oversized_streaming_returns_consistent_413_envelop
     body = _multipart_payload("huge.mcworld", b"x" * 70000, boundary=boundary)
 
     response = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         content=_chunk_stream(body),
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
@@ -102,7 +102,7 @@ async def test_backup_import_oversized_streaming_returns_consistent_413_envelope
     body = _multipart_payload("huge.bsmbackup", b"x" * 70000, boundary=boundary)
 
     response = await admin_auth_client.post(
-        f"/api/server/{populated_server.server_name}/backups/import",
+        f"/api/v1/server/{populated_server.server_name}/backups/import",
         content=_chunk_stream(body),
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
@@ -122,7 +122,7 @@ async def test_content_upload_limit_enforced_behind_proxy_prefix(
 ):
     await app_context.settings.set("web.max_content_upload_bytes", 1)
     response = await admin_auth_client.post(
-        "/api/content/upload",
+        "/api/v1/content/upload",
         files={"file": ("huge.mcworld", b"x" * 70000, "application/octet-stream")},
         headers={header_name: "/proxy/bsm"},
     )
@@ -141,7 +141,7 @@ async def test_custom_zip_upload_oversized_content_length_returns_413_envelope(
 ):
     await app_context.settings.set("web.max_content_upload_bytes", 1)
     response = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         files={"file": ("huge.zip", b"x" * 70000, "application/zip")},
     )
     assert response.status_code == 413
@@ -162,7 +162,7 @@ async def test_custom_zip_upload_oversized_streaming_returns_consistent_413_enve
     body = _multipart_payload("huge.zip", b"x" * 70000, boundary=boundary)
 
     response = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         content=_chunk_stream(body),
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
@@ -182,7 +182,7 @@ async def test_custom_zip_upload_limit_enforced_behind_proxy_prefix(
 ):
     await app_context.settings.set("web.max_content_upload_bytes", 1)
     response = await admin_auth_client.post(
-        "/api/downloads/custom/upload",
+        "/api/v1/downloads/custom/upload",
         files={"file": ("huge.zip", b"x" * 70000, "application/zip")},
         headers={header_name: "/proxy/bsm"},
     )

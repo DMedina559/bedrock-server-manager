@@ -34,7 +34,7 @@ router = APIRouter(
 
 # --- API Route: Get All Global Settings ---
 @router.get(
-    "/api/settings/get",
+    "/settings/get",
     operation_id="get_settings",
     response_model=GetAllGlobalSettingsResponse,
 )
@@ -65,7 +65,7 @@ async def get_all_settings(
 
 # --- API Route: Set a Global Setting ---
 @router.post(
-    "/api/settings/set",
+    "/settings/set",
     operation_id="set_setting",
     response_model=SetGlobalSettingResponse,
 )
@@ -111,7 +111,7 @@ async def post_set_setting(
 
 # --- API Route: Reload Global Settings ---
 @router.put(
-    "/api/settings/reload",
+    "/settings/reload",
     operation_id="reload_settings",
     response_model=ReloadGlobalSettingsResponse,
 )

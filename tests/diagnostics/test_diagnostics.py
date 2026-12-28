@@ -112,9 +112,9 @@ async def test_diagnostics_routes_require_admin_and_publish_typed_sections(
     unauth_client,
     app_context,
 ):
-    assert (await unauth_client.get("/api/diagnostics")).status_code == 401
-    assert (await auth_client.get("/api/diagnostics")).status_code == 403
-    result = await admin_auth_client.get("/api/diagnostics")
+    assert (await unauth_client.get("/api/v1/diagnostics")).status_code == 401
+    assert (await auth_client.get("/api/v1/diagnostics")).status_code == 403
+    result = await admin_auth_client.get("/api/v1/diagnostics")
     assert result.status_code == 200
     data = result.json()
     sections = {section["name"]: section for section in data["sections"]}
@@ -135,11 +135,13 @@ async def test_diagnostics_routes_require_admin_and_publish_typed_sections(
     assert "unhealthy_count" in sections["processes"]["data"]
     assert "untracked_recoveries_count" in sections["processes"]["data"]
     assert data["counter_scope"] == "current_instance"
-    assert (await admin_auth_client.get("/api/diagnostics/unknown")).status_code == 404
     assert (
-        await admin_auth_client.get("/api/diagnostics/history?limit=201")
+        await admin_auth_client.get("/api/v1/diagnostics/unknown")
+    ).status_code == 404
+    assert (
+        await admin_auth_client.get("/api/v1/diagnostics/history?limit=201")
     ).status_code == 422
-    report = await admin_auth_client.get("/api/diagnostics/report")
+    report = await admin_auth_client.get("/api/v1/diagnostics/report")
     assert report.status_code == 200 and report.json()["history"]["available"]
     assert "hashed_password" not in report.text
     assert not any("username" in section for section in sections)

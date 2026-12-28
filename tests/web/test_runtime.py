@@ -18,27 +18,29 @@ async def test_shutdown_requires_admin_and_is_idempotent(
 ):
     runtime, server = attach_runtime(app_context, test_app)
     assert (
-        await unauth_client.post("/api/runtime/shutdown", json={})
+        await unauth_client.post("/api/v1/runtime/shutdown", json={})
     ).status_code == 401
-    assert (await auth_client.post("/api/runtime/shutdown", json={})).status_code == 403
+    assert (
+        await auth_client.post("/api/v1/runtime/shutdown", json={})
+    ).status_code == 403
     assert not server.should_exit
-    response = await admin_auth_client.post("/api/runtime/shutdown", json={})
+    response = await admin_auth_client.post("/api/v1/runtime/shutdown", json={})
     assert response.status_code == 202
     assert response.json()["shutdown_reason"] == "administrator"
     assert response.json()["phase"] == "stopping"
     assert server.should_exit
-    second = await admin_auth_client.post("/api/runtime/shutdown", json={})
+    second = await admin_auth_client.post("/api/v1/runtime/shutdown", json={})
     assert second.json() == response.json()
-    assert (await admin_auth_client.get("/api/runtime")).json()["shutdown_requested"]
+    assert (await admin_auth_client.get("/api/v1/runtime")).json()["shutdown_requested"]
     assert runtime.snapshot().phase == LifecyclePhase.STOPPING
     assert (
-        await admin_auth_client.post("/api/server/install", json={})
+        await admin_auth_client.post("/api/v1/server/install", json={})
     ).status_code == 503
 
 
 async def test_unmanaged_asgi_host_reports_control_unavailable(admin_auth_client):
     assert (
-        await admin_auth_client.post("/api/runtime/shutdown", json={})
+        await admin_auth_client.post("/api/v1/runtime/shutdown", json={})
     ).status_code == 503
 
 
@@ -48,20 +50,22 @@ async def test_local_capability_is_shutdown_only_and_invalid_tokens_fail(
     runtime, server = attach_runtime(app_context, test_app)
     assert (
         await unauth_client.post(
-            "/api/runtime/shutdown",
+            "/api/v1/runtime/shutdown",
             json={},
             headers={"X-BSM-Shutdown-Token": "invalid"},
         )
     ).status_code == 401
     headers = {"X-BSM-Shutdown-Token": runtime._token}
-    assert (await unauth_client.get("/api/runtime", headers=headers)).status_code == 401
+    assert (
+        await unauth_client.get("/api/v1/runtime", headers=headers)
+    ).status_code == 401
     assert (
         await unauth_client.post(
-            "/api/runtime/shutdown", json={"force": True}, headers=headers
+            "/api/v1/runtime/shutdown", json={"force": True}, headers=headers
         )
     ).status_code == 422
     response = await unauth_client.post(
-        "/api/runtime/shutdown", json={}, headers=headers
+        "/api/v1/runtime/shutdown", json={}, headers=headers
     )
     assert response.status_code == 202
     assert response.json()["shutdown_reason"] == "local_cli"
@@ -128,7 +132,7 @@ def test_stale_control_is_replaced_only_after_lock_acquired(tmp_path):
     paths = WebProcessPaths(
         config_dir=str(tmp_path), data_dir=str(tmp_path), db_url="sqlite:///test"
     )
-    assert read_control(paths).url == "http://[::1]:8080/api/runtime/shutdown"
+    assert read_control(paths).url == "http://[::1]:8080/api/v1/runtime/shutdown"
     files.close()
 
 
@@ -171,7 +175,7 @@ async def test_shutdown_drains_inflight_request_before_lifespan_cleanup(app_cont
     )
     entered, release = asyncio.Event(), asyncio.Event()
 
-    @server.config.app.get("/api/slow-runtime-test", include_in_schema=False)
+    @server.config.app.get("/api/v1/slow-runtime-test", include_in_schema=False)
     async def slow():
         entered.set()
         await release.wait()
@@ -186,18 +190,20 @@ async def test_shutdown_drains_inflight_request_before_lifespan_cleanup(app_cont
             async with asyncio.timeout(10):
                 while True:
                     try:
-                        response = await client.get(f"http://127.0.0.1:{port}/api/info")
+                        response = await client.get(
+                            f"http://127.0.0.1:{port}/api/v1/info"
+                        )
                         if response.status_code == 200:
                             break
                     except TransportError:
                         pass
                     await asyncio.sleep(0.01)
             pending = asyncio.create_task(
-                client.get(f"http://127.0.0.1:{port}/api/slow-runtime-test")
+                client.get(f"http://127.0.0.1:{port}/api/v1/slow-runtime-test")
             )
             await asyncio.wait_for(entered.wait(), 5)
             response = await client.post(
-                f"http://127.0.0.1:{port}/api/runtime/shutdown",
+                f"http://127.0.0.1:{port}/api/v1/runtime/shutdown",
                 json={},
                 headers={"X-BSM-Shutdown-Token": runtime._token},
             )
@@ -309,7 +315,7 @@ async def test_restart_requires_permission_and_supports_integration_tokens(
     runtime, server = attach_runtime(app_context, test_app)
     runtime.configure(restart_supported=True, hosting_mode="detached", debug=True)
 
-    status_resp = await admin_auth_client.get("/api/runtime")
+    status_resp = await admin_auth_client.get("/api/v1/runtime")
     assert status_resp.status_code == 200
     status_body = status_resp.json()
     assert status_body["hosting_mode"] == "detached"
@@ -320,9 +326,11 @@ async def test_restart_requires_permission_and_supports_integration_tokens(
     assert status_body["restart_reason"] is None
 
     assert (
-        await unauth_client.post("/api/runtime/restart", json={})
+        await unauth_client.post("/api/v1/runtime/restart", json={})
     ).status_code == 401
-    assert (await auth_client.post("/api/runtime/restart", json={})).status_code == 403
+    assert (
+        await auth_client.post("/api/v1/runtime/restart", json={})
+    ).status_code == 403
 
     # Integration token without runtime:restart is rejected; with runtime:restart succeeds.
     without_perm = await issue_token(
@@ -331,7 +339,7 @@ async def test_restart_requires_permission_and_supports_integration_tokens(
     )
     assert (
         await unauth_client.post(
-            "/api/runtime/restart",
+            "/api/v1/runtime/restart",
             json={},
             headers={"Authorization": f"Bearer {without_perm['token']}"},
         )
@@ -342,7 +350,7 @@ async def test_restart_requires_permission_and_supports_integration_tokens(
         {"name": "allow-restart", "permissions": ["runtime:restart"]},
     )
     response = await unauth_client.post(
-        "/api/runtime/restart",
+        "/api/v1/runtime/restart",
         json={},
         headers={"Authorization": f"Bearer {with_perm['token']}"},
     )
@@ -356,13 +364,13 @@ async def test_restart_requires_permission_and_supports_integration_tokens(
     assert server.should_exit
 
     # Duplicate restart request is idempotent and preserves the original reason.
-    duplicate = await admin_auth_client.post("/api/runtime/restart", json={})
+    duplicate = await admin_auth_client.post("/api/v1/runtime/restart", json={})
     assert duplicate.status_code == 202
     assert duplicate.json() == payload
 
     # Other API mutations are rejected while restarting.
     assert (
-        await admin_auth_client.post("/api/server/install", json={})
+        await admin_auth_client.post("/api/v1/server/install", json={})
     ).status_code == 503
 
 
@@ -370,13 +378,13 @@ async def test_restart_unsupported_or_unmanaged_returns_503(
     app_context, test_app, admin_auth_client
 ):
     assert (
-        await admin_auth_client.post("/api/runtime/restart", json={})
+        await admin_auth_client.post("/api/v1/runtime/restart", json={})
     ).status_code == 503
 
     runtime, server = attach_runtime(app_context, test_app)
     assert runtime.snapshot().restart_supported is False
     assert (
-        await admin_auth_client.post("/api/runtime/restart", json={})
+        await admin_auth_client.post("/api/v1/runtime/restart", json={})
     ).status_code == 503
     assert not server.should_exit
 
@@ -396,20 +404,22 @@ async def test_local_restart_capability_is_scoped_and_loopback_only(
         {"X-BSM-Restart-Token": runtime._readiness_token},
     ):
         assert (
-            await unauth_client.post("/api/runtime/restart", json={}, headers=headers)
+            await unauth_client.post(
+                "/api/v1/runtime/restart", json={}, headers=headers
+            )
         ).status_code == 401
 
     restart_headers = {"X-BSM-Restart-Token": runtime._restart_token}
     assert (
-        await unauth_client.get("/api/runtime", headers=restart_headers)
+        await unauth_client.get("/api/v1/runtime", headers=restart_headers)
     ).status_code == 401
     assert (
         await unauth_client.post(
-            "/api/runtime/shutdown", json={}, headers=restart_headers
+            "/api/v1/runtime/shutdown", json={}, headers=restart_headers
         )
     ).status_code == 401
     assert (
-        await unauth_client.get("/api/health", headers=restart_headers)
+        await unauth_client.get("/api/v1/health", headers=restart_headers)
     ).status_code == 401
 
     # Remote peer must be rejected with 403 even with the valid local token.
@@ -419,13 +429,13 @@ async def test_local_restart_capability_is_scoped_and_loopback_only(
     ) as remote_client:
         assert (
             await remote_client.post(
-                "/api/runtime/restart", json={}, headers=restart_headers
+                "/api/v1/runtime/restart", json={}, headers=restart_headers
             )
         ).status_code == 403
 
     # Valid loopback local restart succeeds and never leaks token.
     response = await unauth_client.post(
-        "/api/runtime/restart", json={}, headers=restart_headers
+        "/api/v1/runtime/restart", json={}, headers=restart_headers
     )
     assert response.status_code == 202
     assert response.json()["restart_reason"] == "local_cli"
@@ -441,19 +451,19 @@ async def test_competing_shutdown_and_restart_requests(
     runtime, _ = attach_runtime(app_context, test_app)
     runtime.configure(restart_supported=True)
     assert (
-        await admin_auth_client.post("/api/runtime/shutdown", json={})
+        await admin_auth_client.post("/api/v1/runtime/shutdown", json={})
     ).status_code == 202
-    conflict = await admin_auth_client.post("/api/runtime/restart", json={})
+    conflict = await admin_auth_client.post("/api/v1/runtime/restart", json={})
     assert conflict.status_code == 409
 
     # Case 2: Restart pending -> shutdown cancels restart and wins.
     runtime2, _ = attach_runtime(app_context, test_app)
     runtime2.configure(restart_supported=True)
-    restart_resp = await admin_auth_client.post("/api/runtime/restart", json={})
+    restart_resp = await admin_auth_client.post("/api/v1/runtime/restart", json={})
     assert restart_resp.status_code == 202
     assert restart_resp.json()["restart_requested"] is True
 
-    shutdown_resp = await admin_auth_client.post("/api/runtime/shutdown", json={})
+    shutdown_resp = await admin_auth_client.post("/api/v1/runtime/shutdown", json={})
     assert shutdown_resp.status_code == 202
     body = shutdown_resp.json()
     assert body["shutdown_requested"] is True
@@ -477,13 +487,13 @@ async def test_restart_loop_rate_limit_returns_429(
     for _ in range(2):
         runtime, _ = attach_runtime(app_context, test_app)
         host.bind_runtime(runtime)
-        resp = await admin_auth_client.post("/api/runtime/restart", json={})
+        resp = await admin_auth_client.post("/api/v1/runtime/restart", json={})
         assert resp.status_code == 202
         now[0] += 5.0
 
     runtime3, server3 = attach_runtime(app_context, test_app)
     host.bind_runtime(runtime3)
-    limited = await admin_auth_client.post("/api/runtime/restart", json={})
+    limited = await admin_auth_client.post("/api/v1/runtime/restart", json={})
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) >= 1
     assert not server3.should_exit
@@ -491,7 +501,7 @@ async def test_restart_loop_rate_limit_returns_429(
 
     # Once the window elapses, restarts are allowed again.
     now[0] += 60.0
-    allowed = await admin_auth_client.post("/api/runtime/restart", json={})
+    allowed = await admin_auth_client.post("/api/v1/runtime/restart", json={})
     assert allowed.status_code == 202
     assert server3.should_exit
 

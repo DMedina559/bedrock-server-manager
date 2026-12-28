@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from ...state.settings import DEFAULT_CORS_ORIGINS
+from ..versions import api_version_headers, strip_api_version
 from .auth import add_user_to_request
 from .auth_body import AuthBodyLimit
 from .ingress import IngressMiddleware, route_path
@@ -21,9 +22,19 @@ DEFAULT_ORIGINS = list(DEFAULT_CORS_ORIGINS)
 async def registration_privacy(request: Request, call_next):
     """Keep invitation URLs and secret-bearing responses out of caches/referrers."""
     response = await call_next(request)
-    if route_path(request.scope).startswith(("/api/register/", "/app/register/")):
+    if strip_api_version(route_path(request.scope)).startswith(
+        ("/api/register/", "/app/register/")
+    ):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+async def api_version_headers_middleware(request: Request, call_next):
+    """Attach version and deprecation/sunset metadata headers on versioned API routes."""
+    response = await call_next(request)
+    for header, value in api_version_headers(route_path(request.scope)).items():
+        response.headers.setdefault(header, value)
     return response
 
 
@@ -32,7 +43,9 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    if route_path(request.scope).startswith(("/auth/", "/api/setup/")):
+    if strip_api_version(route_path(request.scope)).startswith(
+        ("/api/auth/", "/api/setup/")
+    ):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
     response.headers.setdefault(
@@ -81,6 +94,7 @@ def configure_middleware(
     app.middleware("http")(setup_check_middleware)
     app.middleware("http")(add_user_to_request)
 
+    app.middleware("http")(api_version_headers_middleware)
     app.middleware("http")(registration_privacy)
     app.middleware("http")(security_headers)
 
@@ -99,6 +113,10 @@ def configure_middleware(
             "X-BSM-Recent-Auth",
             "X-BSM-MFA",
             "X-BSM-MFA-Enrollment",
+            "X-BSM-API-Version",
+            "Deprecation",
+            "Sunset",
+            "Link",
         ],
     }
 

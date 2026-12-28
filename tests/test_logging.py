@@ -333,7 +333,7 @@ async def test_setting_write_does_not_log_value(app_context, caplog):
 async def test_registration_logs_actor_without_link(admin_auth_client, caplog):
     with caplog.at_level(logging.INFO):
         response = await admin_auth_client.post(
-            "/api/register/generate-token", json={"role": "user"}
+            "/api/v1/register/generate-token", json={"role": "user"}
         )
     assert response.status_code == 200
     link = response.json()["registration_url"]

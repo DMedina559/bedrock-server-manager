@@ -49,6 +49,9 @@ class AccessPolicy:
         self._revision += 1
         for app in self._schema_owners:
             app.openapi_schema = None
+            schemas = getattr(app.state, "openapi_schemas", None)
+            if isinstance(schemas, dict):
+                schemas.clear()
         self.changed()
 
     @property
