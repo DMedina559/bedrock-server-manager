@@ -498,6 +498,13 @@ class OwnedBDSRun:
                         projected_phase = phase
                 if self._phases:
                     self._effects.set()
+                if (
+                    self._deltas or self.players != published_players
+                ) and self.server.identity_writer is not None:
+                    try:
+                        await self.server.identity_writer.flush()
+                    except Exception:
+                        pass
                 while self._deltas:
                     delta = self._deltas[0]
                     if events is not None and events.accepting:

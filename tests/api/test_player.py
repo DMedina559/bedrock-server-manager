@@ -604,3 +604,98 @@ async def test_player_session_history_tracks_sessions_and_playtime(app_context):
             GetPlayerHistoryRequest(player_id=999999),
             app_context=app_context,
         )
+
+
+async def test_pending_player_auto_populates_xuid_on_first_server_join(
+    app_context, real_bedrock_server, tmp_path
+):
+    from unittest.mock import MagicMock
+
+    from bedrock_server_manager.bedrock.server.runtime.owned_run import OwnedBDSRun
+
+    # 1. Add a pending player without XUID (mixed casing)
+    await add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[
+                PlayerPayload(
+                    name="pendingjoiner",
+                    alias="Sam",
+                    notes="Added before first join",
+                )
+            ]
+        ),
+        app_context=app_context,
+    )
+    before = (
+        await get_all_known_players(
+            GetAllKnownPlayersRequest(), app_context=app_context
+        )
+    ).players
+    assert len(before) == 1
+    assert before[0].xuid is None
+    pending_id = before[0].id
+
+    # 2. Simulate the player joining a running BSM server via OwnedBDSRun stdout feed
+    dummy_proc = MagicMock()
+    dummy_proc.returncode = None
+    dummy_proc.pid = 424242
+    log_path = tmp_path / "bds_test.log"
+    with open(log_path, "wb") as log_file:
+        run = OwnedBDSRun(
+            real_bedrock_server,
+            dummy_proc,
+            str(log_path),
+            log_file,
+            lambda _r: None,
+        )
+        real_bedrock_server.process._process = dummy_proc
+        real_bedrock_server.process._run = run
+        try:
+            run.feed(
+                b"[2026-12-27 12:00:00:000 INFO] "
+                b"Player connected: PendingJoiner, xuid: 2535412345678999\n"
+            )
+            await app_context.player_identity_writer.flush()
+        finally:
+            real_bedrock_server.process._run = None
+            real_bedrock_server.process._process = None
+
+    after = (
+        await get_all_known_players(
+            GetAllKnownPlayersRequest(), app_context=app_context
+        )
+    ).players
+    assert len(after) == 1
+    reconciled = after[0]
+    assert reconciled.id == pending_id
+    assert reconciled.name == "PendingJoiner"
+    assert reconciled.xuid == "2535412345678999"
+    assert reconciled.alias == "Sam"
+    assert reconciled.notes == "Added before first join"
+    assert reconciled.last_server == real_bedrock_server.server_name
+    assert reconciled.first_seen_at is not None
+
+    # 3. Adding a player without XUID while they are already online infers their XUID immediately
+    app_context.state.runtime.update_server_runtime(
+        real_bedrock_server.server_name,
+        running=True,
+        players_online=1,
+        players=[RuntimePlayer(name="AlreadyHere", xuid="2535412345678888")],
+    )
+    await add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[PlayerPayload(name="alreadyhere", alias="Alex")]
+        ),
+        app_context=app_context,
+    )
+    all_players = {
+        p.name: p
+        for p in (
+            await get_all_known_players(
+                GetAllKnownPlayersRequest(), app_context=app_context
+            )
+        ).players
+    }
+    assert all_players["alreadyhere"].xuid == "2535412345678888"
+    assert all_players["alreadyhere"].alias == "Alex"
+    assert all_players["alreadyhere"].last_server == real_bedrock_server.server_name

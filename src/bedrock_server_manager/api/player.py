@@ -83,6 +83,22 @@ def _enrich_player(
     )
 
 
+def _build_online_xuid_by_name(
+    app_context: AppContext,
+) -> dict[str, tuple[str, str]]:
+    by_name: dict[str, tuple[str, str]] = {}
+    state = getattr(app_context, "_state", None)
+    if state is None:
+        return by_name
+    for server_name, runtime in sorted(state.runtime.servers.items()):
+        if not runtime.running:
+            continue
+        for player in runtime.players:
+            if player.name and player.xuid:
+                by_name.setdefault(player.name.lower(), (player.xuid, server_name))
+    return by_name
+
+
 @api_method("add_players_manually", required_scope=PluginScope.PLAYERS_MANAGE)
 @trigger_event(before="before_players_add", after="after_players_add", identity_keys=())
 async def add_players_manually(
@@ -93,12 +109,22 @@ async def add_players_manually(
     storage = app_context.storage
     if storage is None:
         raise BSMError("Storage is not initialized.")
+    online_xuid_by_name = _build_online_xuid_by_name(app_context)
     players_data: list[dict[str, Any]] = []
     for player in request.players:
+        clean_name = player.name.strip()
+        clean_xuid = player.xuid.strip() if player.xuid is not None else None
+        inferred_server: str | None = None
+        if clean_xuid is None:
+            matched_online = online_xuid_by_name.get(clean_name.lower())
+            if matched_online is not None:
+                clean_xuid, inferred_server = matched_online
         entry: dict[str, Any] = {
-            "name": player.name.strip(),
-            "xuid": player.xuid.strip() if player.xuid is not None else None,
+            "name": clean_name,
+            "xuid": clean_xuid,
         }
+        if inferred_server is not None:
+            entry["server_name"] = inferred_server
         if "alias" in player.model_fields_set:
             entry["alias"] = player.alias
         if "notes" in player.model_fields_set:
