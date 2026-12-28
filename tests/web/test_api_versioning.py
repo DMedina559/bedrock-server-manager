@@ -197,3 +197,35 @@ def test_export_contract_supports_explicit_v1_and_rejects_unknown_version():
     assert schema["info"]["x-bsm-api-version"] == "v1"
     assert "/api/v1/info" in schema["paths"]
     assert "/api/versions" in schema["paths"]
+
+
+def test_clearing_openapi_schema_invalidates_per_version_cache(app_context):
+    from bedrock_server_manager.web.app import create_web_app
+
+    app = create_web_app(app_context)
+    first = app.state.get_version_openapi("v1")
+    assert "v1" in app.state.openapi_schemas
+    app.openapi_schema = None
+    second = app.state.get_version_openapi("v1")
+    assert second is not first
+    assert second == first
+
+
+def test_validate_route_contract_rejects_duplicate_websocket_routes():
+    import pytest
+    from fastapi import FastAPI, WebSocket
+
+    from bedrock_server_manager.web.router_validation import validate_route_contract
+
+    app = FastAPI()
+
+    @app.websocket("/api/v1/ext/demo/stream")
+    async def ws_one(ws: WebSocket):
+        await ws.close()
+
+    @app.websocket("/api/v1/ext/demo/stream")
+    async def ws_two(ws: WebSocket):
+        await ws.close()
+
+    with pytest.raises(ValueError, match="Duplicate WebSocket route"):
+        validate_route_contract(app)

@@ -120,6 +120,7 @@ async def add_user_to_request(request: Request, call_next):
         and canonical_path
         not in {
             "/api/versions",
+            "/api/openapi.json",
             "/api/account",
             "/api/access/policy",
             "/api/account/security",

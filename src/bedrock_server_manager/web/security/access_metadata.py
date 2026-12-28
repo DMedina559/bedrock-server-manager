@@ -238,9 +238,11 @@ def configure_access_schema(
 
     def schema(version: str | None = LATEST_API_VERSION if versioned else None):
         target = version if versioned else None
-        if (target is None or target == LATEST_API_VERSION) and (
-            app.openapi_schema is not None
-        ):
+        if app.openapi_schema is None:
+            schemas = getattr(app.state, "openapi_schemas", None)
+            if isinstance(schemas, dict):
+                schemas.clear()
+        elif target is None or target == LATEST_API_VERSION:
             return app.openapi_schema
         return build_version_openapi(app, policy, version=target)
 
