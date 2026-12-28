@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -13,6 +13,7 @@ from bedrock_server_manager.api.player import (
     get_all_known_players,
     get_player,
     get_player_custom_value,
+    get_player_history,
     link_player_user,
     remove_players,
     scan_and_update_player_db,
@@ -35,6 +36,7 @@ from bedrock_server_manager.models import (
     GetAllowlistRequest,
     GetPermissionsRequest,
     GetPlayerCustomValueRequest,
+    GetPlayerHistoryRequest,
     GetPlayerRequest,
     GetServerBansRequest,
     LinkPlayerUserRequest,
@@ -473,3 +475,132 @@ async def test_plugin_base_player_custom_helpers(app_context):
 
     await plugin.delete_player_custom_value(player_id, "playtime")
     assert await plugin.get_player_custom_value(player_id, "playtime") is None
+
+
+async def test_player_session_history_tracks_sessions_and_playtime(app_context):
+    await add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[PlayerPayload(name="SessionHero", xuid="2535400000000777")]
+        ),
+        app_context=app_context,
+    )
+    player_id = (
+        (
+            await get_all_known_players(
+                GetAllKnownPlayersRequest(), app_context=app_context
+            )
+        )
+        .players[0]
+        .id
+    )
+
+    t0 = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
+    t1 = t0 + timedelta(minutes=30)
+    t2 = t0 + timedelta(hours=1)
+    t3 = t0 + timedelta(hours=1, minutes=45)
+    t4 = datetime.now(timezone.utc) - timedelta(minutes=5)
+
+    writer = app_context.player_identity_writer
+    # Session 1 on survival: 30m completed normally
+    writer.submit(
+        "SessionHero",
+        "2535400000000777",
+        server_name="survival",
+        seen_at=t0,
+        action="connected",
+        reason="observed",
+    )
+    writer.submit(
+        "SessionHero",
+        "2535400000000777",
+        server_name="survival",
+        seen_at=t1,
+        action="disconnected",
+        reason="observed",
+    )
+    # Session 2 on creative: 45m closed by server_exit
+    writer.submit(
+        "SessionHero",
+        "2535400000000777",
+        server_name="creative",
+        seen_at=t2,
+        action="connected",
+        reason="observed",
+    )
+    writer.submit(
+        "SessionHero",
+        "2535400000000777",
+        server_name="creative",
+        seen_at=t3,
+        action="disconnected",
+        reason="server_exit",
+    )
+    # Session 3 on survival: stale open session closed automatically by reconnect
+    writer.submit(
+        "SessionHero",
+        "2535400000000777",
+        server_name="survival",
+        seen_at=t4 - timedelta(minutes=10),
+        action="connected",
+        reason="observed",
+    )
+    writer.submit(
+        "SessionHero",
+        "2535400000000777",
+        server_name="survival",
+        seen_at=t4,
+        action="connected",
+        reason="observed",
+    )
+    await writer.flush()
+
+    history = await get_player_history(
+        GetPlayerHistoryRequest(player_id=player_id, limit=50),
+        app_context=app_context,
+    )
+    assert history.player_id == player_id
+    assert history.total_sessions == 4
+    assert len(history.sessions) == 4
+    # Most recent session is active
+    assert history.sessions[0].is_active is True
+    assert history.sessions[0].server_name == "survival"
+    assert history.sessions[0].disconnected_at is None
+    assert history.sessions[0].duration_seconds >= 290
+
+    # Stale session was closed by reconnect (10m = 600s)
+    assert history.sessions[1].is_active is False
+    assert history.sessions[1].disconnect_reason == "reconnected"
+    assert history.sessions[1].duration_seconds == 600
+
+    # Creative session was closed by server_exit (45m = 2700s)
+    assert history.sessions[2].server_name == "creative"
+    assert history.sessions[2].disconnect_reason == "server_exit"
+    assert history.sessions[2].duration_seconds == 2700
+
+    # First survival session (30m = 1800s)
+    assert history.sessions[3].server_name == "survival"
+    assert history.sessions[3].disconnect_reason == "observed"
+    assert history.sessions[3].duration_seconds == 1800
+
+    # Per-server aggregation sorted by total playtime desc
+    per_server = {entry.server_name: entry for entry in history.per_server}
+    assert set(per_server) == {"survival", "creative"}
+    assert per_server["creative"].session_count == 1
+    assert per_server["creative"].total_playtime_seconds == 2700
+    assert per_server["survival"].session_count == 3
+    assert per_server["survival"].total_playtime_seconds >= 1800 + 600 + 290
+
+    # Limit parameter caps returned session list while keeping total_sessions accurate
+    limited = await get_player_history(
+        GetPlayerHistoryRequest(player_id=player_id, limit=2),
+        app_context=app_context,
+    )
+    assert limited.total_sessions == 4
+    assert len(limited.sessions) == 2
+
+    # Missing player raises ResourceNotFoundError
+    with pytest.raises(ResourceNotFoundError):
+        await get_player_history(
+            GetPlayerHistoryRequest(player_id=999999),
+            app_context=app_context,
+        )

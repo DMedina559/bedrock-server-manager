@@ -472,12 +472,24 @@ class Storage:
         self,
         players_data: Sequence[Mapping[str, Any]],
         server_timestamps: Mapping[str, datetime],
+        session_events: Sequence[Mapping[str, Any]] = (),
     ) -> dict[str, str]:
-        """Persist player identity/activity updates and server last-player timestamps atomically."""
+        """Persist player identity/activity updates, session transitions, and server activity."""
         updated_servers: dict[str, str] = {}
         async with self.transaction() as session:
             if players_data:
                 await self.player_repo.save_players(session, players_data)
+                await session.flush()
+            for event in session_events:
+                await self.player_repo.record_session_event(
+                    session,
+                    xuid=str(event["xuid"]),
+                    name=str(event["name"]),
+                    server_name=str(event["server_name"]),
+                    action=str(event["action"]),
+                    timestamp=event["timestamp"],
+                    reason=event.get("reason"),
+                )
             for server_name, seen_at in server_timestamps.items():
                 recorded = await self.server_repo.record_player_activity(
                     session, server_name, seen_at
@@ -485,6 +497,15 @@ class Storage:
                 if recorded is not None:
                     updated_servers[server_name] = recorded
         return updated_servers
+
+    async def get_player_history(
+        self, player_id: int, *, limit: int = 50
+    ) -> dict[str, Any]:
+        """Return session history and playtime aggregates for a player within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_player_history(
+                session, player_id, limit=limit
+            )
 
     async def get_all_players(self) -> list[dict[str, Any]]:
         """Return all known and pending players from the database within a transaction."""

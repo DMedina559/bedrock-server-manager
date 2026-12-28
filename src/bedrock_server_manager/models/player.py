@@ -179,6 +179,44 @@ class GetPlayerResponse(SuccessResponse):
     player: KnownPlayerInfo
 
 
+class PlayerSessionInfo(APIResponse):
+    """Recorded player session entry on a Bedrock server."""
+
+    id: int
+    server_name: str
+    connected_at: str
+    disconnected_at: str | None = None
+    duration_seconds: int = Field(ge=0)
+    is_active: bool = False
+    disconnect_reason: str | None = None
+
+
+class PlayerServerPlaytime(APIResponse):
+    """Per-server playtime and session summary for a player."""
+
+    server_name: str
+    session_count: int = Field(ge=0)
+    total_playtime_seconds: int = Field(ge=0)
+    last_seen_at: str | None = None
+
+
+class GetPlayerHistoryRequest(APIRequest):
+    """Request model for reading a player's session history."""
+
+    player_id: PlayerId
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class GetPlayerHistoryResponse(SuccessResponse):
+    """Response model for a player's session history and playtime totals."""
+
+    player_id: int
+    total_sessions: int = Field(ge=0)
+    total_playtime_seconds: int = Field(ge=0)
+    per_server: list[PlayerServerPlaytime] = Field(default_factory=list)
+    sessions: list[PlayerSessionInfo] = Field(default_factory=list)
+
+
 class GetAllKnownPlayersRequest(APIRequest):
     pass
 
@@ -268,6 +306,10 @@ __all__ = [
     "RemovePlayersResponse",
     "GetPlayerRequest",
     "GetPlayerResponse",
+    "PlayerSessionInfo",
+    "PlayerServerPlaytime",
+    "GetPlayerHistoryRequest",
+    "GetPlayerHistoryResponse",
     "GetAllKnownPlayersRequest",
     "GetAllKnownPlayersResponse",
     "ScanAndUpdatePlayerDbRequest",

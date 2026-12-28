@@ -70,6 +70,8 @@ from bedrock_server_manager.models import (
     GetPermissionsResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
+    GetPlayerHistoryRequest,
+    GetPlayerHistoryResponse,
     GetPlayerRequest,
     GetPlayerResponse,
     GetPluginCredentialsRequest,
@@ -481,6 +483,10 @@ class PlayerAPI(Protocol):
         self, request: GetPlayerCustomValueRequest | Mapping[str, object]
     ) -> GetPlayerCustomValueResponse: ...
 
+    async def get_player_history(
+        self, request: GetPlayerHistoryRequest | Mapping[str, object]
+    ) -> GetPlayerHistoryResponse: ...
+
     async def remove_players(
         self, request: RemovePlayersRequest | Mapping[str, object]
     ) -> RemovePlayersResponse: ...
@@ -882,6 +888,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "get_all_known_players": "get_all_known_players",
         "get_player": "get_player",
         "get_player_custom_value": "get_player_custom_value",
+        "get_player_history": "get_player_history",
         "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",
         "set_player_custom_value": "set_player_custom_value",

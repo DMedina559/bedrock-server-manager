@@ -161,6 +161,37 @@ result = await self.api.player.get_player_custom_value(request)
 ---
 
 
+## `player.get_player_history`
+```python
+await self.api.player.get_player_history(request: bedrock_server_manager.models.player.GetPlayerHistoryRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return session history and per-server playtime totals for a player.
+
+- **Required Permission:** `players:read`
+
+- **Returns:** `GetPlayerHistoryResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetPlayerHistoryRequest
+request = GetPlayerHistoryRequest(player_id=...)
+result = await self.api.player.get_player_history(request)
+```
+- **Request schema:** [GetPlayerHistoryRequest](models.md#getplayerhistoryrequest)
+- **Response schema:** [GetPlayerHistoryResponse](models.md#getplayerhistoryresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.GetPlayerHistoryRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.remove_players`
 ```python
 await self.api.player.remove_players(request: bedrock_server_manager.models.player.RemovePlayersRequest)

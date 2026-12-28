@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -27,6 +28,18 @@ class PendingPlayerActivity:
     seen_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class PendingSessionEvent:
+    """Ordered connect/disconnect transition awaiting persistence."""
+
+    xuid: str
+    name: str
+    server_name: str
+    action: str
+    timestamp: datetime
+    reason: str | None = None
+
+
 class PlayerIdentityWriter:
     """Application-owned pending identities survive individual BDS run shutdown."""
 
@@ -35,7 +48,9 @@ class PlayerIdentityWriter:
         self.state = state
         self.pending: dict[str, PendingPlayerActivity] = {}
         self.pending_servers: dict[str, datetime] = {}
+        self.pending_sessions: deque[PendingSessionEvent] = deque()
         self._wake = asyncio.Event()
+        self._flush_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._closing = False
         self.last_error: str | None = None
@@ -48,6 +63,8 @@ class PlayerIdentityWriter:
         *,
         server_name: str | None = None,
         seen_at: datetime | None = None,
+        action: str | None = None,
+        reason: str | None = None,
     ) -> None:
         if self._closing:
             raise ServerProcessError("Identity writer is shutting down.")
@@ -62,63 +79,100 @@ class PlayerIdentityWriter:
             observed_at = observed_at.astimezone(timezone.utc)
 
         existing = self.pending.get(xuid)
+        effective_seen = observed_at
         if (
             existing is not None
             and existing.seen_at is not None
-            and existing.seen_at > observed_at
+            and existing.seen_at > effective_seen
         ):
-            observed_at = existing.seen_at
+            effective_seen = existing.seen_at
 
         self.pending[xuid] = PendingPlayerActivity(
             name=name,
             server_name=server_name or (existing.server_name if existing else None),
-            seen_at=observed_at,
+            seen_at=effective_seen,
         )
         if server_name:
             prev_server_ts = self.pending_servers.get(server_name)
             if prev_server_ts is None or observed_at >= prev_server_ts:
                 self.pending_servers[server_name] = observed_at
+            if action in {"connected", "disconnected"}:
+                if len(self.pending_sessions) >= 8192:
+                    self.pending_sessions.popleft()
+                self.pending_sessions.append(
+                    PendingSessionEvent(
+                        xuid=xuid,
+                        name=name,
+                        server_name=server_name,
+                        action=action,
+                        timestamp=observed_at,
+                        reason=reason,
+                    )
+                )
         self._wake.set()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._work(), name="player-identities")
 
     async def flush(self) -> None:
-        batch = dict(list(self.pending.items())[:256])
-        server_batch = dict(self.pending_servers)
-        if not batch and not server_batch:
-            return
-        updated_servers = await self.storage.record_player_activity_batch(
-            [
-                {
-                    "xuid": xuid,
-                    "name": item.name,
-                    "server_name": item.server_name,
-                    "seen_at": item.seen_at,
-                }
-                for xuid, item in batch.items()
-            ],
-            server_batch,
-        )
-        for xuid, item in batch.items():
-            if self.pending.get(xuid) == item:
-                self.pending.pop(xuid, None)
-        for server_name, ts in server_batch.items():
-            if self.pending_servers.get(server_name) == ts:
-                self.pending_servers.pop(server_name, None)
-        if self.state is not None and updated_servers:
-            for server_name, iso_ts in updated_servers.items():
-                current = self.state.servers.get(server_name)
-                if current is not None and current.last_player_activity_at != iso_ts:
-                    self.state.servers.publish(
-                        current.model_copy(update={"last_player_activity_at": iso_ts})
-                    )
-        self.last_error = None
+        async with self._flush_lock:
+            batch = dict(list(self.pending.items())[:256])
+            server_batch = dict(self.pending_servers)
+            session_batch = list(self.pending_sessions)[:256]
+            if not batch and not server_batch and not session_batch:
+                return
+            updated_servers = await self.storage.record_player_activity_batch(
+                [
+                    {
+                        "xuid": xuid,
+                        "name": item.name,
+                        "server_name": item.server_name,
+                        "seen_at": item.seen_at,
+                    }
+                    for xuid, item in batch.items()
+                ],
+                server_batch,
+                [
+                    {
+                        "xuid": ev.xuid,
+                        "name": ev.name,
+                        "server_name": ev.server_name,
+                        "action": ev.action,
+                        "timestamp": ev.timestamp,
+                        "reason": ev.reason,
+                    }
+                    for ev in session_batch
+                ],
+            )
+            for xuid, item in batch.items():
+                if self.pending.get(xuid) == item:
+                    self.pending.pop(xuid, None)
+            for server_name, ts in server_batch.items():
+                if self.pending_servers.get(server_name) == ts:
+                    self.pending_servers.pop(server_name, None)
+            for _ in range(len(session_batch)):
+                if self.pending_sessions:
+                    self.pending_sessions.popleft()
+            if self.state is not None and updated_servers:
+                for server_name, iso_ts in updated_servers.items():
+                    current = self.state.servers.get(server_name)
+                    if (
+                        current is not None
+                        and current.last_player_activity_at != iso_ts
+                    ):
+                        self.state.servers.publish(
+                            current.model_copy(
+                                update={"last_player_activity_at": iso_ts}
+                            )
+                        )
+            self.last_error = None
 
     async def _work(self) -> None:
         while not self._closing:
             await self._wake.wait()
             self._wake.clear()
-            while (self.pending or self.pending_servers) and not self._closing:
+            while (
+                self.pending or self.pending_servers or self.pending_sessions
+            ) and not self._closing:
                 try:
                     await self.flush()
                     self._failures.recover("player identity persistence")
@@ -138,5 +192,5 @@ class PlayerIdentityWriter:
         if self._task is not None:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
-        while self.pending or self.pending_servers:
+        while self.pending or self.pending_servers or self.pending_sessions:
             await self.flush()  # Failure propagates; dependencies must remain available.

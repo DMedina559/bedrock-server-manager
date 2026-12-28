@@ -250,6 +250,63 @@ class Player(Base):
     )
 
     user: Mapped["User | None"] = relationship("User", lazy="raise")
+    sessions: Mapped[list["PlayerSession"]] = relationship(
+        "PlayerSession",
+        back_populates="player",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+
+
+class PlayerSession(Base):
+    """Track individual player connection sessions on Bedrock servers.
+
+    :ivar id: The primary key.
+    :ivar player_id: Foreign key referencing ``players.id``.
+    :ivar server_name: Name of the server the player connected to.
+    :ivar connected_at: UTC timestamp when the session began.
+    :ivar disconnected_at: UTC timestamp when the session ended (``None`` if active).
+    :ivar duration_seconds: Completed session duration in seconds.
+    :ivar disconnect_reason: How the session ended (e.g. ``observed``, ``server_exit``).
+    """
+
+    __tablename__ = "player_sessions"
+    __table_args__ = (
+        Index(
+            "ix_player_sessions_player_connected",
+            "player_id",
+            "connected_at",
+        ),
+        Index(
+            "ix_player_sessions_server_open",
+            "server_name",
+            "disconnected_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer, nullable=False, primary_key=True, index=True
+    )
+    player_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("players.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    server_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    connected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    disconnected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    disconnect_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    player: Mapped["Player"] = relationship(
+        "Player", back_populates="sessions", lazy="raise"
+    )
 
 
 class DiagnosticHistoryRow(Base):

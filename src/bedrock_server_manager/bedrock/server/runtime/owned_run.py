@@ -354,6 +354,8 @@ class OwnedBDSRun:
                     xuid,
                     server_name=self.server.server_name,
                     seen_at=observed_at,
+                    action=action.lower(),
+                    reason="observed",
                 )
             if len(self._deltas) == self._deltas.maxlen:
                 self._fail("Player notification capacity exhausted.")
@@ -883,6 +885,8 @@ class OwnedBDSRun:
                             xuid,
                             server_name=self.server.server_name,
                             seen_at=exit_observed_at,
+                            action="disconnected",
+                            reason="server_exit",
                         )
                     except Exception:
                         logger.debug(

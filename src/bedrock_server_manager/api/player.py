@@ -18,6 +18,8 @@ from ..models.player import (
     GetAllKnownPlayersResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
+    GetPlayerHistoryRequest,
+    GetPlayerHistoryResponse,
     GetPlayerRequest,
     GetPlayerResponse,
     KnownPlayerInfo,
@@ -231,6 +233,18 @@ async def get_player(
         status="success",
         player=_enrich_player(record, by_xuid, by_name),
     )
+
+
+@api_method("get_player_history", required_scope=PluginScope.PLAYERS_READ)
+async def get_player_history(
+    request: GetPlayerHistoryRequest, *, app_context: AppContext
+) -> GetPlayerHistoryResponse:
+    """Return session history and per-server playtime totals for a player."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    history = await storage.get_player_history(request.player_id, limit=request.limit)
+    return GetPlayerHistoryResponse.model_validate({"status": "success", **history})
 
 
 @api_method("get_all_known_players", required_scope=PluginScope.PLAYERS_READ)

@@ -5611,6 +5611,98 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetPlayerHistoryRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for reading a player's session history.",
+  "properties": {
+    "limit": {
+      "default": 50,
+      "maximum": 200,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id"
+  ],
+  "title": "GetPlayerHistoryRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerHistoryResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for a player's session history and playtime totals.",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "per_server": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerPlaytime"
+      },
+      "title": "Per Server",
+      "type": "array"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "sessions": {
+      "items": {
+        "$ref": "#/$defs/PlayerSessionInfo"
+      },
+      "title": "Sessions",
+      "type": "array"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "total_playtime_seconds": {
+      "minimum": 0,
+      "title": "Total Playtime Seconds",
+      "type": "integer"
+    },
+    "total_sessions": {
+      "minimum": 0,
+      "title": "Total Sessions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id",
+    "total_sessions",
+    "total_playtime_seconds"
+  ],
+  "title": "GetPlayerHistoryResponse",
+  "type": "object"
+}
+```
+
 ## GetPlayerRequest
 
 ```json
@@ -8706,6 +8798,115 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "error"
   ],
   "title": "PlayerScanError",
+  "type": "object"
+}
+```
+
+## PlayerServerPlaytime
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Per-server playtime and session summary for a player.",
+  "properties": {
+    "last_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Seen At"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    },
+    "session_count": {
+      "minimum": 0,
+      "title": "Session Count",
+      "type": "integer"
+    },
+    "total_playtime_seconds": {
+      "minimum": 0,
+      "title": "Total Playtime Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "server_name",
+    "session_count",
+    "total_playtime_seconds"
+  ],
+  "title": "PlayerServerPlaytime",
+  "type": "object"
+}
+```
+
+## PlayerSessionInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Recorded player session entry on a Bedrock server.",
+  "properties": {
+    "connected_at": {
+      "title": "Connected At",
+      "type": "string"
+    },
+    "disconnect_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Disconnect Reason"
+    },
+    "disconnected_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Disconnected At"
+    },
+    "duration_seconds": {
+      "minimum": 0,
+      "title": "Duration Seconds",
+      "type": "integer"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "is_active": {
+      "default": false,
+      "title": "Is Active",
+      "type": "boolean"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "server_name",
+    "connected_at",
+    "duration_seconds"
+  ],
+  "title": "PlayerSessionInfo",
   "type": "object"
 }
 ```

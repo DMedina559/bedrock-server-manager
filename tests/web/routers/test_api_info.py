@@ -243,3 +243,25 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
         srv = servers_resp.json()["servers"][0]
         assert "last_player_activity_at" in srv
         assert srv["players"] == [{"name": "PrivatePlayer", "xuid": "2535400000000111"}]
+        # Regular users cannot access player history
+        assert (
+            await user_client.get(f"/api/players/{player_id}/history")
+        ).status_code == 403
+
+    # Moderators and admins can read player session history
+    app_context.player_identity_writer.submit(
+        "PrivatePlayer",
+        "2535400000000111",
+        server_name=real_bedrock_server.server_name,
+        action="connected",
+        reason="observed",
+    )
+    await app_context.player_identity_writer.flush()
+    async with request_client(mod) as mod_client:
+        hist_resp = await mod_client.get(f"/api/players/{player_id}/history?limit=10")
+        assert hist_resp.status_code == 200
+        hist = hist_resp.json()
+        assert hist["player_id"] == player_id
+        assert hist["total_sessions"] == 1
+        assert hist["sessions"][0]["server_name"] == real_bedrock_server.server_name
+        assert hist["sessions"][0]["is_active"] is True

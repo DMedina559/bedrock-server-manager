@@ -2,7 +2,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, Security
+from fastapi import APIRouter, Depends, Query, Security
 
 from ...api import player as player_api
 from ...context import AppContext
@@ -16,6 +16,8 @@ from ...models import (
     GetAllKnownPlayersResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
+    GetPlayerHistoryRequest,
+    GetPlayerHistoryResponse,
     GetPlayerRequest,
     GetPlayerResponse,
     LinkPlayerUserPayload,
@@ -162,6 +164,33 @@ async def get_single_player(
     )
     return await player_api.get_player(
         request=GetPlayerRequest(player_id=player_id), app_context=app_context
+    )
+
+
+@router.get(
+    "/api/players/{player_id}/history",
+    operation_id="get_player_history",
+    tags=["Player Management"],
+    response_model=GetPlayerHistoryResponse,
+)
+async def get_single_player_history(
+    player_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetPlayerHistoryResponse:
+    """Return session history and per-server playtime totals for a player."""
+    logger.debug(
+        "Player history requested by user '%s' for player ID %s (limit=%s).",
+        current_user.username,
+        player_id,
+        limit,
+    )
+    return await player_api.get_player_history(
+        request=GetPlayerHistoryRequest(player_id=player_id, limit=limit),
+        app_context=app_context,
     )
 
 

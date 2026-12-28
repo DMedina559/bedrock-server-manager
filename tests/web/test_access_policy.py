@@ -187,6 +187,7 @@ ROLE_BASELINE = {
     "scan_players": ["moderator", "admin"],
     "list_players": ["moderator", "admin"],
     "get_player": ["moderator", "admin"],
+    "get_player_history": ["moderator", "admin"],
     "add_players": ["moderator", "admin"],
     "update_player": ["moderator", "admin"],
     "link_player_user": ["admin"],
