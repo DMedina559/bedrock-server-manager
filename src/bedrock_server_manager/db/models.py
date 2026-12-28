@@ -117,6 +117,9 @@ class Server(Base):
         String(50), nullable=True, default="UNKNOWN"
     )
     custom: Mapped[JsonValue] = mapped_column(JSON, nullable=True, default=dict)
+    last_player_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
     bans: Mapped[list["ServerBan"]] = relationship(
         "ServerBan",
@@ -200,13 +203,18 @@ class RegistrationToken(Base):
 
 
 class Player(Base):
-    """Represent a known player.
+    """Represent a known or pending player.
 
     :ivar id: The primary key.
-
     :ivar player_name: The player's gamertag/name.
-
-    :ivar xuid: The player's unique Xbox User ID.
+    :ivar xuid: The player's unique Xbox User ID (``None`` until verified).
+    :ivar alias: Optional administrative nickname or preferred name.
+    :ivar notes: Optional plain-text administrative notes.
+    :ivar user_id: Optional linked BSM user account ID.
+    :ivar first_seen_at: UTC timestamp when the player was first observed online.
+    :ivar last_seen_at: UTC timestamp of the player's most recent observed activity.
+    :ivar last_server: Most recent server name the player was observed on.
+    :ivar custom: Plugin-extensible per-player JSON metadata.
     """
 
     __tablename__ = "players"
@@ -220,6 +228,28 @@ class Player(Base):
     xuid: Mapped[str | None] = mapped_column(
         String(20), nullable=True, unique=True, index=True
     )
+    alias: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    first_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    last_server: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
+    custom: Mapped[dict[str, JsonValue] | None] = mapped_column(
+        JSON, nullable=True, default=dict
+    )
+
+    user: Mapped["User | None"] = relationship("User", lazy="raise")
 
 
 class DiagnosticHistoryRow(Base):

@@ -23,6 +23,7 @@ class ServerUpdate(PersistentRecord):
     autostart: bool | None = None
     target_version: str | None = None
     custom: dict[str, JsonValue] | None = None
+    last_player_activity_at: str | None = None
 
 
 class UserUpdate(PersistentRecord):
