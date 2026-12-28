@@ -699,3 +699,108 @@ async def test_pending_player_auto_populates_xuid_on_first_server_join(
     assert all_players["alreadyhere"].xuid == "2535412345678888"
     assert all_players["alreadyhere"].alias == "Alex"
     assert all_players["alreadyhere"].last_server == real_bedrock_server.server_name
+
+
+async def test_stdout_gamertag_rename_updates_db_and_records_json_history(
+    app_context, real_bedrock_server, tmp_path
+):
+    import json
+    from unittest.mock import MagicMock
+
+    from bedrock_server_manager.bedrock.server.runtime.owned_run import OwnedBDSRun
+
+    await add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[
+                PlayerPayload(
+                    name="OriginalTag",
+                    xuid="2535412345670001",
+                    alias="Taylor",
+                    notes="Longtime player",
+                )
+            ]
+        ),
+        app_context=app_context,
+    )
+    original_id = (
+        (
+            await get_all_known_players(
+                GetAllKnownPlayersRequest(), app_context=app_context
+            )
+        )
+        .players[0]
+        .id
+    )
+
+    dummy_proc = MagicMock()
+    dummy_proc.returncode = None
+    dummy_proc.pid = 515151
+    log_path = tmp_path / "bds_rename.log"
+    with open(log_path, "wb") as log_file:
+        run = OwnedBDSRun(
+            real_bedrock_server,
+            dummy_proc,
+            str(log_path),
+            log_file,
+            lambda _r: None,
+        )
+        real_bedrock_server.process._process = dummy_proc
+        real_bedrock_server.process._run = run
+        try:
+            # First rename detected in stdout
+            run.feed(
+                b"[2026-12-27 14:00:00:000 INFO] "
+                b"Player connected: RenamedTagOne, xuid: 2535412345670001\n"
+            )
+            await app_context.player_identity_writer.flush()
+
+            # Casing-only change updates DB name without polluting name history
+            run.feed(
+                b"[2026-12-27 14:05:00:000 INFO] "
+                b"Player connected: renamedtagone, xuid: 2535412345670001\n"
+            )
+            await app_context.player_identity_writer.flush()
+
+            # Second real rename detected in stdout
+            run.feed(
+                b"[2026-12-27 14:10:00:000 INFO] "
+                b"Player connected: FinalGamertag, xuid: 2535412345670001\n"
+            )
+            await app_context.player_identity_writer.flush()
+        finally:
+            real_bedrock_server.process._run = None
+            real_bedrock_server.process._process = None
+
+    fetched = (
+        await get_player(
+            GetPlayerRequest(player_id=original_id), app_context=app_context
+        )
+    ).player
+    assert fetched.name == "FinalGamertag"
+    assert fetched.xuid == "2535412345670001"
+    assert fetched.alias == "Taylor"
+    assert fetched.notes == "Longtime player"
+
+    # Verify separate JSON file on disk (not DB-backed)
+    history_path = app_context.storage.player_name_history.path
+    with open(history_path, "r", encoding="utf-8") as fh:
+        raw_json = json.load(fh)
+    assert "2535412345670001" in raw_json
+    assert [e["name"] for e in raw_json["2535412345670001"]] == [
+        "renamedtagone",
+        "OriginalTag",
+    ]
+    assert [e["replaced_by"] for e in raw_json["2535412345670001"]] == [
+        "FinalGamertag",
+        "RenamedTagOne",
+    ]
+
+    # Verify exposed via get_player_history API
+    history = await get_player_history(
+        GetPlayerHistoryRequest(player_id=original_id), app_context=app_context
+    )
+    assert [e.name for e in history.name_history] == ["renamedtagone", "OriginalTag"]
+    assert [e.replaced_by for e in history.name_history] == [
+        "FinalGamertag",
+        "RenamedTagOne",
+    ]

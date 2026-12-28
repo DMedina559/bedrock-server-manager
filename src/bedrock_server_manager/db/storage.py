@@ -30,6 +30,7 @@ from ..state.changeset import ChangeSet
 from ..state.models import ServerConfigState, json_equal
 from ..state.settings import SettingsState
 from ..state.updates import UNSET, Unset
+from .player_name_history import PlayerNameHistoryStore
 from .protocols import StorageDiagnosticObserver, StorageDiagnostics
 from .repositories import (
     AuditLogRepository,
@@ -69,6 +70,7 @@ class Storage:
         self.user_repo = UserRepository()
         self.ban_repo = ServerBanRepository()
         self.player_repo = PlayerRepository()
+        self.player_name_history = PlayerNameHistoryStore(data_dir)
         self.audit_log_repo = AuditLogRepository()
         self._flush_lock = asyncio.Lock()
         self.diagnostics: StorageDiagnosticObserver | None = None
@@ -416,8 +418,14 @@ class Storage:
         self, players_data: Sequence[Mapping[str, Any]]
     ) -> tuple[list[str], list[str], dict[str, str]]:
         """Save player data via player repository and return ``(applied, skipped, conflicts)``."""
+        renames: list[dict[str, Any]] = []
         async with self.transaction() as session:
-            return await self.player_repo.save_players_detailed(session, players_data)
+            result = await self.player_repo.save_players_detailed(
+                session, players_data, renames_out=renames
+            )
+        if renames:
+            await self.player_name_history.record_renames(renames)
+        return result
 
     async def update_player(
         self,
@@ -464,9 +472,14 @@ class Storage:
 
     async def save_players(self, players_data: Sequence[Mapping[str, Any]]) -> int:
         """Save player data to the database via player repository within a transaction."""
+        renames: list[dict[str, Any]] = []
         async with self.transaction() as session:
-            res = await self.player_repo.save_players(session, players_data)
-            return int(res)
+            res = await self.player_repo.save_players(
+                session, players_data, renames_out=renames
+            )
+        if renames:
+            await self.player_name_history.record_renames(renames)
+        return int(res)
 
     async def record_player_activity_batch(
         self,
@@ -476,9 +489,12 @@ class Storage:
     ) -> dict[str, str]:
         """Persist player identity/activity updates, session transitions, and server activity."""
         updated_servers: dict[str, str] = {}
+        renames: list[dict[str, Any]] = []
         async with self.transaction() as session:
             if players_data:
-                await self.player_repo.save_players(session, players_data)
+                await self.player_repo.save_players(
+                    session, players_data, renames_out=renames
+                )
                 await session.flush()
             for event in session_events:
                 await self.player_repo.record_session_event(
@@ -496,16 +512,21 @@ class Storage:
                 )
                 if recorded is not None:
                     updated_servers[server_name] = recorded
+        if renames:
+            await self.player_name_history.record_renames(renames)
         return updated_servers
 
     async def get_player_history(
         self, player_id: int, *, limit: int = 50
     ) -> dict[str, Any]:
-        """Return session history and playtime aggregates for a player within a transaction."""
+        """Return session history, playtime aggregates, and previous gamertags for a player."""
         async with self.transaction() as session:
-            return await self.player_repo.get_player_history(
+            history = await self.player_repo.get_player_history(
                 session, player_id, limit=limit
             )
+        xuid = history.pop("xuid", None)
+        history["name_history"] = await self.player_name_history.get_history(xuid)
+        return history
 
     async def get_all_players(self) -> list[dict[str, Any]]:
         """Return all known and pending players from the database within a transaction."""

@@ -200,6 +200,14 @@ class PlayerServerPlaytime(APIResponse):
     last_seen_at: str | None = None
 
 
+class PlayerNameHistoryEntry(APIResponse):
+    """Previously observed gamertag for a player XUID."""
+
+    name: str
+    replaced_by: str
+    changed_at: str
+
+
 class GetPlayerHistoryRequest(APIRequest):
     """Request model for reading a player's session history."""
 
@@ -208,13 +216,14 @@ class GetPlayerHistoryRequest(APIRequest):
 
 
 class GetPlayerHistoryResponse(SuccessResponse):
-    """Response model for a player's session history and playtime totals."""
+    """Response model for a player's session history, playtime totals, and past gamertags."""
 
     player_id: int
     total_sessions: int = Field(ge=0)
     total_playtime_seconds: int = Field(ge=0)
     per_server: list[PlayerServerPlaytime] = Field(default_factory=list)
     sessions: list[PlayerSessionInfo] = Field(default_factory=list)
+    name_history: list[PlayerNameHistoryEntry] = Field(default_factory=list)
 
 
 class GetAllKnownPlayersRequest(APIRequest):
@@ -308,6 +317,7 @@ __all__ = [
     "GetPlayerResponse",
     "PlayerSessionInfo",
     "PlayerServerPlaytime",
+    "PlayerNameHistoryEntry",
     "GetPlayerHistoryRequest",
     "GetPlayerHistoryResponse",
     "GetAllKnownPlayersRequest",

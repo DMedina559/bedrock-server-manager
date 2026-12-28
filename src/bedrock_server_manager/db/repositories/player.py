@@ -209,6 +209,8 @@ class PlayerRepository:
         self,
         session: AsyncSession,
         players_data: Sequence[Mapping[str, Any]],
+        *,
+        renames_out: Optional[List[Dict[str, Any]]] = None,
     ) -> tuple[List[str], List[str], Dict[str, str]]:
         """Save, update, or reconcile player records and return ``(applied, skipped, conflicts)``."""
         if not isinstance(players_data, list):
@@ -367,9 +369,22 @@ class PlayerRepository:
                 if player is not None:
                     changed = False
                     if player.player_name != name:
-                        old_lower = (
-                            player.player_name.lower() if player.player_name else None
-                        )
+                        old_name = player.player_name or ""
+                        old_lower = old_name.lower() if old_name else None
+                        if (
+                            renames_out is not None
+                            and old_name
+                            and old_lower != name_lower
+                        ):
+                            renames_out.append(
+                                {
+                                    "xuid": xuid,
+                                    "old_name": old_name,
+                                    "new_name": name,
+                                    "changed_at": entry["seen_at"]
+                                    or datetime.now(timezone.utc),
+                                }
+                            )
                         if (
                             old_lower
                             and existing_by_name_lower.get(old_lower) is player
@@ -423,10 +438,16 @@ class PlayerRepository:
         return applied, skipped, conflicts
 
     async def save_players(
-        self, session: AsyncSession, players_data: Sequence[Mapping[str, Any]]
+        self,
+        session: AsyncSession,
+        players_data: Sequence[Mapping[str, Any]],
+        *,
+        renames_out: Optional[List[Dict[str, Any]]] = None,
     ) -> int:
         """Save or update player records in the database."""
-        applied, _, _ = await self.save_players_detailed(session, players_data)
+        applied, _, _ = await self.save_players_detailed(
+            session, players_data, renames_out=renames_out
+        )
         return len(applied)
 
     async def upsert_player_alias(
@@ -732,10 +753,12 @@ class PlayerRepository:
         :raises ResourceNotFoundError: If no player matches ``player_id``.
         """
         player_res = await session.execute(
-            select(Player.id).where(Player.id == player_id)
+            select(Player.id, Player.xuid).where(Player.id == player_id)
         )
-        if player_res.scalar_one_or_none() is None:
+        player_row = player_res.first()
+        if player_row is None:
             raise ResourceNotFoundError(f"Player with ID '{player_id}' not found.")
+        player_xuid = str(player_row.xuid) if player_row.xuid else None
 
         rows_res = await session.execute(
             select(PlayerSession)
@@ -796,6 +819,7 @@ class PlayerRepository:
         )
         return {
             "player_id": player_id,
+            "xuid": player_xuid,
             "total_sessions": len(rows),
             "total_playtime_seconds": total_playtime_seconds,
             "per_server": per_server,

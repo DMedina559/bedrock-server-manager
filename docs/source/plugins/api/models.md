@@ -5644,7 +5644,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
-  "description": "Response model for a player's session history and playtime totals.",
+  "description": "Response model for a player's session history, playtime totals, and past gamertags.",
   "properties": {
     "message": {
       "anyOf": [
@@ -5657,6 +5657,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Message"
+    },
+    "name_history": {
+      "items": {
+        "$ref": "#/$defs/PlayerNameHistoryEntry"
+      },
+      "title": "Name History",
+      "type": "array"
     },
     "per_server": {
       "items": {
@@ -8579,6 +8586,36 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "xuid"
   ],
   "title": "PlayerInfo",
+  "type": "object"
+}
+```
+
+## PlayerNameHistoryEntry
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Previously observed gamertag for a player XUID.",
+  "properties": {
+    "changed_at": {
+      "title": "Changed At",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "replaced_by": {
+      "title": "Replaced By",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "replaced_by",
+    "changed_at"
+  ],
+  "title": "PlayerNameHistoryEntry",
   "type": "object"
 }
 ```
