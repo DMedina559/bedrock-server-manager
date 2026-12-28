@@ -501,10 +501,12 @@ class OwnedBDSRun:
                 if (
                     self._deltas or self.players != published_players
                 ) and self.server.identity_writer is not None:
-                    try:
-                        await self.server.identity_writer.flush()
-                    except Exception:
-                        pass
+                    flush = getattr(self.server.identity_writer, "flush", None)
+                    if callable(flush):
+                        try:
+                            await asyncio.wait_for(flush(), timeout=2.0)
+                        except Exception:
+                            pass
                 while self._deltas:
                     delta = self._deltas[0]
                     if events is not None and events.accepting:

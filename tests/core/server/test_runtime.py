@@ -15,6 +15,9 @@ from bedrock_server_manager.bedrock.server.runtime import (
     PlayerIdentityWriter,
     validate_command,
 )
+from bedrock_server_manager.bedrock.server.runtime.identity_writer import (
+    PendingPlayerActivity,
+)
 from bedrock_server_manager.error import SendCommandError, ServerProcessError
 from bedrock_server_manager.events.operations import OperationService
 from bedrock_server_manager.state.models import RuntimeState
@@ -81,7 +84,9 @@ async def test_parser_orders_presence_waits_and_complete_save_frames(tmp_path):
     run = make_run(tmp_path)
     identities = []
     run.server.identity_writer = SimpleNamespace(
-        submit=lambda name, xuid: identities.append((name, xuid))
+        submit=lambda name, xuid, **kwargs: identities.append(
+            (name, xuid, kwargs.get("action"))
+        )
     )
     try:
         waiter = run.watch("Player connected")
@@ -90,7 +95,10 @@ async def test_parser_orders_presence_waits_and_complete_save_frames(tmp_path):
         run.feed(b"\n[INFO] Player disconnected: Test, xuid: 12\n")
         assert (await waiter).sequence == 1
         assert not run.players
-        assert identities == [("Test", "12")]
+        assert identities == [
+            ("Test", "12", "connected"),
+            ("Test", "12", "disconnected"),
+        ]
         future = asyncio.get_running_loop().create_future()
         run._save_future = future
         run.feed(b"Data saved. Files are now ready to be copied.\nworld/db/one:1, wor")
@@ -150,24 +158,25 @@ async def test_wait_cancellation_exit_and_generation_boundaries(tmp_path):
 async def test_identity_worker_retains_uncommitted_batch_and_newer_names():
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def save(batch):
+    async def save(players_batch, server_batch, session_batch):
         entered.set()
         await release.wait()
+        return {}
 
-    storage = SimpleNamespace(save_players=AsyncMock(side_effect=save))
+    storage = SimpleNamespace(record_player_activity_batch=AsyncMock(side_effect=save))
     writer = PlayerIdentityWriter(storage)
-    writer.pending["12"] = "Before"
+    writer.pending["12"] = PendingPlayerActivity(name="Before")
     task = asyncio.create_task(writer.flush())
-    await entered.wait()
-    writer.pending["12"] = "After"
+    await asyncio.wait_for(entered.wait(), 2)
+    writer.pending["12"] = PendingPlayerActivity(name="After")
     release.set()
     await task
-    assert writer.pending == {"12": "After"}
-    storage.save_players = AsyncMock(side_effect=OSError("disk full"))
+    assert writer.pending == {"12": PendingPlayerActivity(name="After")}
+    storage.record_player_activity_batch = AsyncMock(side_effect=OSError("disk full"))
     with pytest.raises(OSError):
         await writer.flush()
-    assert writer.pending == {"12": "After"}
-    storage.save_players = AsyncMock(return_value=1)
+    assert writer.pending == {"12": PendingPlayerActivity(name="After")}
+    storage.record_player_activity_batch = AsyncMock(return_value={})
     await writer.shutdown()
     assert not writer.pending
 
@@ -300,7 +309,7 @@ async def test_stop_escalation_keeps_reader_alive_and_finishes_cleanup(
 async def test_reducer_failure_still_drains_pipe_during_controlled_stop(tmp_path):
     server = make_server()
 
-    def unavailable(*args):
+    def unavailable(*args, **kwargs):
         raise RuntimeError("identity capacity")
 
     server.identity_writer = SimpleNamespace(submit=unavailable)
