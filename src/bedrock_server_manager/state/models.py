@@ -35,6 +35,7 @@ class ServerConfigState(PersistentRecord):
     autostart: bool = False
     target_version: str = "UNKNOWN"
     custom: Dict[str, JsonValue] = Field(default_factory=dict)
+    last_player_activity_at: Optional[str] = None
 
 
 @dataclass

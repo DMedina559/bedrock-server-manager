@@ -232,7 +232,11 @@ class ServerPermissions:
             ) from e
         try:
             known_players = list(await storage.get_all_players())
-            player_map = {p["xuid"]: p["name"] for p in known_players}
+            player_map = {
+                str(p["xuid"]): str(p["name"])
+                for p in known_players
+                if p.get("xuid") and p.get("name")
+            }
         except Exception as e:
             log_operation_error(
                 self.logger,

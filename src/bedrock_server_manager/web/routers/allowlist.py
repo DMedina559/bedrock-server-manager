@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, Security, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Security, status
 
 from ...api import allowlist as allowlist_api
 from ...context import AppContext
@@ -31,6 +31,7 @@ router = APIRouter(tags=["Server Access"])
 )
 async def post_allowlist(
     payload: AllowlistAddPayload,
+    request: Request,
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.ALLOWLIST_MANAGE]
     ),
@@ -38,6 +39,18 @@ async def post_allowlist(
     app_context: AppContext = Depends(get_app_context),
 ) -> AddToAllowlistResponse:
     identity = current_user.username
+    has_alias_input = any(
+        player.alias is not None and player.alias.strip() for player in payload.players
+    )
+    if has_alias_input:
+        authorization = getattr(request.state, "authorization", None)
+        if authorization is not None and not authorization.allows(
+            Permission.PLAYERS_MANAGE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Saving player aliases requires players:manage permission.",
+            )
     logger.info(
         "Allowlist update requested for server '%s' by user '%s' (%s entries).",
         server_name,

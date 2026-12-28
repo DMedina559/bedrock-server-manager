@@ -32,6 +32,7 @@ class BanInfo(APIResponse):
     xuid: str
     reason: str | None = None
     banned_at: str | None = None
+    alias: str | None = None
 
 
 class BanPlayerPayload(APIRequest):

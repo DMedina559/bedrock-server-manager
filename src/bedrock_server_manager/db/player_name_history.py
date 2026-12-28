@@ -1,0 +1,176 @@
+"""File-backed store for historical player gamertags keyed by XUID."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import tempfile
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from typing import Any
+
+from ..foundation.concurrency import run_in_thread
+
+logger = logging.getLogger(__name__)
+
+MAX_NAME_HISTORY_PER_PLAYER = 50
+NAME_HISTORY_FILENAME = "player_name_history.json"
+
+
+class PlayerNameHistoryStore:
+    """Persist previous gamertags per XUID in a standalone JSON file.
+
+    Entries are stored newest-first under each XUID and bounded to
+    :data:`MAX_NAME_HISTORY_PER_PLAYER` records per player. Read/write errors
+    are logged and degraded gracefully so player tracking never fails on disk
+    issues.
+    """
+
+    def __init__(self, data_dir: str) -> None:
+        self._path = os.path.join(data_dir, NAME_HISTORY_FILENAME)
+        self._lock = asyncio.Lock()
+
+    @property
+    def path(self) -> str:
+        """Return the path of the JSON history file."""
+        return self._path
+
+    def _read_sync(self) -> dict[str, list[dict[str, str]]]:
+        if not os.path.isfile(self._path):
+            return {}
+        try:
+            with open(self._path, "r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "Could not read player name history file '%s': %s", self._path, error
+            )
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        cleaned: dict[str, list[dict[str, str]]] = {}
+        for xuid, entries in raw.items():
+            if not isinstance(xuid, str) or not isinstance(entries, list):
+                continue
+            valid_entries: list[dict[str, str]] = []
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                old_name = item.get("name")
+                replaced_by = item.get("replaced_by")
+                changed_at = item.get("changed_at")
+                if (
+                    isinstance(old_name, str)
+                    and old_name.strip()
+                    and isinstance(replaced_by, str)
+                    and replaced_by.strip()
+                    and isinstance(changed_at, str)
+                    and changed_at.strip()
+                ):
+                    valid_entries.append(
+                        {
+                            "name": old_name.strip(),
+                            "replaced_by": replaced_by.strip(),
+                            "changed_at": changed_at.strip(),
+                        }
+                    )
+            if valid_entries:
+                cleaned[xuid] = valid_entries[:MAX_NAME_HISTORY_PER_PLAYER]
+        return cleaned
+
+    def _write_sync(self, data: dict[str, list[dict[str, str]]]) -> None:
+        parent = os.path.dirname(self._path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".player_name_history.",
+            suffix=".tmp",
+            dir=parent or ".",
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, self._path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    async def record_renames(self, renames: Sequence[dict[str, Any]]) -> None:
+        """Append one or more ``(xuid, old_name, new_name, changed_at)`` renames."""
+        pending: list[tuple[str, str, str, str]] = []
+        for item in renames:
+            xuid = str(item.get("xuid") or "").strip()
+            old_name = str(item.get("old_name") or "").strip()
+            new_name = str(item.get("new_name") or "").strip()
+            if not xuid or not old_name or not new_name:
+                continue
+            if old_name.lower() == new_name.lower():
+                continue
+            raw_changed = item.get("changed_at")
+            if isinstance(raw_changed, datetime):
+                ts = (
+                    raw_changed.replace(tzinfo=timezone.utc)
+                    if raw_changed.tzinfo is None
+                    else raw_changed.astimezone(timezone.utc)
+                ).isoformat()
+            elif isinstance(raw_changed, str) and raw_changed.strip():
+                ts = raw_changed.strip()
+            else:
+                ts = datetime.now(timezone.utc).isoformat()
+            pending.append((xuid, old_name, new_name, ts))
+
+        if not pending:
+            return
+
+        async with self._lock:
+
+            def _apply() -> None:
+                data = self._read_sync()
+                changed = False
+                for xuid, old_name, new_name, ts in pending:
+                    entries = data.setdefault(xuid, [])
+                    if (
+                        entries
+                        and entries[0]["name"] == old_name
+                        and entries[0]["replaced_by"] == new_name
+                    ):
+                        continue
+                    entries.insert(
+                        0,
+                        {
+                            "name": old_name,
+                            "replaced_by": new_name,
+                            "changed_at": ts,
+                        },
+                    )
+                    if len(entries) > MAX_NAME_HISTORY_PER_PLAYER:
+                        del entries[MAX_NAME_HISTORY_PER_PLAYER:]
+                    changed = True
+                if changed:
+                    self._write_sync(data)
+
+            try:
+                await run_in_thread(_apply)
+            except OSError as error:
+                logger.warning(
+                    "Could not write player name history file '%s': %s",
+                    self._path,
+                    error,
+                )
+
+    async def get_history(self, xuid: str | None) -> list[dict[str, str]]:
+        """Return recorded previous gamertags for ``xuid`` (newest first)."""
+        clean_xuid = (xuid or "").strip()
+        if not clean_xuid:
+            return []
+        async with self._lock:
+            data = await run_in_thread(self._read_sync)
+            return list(data.get(clean_xuid, []))

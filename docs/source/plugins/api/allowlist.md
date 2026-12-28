@@ -43,7 +43,7 @@ await self.api.allowlist.get_allowlist(request: bedrock_server_manager.models.al
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Return the current allowlist for a given server.
+- **Description:** Return the current allowlist for a given server enriched with player aliases.
 
 - **Required Permission:** `allowlist:read`
 

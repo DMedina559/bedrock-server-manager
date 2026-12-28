@@ -32,6 +32,7 @@ class PlayerPermission(APIResponse):
     xuid: str
     name: str
     permission_level: str
+    alias: str | None = None
 
 
 class PlayerPermissionPayload(APIRequest):

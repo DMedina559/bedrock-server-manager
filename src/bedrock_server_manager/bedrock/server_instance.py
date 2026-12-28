@@ -162,6 +162,11 @@ class BedrockServer(ServerResources):
     async def get_summary_info(self) -> SummaryRecord:
         status = await self.get_status()
         runtime = self._runtime_state.get_server_runtime(self.server_name)
+        last_player_activity_at = (
+            self.configuration.snapshot().last_player_activity_at
+            if self.state is not None
+            else None
+        )
         return SummaryRecord(
             name=self.server_name,
             status=status,
@@ -172,4 +177,5 @@ class BedrockServer(ServerResources):
                 PlayerRecord(name=player.name, xuid=player.xuid)
                 for player in runtime.players
             ],
+            last_player_activity_at=last_player_activity_at,
         )

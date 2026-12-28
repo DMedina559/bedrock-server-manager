@@ -29,6 +29,7 @@ class SummaryRecord(PersistentRecord):
     version: str
     player_count: int = Field(ge=0)
     players: list[PlayerRecord]
+    last_player_activity_at: str | None = None
 
 
 class ProcessRecord(PersistentRecord):

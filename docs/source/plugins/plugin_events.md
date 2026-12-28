@@ -345,14 +345,14 @@ async def some_function(self, request, result, **kwargs):
 
 
 ## `after_player_update`
-**Description:** Triggered after 'update_player'. Updates an existing player's gamertag and/or XUID in the database.
+**Description:** Triggered after 'update_player'. Updates an existing player's gamertag, XUID, alias, and/or notes.
 - **Cancellable:** No
-- **Identity Keys (for re-entrancy):** `current_xuid`
+- **Identity Keys (for re-entrancy):** `player_id`
 
 ### Listener Signature:
 ```python
 @app_event("after_player_update")
-async def some_function(self, request, name, xuid, current_xuid, result, **kwargs):
+async def some_function(self, request, name, xuid, alias, notes, player_id, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -360,9 +360,34 @@ async def some_function(self, request, name, xuid, current_xuid, result, **kwarg
 |----------|------|
 | `request` | `UpdatePlayerRequest` |
 | `name` | `str` |
-| `xuid` | `str` |
-| `current_xuid` | `str` |
+| `xuid` | `str | None` |
+| `alias` | `str | None` |
+| `notes` | `str | None` |
+| `player_id` | `int` |
 | `result` | `UpdatePlayerResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_user_link`
+**Description:** Triggered after 'link_player_user'. Link or unlink a BSM user account on an existing player.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `player_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_user_link")
+async def some_function(self, request, user_id, player_id, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `LinkPlayerUserRequest` |
+| `user_id` | `int | None` |
+| `player_id` | `int` |
+| `result` | `LinkPlayerUserResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -390,20 +415,20 @@ async def some_function(self, request, players, result, **kwargs):
 
 
 ## `after_players_remove`
-**Description:** Triggered after 'remove_players'. Removes one or more players from the central player database by XUID.
+**Description:** Triggered after 'remove_players'. Removes one or more players from the central player database by ID.
 - **Cancellable:** No
 
 ### Listener Signature:
 ```python
 @app_event("after_players_remove")
-async def some_function(self, request, players, result, **kwargs):
+async def some_function(self, request, player_ids, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `RemovePlayersRequest` |
-| `players` | `list[str]` |
+| `player_ids` | `list[int]` |
 | `result` | `RemovePlayersResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1341,14 +1366,14 @@ async def some_function(self, request, event, **kwargs):
 
 
 ## `before_player_update`
-**Description:** Triggered before 'update_player'. Updates an existing player's gamertag and/or XUID in the database.
+**Description:** Triggered before 'update_player'. Updates an existing player's gamertag, XUID, alias, and/or notes.
 - **Cancellable:** Yes (`event.cancel()`)
-- **Identity Keys (for re-entrancy):** `current_xuid`
+- **Identity Keys (for re-entrancy):** `player_id`
 
 ### Listener Signature:
 ```python
 @app_event("before_player_update")
-async def some_function(self, request, name, xuid, current_xuid, event, **kwargs):
+async def some_function(self, request, name, xuid, alias, notes, player_id, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1356,8 +1381,33 @@ async def some_function(self, request, name, xuid, current_xuid, event, **kwargs
 |----------|------|
 | `request` | `UpdatePlayerRequest` |
 | `name` | `str` |
-| `xuid` | `str` |
-| `current_xuid` | `str` |
+| `xuid` | `str | None` |
+| `alias` | `str | None` |
+| `notes` | `str | None` |
+| `player_id` | `int` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_player_user_link`
+**Description:** Triggered before 'link_player_user'. Link or unlink a BSM user account on an existing player.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `player_id`
+
+### Listener Signature:
+```python
+@app_event("before_player_user_link")
+async def some_function(self, request, user_id, player_id, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `LinkPlayerUserRequest` |
+| `user_id` | `int | None` |
+| `player_id` | `int` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1386,20 +1436,20 @@ async def some_function(self, request, players, event, **kwargs):
 
 
 ## `before_players_remove`
-**Description:** Triggered before 'remove_players'. Removes one or more players from the central player database by XUID.
+**Description:** Triggered before 'remove_players'. Removes one or more players from the central player database by ID.
 - **Cancellable:** Yes (`event.cancel()`)
 
 ### Listener Signature:
 ```python
 @app_event("before_players_remove")
-async def some_function(self, request, players, event, **kwargs):
+async def some_function(self, request, player_ids, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `RemovePlayersRequest` |
-| `players` | `list[str]` |
+| `player_ids` | `list[int]` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
