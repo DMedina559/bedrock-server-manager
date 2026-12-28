@@ -7,14 +7,14 @@ The BSM Marketplace lets administrators connect plugin and theme catalogs (local
 ## Quick Start (Web UI)
 
 1. Open **Global → BSM Marketplace** in the navigation sidebar.
-   - On first use, BSM automatically registers the built-in **BSM Marketplace** catalog (`DMedina559/bsm-market`) so you can browse and install plugins and themes right away. The default source cannot be deleted or retargeted, but can be disabled and re-enabled at any time from **Manage Sources** (or via `PATCH /api/marketplace/sources/{source_id}`). To disable automatic seeding on fresh installs, set `marketplace.seed_default_source` to `false`.
+   - On first use, BSM automatically registers the built-in **BSM Marketplace** catalog (`DMedina559/bsm-market`) so you can browse and install plugins and themes right away. The default source cannot be deleted or retargeted, but can be disabled and re-enabled at any time from **Manage Sources** (or via `PATCH /api/v1/marketplace/sources/{source_id}`). To disable automatic seeding on fresh installs, set `marketplace.seed_default_source` to `false`.
 2. (Optional) Click **Manage Sources → Add Source** to connect additional catalogs.
 3. Pick a source type (`Local Directory`, `GitHub Repository`, or `HTTP/HTTPS Catalog`), enter its location, and save.
    - BSM validates and fetches the catalog before persisting the source (unless `sync_immediately` is disabled).
 4. Browse the **Plugins**, **Themes**, **Installed**, and **Updates** tabs.
 5. Click **Install** (or **Upgrade** / **Reinstall**) on any item.
    - For plugins, you can optionally toggle **Enable after install** to load the plugin immediately.
-   - Installed themes appear immediately under **Appearance** (`GET /api/themes`).
+   - Installed themes appear immediately under **Appearance** (`GET /api/v1/themes`).
 
 ---
 
@@ -82,6 +82,7 @@ Duplicate `(kind, id)` entries within a source are deduplicated (first entry win
 | `author` | No | `string` | Author name or GitHub owner. |
 | `sha256` | No | `string` | 64-char hex SHA-256 digest (optional `sha256:` prefix). Verified before installation when provided. |
 | `min_bsm_version` | No | `string` | Minimum compatible BSM version. Blocks install unless `force: true` is passed. |
+| `plugin_api_version` | No | `string` | PEP 440 Plugin SDK compatibility specifier (e.g. `">=1.0,<2.0"`). Evaluated against core `PLUGIN_API_VERSION` in the catalog (`api_compatibility`: `"compatible"`, `"incompatible"`, or `"unknown"` when omitted) and enforced before download/installation. |
 | `ref` | No | `string` | Optional Git ref, tag, or commit SHA used for artifact fetching and update detection. |
 | `permissions` | No | `string[]` | Declared plugin permission scopes displayed on the marketplace card. |
 | `license` | No | `string` | SPDX identifier or license name (e.g. `"MIT"`). |
@@ -109,6 +110,7 @@ Duplicate `(kind, id)` entries within a source are deduplicated (first entry win
       "artifact_type": "py",
       "sha256": "<64-char-hex-digest>",
       "min_bsm_version": "4.2.0",
+      "plugin_api_version": ">=1.0,<2.0",
       "permissions": ["servers:read"],
       "license": "MIT",
       "license_url": "https://opensource.org/licenses/MIT",
@@ -142,31 +144,31 @@ Marketplace operations use dedicated `marketplace:*` permissions for source/cata
 
 | Endpoint | Operation ID | Required Permission |
 | --- | --- | --- |
-| `GET /api/marketplace/sources` | `list_marketplace_sources` | `marketplace:read` |
-| `GET /api/marketplace/catalog` | `get_marketplace_catalog` | `marketplace:read` |
-| `POST /api/marketplace/sources` | `create_marketplace_source` | `marketplace:manage` |
-| `PATCH /api/marketplace/sources/{source_id}` | `update_marketplace_source` | `marketplace:manage` |
-| `POST /api/marketplace/sources/sync` | `sync_all_marketplace_sources` | `marketplace:manage` |
-| `POST /api/marketplace/sources/{source_id}/sync` | `sync_marketplace_source` | `marketplace:manage` |
-| `DELETE /api/marketplace/sources/{source_id}` | `delete_marketplace_source` | `marketplace:delete` |
-| `POST /api/marketplace/install` | `install_marketplace_item` | `plugins:manage` (`kind="plugin"`) or `themes:manage` (`kind="theme"`) |
-| `POST /api/marketplace/{item_id}/upgrade` | `upgrade_marketplace_item` | `plugins:manage` (`kind="plugin"`) or `themes:manage` (`kind="theme"`) |
+| `GET /api/v1/marketplace/sources` | `list_marketplace_sources` | `marketplace:read` |
+| `GET /api/v1/marketplace/catalog` | `get_marketplace_catalog` | `marketplace:read` |
+| `POST /api/v1/marketplace/sources` | `create_marketplace_source` | `marketplace:manage` |
+| `PATCH /api/v1/marketplace/sources/{source_id}` | `update_marketplace_source` | `marketplace:manage` |
+| `POST /api/v1/marketplace/sources/sync` | `sync_all_marketplace_sources` | `marketplace:manage` |
+| `POST /api/v1/marketplace/sources/{source_id}/sync` | `sync_marketplace_source` | `marketplace:manage` |
+| `DELETE /api/v1/marketplace/sources/{source_id}` | `delete_marketplace_source` | `marketplace:delete` |
+| `POST /api/v1/marketplace/install` | `install_marketplace_item` | `plugins:manage` (`kind="plugin"`) or `themes:manage` (`kind="theme"`) |
+| `POST /api/v1/marketplace/{item_id}/upgrade` | `upgrade_marketplace_item` | `plugins:manage` (`kind="plugin"`) or `themes:manage` (`kind="theme"`) |
 
-Related destructive endpoints outside `/api/marketplace/*`:
-- `DELETE /api/plugins/{plugin_name}` requires `plugins:delete` (and additionally `credentials:delete` when `purge_credentials=true`).
-- `DELETE /api/themes/{theme_name}` requires `themes:delete`.
+Related destructive endpoints outside `/api/v1/marketplace/*`:
+- `DELETE /api/v1/plugins/{plugin_name}` requires `plugins:delete` (and additionally `credentials:delete` when `purge_credentials=true`).
+- `DELETE /api/v1/themes/{theme_name}` requires `themes:delete`.
 
 ---
 
 ## Provenance, Upgrades & Caching
 
-- **Catalog cache**: Cached in SQLite (`marketplace_sources.cached_catalog`) with a default 15-minute TTL. Browsing `/api/marketplace/catalog` lazily refreshes stale enabled sources concurrently (up to 4 in flight) with per-source locking to coalesce duplicate refreshes.
-- **Internet connectivity pre-check**: Before contacting remote `github` or public `http_catalog` sources, BSM runs the same internet connectivity check used for Bedrock downloads (`check_internet_connectivity`). Explicit remote source creation (with `sync_immediately`), single-source sync, and remote installs fail fast with HTTP `503` when offline. Batch syncs (`POST /api/marketplace/sources/sync`) and lazy catalog refreshes check connectivity once, record `last_error` on remote sources, and continue serving cached catalogs as well as `local` and LAN (`allow_insecure: true`) sources without failing.
+- **Catalog cache**: Cached in SQLite (`marketplace_sources.cached_catalog`) with a default 15-minute TTL. Browsing `/api/v1/marketplace/catalog` lazily refreshes stale enabled sources concurrently (up to 4 in flight) with per-source locking to coalesce duplicate refreshes.
+- **Internet connectivity pre-check**: Before contacting remote `github` or public `http_catalog` sources, BSM runs the same internet connectivity check used for Bedrock downloads (`check_internet_connectivity`). Explicit remote source creation (with `sync_immediately`), single-source sync, and remote installs fail fast with HTTP `503` when offline. Batch syncs (`POST /api/v1/marketplace/sources/sync`) and lazy catalog refreshes check connectivity once, record `last_error` on remote sources, and continue serving cached catalogs as well as `local` and LAN (`allow_insecure: true`) sources without failing.
 - **Installation provenance**: Successful installs and upgrades record `source_id`, `source_name`, `source_plugin_id`, `installed_version`, `installed_ref`, and `sha256` in `marketplace_installations` (themes are keyed as `theme:<name>`).
 - **Lifecycle sync**:
   - Renaming a source automatically propagates the new `source_name` to tracked installations.
   - Deleting a plugin or theme removes its provenance record.
-  - Manually uploading a plugin (`POST /api/plugins/upload?overwrite=true`) or theme (`POST /api/themes/upload?overwrite=true`) clears stale marketplace provenance so the UI never reports outdated hashes or versions.
+  - Manually uploading a plugin (`POST /api/v1/plugins/upload?overwrite=true`) or theme (`POST /api/v1/themes/upload?overwrite=true`) clears stale marketplace provenance so the UI never reports outdated hashes or versions.
 - **Scheduled refresh**: BSM registers the built-in `system:sync_marketplace_sources` scheduler task (`{"force": false}`). If any enabled source fails to sync, the scheduled run reports an error so administrators can inspect `last_error` in **Manage Sources**.
 
 ---
@@ -187,4 +189,5 @@ Related destructive endpoints outside `/api/marketplace/*`:
 - **GitHub rate limits (`403`)**: Add a read-only GitHub Personal Access Token to the source to raise the API rate limit from 60 to 5,000 requests/hour.
 - **SHA-256 mismatch (`400`)**: The artifact changed after `catalog.json` was generated. Regenerate hashes in the catalog (e.g. `python3 scripts/sync_catalog.py` in `bsm-market`) and re-sync the source.
 - **Incompatible BSM version (`400`)**: Upgrade BSM or pass `force: true` (**Install Anyway** / **Upgrade Anyway**) to override `min_bsm_version`.
+- **Incompatible Plugin API (`400`)**: The plugin declares a `plugin_api_version` specifier incompatible with core's `PLUGIN_API_VERSION`. `force: true` does not bypass Plugin API incompatibility; update BSM or install a plugin release matching the active Plugin API.
 - **Ambiguous item ID (`400`)**: When a source contains both a plugin and a theme with the same `id`, pass `"kind": "plugin"` or `"kind": "theme"` explicitly.

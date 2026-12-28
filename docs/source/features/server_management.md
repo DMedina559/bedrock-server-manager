@@ -44,9 +44,9 @@ Confirm the intended player and optionally record a reason for the ban.
 
 Resource readings describe the running process. Logs help distinguish a process crash from a network problem or a rejected command:
 
-- **Server console logs (`servers:logs`):** View live and recent output for a specific server on its monitor page or via `GET /api/logs/history?topic=server_log:<server_name>` and the `server_log:<server_name>` WebSocket topic, and browse, search, or download active and historical server `.log` files via `/api/logs/files` (`scope=server`).
-- **Application logs (`application:logs`):** Administrators can inspect BSM's own application logs via `GET /api/logs/history?topic=app_log`, the `app_log` WebSocket topic, browse/filter structured entries (by level, logger, server tag, time range, or search text) and download active/historical/rotated `.log` files via `/api/logs/files` (`scope=app`), or view/filter locally with `bedrock-server-manager logs --app`.
-- **Delete a server (`servers:delete`):** Permanently removes a server installation and its server-specific configuration (`DELETE /api/server/{server_name}/delete`). Because deletion is irreversible, interactive user sessions require recent authentication step-up verification (`X-BSM-Recent-Auth: required`); integration tokens granted `servers:delete` may also call it.
+- **Server console logs (`servers:logs`):** View live and recent output for a specific server on its monitor page or via `GET /api/v1/logs/history?topic=server_log:<server_name>` and the `server_log:<server_name>` WebSocket topic, and browse, search, or download active and historical server `.log` files via `/api/v1/logs/files` (`scope=server`).
+- **Application logs (`application:logs`):** Administrators can inspect BSM's own application logs via `GET /api/v1/logs/history?topic=app_log`, the `app_log` WebSocket topic, browse/filter structured entries (by level, logger, server tag, time range, or search text) and download active/historical/rotated `.log` files via `/api/v1/logs/files` (`scope=app`), or view/filter locally with `bedrock-server-manager logs --app`.
+- **Delete a server (`servers:delete`):** Permanently removes a server installation and its server-specific configuration (`DELETE /api/v1/server/{server_name}/delete`). Because deletion is irreversible, interactive user sessions require recent authentication step-up verification (`X-BSM-Recent-Auth: required`); integration tokens granted `servers:delete` may also call it.
 
 Review enabled autostart/update plugins before scheduling restarts, and create backups before maintenance that replaces data.
 
@@ -78,7 +78,7 @@ fresh verified stopped decision, including when orphan adoption is disabled.
 
 ## Process inspection and live output waits
 
-`GET /api/server/{server_name}/process` returns process ownership, generation,
+`GET /api/v1/server/{server_name}/process` returns process ownership, generation,
 readiness, and command availability. Its dedicated response groups output pressure
 and errors under `output`, ban enforcement under `bans`, and exit evidence under
 `exit`. It requires `servers:inspect` and access to that server. The server summary

@@ -1,10 +1,10 @@
 # Real-time WebSockets and log streaming
 
-BSM exposes a single multiplexed WebSocket endpoint at `/ws` for live server telemetry, application metrics, health/diagnostics snapshots, log streaming, background task progress, and event notifications.
+BSM exposes a single multiplexed WebSocket endpoint at `/api/v1/ws` for live server telemetry, application metrics, health/diagnostics snapshots, log streaming, background task progress, and event notifications.
 
 ## Connecting and authenticating
 
-1. Open a WebSocket connection to `ws://<host>:<port>/ws` (or `wss://<host>/ws` behind TLS).
+1. Open a WebSocket connection to `ws://<host>:<port>/api/v1/ws` (or `wss://<host>/api/v1/ws` behind TLS). Clients can discover the active WebSocket URL via `GET /api/versions`.
 2. Authenticate on the **first message** within **5 seconds** of connecting (otherwise the connection is closed with code `1008`):
    - **Bearer / integration token (`bsm_it_...`):**
      ```json
@@ -51,9 +51,9 @@ To avoid unnecessary traffic over idle connections:
 - **Initial snapshot on subscribe:** Subscribing directly to `application-metrics`, `resource-monitor:<server_name>`, `health`/`application-health`, `diagnostics`, or `diagnostics:summary` immediately sends the latest sample/snapshot to that subscriber.
 - **Unchanged-broadcast suppression:** Subsequent broadcasts are emitted only when the normalized payload changes (excluding volatile fields such as `timestamp`, `epoch`, `revision`, `uptime_seconds`, `loop_lag_ms`, and observation ages; per-server `cpu_percent` and `memory_mb` are rounded to 1 decimal place), or on a health transition. Periodic no-op heartbeat broadcasts are suppressed.
 
-### Log history over HTTP (`GET /api/logs/history`)
+### Log history over HTTP (`GET /api/v1/logs/history`)
 
-Before or alongside subscribing to `server_log:<server_name>` or `app_log`, clients can paginate backward through the active log file using `GET /api/logs/history`:
+Before or alongside subscribing to `server_log:<server_name>` or `app_log`, clients can paginate backward through the active log file using `GET /api/v1/logs/history`:
 
 - **Query parameters:**
   - `topic` (**required**): `server_log:<server_name>` (requires `servers:logs` on `<server_name>`) or `app_log` / `app_logs` (requires `application:logs`).
@@ -63,7 +63,7 @@ Before or alongside subscribing to `server_log:<server_name>` or `app_log`, clie
 
 ```sh
 curl -H "Authorization: Bearer bsm_it_your_token" \
-  "http://127.0.0.1:11325/api/logs/history?topic=server_log:survival"
+  "http://127.0.0.1:11325/api/v1/logs/history?topic=server_log:survival"
 ```
 
 ### Control frames and connection lifecycle
@@ -79,7 +79,7 @@ When an account's permissions, credentials, or session validity change while con
 
 ## Request / response data providers
 
-Clients can query registered real-time data providers over `/ws` using `action: "request"` (or `"request_data"`):
+Clients can query registered real-time data providers over `/api/v1/ws` using `action: "request"` (or `"request_data"`):
 
 ```json
 {
@@ -157,6 +157,6 @@ state service. Arbitrary plugin WebSocket payloads and log streams are unchanged
 
 ## Application performance metrics
 
-Clients with `runtime:metrics` can read `GET /api/metrics` (`get_application_metrics`) or (for unrestricted accounts) subscribe directly to `application-metrics`. The core application sampler publishes `resource_update` frames with a `MetricsSample` in `data`, including its `epoch` and `revision`. HTTP returns `status`, `latest`, `history`, `interval_seconds`, `history_limit`, `epoch`, and `revision` using the same samples.
+Clients with `runtime:metrics` can read `GET /api/v1/metrics` (`get_application_metrics`) or (for unrestricted accounts) subscribe directly to `application-metrics`. The core application sampler publishes `resource_update` frames with a `MetricsSample` in `data`, including its `epoch` and `revision`. HTTP returns `status`, `latest`, `history`, `interval_seconds`, `history_limit`, `epoch`, and `revision` using the same samples.
 
 Samples are collected at `monitoring.app_metrics_interval_sec` (default `3` seconds, configurable `1`–`3600`). The application keeps the latest 180 samples in memory; history resets on restart. Application CPU is process CPU and can exceed 100% across cores. Memory is measured in MiB (displayed as MB in the UI); host memory and host I/O describe the whole machine. Network and disk rates use KiB/s. First-sample rates and inaccessible measurements are `null` rather than fabricated zeros. Event-loop delay measures how late the sampler resumes after its scheduled sleep, not request latency.

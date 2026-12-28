@@ -50,7 +50,7 @@ Check versions in the environment actually used by the service:
 python -m pip show bedrock-server-manager bsm-frontend bsm-api-client bsm-cli
 ```
 
-A 404 can mean the running backend predates an endpoint or the proxy sent it to another application. Compare `/api/openapi.json` with the intended backend version; restart the service after upgrading its environment. Authentication failures normally use 401 or 403 and require a different fix.
+A 404 can mean the running backend predates an endpoint, serves a different API version, or the proxy sent it to another application. Inspect `GET /api/versions` and compare `/api/v1/openapi.json` with the intended backend version; restart the service after upgrading its environment. Authentication failures normally use 401 or 403 and require a different fix.
 
 Bundled themes are served under `/app/assets/css/themes/`; custom themes use `/themes/`. Check package contents, the requested URL and ingress/proxy routing when assets return 404. A browser refresh does not install a corrected frontend package.
 

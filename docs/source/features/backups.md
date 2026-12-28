@@ -82,7 +82,7 @@ to recover the manager installation.
 
 1. Open the server's **Backups** page.
 2. Choose a content mode and encryption. In selected mode, check the components
-   to include. For a full-directory capture, stop Minecraft first or enable **Stop and restart server** (`stop_start_server: true` on `POST /api/server/{server_name}/backup/action`, which stops a running server before capture and restarts it afterward even if capture fails).
+   to include. For a full-directory capture, stop Minecraft first or enable **Stop and restart server** (`stop_start_server: true` on `POST /api/v1/server/{server_name}/backup/action`, which stops a running server before capture and restarts it afterward even if capture fails).
 3. Select **Create backup**.
 4. Wait for completion and check verification and destination-copy results.
 5. Download the archive or confirm that a copy exists outside the BSM host.

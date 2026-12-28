@@ -7,7 +7,7 @@ authentication still looks up the account and its current role. These endpoint
 scopes do **not** restrict an individual JWT. Selecting scopes in Swagger does
 not mint a restricted token.
 
-`GET /api/account` includes a sorted `permissions` field alongside `server_access`
+`GET /api/v1/account` includes a sorted `permissions` field alongside `server_access`
 and `server_permissions`. User-list responses retain their existing
 shape. Permissions describe static capabilities; task ownership, application-log
 restrictions, local readiness checks and shutdown credentials still apply.
@@ -80,7 +80,7 @@ This does not change trusted in-process Python plugin access.
 
 ## Logout
 
-`POST /auth/logout` revokes the current login session and closes its live
+`POST /api/v1/auth/logout` revokes the current login session and closes its live
 connections. Cookie mode also clears its cookie. Refreshing a JWT retains its
 session ID and original
 absolute deadline. Swagger's local authorization clear only forgets its bearer.
@@ -120,11 +120,11 @@ rejected. Database migration creates the session and MFA records automatically.
 
 ## Named integration credentials
 
-`POST /api/account/tokens` issues a named bearer credential, returned once as
+`POST /api/v1/account/tokens` issues a named bearer credential, returned once as
 `token`. Supply `name`, explicit `permissions`, optional immutable `server_ids`,
-and `expires_in_days` (1–365, default 30). `GET /api/account/tokens` returns only
-metadata; `DELETE /api/account/tokens/{token_id}` revokes it. Admins can list or
-revoke another account's credentials through `/api/access/users/{user_id}/tokens`.
+and `expires_in_days` (1–365, default 30). `GET /api/v1/account/tokens` returns only
+metadata; `DELETE /api/v1/account/tokens/{token_id}` revokes it. Admins can list or
+revoke another account's credentials through `/api/v1/access/users/{user_id}/tokens`.
 There are at most 100 live credentials per account. Only a SHA-256 digest is
 stored; the random secret is never stored, logged, or placed in task records.
 Last-use timestamps are updated at most once per minute.
@@ -148,15 +148,15 @@ Named integration credentials (`bsm_it_...`) are designed specifically for headl
 Pass the integration credential in the standard `Authorization` header:
 
 ```bash
-curl -X POST http://localhost:11325/api/server/Survival/start \
+curl -X POST http://localhost:11325/api/v1/server/Survival/start \
   -H "Authorization: Bearer bsm_it_your_token_here"
 ```
 
-Integration credentials grant access to all core REST APIs and any custom endpoints registered by plugins via `router` or `routers`, subject to the permissions configured on the token.
+Integration credentials grant access to all core REST APIs and any custom endpoints registered by plugins via `router` or `routers` (mounted under `/api/v1/ext/{plugin_id}/...`), subject to the permissions configured on the token.
 
-#### 2. WebSocket authentication (`/ws`)
+#### 2. WebSocket authentication (`/api/v1/ws`)
 
-Connect to the WebSocket endpoint at `/ws` and send an authentication frame within 5 seconds of opening the socket:
+Connect to the WebSocket endpoint at `/api/v1/ws` and send an authentication frame within 5 seconds of opening the socket:
 
 ```json
 {
@@ -215,11 +215,11 @@ When the client is done or the server is ready, unsubscribe or close the socket:
 ## Assigned servers
 
 Existing accounts keep access to all servers allowed by their role. Admins can
-use `PUT /api/access/users/{user_id}/servers` to replace an account's assignments
+use `PUT /api/v1/access/users/{user_id}/servers` to replace an account's assignments
 with `{ "mode": "assigned", "grants": [{ "server_id": "...", "permissions":
 ["servers:read"] }] }`. `mode: all` restores the role's ordinary server access.
-`GET` reads assignments. `GET /api/access/servers` lists visible immutable IDs
-and effective capabilities; `GET /api/access/policy` supplies the catalog and
+`GET` reads assignments. `GET /api/v1/access/servers` lists visible immutable IDs
+and effective capabilities; `GET /api/v1/access/policy` supplies the catalog and
 role ceilings. Every server grant must include `servers:read`.
 
 Assignments narrow access; they never elevate a role. Use moderator or user
@@ -237,7 +237,7 @@ account grants or credentials; those reside in the application database.
 
 ## Changes, tasks, and sockets
 
-`GET /api/account` includes `policy_revision`, `server_access`, effective
+`GET /api/v1/account` includes `policy_revision`, `server_access`, effective
 `server_permissions` keyed by immutable ID, and the current `credential_id` when
 applicable. Responses expose `X-BSM-Policy-Revision` through CORS. Policy revision
 changes invalidate frontend account caches and reload the live API explorer.
@@ -258,7 +258,7 @@ permissions and explicitly authorize each resource in collection endpoints.
 
 
 Integration credentials can be rotated with
-`POST /api/account/tokens/{token_id}/rotate`. Rotation atomically revokes the old
+`POST /api/v1/account/tokens/{token_id}/rotate`. Rotation atomically revokes the old
 secret and returns its replacement once, preserving the original absolute expiry
 and permission/resource ceilings. Bulk integration revocation is an explicit,
 separate action from signing out logins.
@@ -456,7 +456,7 @@ new hash; notifications follow the commit. This policy does not assume every
 SQLite transaction is an exclusive write lock or promise a fixed millisecond
 transaction budget.
 
-`GET /audit-log/list` keeps its JSON array response and adds optional `limit`
+`GET /api/v1/audit-log/list` keeps its JSON array response and adds optional `limit`
 (1–500, default 100) and `offset` (nonnegative, default 0). Ordering is timestamp,
 then ID, descending. Continue paging to access older permanent audit records;
 retention does not delete them. New entries can shift offsets between requests.
@@ -518,7 +518,7 @@ passkey grants; accounts and passwords remain intact.
 
 ## Access previews, retention, and execution boundaries
 
-`POST /api/account/tokens/preview` accepts the same body as credential creation.
+`POST /api/v1/account/tokens/preview` accepts the same body as credential creation.
 It returns `requested_permissions`, `effective_permissions`,
 `unavailable_permissions`, `server_permissions` keyed by immutable server ID,
 and `policy_revision`. It creates no credential. The preview applies the current
@@ -527,7 +527,7 @@ It can explain an unavailable permission that creation would reject. A preview
 is advisory; creation and every authenticated request still enforce current access.
 
 Administrators can preview proposed assignments with
-`POST /api/access/users/{user_id}/servers/preview`, using the same body as the
+`POST /api/v1/access/users/{user_id}/servers/preview`, using the same body as the
 assignment update. This shows which proposed grants the target role can actually
 exercise. Saving a grant never raises the account's role ceiling.
 
@@ -611,7 +611,7 @@ Remembered-device events refresh account security views and have fixed, non-secr
 notification messages. Revocation records contain the affected device ID/mode and
 count; replacement records identify replaced grants. SDK/CLI requests have distinct
 client hints, which are descriptive metadata and never proof of hardware identity.
-Trusted devices can be inspected and revoked via `GET/DELETE /api/account/security/trusted-devices` (or `bsm-cli api call list_trusted_devices` / `revoke_trusted_devices`) independently of login sessions. CLI setup stores the new account label;
+Trusted devices can be inspected and revoked via `GET/DELETE /api/v1/account/security/trusted-devices` (or `bsm-cli api call list_trusted_devices` / `revoke_trusted_devices`) independently of login sessions. CLI setup stores the new account label;
 remembering reauthentication resolves the authenticated account before saving the
 proof. Environment credential overrides do not implicitly reuse a saved owner's
 remembered proof. The frontend offers a fresh-authenticator choice for deliberate
@@ -655,23 +655,23 @@ HTTP settings reads/forms never expose either field.
 
 ### WebAuthn passkeys
 
-Accounts can register up to 20 active WebAuthn passkeys (`POST /api/account/security/passkeys/register/options`
-and `POST /api/account/security/passkeys/register/verify`) after recent step-up
+Accounts can register up to 20 active WebAuthn passkeys (`POST /api/v1/account/security/passkeys/register/options`
+and `POST /api/v1/account/security/passkeys/register/verify`) after recent step-up
 verification. Passkeys support:
 
-- **Passwordless sign-in** (`POST /auth/passkey/options` and `POST /auth/passkey/verify`,
+- **Passwordless sign-in** (`POST /api/v1/auth/passkey/options` and `POST /api/v1/auth/passkey/verify`,
   operation IDs `begin_passkey_login` and `complete_passkey_login`) with
   `userVerification="required"`, satisfying both primary and second-factor
   requirements (including `security.require_admin_mfa`) when the authenticator
   asserts `UV`.
-- **Step-up reauthentication** (`POST /api/account/security/passkeys/verify/options`
-  and `POST /api/account/security/passkeys/verify`, operation IDs
+- **Step-up reauthentication** (`POST /api/v1/account/security/passkeys/verify/options`
+  and `POST /api/v1/account/security/passkeys/verify`, operation IDs
   `begin_passkey_step_up` and `verify_account_security_passkey`) for five-minute
   sensitive account/admin operations.
 - **Self-service and admin management**: users can list (`list_passkeys`), rename
   (`rename_passkey`), and revoke (`revoke_passkey`) their own passkeys;
   administrators can inspect another user's passkeys (`list_account_passkeys` at
-  `GET /api/access/users/{user_id}/passkeys`) and clear them as part of
+  `GET /api/v1/access/users/{user_id}/passkeys`) and clear them as part of
   `reset_account_mfa`.
 
 Settings authorization follows the setting's storage scope, including fields

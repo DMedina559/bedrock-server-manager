@@ -25,5 +25,5 @@ wrapped.
 
 Each session keeps its active log file plus up to four 10 MiB rotated files;
 startup retains five sessions. The web log viewer streams the latest 64 KiB and
-fetches earlier pages through ``GET /api/logs/history?topic=app_log`` or
+fetches earlier pages through ``GET /api/v1/logs/history?topic=app_log`` or
 ``topic=server_log:<name>`` using ``before`` and ``file_id`` cursors.

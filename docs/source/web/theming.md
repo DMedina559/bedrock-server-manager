@@ -113,13 +113,13 @@ Place a CSS file in the backend's `themes` directory under your application data
 
 For example, `my-theme.css` uses the theme identifier `my-theme`. Prefer a simple filename and avoid the built-in identifiers listed above, because the frontend loads those identifiers from its bundled stylesheets.
 
-The backend lists discovered identifiers through `GET /api/themes` and serves the stylesheet at `/themes/my-theme.css`. Administrators can also upload or delete custom CSS themes directly via `POST /api/themes/upload`, `DELETE /api/themes/{theme_name}`, the Appearance settings page, or `bsm-cli theme`.
+The backend lists discovered identifiers through `GET /api/v1/themes` and serves the stylesheet at `/themes/my-theme.css`. Administrators can also upload or delete custom CSS themes directly via `POST /api/v1/themes/upload`, `DELETE /api/v1/themes/{theme_name}`, the Appearance settings page, or `bsm-cli theme`.
 
-Selecting the theme saves its identifier through `POST /api/account/theme`.
+Selecting the theme saves its identifier through `POST /api/v1/account/theme`.
 
 ### Custom background panorama
 
-To replace the default background panorama across the Web UI, place an image named `panorama.jpeg`, `panorama.jpg`, `panorama.png`, or `panorama.webp` directly in the **configuration directory** (`<config_dir>/panorama.<ext>`). BSM serves the custom image at `GET /api/panorama` (falling back to `/image/panorama.png` when no custom file is present). Users can toggle **Panorama** and adjust **Panorama visibility** in **Appearance**.
+To replace the default background panorama across the Web UI, place an image named `panorama.jpeg`, `panorama.jpg`, `panorama.png`, or `panorama.webp` directly in the **configuration directory** (`<config_dir>/panorama.<ext>`). BSM serves the custom image at `GET /api/v1/panorama` (falling back to `/image/panorama.png` when no custom file is present). Users can toggle **Panorama** and adjust **Panorama visibility** in **Appearance**.
 
 ## Writing a CSS theme
 
@@ -289,7 +289,7 @@ Check text contrast, focus visibility, error states, light and dark modes, both 
 
 | Symptom | What to check |
 | --- | --- |
-| A custom theme does not appear. | Confirm the backend lists its filename without `.css` in `/api/themes`, then reload Appearance. |
+| A custom theme does not appear. | Confirm the backend lists its filename without `.css` in `/api/v1/themes`, then reload Appearance. |
 | A selected stylesheet fails to load. | Check that `/themes/NAME.css` returns CSS and that its name matches the listed identifier. |
 | Colors stay unchanged. | Turn off the personal palette override and check that your CSS selectors match the selected theme. |
 | Light mode overrides custom colors. | Define mode-specific selectors as shown above, or explicitly define fixed colors for every mode. |

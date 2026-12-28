@@ -9060,11 +9060,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   "additionalProperties": false,
   "properties": {
     "api_compatibility": {
-      "default": "compatible",
+      "default": "unknown",
       "enum": [
         "compatible",
         "legacy_deprecated",
-        "incompatible"
+        "incompatible",
+        "unknown"
       ],
       "title": "Api Compatibility",
       "type": "string"

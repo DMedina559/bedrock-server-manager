@@ -28,25 +28,25 @@ All routes below require `diagnostics:read` (granted to `admin` by default, or v
 
 | Route | Operation ID | Purpose |
 |---|---|---|
-| `GET /api/diagnostics` | `get_application_diagnostics` | Current observations across all 11 built-in subsystems (`runtime`, `state`, `storage`, `events`, `transport`, `plugins`, `tasks`, `processes`, `metrics`, `backups`, `scheduler`) plus enabled plugin providers |
-| `GET /api/diagnostics/{subsystem}` | `get_subsystem_diagnostics` | One subsystem (e.g., `events`, `storage`, or `plugin:<plugin_name>:<name>`) |
-| `GET /api/diagnostics/activity` | `get_diagnostic_activity` | Global active/recent events and operations, plus listener configuration |
-| `GET /api/diagnostics/history` | `get_diagnostic_history` | Retained sanitized failure and lifecycle records |
-| `GET /api/diagnostics/runs` | `get_diagnostic_runs` | Retained records grouped by application instance |
-| `GET /api/diagnostics/trace/{correlation_id}` | `get_diagnostic_trace` | Correlated live events, tasks, and retained records |
-| `GET /api/diagnostics/report` | `get_diagnostic_report` | Current observations and bounded history for a support report |
-| `POST /api/diagnostics/compare` | `compare_diagnostic_snapshots` | Compare two diagnostic snapshots and return up to 200 metadata deltas |
-| `GET /api/events` | `list_application_events` | Public event contract catalog and payload schemas |
-| `GET /api/events/activity` | `get_event_activity` | Active and recent event emissions and listener delivery stats (`EventActivityQuery`) |
+| `GET /api/v1/diagnostics` | `get_application_diagnostics` | Current observations across all 11 built-in subsystems (`runtime`, `state`, `storage`, `events`, `transport`, `plugins`, `tasks`, `processes`, `metrics`, `backups`, `scheduler`) plus enabled plugin providers |
+| `GET /api/v1/diagnostics/{subsystem}` | `get_subsystem_diagnostics` | One subsystem (e.g., `events`, `storage`, or `plugin:<plugin_name>:<name>`) |
+| `GET /api/v1/diagnostics/activity` | `get_diagnostic_activity` | Global active/recent events and operations, plus listener configuration |
+| `GET /api/v1/diagnostics/history` | `get_diagnostic_history` | Retained sanitized failure and lifecycle records |
+| `GET /api/v1/diagnostics/runs` | `get_diagnostic_runs` | Retained records grouped by application instance |
+| `GET /api/v1/diagnostics/trace/{correlation_id}` | `get_diagnostic_trace` | Correlated live events, tasks, and retained records |
+| `GET /api/v1/diagnostics/report` | `get_diagnostic_report` | Current observations and bounded history for a support report |
+| `POST /api/v1/diagnostics/compare` | `compare_diagnostic_snapshots` | Compare two diagnostic snapshots and return up to 200 metadata deltas |
+| `GET /api/v1/events` | `list_application_events` | Public event contract catalog and payload schemas |
+| `GET /api/v1/events/activity` | `get_event_activity` | Active and recent event emissions and listener delivery stats (`EventActivityQuery`) |
 
 ```sh
 # Fetch current diagnostics snapshot or download a support report
-curl -H "Authorization: Bearer bsm_it_your_token" http://127.0.0.1:11325/api/diagnostics
+curl -H "Authorization: Bearer bsm_it_your_token" http://127.0.0.1:11325/api/v1/diagnostics
 curl -H "Authorization: Bearer bsm_it_your_token" -o bsm-report.json \
-  http://127.0.0.1:11325/api/diagnostics/report
+  http://127.0.0.1:11325/api/v1/diagnostics/report
 ```
 
-History accepts `limit` (1–200), `subsystem`, `instance_id`, `correlation_id`, `owner`, `code`, `outcome`, and `operation_id`. Results are newest first. Pass `next_cursor` as `cursor` to continue without duplicating records with equal timestamps; `truncated` indicates more matching records. Runs summarize retained records, not complete process lifetimes. A missing closing record does not prove that an instance crashed. The event catalog and filtered event details remain available through `/api/events` and `/api/events/activity`.
+History accepts `limit` (1–200), `subsystem`, `instance_id`, `correlation_id`, `owner`, `code`, `outcome`, and `operation_id`. Results are newest first. Pass `next_cursor` as `cursor` to continue without duplicating records with equal timestamps; `truncated` indicates more matching records. Runs summarize retained records, not complete process lifetimes. A missing closing record does not prove that an instance crashed. The event catalog and filtered event details remain available through `/api/v1/events` and `/api/v1/events/activity`.
 
 The summary separates readiness from overall diagnostic health and provides findings with suggested actions. Reports include an ID, generation time, backend/frontend/Python versions, operating system, database dialect, and schema revision. The report endpoint supplies a download filename.
 
@@ -87,7 +87,7 @@ Event observations limit both record counts and nested listener/failure/delivery
 
 ## Compare snapshots
 
-`POST /api/diagnostics/compare` (`compare_diagnostic_snapshots`) accepts `{"before": <snapshot>, "after": <snapshot>}` and returns up to 200 metadata changes (`diagnostics:read` required). Save the original JSON snapshots to compare observations later.
+`POST /api/v1/diagnostics/compare` (`compare_diagnostic_snapshots`) accepts `{"before": <snapshot>, "after": <snapshot>}` and returns up to 200 metadata changes (`diagnostics:read` required). Save the original JSON snapshots to compare observations later.
 
 Comparisons include subsystem health, numeric observations, and plugin status/generation changes. Numeric deltas require snapshots from the same instance in chronological order. Counter decreases and instance changes are marked as resets instead of negative activity. Gauge decreases can still have valid negative deltas. Comparisons are observations, not an atomic transaction history.
 
@@ -106,7 +106,7 @@ Periodic observations expose `periodic_status` (`disabled`, `not_started`, `runn
 
 ## Global event and operation activity
 
-`GET /api/diagnostics/activity` reads activity across every execution chain in the
+`GET /api/v1/diagnostics/activity` reads activity across every execution chain in the
 current application instance. No correlation ID is required. Optional filters are
 `name` (event name), `source`, `owner`, `server_name`, `phase`, `status` (event
 status), `operation_name`, `operation_id`, `sequence_id`, and `correlation_id`.
