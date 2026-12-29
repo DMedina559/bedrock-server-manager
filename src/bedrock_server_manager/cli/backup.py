@@ -284,7 +284,11 @@ def _interactive_restore(config_dir: str, data_dir: str, db_url: str) -> None:
         ).ask()
         if not recovery_key:
             return
-        hdr, manifest = inspect_app_backup(selected, recovery_key=recovery_key)
+        try:
+            hdr, manifest = inspect_app_backup(selected, recovery_key=recovery_key)
+        except ApplicationBackupError as error:
+            click.secho(f"\nUnable to open backup archive: {error}", fg="red")
+            return
 
     _display_manifest(hdr, manifest, selected)
 
@@ -350,7 +354,11 @@ def _interactive_inspect(config_dir: str, data_dir: str) -> None:
         ).ask()
         if not recovery_key:
             return
-        hdr, manifest = inspect_app_backup(selected, recovery_key=recovery_key)
+        try:
+            hdr, manifest = inspect_app_backup(selected, recovery_key=recovery_key)
+        except ApplicationBackupError as error:
+            click.secho(f"\nUnable to open backup archive: {error}", fg="red")
+            return
 
     _display_manifest(hdr, manifest, selected)
 

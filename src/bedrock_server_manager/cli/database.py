@@ -281,12 +281,7 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database downgrade")
     db = _ensure_db(app_context)
-    alembic_ini_path = files("bedrock_server_manager").joinpath("db/alembic.ini")
-    alembic_cfg = Config(str(alembic_ini_path))
-    alembic_cfg.set_main_option("skip_logging_config", "true")
-
     sync_db_url = db._get_sync_db_url()
-    alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url.replace("%", "%%"))
 
     click.secho(
         "WARNING: Downgrading the database can lead to data loss.",
@@ -310,8 +305,10 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
                 Path(backup_dir) / f"db_backup_pre_downgrade_{timestamp}.sqlite3"
             )
             try:
-                with sqlite3.connect(db_path) as src_conn:
-                    with sqlite3.connect(backup_path) as dst_conn:
+                from contextlib import closing
+
+                with closing(sqlite3.connect(db_path)) as src_conn:
+                    with closing(sqlite3.connect(backup_path)) as dst_conn:
                         src_conn.backup(dst_conn)
                 if os.name != "nt":
                     os.chmod(backup_path, 0o600)
@@ -331,7 +328,14 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
                 Path(backup_dir) / f"db_backup_pre_downgrade_{timestamp}.json"
             )
             try:
-                run_async(backup_database(db, backup_path))
+
+                async def _backup_and_close() -> None:
+                    try:
+                        await backup_database(db, backup_path)
+                    finally:
+                        await db.shutdown()
+
+                run_async(_backup_and_close())
                 click.secho(f"Database backed up to {backup_path}", fg="green")
             except Exception as e:
                 click.secho(f"Failed to create database backup: {e}", fg="red")
