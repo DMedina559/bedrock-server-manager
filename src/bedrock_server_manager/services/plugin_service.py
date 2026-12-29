@@ -251,6 +251,7 @@ class PluginService:
                     self.state.plugins.publish(plugin)
                     if candidate is not None:
                         candidate.clear_dirty()
+                        candidate._locks = self.state.settings._locks
                         self.state.settings = candidate
         return plugin
 
@@ -304,7 +305,12 @@ class PluginService:
 
         def mutate(candidate):
             values = candidate.get("plugin_settings", {})
-            values[plugin_name] = self.get_settings(plugin_name)
+            existing_plugin_settings = values.get(plugin_name)
+            values[plugin_name] = (
+                dict(existing_plugin_settings)
+                if isinstance(existing_plugin_settings, dict)
+                else self.get_settings(plugin_name)
+            )
             current = values[plugin_name]
             for part in parts[:-1]:
                 child = current.setdefault(part, {})

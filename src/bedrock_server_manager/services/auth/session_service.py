@@ -228,8 +228,10 @@ class SessionService:
             try:
                 await task
             except asyncio.CancelledError:
-                pass
-            self._maintenance_task = None
+                if not task.done():
+                    raise
+            finally:
+                self._maintenance_task = None
 
     async def _maintain(self):
         while True:
