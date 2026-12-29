@@ -434,6 +434,17 @@ class PluginManager:
                 await asyncio.gather(*tasks, return_exceptions=True)
             self.plugin_tasks.clear()
 
+    def accepts_owned_work(self, plugin_name: str) -> bool:
+        """Reject new scheduler work while the owning plugin is stopping."""
+        return not self._shutdown_started and plugin_name not in self._unloading
+
+    @property
+    def has_pending_plugin_tasks(self) -> bool:
+        """Retain application dependencies until owned tasks have drained."""
+        return any(
+            not task.done() for tasks in self.plugin_tasks.values() for task in tasks
+        )
+
     @property
     def has_pending_lifespans(self) -> bool:
         """Keep resource dependencies alive until router cleanup actually exits."""
@@ -1319,7 +1330,6 @@ class PluginManager:
                         tasks_to_await.append(task)
                     except Exception:
                         pass
-            self.plugin_tasks.clear()
 
             # Ensure only tasks belonging to the current running event loop are gathered
             if tasks_to_await:
@@ -1339,6 +1349,7 @@ class PluginManager:
                     # No active running loop, tasks are already cancelled
                     pass
 
+            self.plugin_tasks.clear()
             for owner in list(self._runtime_records):
                 self.events.remove_owner(f"plugin:{owner}")
             self._discovered_classes.clear()

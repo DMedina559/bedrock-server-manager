@@ -140,6 +140,11 @@ class AppContext:
             raise RuntimeError(
                 "Cannot reload while plugin router work is still running."
             )
+        if (
+            self._plugin_manager is not None
+            and self._plugin_manager.has_pending_plugin_tasks
+        ):
+            raise RuntimeError("Cannot reload while plugin tasks are still running.")
         if self._diagnostics is not None and self._diagnostics.has_pending_providers:
             raise RuntimeError(
                 "Cannot reload while diagnostic providers are still running."
@@ -656,6 +661,10 @@ class AppContext:
             started is None or "plugins" in started
         ):
             await stop("unload plugins", self._plugin_manager.shutdown)
+            if self._plugin_manager.has_pending_plugin_tasks:
+                self.lifecycle_phase = LifecyclePhase.FAILED
+                errors.append(RuntimeError("Plugin tasks are still draining."))
+                raise ExceptionGroup("Application shutdown failed", errors)
             if self._plugin_manager.has_pending_lifespans:
                 self.lifecycle_phase = LifecyclePhase.FAILED
                 errors.append(

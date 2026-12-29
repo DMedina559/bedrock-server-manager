@@ -374,7 +374,11 @@ class TargetAdapterRegistry:
             if manager is not None and adapter.owner.startswith("plugin:")
             else []
         )
-        if manager is not None and plugin_name in manager._unloading:
+        if (
+            manager is not None
+            and adapter.owner.startswith("plugin:")
+            and not manager.accepts_owned_work(plugin_name)
+        ):
             raise RuntimeError("Target adapter owner is unloading")
         task = asyncio.create_task(
             call(*args), name=f"target-adapter:{adapter.resource_type}"
@@ -397,7 +401,11 @@ class TargetAdapterRegistry:
             result = task.result()
             if self.get(adapter.resource_type) is not adapter:
                 raise RuntimeError("Target adapter is no longer active")
-            if manager is not None and plugin_name in manager._unloading:
+            if (
+                manager is not None
+                and adapter.owner.startswith("plugin:")
+                and not manager.accepts_owned_work(plugin_name)
+            ):
                 raise RuntimeError("Target adapter owner is unloading")
             return result
         except BaseException:

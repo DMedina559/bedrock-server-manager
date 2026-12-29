@@ -626,7 +626,7 @@ class Scheduler:
         )
         if definition.owner.startswith("plugin:") and self.context is not None:
             self.context.events.check_owner(definition.owner, definition.generation)
-            if manager and plugin_name in manager._unloading:
+            if manager and not manager.accepts_owned_work(plugin_name):
                 raise RuntimeError("Scheduled task owner is unloading")
         added = current is not None and current not in plugin_tasks
         if added and current is not None:
@@ -713,9 +713,8 @@ class Scheduler:
         if definition.owner.startswith("plugin:") and self.context is not None:
             self.context.events.check_owner(definition.owner, definition.generation)
             manager = self.context._plugin_manager
-            if (
-                manager
-                and definition.owner.removeprefix("plugin:") in manager._unloading
+            if manager and not manager.accepts_owned_work(
+                definition.owner.removeprefix("plugin:")
             ):
                 raise RuntimeError("Scheduled task owner is unloading")
 
