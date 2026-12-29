@@ -111,7 +111,7 @@ async def test_scheduler_management_explicitly_delegates_application_jobs(
     response = await admin_auth_client.put(
         path,
         headers=headers,
-        json={"task": "world:reset", "server_name": name, "enabled": False},
+        json={"task": "world:reset", "targets": {"servers": [name]}, "enabled": False},
     )
     assert response.status_code == 200, response.text
     snapshot = await app_context.scheduler.snapshot()

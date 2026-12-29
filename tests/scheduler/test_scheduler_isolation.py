@@ -19,12 +19,11 @@ def test_scheduler_engine_occurrences_and_signature_are_deterministic() -> None:
         "time": "04:30",
         "timezone": "UTC",
         "weekdays": [0, 1, 2, 3, 4, 5, 6],
-        "stagger_minutes": 15,
-        "catch_up_minutes": 60,
+        "catch_up": True,
     }
     moment = datetime(2026, 12, 26, 5, 0, tzinfo=timezone.utc)
-    slots_a = occurrences(config, "srv-alpha", moment)
-    slots_b = occurrences(config, "srv-alpha", moment)
+    slots_a = occurrences(config, moment)
+    slots_b = occurrences(config, moment)
     assert slots_a == slots_b
     assert len(slots_a) > 0
     assert signature(config) == signature(dict(config))
@@ -36,8 +35,7 @@ def test_scheduler_runner_candidate_respects_active_lease() -> None:
         "time": "04:00",
         "timezone": "UTC",
         "weekdays": [0, 1, 2, 3, 4, 5, 6],
-        "stagger_minutes": 0,
-        "catch_up_minutes": 120,
+        "catch_up": True,
     }
     now = datetime(2026, 12, 26, 4, 15, tzinfo=timezone.utc)
     record = activation(config, moment=now - timedelta(hours=2))
@@ -64,7 +62,11 @@ async def test_scheduler_service_accepts_injected_repository_without_app_context
             return [
                 (
                     "sched-1",
-                    {"server_name": "srv-1", "task": "demo:task", "enabled": True},
+                    {
+                        "targets": {"servers": ["srv-1"]},
+                        "task": "demo:task",
+                        "enabled": True,
+                    },
                     {"status": "waiting"},
                 )
             ]

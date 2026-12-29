@@ -30,7 +30,8 @@ async def test_session_manager_uses_migrated_schema(db):
             "servers",
             "alembic_version",
             "schedules",
-            "schedule_runs",
+            "execution_groups",
+            "target_executions",
         }.issubset(tables)
 
 
@@ -347,8 +348,14 @@ def test_baseline_4_0_to_head_and_base_round_trip(tmp_path):
                 and fk.get("options", {}).get("ondelete") == "SET NULL"
                 for fk in audit_fks
             )
-            sched_indexes = {idx["name"] for idx in insp.get_indexes("schedule_runs")}
-            assert "ix_schedule_runs_schedule_started_run" in sched_indexes
+            group_indexes = {
+                idx["name"] for idx in insp.get_indexes("execution_groups")
+            }
+            assert "ix_execution_groups_schedule_created_group" in group_indexes
+            target_indexes = {
+                idx["name"] for idx in insp.get_indexes("target_executions")
+            }
+            assert "ix_target_executions_group_seq" in target_indexes
 
             command.downgrade(config, "base")
             remaining = set(inspect(connection).get_table_names()) - {"alembic_version"}
