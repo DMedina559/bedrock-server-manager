@@ -4,7 +4,6 @@ Main entry point for the Bedrock Server Manager command-line interface.
 """
 
 import asyncio
-import atexit
 import logging
 import sys
 
@@ -107,16 +106,17 @@ def create_cli_app():
                     log_level=log_level,
                 )
 
-                def shutdown_cli_app(context: AppContext):
-                    """Run cleanup hooks on CLI exit."""
+                @ctx.call_on_close
+                def shutdown_cli_app():
+                    """Clean up before Click releases command-owned resources."""
                     logger.debug("Running CLI app shutdown hooks...")
-                    if context._diagnostics is not None:
-                        asyncio.run(context._diagnostics.close())
-                    if context._db is not None:
-                        context._db.close()
+                    try:
+                        if app_context._diagnostics is not None:
+                            asyncio.run(app_context._diagnostics.close())
+                    finally:
+                        if app_context._db is not None:
+                            app_context._db.close()
                     logger.debug("CLI app shutdown hooks complete.")
-
-                atexit.register(shutdown_cli_app, app_context)
 
                 if load:
                     asyncio.run(app_context.load())
