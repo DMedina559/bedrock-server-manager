@@ -12,16 +12,34 @@ from uuid import uuid4
 
 from ..error import UserInputError
 from ..foundation.serialization import to_plain_json_data
+from .engine import signature
 from .tasks import TaskDefinition
 
 
-def build_idempotency_key(slot: str, target_key: str) -> str:
-    """Build a deterministic, MariaDB/SQLite index-safe idempotency key."""
+def _canonical_json(payload: dict[str, Any]) -> str:
+    """Serialize ``payload`` deterministically so types and delimiters never collide."""
+    return json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+
+
+def build_idempotency_key(
+    slot: str,
+    target_key: str,
+    *,
+    target_payload: dict[str, Any] | None = None,
+) -> str:
+    """Build a deterministic, collision-free, index-safe idempotency key."""
+    if target_payload is not None:
+        digest = hashlib.sha256(_canonical_json(target_payload).encode()).hexdigest()[
+            :32
+        ]
+        return f"{slot[:220]}:{digest}"
     raw = f"{slot}:{target_key}"
     if len(raw) <= 255:
         return raw
-    digest = hashlib.sha256(raw.encode()).hexdigest()[:24]
-    return f"{slot[:200]}:{digest}"
+    digest = hashlib.sha256(raw.encode()).hexdigest()[:32]
+    return f"{slot[:220]}:{digest}"
 
 
 def build_target_key(target_payload: dict[str, Any] | None) -> str:
@@ -30,10 +48,14 @@ def build_target_key(target_payload: dict[str, Any] | None) -> str:
         return "global"
     parts = [f"{k}:{target_payload[k]}" for k in sorted(target_payload)]
     key = "|".join(parts)
-    if len(key) <= 200:
+    ambiguous = any(
+        not isinstance(v, str) or "|" in v or ":" in v for v in target_payload.values()
+    )
+    if not ambiguous and len(key) <= 200:
         return key
-    digest = hashlib.sha256(key.encode()).hexdigest()[:24]
-    return f"{key[:170]}:{digest}"
+    digest = hashlib.sha256(_canonical_json(target_payload).encode()).hexdigest()[:16]
+    prefix = key[:180]
+    return f"{prefix}#{digest}"
 
 
 @dataclass(frozen=True)
@@ -75,6 +97,9 @@ class ExecutionPlan:
     max_concurrency: int | None
     continue_on_failure: bool
     targets: tuple[PlannedTarget, ...]
+    task_name: str = ""
+    options_snapshot: dict[str, Any] | None = None
+    config_revision: str | None = None
 
 
 class ExecutionPlanner:
@@ -222,7 +247,9 @@ class ExecutionPlanner:
                     target_payload=target_payload,
                     sequence_index=idx,
                     not_before=not_before,
-                    idempotency_key=build_idempotency_key(slot, target_key),
+                    idempotency_key=build_idempotency_key(
+                        slot, target_key, target_payload=target_payload
+                    ),
                 )
             )
 
@@ -236,4 +263,7 @@ class ExecutionPlanner:
             max_concurrency=max_concurrency,
             continue_on_failure=continue_on_failure,
             targets=tuple(planned),
+            task_name=str(config.get("task") or definition.name),
+            options_snapshot=dict(config.get("options") or {}),
+            config_revision=signature(config),
         )

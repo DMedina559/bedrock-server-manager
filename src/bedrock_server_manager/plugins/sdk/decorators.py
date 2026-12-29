@@ -8,13 +8,14 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
 F = TypeVar("F", bound=Callable[..., Any])
+_UNSET: Any = object()
 
 
 def scheduled_task(
     name: str | None = None,
     *,
     options_model: type[BaseModel] | None = None,
-    target_model: type[BaseModel] | None = None,
+    target_model: Any = _UNSET,
     execution_modes: tuple[str, ...] | list[str] | None = None,
     fan_out: bool = True,
     timeout_seconds: float = 300,
@@ -26,7 +27,9 @@ def scheduled_task(
 
     The task name is automatically prefixed with ``<plugin_name>:`` when a
     namespace prefix is omitted. Tasks default to targetless
-    (``target_model=None``) unless a Pydantic target model is supplied.
+    (``target_model=None``) unless a Pydantic target model is supplied or a
+    legacy handler declares a ``server_name`` parameter without specifying
+    ``target_model``.
     """
 
     def decorator(func: F) -> F:
@@ -36,7 +39,8 @@ def scheduled_task(
             {
                 "name": task_name,
                 "options_model": options_model,
-                "target_model": target_model,
+                "target_model": None if target_model is _UNSET else target_model,
+                "target_model_explicit": target_model is not _UNSET,
                 "execution_modes": (
                     tuple(execution_modes) if execution_modes is not None else None
                 ),

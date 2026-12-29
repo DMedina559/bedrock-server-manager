@@ -14,7 +14,8 @@ from ..protocols import clear_lease, has_active_lease, schedule_activation
 
 _MAX_RETAINED_GROUPS = 100
 _TERMINAL_TARGET_STATUSES = frozenset({"completed", "skipped", "cancelled"})
-_ACTIVE_GROUP_STATUSES = frozenset({"pending", "running"})
+_ACTIVE_GROUP_STATUSES = frozenset({"pending", "running", "paused"})
+_DISPATCHABLE_GROUP_STATUSES = frozenset({"pending", "running"})
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -65,6 +66,13 @@ def _group_to_dict(
         "slot": row.slot,
         "trigger_type": row.trigger_type,
         "status": row.status,
+        "task_name": row.task_name,
+        "options_snapshot": (
+            dict(row.options_snapshot)
+            if isinstance(row.options_snapshot, dict)
+            else row.options_snapshot
+        ),
+        "config_revision": row.config_revision,
         "execution_mode": row.execution_mode,
         "delay_seconds": row.delay_seconds,
         "max_concurrency": row.max_concurrency,
@@ -117,20 +125,26 @@ def _compute_group_rollup(
         return True
 
     if running > 0:
-        group.status = "running"
+        if group.status != "paused":
+            group.status = "running"
         group.finished_at = None
         return False
 
     if pending_or_deferred > 0 or retriable > 0:
-        group.status = "running" if group.started_at is not None else "pending"
+        if group.status != "paused":
+            group.status = "running" if group.started_at is not None else "pending"
         group.finished_at = None
         return False
 
     # All targets are terminal (no pending, deferred, running, or scheduled retries)
     group.finished_at = now_iso
+    cancelled = sum(1 for t in targets if t.status == "cancelled")
     if completed == total:
         group.status = "completed"
         group.error = None
+    elif cancelled > 0 and failed == 0:
+        group.status = "cancelled"
+        group.error = group.error or "Execution group cancelled."
     elif skipped == total:
         group.status = "skipped"
     elif completed > 0:
@@ -314,6 +328,9 @@ class SchedulerRepository:
         continue_on_failure: bool,
         targets: List[dict[str, Any]],
         status: str = "pending",
+        task_name: str | None = None,
+        options_snapshot: dict[str, Any] | None = None,
+        config_revision: str | None = None,
         correlation_id: str | None = None,
         error: str | None = None,
     ) -> dict[str, Any]:
@@ -325,6 +342,13 @@ class SchedulerRepository:
                 slot=slot,
                 trigger_type=trigger_type,
                 status=status,
+                task_name=task_name,
+                options_snapshot=(
+                    dict(options_snapshot)
+                    if isinstance(options_snapshot, dict)
+                    else options_snapshot
+                ),
+                config_revision=config_revision,
                 execution_mode=execution_mode,
                 delay_seconds=delay_seconds,
                 max_concurrency=max_concurrency,
@@ -492,6 +516,8 @@ class SchedulerRepository:
             "slot",
             "trigger_type",
             "status",
+            "task_name",
+            "config_revision",
             "execution_mode",
             "delay_seconds",
             "max_concurrency",
@@ -602,7 +628,7 @@ class SchedulerRepository:
                 return None
 
             group = await session.get(ExecutionGroup, target.group_id)
-            if group is None or group.status not in _ACTIVE_GROUP_STATUSES:
+            if group is None or group.status not in _DISPATCHABLE_GROUP_STATUSES:
                 return None
 
             target.status = "running"
@@ -769,11 +795,12 @@ class SchedulerRepository:
             retryable = [
                 t
                 for t in targets
-                if t.status in ("failed", "interrupted", "skipped", "deferred")
+                if t.status
+                in ("failed", "interrupted", "skipped", "deferred", "cancelled")
             ]
             if not retryable:
                 raise UserInputError(
-                    "No failed, interrupted, or skipped targets are available to retry"
+                    "No failed, interrupted, skipped, or cancelled targets are available to retry"
                 )
 
             for t in retryable:
@@ -801,6 +828,102 @@ class SchedulerRepository:
                 st["active_group_id"] = group.group_id
                 sched.state = st
 
+            return _group_to_dict(group, targets=[_target_to_dict(t) for t in targets])
+
+    async def pause_execution_group(self, group_id: str) -> dict[str, Any]:
+        async with self._write() as session:
+            group = await session.get(ExecutionGroup, group_id)
+            if group is None:
+                raise UserInputError(f"Execution group '{group_id}' does not exist")
+            if group.status == "paused":
+                targets = (
+                    (
+                        await session.execute(
+                            select(TargetExecution)
+                            .where(TargetExecution.group_id == group_id)
+                            .order_by(TargetExecution.sequence_index.asc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                return _group_to_dict(
+                    group, targets=[_target_to_dict(t) for t in targets]
+                )
+            if group.status not in _DISPATCHABLE_GROUP_STATUSES:
+                raise UserInputError(
+                    f"Cannot pause execution group in '{group.status}' state"
+                )
+            group.status = "paused"
+            targets = (
+                (
+                    await session.execute(
+                        select(TargetExecution)
+                        .where(TargetExecution.group_id == group_id)
+                        .order_by(TargetExecution.sequence_index.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return _group_to_dict(group, targets=[_target_to_dict(t) for t in targets])
+
+    async def resume_execution_group(self, group_id: str) -> dict[str, Any]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        async with self._write() as session:
+            group = await session.get(ExecutionGroup, group_id)
+            if group is None:
+                raise UserInputError(f"Execution group '{group_id}' does not exist")
+            if group.status != "paused":
+                raise UserInputError(
+                    f"Cannot resume execution group in '{group.status}' state"
+                )
+            targets = (
+                (
+                    await session.execute(
+                        select(TargetExecution)
+                        .where(TargetExecution.group_id == group_id)
+                        .order_by(TargetExecution.sequence_index.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            group.status = "pending"
+            _compute_group_rollup(group, targets, now_iso=now_iso)
+            return _group_to_dict(group, targets=[_target_to_dict(t) for t in targets])
+
+    async def cancel_execution_group(self, group_id: str) -> dict[str, Any]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        async with self._write() as session:
+            group = await session.get(ExecutionGroup, group_id)
+            if group is None:
+                raise UserInputError(f"Execution group '{group_id}' does not exist")
+            if group.status not in _ACTIVE_GROUP_STATUSES:
+                raise UserInputError(
+                    f"Cannot cancel execution group in '{group.status}' state"
+                )
+            targets = (
+                (
+                    await session.execute(
+                        select(TargetExecution)
+                        .where(TargetExecution.group_id == group_id)
+                        .order_by(TargetExecution.sequence_index.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for t in targets:
+                if t.status in ("pending", "deferred"):
+                    t.status = "cancelled"
+                    t.finished_at = now_iso
+                    t.next_retry_at = None
+                    t.error = "Cancelled by administrator."
+                elif t.status in ("failed", "interrupted") and t.next_retry_at:
+                    t.next_retry_at = None
+            group.status = "running"
+            _compute_group_rollup(group, targets, now_iso=now_iso)
             return _group_to_dict(group, targets=[_target_to_dict(t) for t in targets])
 
     async def recover(self) -> List[dict[str, Any]]:

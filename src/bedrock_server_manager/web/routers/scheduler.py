@@ -6,6 +6,8 @@ from ...api import scheduler as api
 from ...context import AppContext
 from ...models.common import SuccessResponse
 from ...models.scheduler import (
+    ControlExecutionGroupPayload,
+    ControlExecutionGroupRequest,
     ControlSchedulePayload,
     ControlScheduleRequest,
     DeleteScheduleRequest,
@@ -165,9 +167,29 @@ async def retry_execution_group(
     ),
     context: AppContext = Depends(get_app_context),
 ) -> ExecutionGroupDetail:
-    """Retry failed, interrupted, or skipped targets in an execution group in-place."""
+    """Retry failed, interrupted, skipped, or cancelled targets in an execution group in-place."""
     return await api.retry_execution_group(
         RetryExecutionGroupRequest(group_id=group_id), app_context=context
+    )
+
+
+@router.post(
+    "/groups/{group_id}/action",
+    operation_id="control_execution_group",
+    response_model=ExecutionGroupDetail,
+)
+async def control_execution_group(
+    group_id: str,
+    payload: ControlExecutionGroupPayload,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SCHEDULER_MANAGE]
+    ),
+    context: AppContext = Depends(get_app_context),
+) -> ExecutionGroupDetail:
+    """Pause, resume, or cancel an active or paused execution group."""
+    return await api.control_execution_group(
+        ControlExecutionGroupRequest(group_id=group_id, action=payload.action),
+        app_context=context,
     )
 
 

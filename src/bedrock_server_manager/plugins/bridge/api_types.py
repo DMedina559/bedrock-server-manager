@@ -17,6 +17,7 @@ from bedrock_server_manager.models import (
     CleanupBackupDestinationResponse,
     CompareDiagnosticSnapshotsRequest,
     CompareDiagnosticSnapshotsResponse,
+    ControlExecutionGroupRequest,
     ControlScheduleRequest,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
@@ -568,6 +569,10 @@ class PropertiesAPI(Protocol):
 
 
 class SchedulerAPI(Protocol):
+    async def control_execution_group(
+        self, request: ControlExecutionGroupRequest | Mapping[str, object]
+    ) -> ExecutionGroupDetail: ...
+
     async def control_schedule(
         self, request: ControlScheduleRequest | Mapping[str, object]
     ) -> SuccessResponse: ...
@@ -935,6 +940,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "validate_property_value": "validate_property_value",
     },
     "scheduler": {
+        "control_execution_group": "control_execution_group",
         "control_schedule": "control_schedule",
         "delete_schedule": "delete_schedule",
         "get_execution_group": "get_execution_group",

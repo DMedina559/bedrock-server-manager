@@ -181,10 +181,13 @@ def build_handler_kwargs(
             ):
                 kwargs["server_name"] = server_name
         else:
+            batch_targets = (
+                target_payload if target_payload is not None else raw_targets
+            )
             if "targets" in params or has_varkw:
-                kwargs["targets"] = raw_targets
+                kwargs["targets"] = batch_targets
             elif "target" in params:
-                kwargs["target"] = raw_targets
+                kwargs["target"] = batch_targets
     else:
         if "server_name" in params and params["server_name"].default is inspect._empty:
             kwargs["server_name"] = ""
@@ -302,7 +305,7 @@ class TaskRegistry:
         owner: str = "application",
         generation: int = 0,
         options_model: type[BaseModel] | None = None,
-        target_model: type[BaseModel] | None = None,
+        target_model: Any = _UNSET,
         execution_modes: tuple[str, ...] | list[str] | None = None,
         fan_out: bool = True,
         timeout_seconds: float | None = 300,
@@ -340,28 +343,40 @@ class TaskRegistry:
         if name in self._handlers and self.available(name):
             raise ValueError("Scheduled task is already registered")
 
-        if options_model is None:
-            try:
-                sig = inspect.signature(handler)
-                opt_param = sig.parameters.get("options")
-                if (
-                    opt_param is not None
-                    and inspect.isclass(opt_param.annotation)
-                    and issubclass(opt_param.annotation, BaseModel)
-                ):
-                    options_model = opt_param.annotation
-                if not with_context and "execution_context" in sig.parameters:
-                    with_context = True
-            except (ValueError, TypeError):
-                pass
+        handler_sig: inspect.Signature | None = None
+        try:
+            handler_sig = inspect.signature(handler)
+        except (ValueError, TypeError):
+            handler_sig = None
+
+        if options_model is None and handler_sig is not None:
+            opt_param = handler_sig.parameters.get("options")
+            if (
+                opt_param is not None
+                and inspect.isclass(opt_param.annotation)
+                and issubclass(opt_param.annotation, BaseModel)
+            ):
+                options_model = opt_param.annotation
+            if not with_context and "execution_context" in handler_sig.parameters:
+                with_context = True
+
+        resolved_target_model: type[BaseModel] | None
+        if target_model is _UNSET:
+            if handler_sig is not None and "server_name" in handler_sig.parameters:
+                resolved_target_model = ServerTargetModel
+            else:
+                resolved_target_model = None
+        else:
+            resolved_target_model = target_model
 
         if options_model is not None and (
             not inspect.isclass(options_model)
             or not issubclass(options_model, BaseModel)
         ):
             raise TypeError("Task options_model must be a Pydantic model class")
-        if target_model is not None and (
-            not inspect.isclass(target_model) or not issubclass(target_model, BaseModel)
+        if resolved_target_model is not None and (
+            not inspect.isclass(resolved_target_model)
+            or not issubclass(resolved_target_model, BaseModel)
         ):
             raise TypeError("Task target_model must be a Pydantic model class")
         if timeout_seconds is not None and (
@@ -371,15 +386,15 @@ class TaskRegistry:
             raise ValueError("Task timeout must be from 1 through 86400 seconds")
         if options_model is not None:
             options_model.model_json_schema()
-        if target_model is not None:
-            target_model.model_json_schema()
+        if resolved_target_model is not None:
+            resolved_target_model.model_json_schema()
 
         normalized_modes = _normalize_execution_modes(
-            execution_modes, target_model=target_model, fan_out=fan_out
+            execution_modes, target_model=resolved_target_model, fan_out=fan_out
         )
 
         if requires_server_lock is None:
-            resources = extract_target_resources(target_model)
+            resources = extract_target_resources(resolved_target_model)
             requires_server_lock = "servers" in resources.values()
 
         effective_manage_lock = (
@@ -391,7 +406,7 @@ class TaskRegistry:
             owner=owner,
             generation=generation,
             options_model=options_model,
-            target_model=target_model,
+            target_model=resolved_target_model,
             execution_modes=normalized_modes,
             fan_out=fan_out,
             timeout_seconds=timeout_seconds,

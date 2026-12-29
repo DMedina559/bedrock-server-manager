@@ -8,7 +8,11 @@ Combines all 4.2 schema changes on top of the 4.1 revision (``g83c712e49a0``):
 - Add player metadata, user linking, activity timestamps, custom data,
   ``servers.last_player_activity_at``, and ``player_sessions``.
 - Replace ``schedule_runs`` with ``execution_groups`` and ``target_executions``,
-  migrating legacy schedule configurations and backfilling historical runs.
+  migrating legacy schedule configurations (including rewriting slot signatures
+  in ``schedules.state`` to prevent duplicate runs after upgrade) and
+  backfilling historical runs. Note: 4.1 ``schedule_runs`` did not record the
+  historical server name per run, so backfilled historical targets are inferred
+  from each schedule's configuration at migration time.
 
 Revision ID: h94d823f5ab1
 Revises: g83c712e49a0
@@ -473,6 +477,9 @@ def upgrade():
                 server_default="scheduled",
             ),
             sa.Column("status", sa.String(24), nullable=False),
+            sa.Column("task_name", sa.String(160), nullable=True),
+            sa.Column("options_snapshot", sa.JSON(), nullable=True),
+            sa.Column("config_revision", sa.String(32), nullable=True),
             sa.Column(
                 "execution_mode",
                 sa.String(24),
@@ -580,12 +587,23 @@ def upgrade():
         )
 
     schedule_servers: dict[str, str | None] = {}
+    schedule_meta: dict[str, tuple[str | None, dict | None, str | None]] = {}
     schedules_table = sa.table(
         "schedules",
         sa.column("schedule_id", sa.String(100)),
         sa.column("configuration", sa.JSON()),
         sa.column("state", sa.JSON()),
     )
+
+    def _rewrite_slot_signature(
+        slot_val, sched_id: str, old_sig: str | None, new_sig: str
+    ):
+        if not isinstance(slot_val, str) or not old_sig or old_sig == new_sig:
+            return slot_val
+        old_prefix = f"schedule:{sched_id}:{old_sig}:"
+        if slot_val.startswith(old_prefix):
+            return f"schedule:{sched_id}:{new_sig}:" + slot_val[len(old_prefix) :]
+        return slot_val
 
     if inspector.has_table("schedules"):
         sched_rows = connection.execute(
@@ -598,6 +616,12 @@ def upgrade():
         for schedule_id, raw_config, raw_state in sched_rows:
             config = _parse_json(raw_config)
             state = _parse_json(raw_state)
+            old_sig = (
+                state.get("configuration")
+                or hashlib.sha256(
+                    json.dumps(config, sort_keys=True).encode()
+                ).hexdigest()[:16]
+            )
             legacy_server = config.pop("server_name", None)
             config.pop("stagger_minutes", None)
             task_name = config.get("task", "")
@@ -626,8 +650,29 @@ def upgrade():
             new_sig = hashlib.sha256(
                 json.dumps(config, sort_keys=True).encode()
             ).hexdigest()[:16]
+            schedule_meta[schedule_id] = (
+                task_name or None,
+                dict(config.get("options") or {}),
+                new_sig,
+            )
             if state:
                 state["configuration"] = new_sig
+                if "slot" in state:
+                    state["slot"] = _rewrite_slot_signature(
+                        state["slot"], schedule_id, old_sig, new_sig
+                    )
+                if "last_planned_slot" in state:
+                    state["last_planned_slot"] = _rewrite_slot_signature(
+                        state["last_planned_slot"], schedule_id, old_sig, new_sig
+                    )
+                if isinstance(state.get("completed_slots"), list):
+                    rewritten = [
+                        _rewrite_slot_signature(s, schedule_id, old_sig, new_sig)
+                        for s in state["completed_slots"]
+                    ]
+                    state["completed_slots"] = rewritten
+                    if rewritten and not state.get("last_planned_slot"):
+                        state["last_planned_slot"] = rewritten[-1]
 
             connection.execute(
                 schedules_table.update()
@@ -654,6 +699,9 @@ def upgrade():
             sa.column("slot", sa.String(200)),
             sa.column("trigger_type", sa.String(24)),
             sa.column("status", sa.String(24)),
+            sa.column("task_name", sa.String(160)),
+            sa.column("options_snapshot", sa.JSON()),
+            sa.column("config_revision", sa.String(32)),
             sa.column("execution_mode", sa.String(24)),
             sa.column("delay_seconds", sa.Integer()),
             sa.column("max_concurrency", sa.Integer()),
@@ -714,6 +762,9 @@ def upgrade():
             failed_count = 1 if status in ("failed", "interrupted") else 0
             skipped_count = 1 if status in ("skipped", "cancelled") else 0
 
+            task_snap, opts_snap, rev_snap = schedule_meta.get(
+                schedule_id, (None, None, None)
+            )
             connection.execute(
                 groups_table.insert().values(
                     group_id=run_id,
@@ -721,6 +772,9 @@ def upgrade():
                     slot=slot,
                     trigger_type=trigger_type,
                     status=status,
+                    task_name=task_snap,
+                    options_snapshot=opts_snap,
+                    config_revision=rev_snap,
                     execution_mode="parallel",
                     delay_seconds=0,
                     max_concurrency=None,

@@ -387,6 +387,9 @@ class ExecutionGroup(Base):
         String(24), nullable=False, default="scheduled"
     )
     status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    task_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    options_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    config_revision: Mapped[str | None] = mapped_column(String(32), nullable=True)
     execution_mode: Mapped[str] = mapped_column(
         String(24), nullable=False, default="parallel"
     )

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
-from ..error import UserInputError
+from ..error import InvalidServerNameError, ResourceNotFoundError, UserInputError
 from ..foundation import timezones
 from ..foundation.concurrency import run_in_thread
 from ..foundation.logging import RepeatedFailureReporter
@@ -414,7 +414,10 @@ class Scheduler:
                 raise UserInputError("At most 500 schedules may be configured")
             if (
                 previous is not None
-                and self.coordinator.is_schedule_active(request.schedule_id)
+                and (
+                    self.coordinator.is_schedule_active(request.schedule_id)
+                    or await self.repository.has_active_group(request.schedule_id)
+                )
                 and configuration.targets != previous[0].get("targets")
             ):
                 raise UserInputError(
@@ -504,6 +507,9 @@ class Scheduler:
                 targets=[t.to_repo_dict() for t in plan.targets],
                 status="pending",
                 correlation_id=current_correlation_id(),
+                task_name=plan.task_name,
+                options_snapshot=plan.options_snapshot,
+                config_revision=plan.config_revision,
             )
             self._wake.set()
 
@@ -548,6 +554,24 @@ class Scheduler:
             self._wake.set()
             return self._public_group_detail(updated)
 
+    async def control_group(self, request) -> "ExecutionGroupDetail":
+        """Pause, resume, or cancel an execution group."""
+        async with self._settings_lock:
+            if request.action == "pause":
+                updated = await self.repository.pause_execution_group(request.group_id)
+            elif request.action == "resume":
+                updated = await self.repository.resume_execution_group(request.group_id)
+                self._wake.set()
+            elif request.action == "cancel":
+                self.coordinator.cancel_group(request.group_id)
+                updated = await self.repository.cancel_execution_group(request.group_id)
+                self._wake.set()
+            else:
+                raise UserInputError(
+                    f"Unsupported execution group action '{request.action}'"
+                )
+            return self._public_group_detail(updated)
+
     async def list_targets(self, resource_type: str) -> "ListTargetOptionsResponse":
         from ..models.scheduler import ListTargetOptionsResponse
 
@@ -589,7 +613,12 @@ class Scheduler:
                         resolved = await self.targets.resolve(
                             resource_type, str(target_id)
                         )
-                    except Exception as exc:
+                    except (
+                        LookupError,
+                        FileNotFoundError,
+                        ResourceNotFoundError,
+                        InvalidServerNameError,
+                    ) as exc:
                         raise TargetNotFoundError(
                             f"Target '{target_id}' ({resource_type}) not found"
                         ) from exc
@@ -603,7 +632,12 @@ class Scheduler:
                     for tid in selected_ids:
                         try:
                             await self.targets.resolve(resource_type, str(tid))
-                        except Exception as exc:
+                        except (
+                            LookupError,
+                            FileNotFoundError,
+                            ResourceNotFoundError,
+                            InvalidServerNameError,
+                        ) as exc:
                             raise TargetNotFoundError(
                                 f"Target '{tid}' ({resource_type}) not found"
                             ) from exc
@@ -621,7 +655,13 @@ class Scheduler:
         ):
             return
 
-        options = dict(config.get("options", {}))
+        task_name = str(group.get("task_name") or config["task"])
+        raw_options = (
+            group["options_snapshot"]
+            if group.get("options_snapshot") is not None
+            else config.get("options", {})
+        )
+        options = dict(raw_options)
         if definition.options_model is not None:
             validated = definition.options_model.model_validate_json(
                 json.dumps(options), strict=True
@@ -674,7 +714,7 @@ class Scheduler:
                             lock_cm = resolved_server.operation_lock
                         else:
                             raise RuntimeError(
-                                f"Scheduled task '{config['task']}' requires an operation lock, "
+                                f"Scheduled task '{task_name}' requires an operation lock, "
                                 f"but server '{server_name}' does not provide one."
                             )
 
@@ -693,7 +733,7 @@ class Scheduler:
                                     else target_payload
                                 )
                                 await self._task_executor.execute(
-                                    config["task"],
+                                    task_name,
                                     unit_arg,
                                     options=options,
                                     execution_context=execution_context,
@@ -718,7 +758,7 @@ class Scheduler:
                     ):
                         self.context._diagnostics.record(
                             "scheduler",
-                            config["task"],
+                            task_name,
                             started=started,
                             error=failure,
                             correlation_id=current_correlation_id(),
@@ -836,6 +876,9 @@ class Scheduler:
                             status="skipped",
                             correlation_id=current_correlation_id(),
                             error="Skipped due to active overlapping run (overlap_policy=skip).",
+                            task_name=config["task"],
+                            options_snapshot=dict(config.get("options") or {}),
+                            config_revision=signature(config),
                         )
                         continue
                     elif overlap_policy == "queue":
@@ -862,6 +905,9 @@ class Scheduler:
                     targets=[t.to_repo_dict() for t in plan.targets],
                     status="pending",
                     correlation_id=current_correlation_id(),
+                    task_name=plan.task_name,
+                    options_snapshot=plan.options_snapshot,
+                    config_revision=plan.config_revision,
                 )
 
                 def _record_planned(current, state):
@@ -1158,7 +1204,9 @@ class Scheduler:
                     await self._run_idle_maintenance()
                 self._update_active_jobs()
 
-                wake_delay = self.coordinator.next_wakeup_delay(active_groups, now)
+                wake_delay = self.coordinator.next_wakeup_delay(
+                    active_groups, now, schedule_configs=schedule_configs
+                )
                 timeout = float(self._interval)
                 if wake_delay is not None:
                     timeout = min(timeout, max(0.05, wake_delay))

@@ -37,6 +37,9 @@ class TargetExecutionEntry(APIResponse):
     finished_at: str | None = None
     correlation_id: str | None = None
     error: str | None = None
+    task_name: str | None = None
+    options_snapshot: dict[str, JsonValue] | None = None
+    config_revision: str | None = None
 
 
 class ExecutionGroupSummary(APIResponse):
@@ -60,6 +63,9 @@ class ExecutionGroupSummary(APIResponse):
     finished_at: str | None = None
     correlation_id: str | None = None
     error: str | None = None
+    task_name: str | None = None
+    options_snapshot: dict[str, JsonValue] | None = None
+    config_revision: str | None = None
 
 
 class ExecutionGroupDetail(ExecutionGroupSummary):
@@ -135,6 +141,14 @@ class GetExecutionGroupRequest(APIRequest):
 
 
 class RetryExecutionGroupRequest(APIRequest):
+    group_id: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")
+
+
+class ControlExecutionGroupPayload(APIRequest):
+    action: Literal["pause", "resume", "cancel"]
+
+
+class ControlExecutionGroupRequest(ControlExecutionGroupPayload):
     group_id: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")
 
 

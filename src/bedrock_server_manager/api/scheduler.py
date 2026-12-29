@@ -3,6 +3,7 @@
 from ..context import AppContext
 from ..models.common import SuccessResponse
 from ..models.scheduler import (
+    ControlExecutionGroupRequest,
     ControlScheduleRequest,
     DeleteScheduleRequest,
     ExecutionGroupDetail,
@@ -77,8 +78,16 @@ async def get_execution_group(
 async def retry_execution_group(
     request: RetryExecutionGroupRequest, *, app_context: AppContext
 ) -> ExecutionGroupDetail:
-    """Retry failed, interrupted, or skipped targets in an execution group in-place."""
+    """Retry failed, interrupted, skipped, or cancelled targets in an execution group in-place."""
     return await app_context.scheduler.retry_group(request.group_id)
+
+
+@api_method("control_execution_group", expose_to_plugins=False)
+async def control_execution_group(
+    request: ControlExecutionGroupRequest, *, app_context: AppContext
+) -> ExecutionGroupDetail:
+    """Pause, resume, or cancel an execution group."""
+    return await app_context.scheduler.control_group(request)
 
 
 @api_method("list_scheduler_targets", required_scope=PluginScope.SCHEDULER_READ)

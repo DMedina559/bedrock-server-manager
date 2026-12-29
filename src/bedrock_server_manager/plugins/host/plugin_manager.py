@@ -1610,19 +1610,23 @@ class PluginManager:
                     )
             for task_cfg in getattr(method, "_scheduled_task_configs", ()):
                 if scheduler is not None:
+                    reg_kwargs: dict[str, Any] = {
+                        "owner": owner,
+                        "generation": generation,
+                        "options_model": task_cfg.get("options_model"),
+                        "execution_modes": task_cfg.get("execution_modes"),
+                        "fan_out": task_cfg.get("fan_out", True),
+                        "timeout_seconds": task_cfg.get("timeout_seconds", 300),
+                        "requires_server_lock": task_cfg.get("requires_server_lock"),
+                        "with_context": task_cfg.get("with_context", False),
+                        "description": task_cfg.get("description", ""),
+                    }
+                    if task_cfg.get("target_model_explicit", True):
+                        reg_kwargs["target_model"] = task_cfg.get("target_model")
                     scheduler.tasks.register(
                         task_cfg["name"],
                         method,
-                        owner=owner,
-                        generation=generation,
-                        options_model=task_cfg.get("options_model"),
-                        target_model=task_cfg.get("target_model"),
-                        execution_modes=task_cfg.get("execution_modes"),
-                        fan_out=task_cfg.get("fan_out", True),
-                        timeout_seconds=task_cfg.get("timeout_seconds", 300),
-                        requires_server_lock=task_cfg.get("requires_server_lock"),
-                        with_context=task_cfg.get("with_context", False),
-                        description=task_cfg.get("description", ""),
+                        **reg_kwargs,
                     )
             for diag_name in getattr(method, "_diagnostic_provider_names", ()):
                 if diagnostics is not None:

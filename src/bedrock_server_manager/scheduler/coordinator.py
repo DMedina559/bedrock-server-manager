@@ -62,6 +62,7 @@ class ExecutionGroupCoordinator:
         self._running_tasks: dict[str, asyncio.Task[Any]] = {}
         self._group_running: dict[str, set[str]] = {}
         self._schedule_running: dict[str, set[str]] = {}
+        self._cancelled_groups: set[str] = set()
 
     @property
     def active_count(self) -> int:
@@ -75,8 +76,20 @@ class ExecutionGroupCoordinator:
 
     def set_concurrency_limit(self, limit: int) -> None:
         """Update the global concurrency semaphore when idle."""
+        if self._running_tasks:
+            raise RuntimeError(
+                "Cannot change scheduler concurrency limit while target workers are active"
+            )
         self._limit = max(1, int(limit))
         self._global_slots = asyncio.Semaphore(self._limit)
+
+    def cancel_group(self, group_id: str) -> None:
+        """Request cancellation of all in-process workers belonging to ``group_id``."""
+        self._cancelled_groups.add(group_id)
+        for exec_id in list(self._group_running.get(group_id, set())):
+            task = self._running_tasks.get(exec_id)
+            if task is not None and not task.done():
+                task.cancel()
 
     def is_schedule_active(self, schedule_id: str) -> bool:
         """Return whether ``schedule_id`` has any active in-process target workers."""
@@ -90,33 +103,92 @@ class ExecutionGroupCoordinator:
         self,
         active_groups: list[dict[str, Any]],
         now: datetime | None = None,
+        *,
+        schedule_configs: dict[str, dict[str, Any]] | None = None,
     ) -> float | None:
-        """Compute seconds until the earliest delayed or retriable target becomes due."""
+        """Compute seconds until the earliest dispatchable target becomes due."""
         moment = now or datetime.now(timezone.utc)
         earliest: float | None = None
+
+        by_schedule: dict[str, list[dict[str, Any]]] = {}
         for group in active_groups:
-            for target in group.get("targets", []):
-                if target["execution_id"] in self._running_tasks:
+            if group.get("status") == "paused":
+                continue
+            by_schedule.setdefault(group["schedule_id"], []).append(group)
+
+        for schedule_id, groups in by_schedule.items():
+            overlap_policy = "skip"
+            if schedule_configs is not None:
+                cfg = schedule_configs.get(schedule_id)
+                if cfg is not None:
+                    overlap_policy = (cfg.get("execution") or {}).get(
+                        "overlap_policy", "skip"
+                    )
+            ordered = sorted(
+                groups, key=lambda g: (g.get("created_at") or "", g["group_id"])
+            )
+            eligible_groups = (
+                ordered[:1] if overlap_policy in ("queue", "skip") else ordered
+            )
+
+            for group in eligible_groups:
+                group_id = group["group_id"]
+                mode = group.get("execution_mode", "parallel")
+                targets = sorted(
+                    group.get("targets", []),
+                    key=lambda t: int(t.get("sequence_index", 0)),
+                )
+                running_in_group = set(self._group_running.get(group_id, set()))
+                for t in targets:
+                    if t.get("status") == "running":
+                        running_in_group.add(t["execution_id"])
+                group_cap = (
+                    1
+                    if mode == "sequential"
+                    else (
+                        int(group["max_concurrency"])
+                        if group.get("max_concurrency")
+                        else self._limit
+                    )
+                )
+                if len(running_in_group) >= group_cap:
                     continue
-                status = target.get("status")
-                if status not in ("pending", "deferred", "failed", "interrupted"):
-                    continue
-                if status in ("failed", "interrupted") and not target.get(
-                    "next_retry_at"
-                ):
-                    continue
-                candidates: list[datetime] = []
-                nb = _parse_iso(target.get("not_before"))
-                if nb is not None and nb > moment:
-                    candidates.append(nb)
-                nr = _parse_iso(target.get("next_retry_at"))
-                if nr is not None and nr > moment:
-                    candidates.append(nr)
-                if not candidates:
-                    return 0.0
-                wait_s = max(0.0, (max(candidates) - moment).total_seconds())
-                if earliest is None or wait_s < earliest:
-                    earliest = wait_s
+
+                for target in targets:
+                    exec_id = target["execution_id"]
+                    status = target.get("status")
+                    if exec_id in self._running_tasks or status == "running":
+                        if mode == "sequential":
+                            break
+                        continue
+                    if status in ("completed", "skipped", "cancelled"):
+                        continue
+                    if status in ("failed", "interrupted") and not target.get(
+                        "next_retry_at"
+                    ):
+                        continue
+
+                    candidates: list[datetime] = []
+                    nb = _parse_iso(target.get("not_before"))
+                    if nb is not None and nb > moment:
+                        candidates.append(nb)
+                    nr = _parse_iso(target.get("next_retry_at"))
+                    if nr is not None and nr > moment:
+                        candidates.append(nr)
+
+                    if candidates:
+                        wait_s = max(0.0, (max(candidates) - moment).total_seconds())
+                    elif status == "deferred":
+                        wait_s = 5.0
+                    else:
+                        # If a target is already due right after dispatch_ready(), it was
+                        # skipped due to contention or unavailable handler; back off briefly.
+                        wait_s = 1.0 if schedule_configs is not None else 0.0
+
+                    if earliest is None or wait_s < earliest:
+                        earliest = wait_s
+                    if mode == "sequential":
+                        break
         return earliest
 
     async def dispatch_ready(
@@ -134,14 +206,13 @@ class ExecutionGroupCoordinator:
         # Group active groups by schedule to enforce overlap_policy == "queue".
         by_schedule: dict[str, list[dict[str, Any]]] = {}
         for group in active_groups:
+            if group.get("status") == "paused":
+                continue
             by_schedule.setdefault(group["schedule_id"], []).append(group)
 
         for schedule_id, groups in by_schedule.items():
             config = schedule_configs.get(schedule_id)
             if config is None:
-                continue
-            definition = get_definition(config["task"])
-            if definition is None:
                 continue
             execution_cfg = config.get("execution") or {}
             overlap_policy = execution_cfg.get("overlap_policy", "skip")
@@ -155,6 +226,10 @@ class ExecutionGroupCoordinator:
             )
 
             for group in eligible_groups:
+                task_name = group.get("task_name") or config["task"]
+                definition = get_definition(task_name)
+                if definition is None:
+                    continue
                 dispatched += await self._dispatch_group(
                     group, config, definition, moment
                 )
@@ -169,6 +244,8 @@ class ExecutionGroupCoordinator:
         moment: datetime,
     ) -> int:
         group_id = group["group_id"]
+        if group.get("status") == "paused" or group_id in self._cancelled_groups:
+            return 0
         mode = group.get("execution_mode", "parallel")
         targets = sorted(
             group.get("targets", []), key=lambda t: int(t.get("sequence_index", 0))
@@ -203,7 +280,11 @@ class ExecutionGroupCoordinator:
                 continue
             if status in ("failed", "interrupted"):
                 next_retry = _parse_iso(target.get("next_retry_at"))
-                if next_retry is None or moment < next_retry:
+                if next_retry is None:
+                    continue
+                if moment < next_retry:
+                    if mode == "sequential":
+                        break
                     continue
                 created_at = _parse_iso(group.get("created_at"))
                 if created_at is not None and moment - created_at >= _RETRY_WINDOW:
@@ -216,6 +297,10 @@ class ExecutionGroupCoordinator:
                         next_retry_at=None,
                         skip_remaining=not group.get("continue_on_failure", True),
                     )
+                    if mode == "sequential" and not group.get(
+                        "continue_on_failure", True
+                    ):
+                        break
                     continue
             not_before = _parse_iso(target.get("not_before"))
             if not_before is not None and moment < not_before:
@@ -269,6 +354,7 @@ class ExecutionGroupCoordinator:
             g_set.discard(execution_id)
             if not g_set:
                 self._group_running.pop(group_id, None)
+                self._cancelled_groups.discard(group_id)
         s_set = self._schedule_running.get(schedule_id)
         if s_set is not None:
             s_set.discard(execution_id)
@@ -293,27 +379,33 @@ class ExecutionGroupCoordinator:
         definition: TaskDefinition,
     ) -> None:
         exec_id = target["execution_id"]
-        lease = uuid4().hex
-        now = datetime.now(timezone.utc)
-        claimed = await self.repository.claim_target_execution(
-            exec_id,
-            lease=lease,
-            lease_expires_at=(now + timedelta(seconds=LEASE_TTL_SECONDS)).isoformat(),
-            now_iso=now.isoformat(),
-            correlation_id=group.get("correlation_id"),
-        )
-        if claimed is None:
-            return
-
-        outcome = "completed"
-        error_msg: str | None = None
-        next_retry_at: str | None = None
-        decrement_attempt = False
-        skip_remaining = False
-        next_target_not_before: str | None = None
-        cancelled_exc: asyncio.CancelledError | None = None
+        group_id = group["group_id"]
 
         async with self._global_slots:
+            if group_id in self._cancelled_groups:
+                return
+            lease = uuid4().hex
+            now = datetime.now(timezone.utc)
+            claimed = await self.repository.claim_target_execution(
+                exec_id,
+                lease=lease,
+                lease_expires_at=(
+                    now + timedelta(seconds=LEASE_TTL_SECONDS)
+                ).isoformat(),
+                now_iso=now.isoformat(),
+                correlation_id=group.get("correlation_id"),
+            )
+            if claimed is None:
+                return
+
+            outcome = "completed"
+            error_msg: str | None = None
+            next_retry_at: str | None = None
+            decrement_attempt = False
+            skip_remaining = False
+            next_target_not_before: str | None = None
+            cancelled_exc: asyncio.CancelledError | None = None
+
             try:
                 await self._execute_target(group, claimed, config, definition)
             except DeferredRun:
@@ -324,15 +416,19 @@ class ExecutionGroupCoordinator:
                 error_msg = str(exc)
                 skip_remaining = not bool(group.get("continue_on_failure", True))
             except asyncio.CancelledError as exc:
-                outcome = "interrupted"
-                error_msg = "Task interrupted by shutdown."
+                if group_id in self._cancelled_groups:
+                    outcome = "cancelled"
+                    error_msg = "Execution group cancelled by administrator."
+                else:
+                    outcome = "interrupted"
+                    error_msg = "Task interrupted by shutdown."
                 cancelled_exc = exc
             except Exception as exc:
                 log_operation_error(
                     logger,
                     "Scheduled target failed: schedule=%s group=%s target=%s",
                     group["schedule_id"],
-                    group["group_id"],
+                    group_id,
                     target["target_key"],
                     error=exc,
                 )
@@ -356,32 +452,32 @@ class ExecutionGroupCoordinator:
                         next_retry_at = retry_at.isoformat()
                 if next_retry_at is None:
                     skip_remaining = not bool(group.get("continue_on_failure", True))
+            finally:
+                finished = datetime.now(timezone.utc)
+                if (
+                    outcome == "completed"
+                    and group.get("execution_mode") == "sequential"
+                    and int(group.get("delay_seconds", 0) or 0) > 0
+                ):
+                    next_target_not_before = (
+                        finished + timedelta(seconds=int(group["delay_seconds"]))
+                    ).isoformat()
 
-        finished = datetime.now(timezone.utc)
-        if (
-            outcome == "completed"
-            and group.get("execution_mode") == "sequential"
-            and int(group.get("delay_seconds", 0) or 0) > 0
-        ):
-            next_target_not_before = (
-                finished + timedelta(seconds=int(group["delay_seconds"]))
-            ).isoformat()
-
-        await asyncio.shield(
-            self.repository.complete_target_execution(
-                exec_id,
-                lease=lease,
-                status=outcome,
-                finished_at=finished.isoformat(),
-                error=error_msg,
-                next_retry_at=next_retry_at,
-                decrement_attempt=decrement_attempt,
-                next_target_not_before=next_target_not_before,
-                skip_remaining=skip_remaining,
-            )
-        )
-        if cancelled_exc is not None:
-            raise cancelled_exc
+                await asyncio.shield(
+                    self.repository.complete_target_execution(
+                        exec_id,
+                        lease=lease,
+                        status=outcome,
+                        finished_at=finished.isoformat(),
+                        error=error_msg,
+                        next_retry_at=next_retry_at,
+                        decrement_attempt=decrement_attempt,
+                        next_target_not_before=next_target_not_before,
+                        skip_remaining=skip_remaining,
+                    )
+                )
+            if cancelled_exc is not None:
+                raise cancelled_exc
 
     async def shutdown(self) -> None:
         """Cancel and await all running target worker tasks."""
@@ -393,3 +489,4 @@ class ExecutionGroupCoordinator:
         self._running_tasks.clear()
         self._group_running.clear()
         self._schedule_running.clear()
+        self._cancelled_groups.clear()

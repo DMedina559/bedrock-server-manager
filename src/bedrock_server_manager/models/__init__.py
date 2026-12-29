@@ -302,6 +302,8 @@ if TYPE_CHECKING:
         ValidatePropertyValueResponse,
     )
     from .scheduler import (
+        ControlExecutionGroupPayload,
+        ControlExecutionGroupRequest,
         ControlSchedulePayload,
         ControlScheduleRequest,
         DeleteScheduleRequest,
@@ -471,6 +473,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     ),
     "CompletedItem": (".common", "CompletedItem"),
     "ContentCategory": (".common", "ContentCategory"),
+    "ControlExecutionGroupPayload": (".scheduler", "ControlExecutionGroupPayload"),
+    "ControlExecutionGroupRequest": (".scheduler", "ControlExecutionGroupRequest"),
     "ControlSchedulePayload": (".scheduler", "ControlSchedulePayload"),
     "ControlScheduleRequest": (".scheduler", "ControlScheduleRequest"),
     "ExecutionGroupDetail": (".scheduler", "ExecutionGroupDetail"),
@@ -892,6 +896,8 @@ __all__ = [
     "CompareDiagnosticSnapshotsResponse",
     "CompletedItem",
     "ContentCategory",
+    "ControlExecutionGroupPayload",
+    "ControlExecutionGroupRequest",
     "ControlSchedulePayload",
     "ControlScheduleRequest",
     "ExecutionGroupDetail",

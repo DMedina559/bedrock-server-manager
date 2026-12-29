@@ -3940,6 +3940,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Completed Targets",
       "type": "integer"
     },
+    "config_revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Revision"
+    },
     "continue_on_failure": {
       "default": true,
       "title": "Continue On Failure",
@@ -4015,6 +4027,21 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Max Concurrency"
+    },
+    "options_snapshot": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Options Snapshot"
     },
     "schedule_id": {
       "title": "Schedule Id",
@@ -4052,6 +4079,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Targets",
       "type": "array"
     },
+    "task_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Name"
+    },
     "total_targets": {
       "default": 0,
       "title": "Total Targets",
@@ -4086,6 +4125,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": 0,
       "title": "Completed Targets",
       "type": "integer"
+    },
+    "config_revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Revision"
     },
     "continue_on_failure": {
       "default": true,
@@ -4163,6 +4214,21 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Max Concurrency"
     },
+    "options_snapshot": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Options Snapshot"
+    },
     "schedule_id": {
       "title": "Schedule Id",
       "type": "string"
@@ -4191,6 +4257,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "status": {
       "title": "Status",
       "type": "string"
+    },
+    "task_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Name"
     },
     "total_targets": {
       "default": 0,
@@ -14175,6 +14253,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Attempts",
       "type": "integer"
     },
+    "config_revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Revision"
+    },
     "correlation_id": {
       "anyOf": [
         {
@@ -14247,6 +14337,21 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Not Before"
     },
+    "options_snapshot": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Options Snapshot"
+    },
     "retry_count": {
       "default": 0,
       "title": "Retry Count",
@@ -14295,6 +14400,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Target Payload"
+    },
+    "task_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Name"
     }
   },
   "required": [
