@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 from bedrock_server_manager.scheduler.engine import occurrences, signature
 from bedrock_server_manager.scheduler.runner import (
     activation,
-    candidate,
     clear_lease,
     has_active_lease,
 )
@@ -29,7 +28,7 @@ def test_scheduler_engine_occurrences_and_signature_are_deterministic() -> None:
     assert signature(config) == signature(dict(config))
 
 
-def test_scheduler_runner_candidate_respects_active_lease() -> None:
+def test_scheduler_runner_lease_lifecycle() -> None:
     config = {
         "enabled": True,
         "time": "04:00",
@@ -39,14 +38,11 @@ def test_scheduler_runner_candidate_respects_active_lease() -> None:
     }
     now = datetime(2026, 12, 26, 4, 15, tzinfo=timezone.utc)
     record = activation(config, moment=now - timedelta(hours=2))
-    record["requested_slot"] = now.isoformat()
-
-    assert candidate(config, record, now, name="sched-1") is not None
+    assert has_active_lease(record, moment=now) is False
 
     record["lease"] = "lease-1"
     record["lease_expires_at"] = (now + timedelta(minutes=30)).isoformat()
     assert has_active_lease(record, moment=now) is True
-    assert candidate(config, record, now, name="sched-1") is None
 
     clear_lease(record)
     assert has_active_lease(record, moment=now) is False

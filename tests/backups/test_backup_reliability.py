@@ -16,7 +16,7 @@ from bedrock_server_manager.backups.kernel.models import (
     PACK_COMPONENTS,
 )
 from bedrock_server_manager.backups.server.recovery import RestoreJournal
-from bedrock_server_manager.scheduler.runner import activation, run_schedule
+from bedrock_server_manager.scheduler.runner import activation
 from bedrock_server_manager.state.settings import ScheduledTask
 
 
@@ -183,60 +183,65 @@ async def test_schedules_catch_up_once_and_survive_restart(
     )
     await service.repository.save("job", config)
 
-    async def execute(slot, execution):
-        await backups.create_snapshot(purpose="scheduled", _schedule_slot=slot)
+    from bedrock_server_manager.scheduler.targets import ServerTargetModel
 
-    async def reconcile(slot):
+    async def _drain_scheduler(timeout: float = 5.0) -> None:
+        async with asyncio.timeout(timeout):
+            while service.coordinator.active_count > 0:
+                await asyncio.sleep(0.01)
+
+    async def execute(*, target=None, options=None, execution_context=None):
+        await backups.create_snapshot(
+            purpose="scheduled", _schedule_slot=execution_context["idempotency_key"]
+        )
+
+    async def reconcile(server, key):
         value = backups.catalog.load()
         return any(
-            item.get("schedule_slot") == slot
+            item.get("schedule_slot") == key
             and (backups.catalog.directory / filename).is_file()
             for filename, item in value["archives"].items()
         )
 
-    assert not await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
+    service.tasks.register(
+        "test:backup_reconcile",
         execute,
-        reconcile=reconcile,
-        moment=activated,
+        target_model=ServerTargetModel,
+        with_context=True,
+        requires_server_lock=False,
+        reconcile_handler=reconcile,
     )
-    assert await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        reconcile=reconcile,
-        moment=activated + timedelta(hours=3),
-    )
-    assert not await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        reconcile=reconcile,
-        moment=activated + timedelta(hours=4),
-    )
+    config = dict(config, task="test:backup_reconcile")
+    await service.repository.save("job", config)
+
+    await service.tick_once(now=activated)
+    await _drain_scheduler()
+    assert len(await backups.list_snapshots()) == 0
+
+    await service.tick_once(now=activated + timedelta(hours=3))
+    await _drain_scheduler()
+    assert len(await backups.list_snapshots()) == 1
+
+    await service.tick_once(now=activated + timedelta(hours=4))
+    await _drain_scheduler()
     summaries = await backups.list_snapshots()
     assert len(summaries) == 1 and summaries[0].purpose == "scheduled"
-    state = await service.repository.state("job")
-    # Publication preceded a manager interruption.
-    await service.repository.state(
-        "job", {**state, "status": "interrupted", "completed_slots": []}
+
+    # Publication preceded a manager interruption: mark target interrupted and reconcile.
+    groups = await service.repository.list_execution_groups("job")
+    group = await service.repository.get_execution_group(groups[0]["group_id"])
+    exec_id = group["targets"][0]["execution_id"]
+    await service.repository.complete_target_execution(
+        exec_id,
+        lease=None,
+        status="interrupted",
+        finished_at=(activated + timedelta(hours=4)).isoformat(),
+        error="simulated interruption",
     )
-    assert await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        reconcile=reconcile,
-        moment=activated + timedelta(hours=5),
-    )
+    updated_group = await service.repository.get_execution_group(groups[0]["group_id"])
+    await service._reconcile_recovered_targets(updated_group["targets"])
+    await service.tick_once(now=activated + timedelta(hours=5))
+    await _drain_scheduler()
     assert len(await backups.list_snapshots()) == 1
 
 
@@ -327,23 +332,44 @@ async def test_scheduled_failures_have_bounded_retries(
     create = AsyncMock(side_effect=OSError("Disk unavailable"))
     monkeypatch.setattr(backups, "create_snapshot", create)
 
-    async def execute(slot, execution):
-        await backups.create_snapshot(purpose="scheduled", _schedule_slot=slot)
+    from bedrock_server_manager.scheduler.targets import ServerTargetModel
 
-    await run_schedule(
-        service.repository, "job", config, populated_server, execute, moment=activated
-    )
-    for minutes in (0, 10, 30, 90, 180):
-        await run_schedule(
-            service.repository,
-            "job",
-            config,
-            populated_server,
-            execute,
-            moment=activated + timedelta(hours=1, minutes=minutes),
+    async def _drain_scheduler(timeout: float = 5.0) -> None:
+        async with asyncio.timeout(timeout):
+            while service.coordinator.active_count > 0:
+                await asyncio.sleep(0.01)
+
+    async def execute(*, target=None, options=None, execution_context=None):
+        await backups.create_snapshot(
+            purpose="scheduled", _schedule_slot=execution_context["idempotency_key"]
         )
+
+    service.tasks.register(
+        "test:backup_fail_cap",
+        execute,
+        target_model=ServerTargetModel,
+        with_context=True,
+        requires_server_lock=False,
+    )
+    config = dict(config, task="test:backup_fail_cap")
+    await service.repository.save("job", config)
+
+    await service.tick_once(now=activated)
+    await _drain_scheduler()
+    await service.tick_once(now=activated + timedelta(hours=1))
+    await _drain_scheduler()
+    for _ in range(4):
+        groups = await service.repository.list_execution_groups("job")
+        group = await service.repository.get_execution_group(groups[0]["group_id"])
+        next_retry = group["targets"][0].get("next_retry_at")
+        if next_retry is None:
+            break
+        retry_dt = datetime.fromisoformat(next_retry)
+        await service.tick_once(now=retry_dt + timedelta(seconds=5))
+        await _drain_scheduler()
     assert create.await_count == 3
-    assert (await service.repository.state("job"))["status"] == "failed"
+    groups = await service.repository.list_execution_groups("job")
+    assert groups[0]["status"] == "failed"
 
 
 async def test_scheduled_capture_uses_backup_hooks(
@@ -372,25 +398,37 @@ async def test_scheduled_capture_uses_backup_hooks(
 
     app_context.events.subscribe("before_backup", before, owner="application")
 
-    async def execute(slot, execution):
+    from bedrock_server_manager.scheduler.targets import ServerTargetModel
+
+    async def _drain_scheduler(timeout: float = 5.0) -> None:
+        async with asyncio.timeout(timeout):
+            while service.coordinator.active_count > 0:
+                await asyncio.sleep(0.01)
+
+    async def execute(*, target=None, options=None, execution_context=None):
         await create_server_backup(
             CreateSnapshotRequest(
-                server_name=name, purpose="scheduled", schedule_slot=slot
+                server_name=name,
+                purpose="scheduled",
+                schedule_slot=execution_context["idempotency_key"],
             ),
             app_context=app_context,
         )
 
-    await run_schedule(
-        service.repository, "job", config, populated_server, execute, moment=activated
-    )
-    await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
+    service.tasks.register(
+        "test:backup_hooks",
         execute,
-        moment=activated + timedelta(hours=1),
+        target_model=ServerTargetModel,
+        with_context=True,
+        requires_server_lock=False,
     )
+    config = dict(config, task="test:backup_hooks")
+    await service.repository.save("job", config)
+
+    await service.tick_once(now=activated)
+    await _drain_scheduler()
+    await service.tick_once(now=activated + timedelta(hours=1))
+    await _drain_scheduler()
     assert seen == ["scheduled"]
 
 
