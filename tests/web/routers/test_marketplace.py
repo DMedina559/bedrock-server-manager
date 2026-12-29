@@ -2004,3 +2004,102 @@ async def test_source_delete_restores_token_when_credential_removal_fails(
         load_source_token(app_context.settings.config_dir, source_id) == "delete-token"
     )
     assert (await marketplace.get_source(source_id))["id"] == source_id
+
+
+async def test_source_credential_journal_recovers_uncommitted_and_committed_mutations(
+    app_context, monkeypatch
+):
+    """Recover both sides of the database commit boundary using real private files."""
+    from uuid import uuid4
+
+    from bedrock_server_manager.marketplace import service as marketplace_module
+    from bedrock_server_manager.marketplace.credentials import (
+        CredentialMutation,
+        read_credential_journals,
+        save_source_token,
+        write_credential_journal,
+    )
+    from bedrock_server_manager.marketplace.service import MarketplaceService
+
+    marketplace = app_context.marketplace
+    config_dir = app_context.settings.config_dir
+    source = await marketplace.create_source(
+        name="Journal test",
+        source_type="github",
+        mode="catalog",
+        location="example-org/journal",
+        token="old-token",
+        sync_immediately=False,
+    )
+    source_id = source["id"]
+    storage = app_context.storage
+    async with storage.transaction() as session:
+        row = await storage.marketplace_repo.get_source(session, source_id)
+        old_revision = row.credential_revision
+    assert old_revision is not None
+
+    # A process dies after staging a new token but before committing metadata.
+    write_credential_journal(
+        config_dir,
+        source_id,
+        CredentialMutation(
+            True,
+            old_revision,
+            "old-token",
+            True,
+            uuid4().hex,
+            "rolled-back-token",
+        ),
+    )
+    save_source_token(config_dir, source_id, "rolled-back-token")
+    restarted = MarketplaceService(app_context)
+    await restarted.recover_credentials()
+    assert load_source_token(config_dir, source_id) == "old-token"
+    assert not read_credential_journals(config_dir)
+
+    # A process dies after a token-only rotation commits but before journal cleanup.
+    original_remove = marketplace_module.remove_credential_journal
+
+    def fail_cleanup(*args):
+        raise OSError("interrupted journal cleanup")
+
+    monkeypatch.setattr(marketplace_module, "remove_credential_journal", fail_cleanup)
+    with pytest.raises(OSError, match="interrupted journal cleanup"):
+        await marketplace.update_source(source_id, token="committed-token")
+    monkeypatch.setattr(
+        marketplace_module, "remove_credential_journal", original_remove
+    )
+    assert source_id in read_credential_journals(config_dir)
+    # Recovery uses the committed revision, not the unchanged has_credentials flag.
+    await restarted.recover_credentials()
+    assert load_source_token(config_dir, source_id) == "committed-token"
+    assert not read_credential_journals(config_dir)
+
+    # A transaction creating a new source rolls back before commit.
+    orphan = uuid4().hex
+    write_credential_journal(
+        config_dir,
+        orphan,
+        CredentialMutation(
+            False,
+            None,
+            None,
+            True,
+            uuid4().hex,
+            "orphan-token",
+        ),
+    )
+    save_source_token(config_dir, orphan, "orphan-token")
+    await restarted.recover_credentials()
+    assert load_source_token(config_dir, orphan) is None
+
+    # Deletion commits but the cleanup step is interrupted.
+    monkeypatch.setattr(marketplace_module, "remove_credential_journal", fail_cleanup)
+    with pytest.raises(OSError, match="interrupted journal cleanup"):
+        await restarted.delete_source(source_id)
+    monkeypatch.setattr(
+        marketplace_module, "remove_credential_journal", original_remove
+    )
+    await restarted.recover_credentials()
+    assert load_source_token(config_dir, source_id) is None
+    assert not read_credential_journals(config_dir)

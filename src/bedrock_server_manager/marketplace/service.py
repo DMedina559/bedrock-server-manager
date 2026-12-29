@@ -6,12 +6,15 @@ import asyncio
 import logging
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
+from uuid import uuid4
 
 from ..error import (
+    ConfigurationError,
     InternetConnectivityError,
     OperationConflictError,
     ResourceNotFoundError,
@@ -24,9 +27,13 @@ from ..filesystem.operations import (
 from ..foundation.concurrency import run_in_thread
 from ..processes import base as system_base
 from .credentials import (
+    CredentialMutation,
     delete_source_token,
     load_source_token,
+    read_credential_journals,
+    remove_credential_journal,
     save_source_token,
+    write_credential_journal,
 )
 from .helpers import (  # noqa: F401
     DEFAULT_CATALOG_CACHE_TTL_SECONDS,
@@ -57,6 +64,8 @@ from .providers.base import MarketplaceSourceProvider
 from .security import is_update_available, is_version_compatible, validate_git_ref
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from ..db.models import MarketplaceInstallation, MarketplaceSource
 
 logger = logging.getLogger(__name__)
@@ -125,6 +134,7 @@ class MarketplaceService:
 
             self.app_version = bsm_version
         self._connectivity_check = connectivity_check
+        self._durable_credentials = credential_store is None
         self._credential_store: SourceCredentialStoreProtocol = (
             credential_store
             if credential_store is not None
@@ -312,8 +322,121 @@ class MarketplaceService:
             return
         await self._check_connectivity()
 
+    async def _apply_token(self, source_id: str, token: str | None) -> None:
+        if token is None:
+            await run_in_thread(
+                self._credential_store.delete_token, self._config_dir, source_id
+            )
+        else:
+            await run_in_thread(
+                self._credential_store.save_token, self._config_dir, source_id, token
+            )
+
+    async def _recover_credential(
+        self, source_id: str, mutation: CredentialMutation
+    ) -> None:
+        async with self.app_context.storage.transaction() as session:
+            record = await self.app_context.storage.marketplace_repo.get_source(
+                session, source_id
+            )
+            state = (
+                record is not None,
+                record.credential_revision if record is not None else None,
+            )
+        if state == (mutation.next_exists, mutation.next_revision):
+            token = mutation.next_token
+        elif state == (mutation.previous_exists, mutation.previous_revision):
+            token = mutation.previous_token
+        else:
+            raise ConfigurationError(
+                "Marketplace credential transaction does not match database state."
+            )
+        await self._apply_token(source_id, token)
+        await run_in_thread(remove_credential_journal, self._config_dir, source_id)
+
+    async def _recover_credentials_locked(self) -> None:
+        if self._durable_credentials:
+            journals = await run_in_thread(read_credential_journals, self._config_dir)
+            for source_id, mutation in journals.items():
+                await self._recover_credential(source_id, mutation)
+
+    async def recover_credentials(self) -> None:
+        """Resolve incomplete credential transactions before sources can be used."""
+        if self._durable_credentials:
+            async with self.app_context.storage.write_lock:
+                await self._recover_credentials_locked()
+
+    @asynccontextmanager
+    async def _source_transaction(
+        self,
+    ) -> AsyncIterator[
+        tuple[
+            AsyncSession,
+            Callable[
+                [str, MarketplaceSource | None, bool, str | None, str | None],
+                Awaitable[None],
+            ],
+        ]
+    ]:
+        """Serialize metadata commit and credential journal finalization."""
+        async with self.app_context.storage.write_lock:
+            await self._recover_credentials_locked()
+            pending: tuple[str, CredentialMutation] | None = None
+
+            async def stage(
+                source_id: str,
+                previous: MarketplaceSource | None,
+                next_exists: bool,
+                next_revision: str | None,
+                token: str | None,
+            ) -> None:
+                nonlocal pending
+                previous_token = await run_in_thread(
+                    self._credential_store.load_token, self._config_dir, source_id
+                )
+                mutation = CredentialMutation(
+                    previous_exists=previous is not None,
+                    previous_revision=(
+                        previous.credential_revision if previous is not None else None
+                    ),
+                    previous_token=previous_token,
+                    next_exists=next_exists,
+                    next_revision=next_revision,
+                    next_token=token,
+                )
+                if self._durable_credentials:
+                    await run_in_thread(
+                        write_credential_journal, self._config_dir, source_id, mutation
+                    )
+                pending = (source_id, mutation)
+                await self._apply_token(source_id, token)
+
+            try:
+                async with self.app_context.storage.transaction() as session:
+                    yield session, stage
+            except BaseException:
+                if pending is not None:
+                    source_id, mutation = pending
+                    try:
+                        if self._durable_credentials:
+                            await self._recover_credential(source_id, mutation)
+                        else:
+                            await self._apply_token(source_id, mutation.previous_token)
+                    except Exception:
+                        logger.exception(
+                            "Failed to recover marketplace credential transaction for source '%s'.",
+                            source_id,
+                        )
+                raise
+            else:
+                if pending is not None and self._durable_credentials:
+                    await run_in_thread(
+                        remove_credential_journal, self._config_dir, pending[0]
+                    )
+
     async def ensure_default_source(self) -> bool:
         """Ensure the built-in ``DMedina559/bsm-market`` source exists unless disabled in settings."""
+        await self.recover_credentials()
         if self._default_source_checked:
             return False
         async with self._seed_lock:
@@ -363,6 +486,7 @@ class MarketplaceService:
 
     async def get_source(self, source_id: str) -> dict[str, Any]:
         """Return metadata for a single configured marketplace source."""
+        await self.recover_credentials()
         async with self.app_context.storage.transaction() as session:
             source = await self.app_context.storage.marketplace_repo.get_source(
                 session, source_id
@@ -386,6 +510,7 @@ class MarketplaceService:
         sync_immediately: bool = True,
     ) -> dict[str, Any]:
         """Validate, persist, and optionally sync a new marketplace source."""
+        await self.recover_credentials()
         cleaned_name = name.strip()
         if not cleaned_name:
             raise UserInputError("Marketplace source name cannot be empty.")
@@ -446,58 +571,38 @@ class MarketplaceService:
             prefetched_at = datetime.now(timezone.utc)
 
         async def persist() -> str:
-            source_id: str | None = None
-            credential_staged = False
-            try:
-                async with self.app_context.storage.write_lock:
-                    async with self.app_context.storage.transaction() as session:
-                        repo = self.app_context.storage.marketplace_repo
-                        existing = await repo.get_source_by_name(session, cleaned_name)
-                        if existing is not None:
-                            raise OperationConflictError(
-                                f"A BSM Marketplace source named '{cleaned_name}' already exists."
-                            )
-                        record = await repo.create_source(
-                            session,
-                            name=cleaned_name,
-                            source_type=source_type,
-                            mode=mode,
-                            location=normalized_location,
-                            ref=cleaned_ref,
-                            enabled=enabled,
-                            allow_insecure=effective_insecure,
-                            has_credentials=has_token,
-                        )
-                        source_id = record.id
-                        if prefetched_catalog is not None:
-                            await repo.save_sync_state(
-                                session,
-                                source_id,
-                                etag=prefetched_etag,
-                                cached_catalog=prefetched_catalog,
-                                last_synced_at=prefetched_at,
-                                last_error=None,
-                            )
-                        if cleaned_token is not None:
-                            credential_staged = True
-                            await run_in_thread(
-                                self._credential_store.save_token,
-                                self._config_dir,
-                                source_id,
-                                cleaned_token,
-                            )
-            except BaseException:
-                if credential_staged and source_id is not None:
-                    try:
-                        await run_in_thread(
-                            self._credential_store.delete_token,
-                            self._config_dir,
-                            source_id,
-                        )
-                    except Exception:
-                        logger.exception("Failed to remove staged source credential.")
-                raise
-            assert source_id is not None
+            async with self._source_transaction() as (session, stage):
+                repo = self.app_context.storage.marketplace_repo
+                existing = await repo.get_source_by_name(session, cleaned_name)
+                if existing is not None:
+                    raise OperationConflictError(
+                        f"A BSM Marketplace source named '{cleaned_name}' already exists."
+                    )
+                revision = uuid4().hex if cleaned_token is not None else None
+                record = await repo.create_source(
+                    session,
+                    name=cleaned_name,
+                    source_type=source_type,
+                    mode=mode,
+                    location=normalized_location,
+                    ref=cleaned_ref,
+                    enabled=enabled,
+                    allow_insecure=effective_insecure,
+                    has_credentials=has_token,
+                    credential_revision=revision,
+                )
+                source_id: str = record.id
+                if prefetched_catalog is not None:
+                    await repo.save_sync_state(
+                        session,
+                        source_id,
+                        etag=prefetched_etag,
+                        cached_catalog=prefetched_catalog,
+                        last_synced_at=prefetched_at,
+                        last_error=None,
+                    )
+                if cleaned_token is not None:
+                    await stage(source_id, None, True, revision, cleaned_token)
             return source_id
 
         source_id = await _finish_source_mutation(persist())
@@ -524,6 +629,7 @@ class MarketplaceService:
             raise UserInputError("Cannot provide both 'ref' and 'clear_ref=true'.")
 
         async with self._source_lock(source_id):
+            await self.recover_credentials()
             async with self.app_context.storage.transaction() as session:
                 existing = await self.app_context.storage.marketplace_repo.get_source(
                     session, source_id
@@ -612,128 +718,58 @@ class MarketplaceService:
                 has_creds = True
 
             async def persist() -> None:
-                # Stage disk credential change before DB commit, keeping previous token for rollback.
-                previous_token: str | None = None
                 token_changed = clear_token or cleaned_token is not None
-                if token_changed:
-                    previous_token = await run_in_thread(
-                        self._credential_store.load_token, self._config_dir, source_id
-                    )
-                try:
-                    if token_changed:
-                        if clear_token:
-                            await run_in_thread(
-                                self._credential_store.delete_token,
-                                self._config_dir,
-                                source_id,
-                            )
-                        elif cleaned_token is not None:
-                            await run_in_thread(
-                                self._credential_store.save_token,
-                                self._config_dir,
-                                source_id,
-                                cleaned_token,
-                            )
-                    not_found = False
-                    name_conflict: str | None = None
-                    async with self.app_context.storage.write_lock:
-                        async with self.app_context.storage.transaction() as session:
-                            repo = self.app_context.storage.marketplace_repo
-                            current = await repo.get_source(session, source_id)
-                            if current is None:
-                                not_found = True
-                            else:
-                                if (
-                                    cleaned_name is not None
-                                    and cleaned_name != current.name
-                                ):
-                                    collision = await repo.get_source_by_name(
-                                        session, cleaned_name
-                                    )
-                                    if collision is not None:
-                                        name_conflict = cleaned_name
-
-                                if name_conflict is None:
-                                    previous_name = current.name
-                                    cache_invalidated = (
-                                        (
-                                            normalized_location is not None
-                                            and normalized_location != current.location
-                                        )
-                                        or (mode is not None and mode != current.mode)
-                                        or clear_ref
-                                        or (
-                                            cleaned_ref is not None
-                                            and cleaned_ref != current.ref
-                                        )
-                                        or (
-                                            allow_insecure is not None
-                                            and effective_insecure
-                                            != bool(
-                                                getattr(
-                                                    current, "allow_insecure", False
-                                                )
-                                            )
-                                        )
-                                        or token_changed
-                                    )
-
-                                    await repo.update_source(
-                                        session,
-                                        source_id,
-                                        name=cleaned_name,
-                                        mode=mode,
-                                        location=normalized_location,
-                                        ref=cleaned_ref,
-                                        clear_ref=clear_ref,
-                                        enabled=enabled,
-                                        allow_insecure=(
-                                            effective_insecure
-                                            if allow_insecure is not None
-                                            else None
-                                        ),
-                                        has_credentials=has_creds,
-                                        clear_cache=cache_invalidated,
-                                    )
-                                    if (
-                                        cleaned_name is not None
-                                        and cleaned_name != previous_name
-                                    ):
-                                        await repo.update_installation_source_name(
-                                            session, source_id, cleaned_name
-                                        )
-
-                    if not_found:
+                async with self._source_transaction() as (session, stage):
+                    repo = self.app_context.storage.marketplace_repo
+                    current = await repo.get_source(session, source_id)
+                    if current is None:
                         raise ResourceNotFoundError(
                             f"Marketplace source '{source_id}' not found."
                         )
-                    if name_conflict is not None:
-                        raise OperationConflictError(
-                            f"A BSM Marketplace source named '{name_conflict}' already exists."
-                        )
-                except BaseException:
-                    # Roll back disk credential change if the DB update failed.
-                    if token_changed:
-                        try:
-                            if previous_token is not None:
-                                await run_in_thread(
-                                    self._credential_store.save_token,
-                                    self._config_dir,
-                                    source_id,
-                                    previous_token,
-                                )
-                            else:
-                                await run_in_thread(
-                                    self._credential_store.delete_token,
-                                    self._config_dir,
-                                    source_id,
-                                )
-                        except Exception:
-                            logger.exception(
-                                "Failed to roll back credential file for source '%s'.",
-                                source_id,
+                    if cleaned_name is not None and cleaned_name != current.name:
+                        collision = await repo.get_source_by_name(session, cleaned_name)
+                        if collision is not None:
+                            raise OperationConflictError(
+                                f"A BSM Marketplace source named '{cleaned_name}' already exists."
                             )
-                    raise
+                    previous_name = current.name
+                    cache_invalidated = (
+                        (
+                            normalized_location is not None
+                            and normalized_location != current.location
+                        )
+                        or (mode is not None and mode != current.mode)
+                        or clear_ref
+                        or (cleaned_ref is not None and cleaned_ref != current.ref)
+                        or (
+                            allow_insecure is not None
+                            and effective_insecure != current.allow_insecure
+                        )
+                        or token_changed
+                    )
+                    revision = uuid4().hex if token_changed else None
+                    if token_changed:
+                        await stage(source_id, current, True, revision, cleaned_token)
+                    await repo.update_source(
+                        session,
+                        source_id,
+                        name=cleaned_name,
+                        mode=mode,
+                        location=normalized_location,
+                        ref=cleaned_ref,
+                        clear_ref=clear_ref,
+                        enabled=enabled,
+                        allow_insecure=(
+                            effective_insecure if allow_insecure is not None else None
+                        ),
+                        has_credentials=has_creds,
+                        clear_cache=cache_invalidated,
+                        credential_revision=revision,
+                    )
+                    if cleaned_name is not None and cleaned_name != previous_name:
+                        await repo.update_installation_source_name(
+                            session, source_id, cleaned_name
+                        )
 
             await _finish_source_mutation(persist())
             return await self.get_source(source_id)
@@ -741,54 +777,24 @@ class MarketplaceService:
     async def delete_source(self, source_id: str) -> None:
         """Delete a configured marketplace source and its stored credentials."""
         async with self._source_lock(source_id):
+            await self.recover_credentials()
 
             async def persist() -> None:
-                previous_token: str | None = None
-                credential_staged = False
-                try:
-                    async with self.app_context.storage.write_lock:
-                        async with self.app_context.storage.transaction() as session:
-                            repo = self.app_context.storage.marketplace_repo
-                            existing = await repo.get_source(session, source_id)
-                            if existing is None:
-                                raise ResourceNotFoundError(
-                                    f"Marketplace source '{source_id}' not found."
-                                )
-                            if _is_default_source(existing):
-                                raise UserInputError(
-                                    "The default BSM Marketplace source cannot be deleted. "
-                                    "Disable it instead."
-                                )
-                            previous_token = await run_in_thread(
-                                self._credential_store.load_token,
-                                self._config_dir,
-                                source_id,
-                            )
-                            credential_staged = True
-                            await run_in_thread(
-                                self._credential_store.delete_token,
-                                self._config_dir,
-                                source_id,
-                            )
-                            await repo.delete_source(session, source_id)
-                except BaseException:
-                    if credential_staged and previous_token is not None:
-                        try:
-                            await run_in_thread(
-                                self._credential_store.save_token,
-                                self._config_dir,
-                                source_id,
-                                previous_token,
-                            )
-                        except Exception:
-                            logger.exception(
-                                "Failed to restore credential for source '%s'.",
-                                source_id,
-                            )
-                    raise
+                async with self._source_transaction() as (session, stage):
+                    repo = self.app_context.storage.marketplace_repo
+                    existing = await repo.get_source(session, source_id)
+                    if existing is None:
+                        raise ResourceNotFoundError(
+                            f"Marketplace source '{source_id}' not found."
+                        )
+                    if _is_default_source(existing):
+                        raise UserInputError(
+                            "The default BSM Marketplace source cannot be deleted. Disable it instead."
+                        )
+                    await stage(source_id, existing, False, None, None)
+                    await repo.delete_source(session, source_id)
 
             await _finish_source_mutation(persist())
-            self._source_locks.pop(source_id, None)
 
     def _is_cache_fresh(self, source: "MarketplaceSource") -> bool:
         synced = _as_utc(source.last_synced_at)
@@ -806,6 +812,7 @@ class MarketplaceService:
     ) -> dict[str, Any]:
         """Refresh a source's cached catalog metadata."""
         async with self._source_lock(source_id):
+            await self.recover_credentials()
             cached_response: dict[str, Any] | None = None
             source_snapshot: SourceSnapshot | None = None
             request_etag: str | None = None
@@ -1317,6 +1324,7 @@ class MarketplaceService:
         authorize_kind: Callable[[ItemKind], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Download, validate, and install a plugin or theme from a configured source."""
+        await self.recover_credentials()
         if kind is not None and authorize_kind is not None:
             await authorize_kind(kind)
 
@@ -1339,6 +1347,7 @@ class MarketplaceService:
         source_snapshot: SourceSnapshot | None = None
         token: str | None = None
         async with self._source_lock(source_id):
+            await self.recover_credentials()
             async with self.app_context.storage.transaction() as session:
                 source = await self.app_context.storage.marketplace_repo.get_source(
                     session, source_id
