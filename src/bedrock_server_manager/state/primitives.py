@@ -44,6 +44,7 @@ class EntityStateMap(Generic[T]):
 
     _items: Dict[str, T] = field(default_factory=dict)
     _dirty: bool = field(default=False, init=False, repr=False)
+    _unkeyed_dirty: bool = field(default=False, init=False, repr=False)
     _dirty_since: float | None = field(default=None, init=False, repr=False)
     _dirty_keys: set[str] = field(init=False, repr=False, default_factory=set)
     _locks: Dict[str, asyncio.Lock] = field(
@@ -69,6 +70,9 @@ class EntityStateMap(Generic[T]):
     def remove(self, name: str) -> None:
         self._items.pop(name, None)
         self.remove_dirty(name)
+        lock = self._locks.get(name)
+        if lock is not None and not lock.locked():
+            self._locks.pop(name, None)
 
     def get_lock(self, name: str) -> asyncio.Lock:
         if name not in self._locks:
@@ -81,15 +85,18 @@ class EntityStateMap(Generic[T]):
         self._dirty = True
         if name:
             self._dirty_keys.add(name)
+        else:
+            self._unkeyed_dirty = True
 
     def remove_dirty(self, name: str) -> None:
         self._dirty_keys.discard(name)
-        if not self._dirty_keys:
+        if not self._dirty_keys and not self._unkeyed_dirty:
             self._dirty = False
             self._dirty_since = None
 
     def clear_dirty(self) -> None:
         self._dirty = False
+        self._unkeyed_dirty = False
         self._dirty_since = None
         self._dirty_keys.clear()
 

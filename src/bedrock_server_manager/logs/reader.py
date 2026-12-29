@@ -46,7 +46,8 @@ class RawSearchResult:
 
 def compute_file_id(file_path: str | Path, stat: os.stat_result) -> str:
     """Return a stable SHA-256 identity for an open file's real path and inode."""
-    identity = f"{os.path.realpath(str(file_path))}:{stat.st_dev}:{stat.st_ino}"
+    normalized = os.path.normcase(os.path.realpath(str(file_path)))
+    identity = f"{normalized}:{stat.st_dev}:{stat.st_ino}"
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
@@ -62,6 +63,8 @@ async def read_byte_page(
     :raises FileNotFoundError: When ``path`` cannot be opened.
     :raises ValueError: When ``file_id`` or ``before`` no longer matches the file on disk.
     """
+    if page_size <= 0:
+        raise ValueError("page_size must be a positive integer.")
     async with aiofiles.open(path, "rb") as file:
         stat = await asyncio.to_thread(os.fstat, file.fileno())
         identity = await asyncio.to_thread(compute_file_id, path, stat)
@@ -98,6 +101,8 @@ def search_raw_log_lines(
     max_scan_bytes: int = DEFAULT_MAX_SCAN_BYTES,
 ) -> RawSearchResult:
     """Search a log file case-insensitively and return bounded matching lines."""
+    if max_scan_bytes <= 0:
+        raise ValueError("max_scan_bytes must be a positive integer.")
     needle = search.strip().lower()
     with open(path, "rb") as file:
         stat = os.fstat(file.fileno())
@@ -107,7 +112,7 @@ def search_raw_log_lines(
             file.seek(stat.st_size - max_scan_bytes)
             # Discard the partial first line after seeking into the tail.
             file.readline()
-        raw_bytes = file.read()
+        raw_bytes = file.read(max_scan_bytes)
 
     text = raw_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
     matches: list[RawSearchMatch] = []

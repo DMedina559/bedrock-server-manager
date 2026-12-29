@@ -23,6 +23,7 @@ class _Worker:
 
 
 _workers: dict[asyncio.Task, _Worker] = {}
+_workers_lock = threading.Lock()
 
 
 class WorkerSnapshot(TypedDict):
@@ -60,9 +61,9 @@ def copy_stream(
 def worker_snapshot() -> WorkerSnapshot:
     """Return metadata-only pressure for workers owned by the current loop."""
     loop = asyncio.get_running_loop()
-    workers = [
-        record for task, record in _workers.copy().items() if task.get_loop() is loop
-    ]
+    with _workers_lock:
+        snapshot = list(_workers.items())
+    workers = [record for task, record in snapshot if task.get_loop() is loop]
     draining = [record for record in workers if record.cancelled_at is not None]
     return {
         "running": sum(record.started_at is not None for record in workers),
@@ -105,8 +106,14 @@ async def run_in_thread(
         return target(*args, **kwargs)
 
     worker = asyncio.create_task(asyncio.to_thread(invoke))
-    _workers[worker] = record
-    worker.add_done_callback(lambda task: _workers.pop(task, None))
+    with _workers_lock:
+        _workers[worker] = record
+
+    def _cleanup_worker(task: asyncio.Task) -> None:
+        with _workers_lock:
+            _workers.pop(task, None)
+
+    worker.add_done_callback(_cleanup_worker)
     try:
         await asyncio.wait({worker})
         return worker.result()
@@ -199,6 +206,7 @@ class ReentrantAsyncLock:
                 self._created_loop = loop
                 self._owner = None
                 self._count = 0
+                self._waiting = 0
 
         return self._lock
 

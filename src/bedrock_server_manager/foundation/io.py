@@ -224,13 +224,13 @@ def _sync_atomic_json_dump(data: Any, filepath: str, indent: int = 4) -> None:
             os.fsync(f.fileno())  # Force OS buffer write to physical media
 
         _replace_file(temp_filepath, filepath)
-    except Exception as e:
+    except BaseException:
         if os.path.exists(temp_filepath):
             try:
                 os.remove(temp_filepath)
             except OSError:
                 pass
-        raise e
+        raise
 
 
 def _sync_json_load(filepath: str) -> Any:
@@ -265,13 +265,13 @@ def _sync_atomic_lines_dump(lines: List[str], filepath: str) -> None:
             os.fsync(f.fileno())
 
         _replace_file(temp_filepath, filepath)
-    except Exception as e:
+    except BaseException:
         if os.path.exists(temp_filepath):
             try:
                 os.remove(temp_filepath)
             except OSError:
                 pass
-        raise e
+        raise
 
 
 def _sync_lines_load(filepath: str) -> List[str]:
@@ -315,7 +315,15 @@ async def temporary_directory(
             started = time.monotonic()
             status = "failed"
             try:
-                await run_in_thread(shutil.rmtree, directory)
+
+                def _rmtree_readonly() -> None:
+                    def _handle_readonly(func: Any, path: str, _exc: Any) -> None:
+                        os.chmod(path, 0o700)
+                        func(path)
+
+                    shutil.rmtree(directory, onerror=_handle_readonly)
+
+                await run_in_thread(_rmtree_readonly)
                 status = "completed"
             except BaseException as cleanup_error:
                 if original is None:
