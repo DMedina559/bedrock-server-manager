@@ -527,7 +527,7 @@ def atomic_world_archive(
                 check_cancellation(cancellation_event)
                 archive.write(path, arcname=rel)
 
-        with archive_path.open("rb") as handle:
+        with archive_path.open("r+b") as handle:
             os.fsync(handle.fileno())
         os.replace(archive_path, destination)
         _fsync_dir(destination.parent)
