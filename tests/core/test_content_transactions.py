@@ -1,5 +1,4 @@
 import os
-import shutil
 import stat
 import zipfile
 from pathlib import Path
@@ -69,14 +68,15 @@ def test_manifest_normalizes_legacy_metadata_and_atomic_world_archive_rollback(
 
     source = tmp_path / "world"
     source.mkdir()
+    (source / "level.dat").write_bytes(b"data")
     target = tmp_path / "backup.mcworld"
     target.write_bytes(b"previous backup")
 
-    def fail_archive(base_name, **kwargs):
-        Path(base_name + ".zip").write_bytes(b"partial")
+    def fail_zip(archive_path, *args, **kwargs):
+        Path(archive_path).write_bytes(b"partial")
         raise OSError("archive failed")
 
-    monkeypatch.setattr(shutil, "make_archive", fail_archive)
+    monkeypatch.setattr(zipfile, "ZipFile", fail_zip)
     with pytest.raises(OSError, match="archive failed"):
         atomic_world_archive(str(source), str(target))
     assert target.read_bytes() == b"previous backup"

@@ -321,7 +321,10 @@ async def temporary_directory(
                         os.chmod(path, 0o700)
                         func(path)
 
-                    shutil.rmtree(directory, onerror=_handle_readonly)
+                    try:
+                        shutil.rmtree(directory)
+                    except PermissionError:
+                        shutil.rmtree(directory, onerror=_handle_readonly)
 
                 await run_in_thread(_rmtree_readonly)
                 status = "completed"
