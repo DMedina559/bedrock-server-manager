@@ -632,6 +632,16 @@ def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
         )
         conn.execute(
             sa.text(
+                "INSERT INTO schedules (schedule_id, configuration, state) VALUES (:id, :cfg, :st)"
+            ),
+            {
+                "id": "legacy-plugin",
+                "cfg": '{"task":"demo_plugin:nightly_maintenance","server_name":"survival","enabled":true,"time":"05:00","timezone":"UTC","weekdays":[0,1,2,3,4,5,6],"catch_up":true,"stagger_minutes":10,"options":{"notify":true}}',
+                "st": '{"status":"waiting","attempts":0}',
+            },
+        )
+        conn.execute(
+            sa.text(
                 "INSERT INTO schedule_runs (run_id, schedule_id, slot, status, started_at, finished_at, correlation_id, error) "
                 "VALUES (:rid, :sid, :slot, :status, :started, :finished, :corr, :err)"
             ),
@@ -669,6 +679,9 @@ def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
         assert rows["legacy-backup"]["targets"] == {"servers": ["survival"]}
         assert rows["legacy-backup"]["execution"]["mode"] == "parallel"
         assert rows["legacy-global"]["targets"] is None
+        assert "server_name" not in rows["legacy-plugin"]
+        assert rows["legacy-plugin"]["targets"] == {"servers": ["survival"]}
+        assert rows["legacy-plugin"]["options"] == {"notify": True}
 
         groups = conn.execute(
             sa.text(
@@ -1278,3 +1291,123 @@ def test_alembic_migration_preserves_completed_slot_identity(tmp_path):
     assert new_state["last_planned_slot"] == expected_slot
     assert expected_slot in new_state["completed_slots"]
     engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_claim_transaction_releases_lease(app_context):
+    await _register_servers(app_context, "claim-s1")
+    service = app_context.scheduler
+
+    async def noop(server_name: str, options: dict):
+        return None
+
+    service.tasks.register(
+        "test:claim_cancel",
+        noop,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="claim-cancel-sched",
+            configuration=ScheduledTask(
+                task="test:claim_cancel",
+                targets={"servers": ["claim-s1"]},
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="claim-cancel-sched", action="run_now")
+    )
+
+    entered_claim = asyncio.Event()
+    allow_claim_finish = asyncio.Event()
+    orig_claim = service.repository.claim_target_execution
+
+    async def slow_claim(*args, **kwargs):
+        entered_claim.set()
+        await allow_claim_finish.wait()
+        return await orig_claim(*args, **kwargs)
+
+    service.repository.claim_target_execution = slow_claim  # type: ignore[method-assign]
+    try:
+        await service.tick_once()
+        await asyncio.wait_for(entered_claim.wait(), timeout=2.0)
+
+        # Cancel the worker while claim_target_execution is mid-flight, then let the commit finish
+        shutdown_task = asyncio.create_task(service.coordinator.shutdown())
+        await asyncio.sleep(0.02)
+        allow_claim_finish.set()
+        await shutdown_task
+    finally:
+        service.repository.claim_target_execution = orig_claim  # type: ignore[method-assign]
+
+    groups = await service.list_groups("claim-cancel-sched")
+    detail = await service.get_group(groups.groups[0].group_id)
+    assert detail.targets[0].status == "interrupted"
+
+
+@pytest.mark.asyncio
+async def test_backup_and_restore_preserves_partially_completed_execution_group(
+    app_context, tmp_path
+):
+    import json
+
+    from sqlalchemy import delete
+
+    from bedrock_server_manager.db.backup import backup_database, restore_database
+    from bedrock_server_manager.db.models import ExecutionGroup, TargetExecution
+
+    await _register_servers(app_context, "br-1", "br-2")
+    service = app_context.scheduler
+
+    async def partial_task(server_name: str, options: dict):
+        if server_name == "br-2":
+            raise RuntimeError("boom on br-2")
+
+    service.tasks.register(
+        "test:br_partial",
+        partial_task,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="br-sched",
+            configuration=ScheduledTask(
+                task="test:br_partial",
+                targets={"servers": ["br-1", "br-2"]},
+                execution=ExecutionPolicy(mode="parallel", continue_on_failure=True),
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="br-sched", action="run_now")
+    )
+    await service.tick_once()
+    await _drain(service)
+
+    groups = await service.list_groups("br-sched")
+    gid = groups.groups[0].group_id
+    before = await service.get_group(gid)
+    assert before.status == "partial"
+
+    backup_file = tmp_path / "scheduler_partial_backup.json"
+    await backup_database(app_context.db, str(backup_file))
+
+    async with app_context.db.session_manager() as session:
+        await session.execute(delete(TargetExecution))
+        await session.execute(delete(ExecutionGroup))
+        await session.commit()
+
+    await restore_database(app_context.db, json.loads(backup_file.read_text()))
+
+    after = await service.get_group(gid)
+    assert after.status == "partial"
+    assert after.task_name == "test:br_partial"
+    assert after.completed_targets == 1
+    assert after.failed_targets == 1
+    assert {t.target_key: t.status for t in after.targets} == {
+        "servers:br-1": "completed",
+        "servers:br-2": "failed",
+    }

@@ -27,6 +27,9 @@ bsm-cli scheduler save nightly-backup --task backup:create --server survival --s
 bsm-cli scheduler control nightly-backup run-now --yes
 bsm-cli scheduler groups nightly-backup
 bsm-cli scheduler group <group_id>
+bsm-cli scheduler control-group <group_id> pause
+bsm-cli scheduler control-group <group_id> resume
+bsm-cli scheduler control-group <group_id> cancel --yes
 bsm-cli scheduler retry-group <group_id>
 bsm-cli scheduler remove nightly-backup
 ```
@@ -66,10 +69,12 @@ Each schedule configures an `execution` policy:
 - **`delay_seconds` (`0–86400`):** Post-completion delay (`sequential`) or launch interval (`staggered`), persisted via `not_before` timestamps so timing survives BSM restarts.
 - **`max_concurrency`:** Optional per-schedule concurrency cap (always bounded by `scheduler.max_concurrent_servers`).
 - **`continue_on_failure` (`bool`, default `true`):** When `false`, a terminal target failure marks unstarted pending targets `skipped` while allowing already in-flight targets to finish safely.
-- **`overlap_policy`:** Controls behavior when a new occurrence becomes due while an earlier execution group for the same schedule is still active:
+- **`overlap_policy`:** Evaluated at the schedule level to control how multiple execution groups for the same schedule interact when a new occurrence becomes due while an earlier group is still active:
   - `skip` (default): Record a skipped group and skip the overlapping occurrence.
   - `queue`: Queue at most one pending next group to start after the active group finishes.
   - `allow`: Run the new execution group concurrently alongside the active group (per-server operation locks still serialize conflicting work on the same server).
+
+> **Upgrading from 4.1.x:** The legacy `stagger_minutes` schedule option was removed in 4.2.0 and is dropped during database migration. To stagger multi-target launches, set `execution.mode` to `"staggered"` and configure `execution.delay_seconds`.
 
 ## Timezones and daylight saving time
 
@@ -85,7 +90,8 @@ Each scheduled or manual trigger creates an **Execution Group** with one child *
 
 - **Per-target retries:** Failed scheduled targets retry up to 3 times with exponential backoff (2m, 4m) within 24 hours without affecting sibling targets.
 - **Startup crash recovery:** On restart, `completed` targets remain untouched, `pending` targets resume automatically (honoring persisted `not_before` timestamps), and `running` targets are reconciled (if the task provides a `reconcile_handler`) or marked `interrupted` for automatic retry.
-- **Manual Retry Failed:** Retrying a partial or failed group (`POST /api/v1/scheduler/groups/{group_id}/retry`, UI **Retry Failed**, or `bsm-cli scheduler retry-group`) resumes the same execution group in-place: `failed`, `interrupted`, and fail-stop `skipped` targets reset to `pending` with an incremented `retry_count`, while `completed` targets are never re-run.
+- **Execution group controls:** Active or paused execution groups can be paused, resumed, or cancelled (`POST /api/v1/scheduler/groups/{group_id}/action`, Web UI group actions, or `bsm-cli scheduler control-group`) independently of pausing the parent schedule. Pausing a group stops further targets from dispatching while letting in-flight targets finish; cancelling a group stops in-flight targets and marks remaining pending targets `cancelled`.
+- **Manual Retry Failed:** Retrying a partial, failed, or cancelled group (`POST /api/v1/scheduler/groups/{group_id}/retry`, UI **Retry Failed**, or `bsm-cli scheduler retry-group`) resumes the same execution group in-place using its immutable task and options snapshot: `failed`, `interrupted`, `cancelled`, and fail-stop `skipped` targets reset to `pending` with an incremented `retry_count`, while `completed` targets are never re-run.
 
 ### Concurrency and polling settings
 

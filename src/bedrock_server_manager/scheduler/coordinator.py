@@ -386,15 +386,42 @@ class ExecutionGroupCoordinator:
                 return
             lease = uuid4().hex
             now = datetime.now(timezone.utc)
-            claimed = await self.repository.claim_target_execution(
-                exec_id,
-                lease=lease,
-                lease_expires_at=(
-                    now + timedelta(seconds=LEASE_TTL_SECONDS)
-                ).isoformat(),
-                now_iso=now.isoformat(),
-                correlation_id=group.get("correlation_id"),
+            claim_task = asyncio.create_task(
+                self.repository.claim_target_execution(
+                    exec_id,
+                    lease=lease,
+                    lease_expires_at=(
+                        now + timedelta(seconds=LEASE_TTL_SECONDS)
+                    ).isoformat(),
+                    now_iso=now.isoformat(),
+                    correlation_id=group.get("correlation_id"),
+                )
             )
+            try:
+                claimed = await asyncio.shield(claim_task)
+            except asyncio.CancelledError:
+                claimed = await claim_task
+                if claimed is not None:
+                    cancel_status = (
+                        "cancelled"
+                        if group_id in self._cancelled_groups
+                        else "interrupted"
+                    )
+                    cancel_msg = (
+                        "Execution group cancelled by administrator."
+                        if cancel_status == "cancelled"
+                        else "Task interrupted by shutdown."
+                    )
+                    await asyncio.shield(
+                        self.repository.complete_target_execution(
+                            exec_id,
+                            lease=lease,
+                            status=cancel_status,
+                            finished_at=datetime.now(timezone.utc).isoformat(),
+                            error=cancel_msg,
+                        )
+                    )
+                raise
             if claimed is None:
                 return
 
