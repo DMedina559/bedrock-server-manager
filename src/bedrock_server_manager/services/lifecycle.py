@@ -67,6 +67,7 @@ async def run_stage(
     *,
     owned_tasks: set[asyncio.Task] | None = None,
     diagnostics: LifecycleDiagnosticsProtocol | None = None,
+    component_tasks: set[asyncio.Task] | None = None,
 ) -> None:
     """Cancel overdue work without waiting indefinitely for cancellation handlers."""
 
@@ -88,6 +89,9 @@ async def run_stage(
     if owned_tasks is not None:
         owned_tasks.add(task)
         task.add_done_callback(owned_tasks.discard)
+    if component_tasks is not None:
+        component_tasks.add(task)
+        task.add_done_callback(component_tasks.discard)
     logger.debug("Lifecycle stage '%s' started (deadline %.1fs).", name, timeout)
     try:
         done, _ = await asyncio.wait({task}, timeout=timeout)
@@ -155,6 +159,7 @@ class LifecycleManager:
     ) -> None:
         self.diagnostics = diagnostics
         self.owned_tasks: set[asyncio.Task] = set()
+        self._component_tasks: dict[str, set[asyncio.Task]] = {}
         self._components: dict[str, LifecycleComponent] = {}
         self._started: list[str] = []
         self._phase: LifecyclePhase = LifecyclePhase.STOPPED
@@ -270,6 +275,9 @@ class LifecycleManager:
                             component.start_timeout,
                             component.grace,
                             owned_tasks=self.owned_tasks,
+                            component_tasks=self._component_tasks.setdefault(
+                                component.name, set()
+                            ),
                             diagnostics=self.diagnostics,
                         )
             except BaseException:
@@ -303,12 +311,7 @@ class LifecycleManager:
             if name in retained:
                 continue
             component = self._components[name]
-            if any(
-                not task.done()
-                and task.get_name()
-                in {f"lifecycle:start:{name}", f"lifecycle:stop:{name}"}
-                for task in self.owned_tasks
-            ):
+            if any(not task.done() for task in self._component_tasks.get(name, ())):
                 retain_with_dependencies(name)
                 if not ignore_errors and first_error is None:
                     first_error = RuntimeError(
@@ -324,6 +327,7 @@ class LifecycleManager:
                     component.stop_timeout,
                     component.grace,
                     owned_tasks=self.owned_tasks,
+                    component_tasks=self._component_tasks.setdefault(name, set()),
                     diagnostics=self.diagnostics,
                 )
             except BaseException as error:

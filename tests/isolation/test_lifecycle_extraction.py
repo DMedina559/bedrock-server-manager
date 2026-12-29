@@ -144,6 +144,7 @@ def test_lifecycle_manager_runs_without_bsm(tmp_path: Path) -> None:
             stopped: list[str] = []
 
             async def resistant_start():
+                asyncio.current_task().set_name("custom-worker-name")
                 try:
                     await release.wait()
                 except asyncio.CancelledError:
