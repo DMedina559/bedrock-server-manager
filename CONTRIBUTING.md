@@ -187,7 +187,7 @@ Our project follows a layered architecture to promote separation of concerns and
 
 *   **UI / Clients (User Interface):** Responsible for presentation and user interaction. This includes the Web UI (`bsm-frontend`), mobile app (`bsm-app`), CLI (`bsm-cli`), and Home Assistant cards. Clients interact with the system through the API layer.
 *   **API (Application Programming Interface):** Provides a well-defined, typed boundary (`api/`, `web/`) for clients, plugins, and external services. It handles request validation, authentication/authorization, data transformation, and orchestrates calls to dedicated subsystems.
-*   **Dedicated Subsystems:** Domain-specific packages (`services/`, `backups/`, `scheduler/`, `events/`, `diagnostics/`, `plugins/`, `state/`, `db/`, `core/`) own business logic, data models, storage, and runtime/process operations. Each subsystem should stay focused on its own domain and independent of HTTP routes and UI presentation.
+*   **Dedicated Subsystems:** Domain-specific packages (`services/`, `backups/`, `scheduler/`, `events/`, `diagnostics/`, `plugins/`, `state/`, `db/`, `bedrock/`, `processes/`, `filesystem/`, `credentials/`, `marketplace/`, `logs/`, `foundation/`) own business logic, data models, storage, and runtime/process operations. Each subsystem should stay focused on its own domain and independent of HTTP routes and UI presentation.
 
 When making contributions:
 
@@ -228,13 +228,14 @@ Check generated contracts, API callers, and documentation before submitting:
 ```bash
 python scripts/generate_plugin_api.py --check
 python scripts/generate_plugin_docs.py --check
+python scripts/check_architecture.py
 python scripts/check_api_callers.py
 python -m sphinx -W --keep-going -b html docs/source /tmp/bsm-docs
 ```
 
 Regenerate references with `python scripts/generate_plugin_api.py` and `python scripts/generate_plugin_docs.py` rather than hand-editing generated files. The Sphinx changelog extension fetches release history; set `GITHUB_TOKEN` or `SPHINX_GITHUB_CHANGELOG_TOKEN` when building the complete documentation. Offline checks should exclude the network-backed changelog in a temporary validation copy; keep the published changelog integration enabled.
 
-Runnable plugin examples belong in `plugins/`; fault injection and recursive-operation diagnostics belong in `tests/`.
+Runnable community and example plugins live in `bsm-market`; fault injection and recursive-operation diagnostics belong in `tests/`.
 
 ## AI-Assisted Contributions
 
@@ -293,7 +294,7 @@ To ensure Bedrock Server Manager is maintained effectively, we have an issue rep
 
 ### 3. Check Before Posting
 
-*   **CLI Issues:** If your issue is related to the CLI, please post it in the [bsm-api-client repository](https://github.com/DMedina559/bsm-api-client/issues).
+*   **CLI Issues:** If your issue is related to the CLI, please post it in the [bsm-cli repository](https://github.com/DMedina559/bsm-cli/issues).
 *   **Search First:** Always search existing issues and read the [Troubleshooting Docs](https://bedrock-server-manager.readthedocs.io/en/latest/general/troubleshooting.html) before posting.
 
 ## Questions?

@@ -2,7 +2,7 @@
 
 BSM keeps the `user`, `moderator`, and `admin` roles. HTTP routes declare
 capabilities through `Security(require_permissions, scopes=[Permission.SERVERS_LIFECYCLE])`.
-Every declared capability is required. Grants come from `web/access_policy.py`;
+Every declared capability is required. Grants come from `web/security/access_policy.py`;
 authentication still looks up the account and its current role. These endpoint
 scopes do **not** restrict an individual JWT. Selecting scopes in Swagger does
 not mint a restricted token.
@@ -555,11 +555,7 @@ The OpenAPI `x-bsm-access.credential_alternatives` field describes conditional
 capabilities and dedicated local credentials. Swagger displays these alternatives;
 OAuth security entries carry the capability required for each alternative.
 
-Interactive backup emergency-kit downloads require recent password/factor
-verification and use the existing `X-BSM-Recent-Auth` challenge. Integration tokens
-remain eligible only when explicitly delegated `backups:keys` with global access;
-this capability includes exporting secret recovery credentials. Server-restricted
-tokens cannot use global key routes.
+Interactive backup emergency-kit downloads (`/api/v1/credentials/host/backup/{key_id}/emergency-kit`) require `credentials:read` and recent password/factor verification (`X-BSM-Recent-Auth`). All `credentials:*` permissions (`credentials:read`, `credentials:manage`, `credentials:delete`) are non-delegatable and cannot be granted to integration tokens.
 
 All authentication and setup responses use `Cache-Control: no-store` and
 `Pragma: no-cache`, including ordinary bearer login and failures. MFA key files
@@ -694,12 +690,7 @@ an explicitly designed secret-field interface when confidentiality is required.
 
 Addon inventory reads use `content:read`, while mutations retain `content:manage`.
 Read-only inventory consumers receive icon availability without absolute host paths;
-existing management consumers retain their full inventory. Bundled global content
-uploads require `content:manage`; bundled download pages/files select `backups:read`
-with server checks or global `content:read` according to their validated request.
-The development event-sender and dynamic-page plugins declare and require their
-own admin-only HTTP permissions (`plugin:event_sender_plugin:manage` and
-`plugin:dynamic_page_test:manage`).
+existing management consumers retain their full inventory. Core global content uploads (`/api/v1/content/*`) require `content:manage`; content downloads require `content:read`, and backup downloads require `backups:read` for the target server. Third-party plugins declare and enforce their own namespaced HTTP permissions (`plugin:<plugin_name>:<perm>`).
 
 All core tags are declared in the central catalog. Access metadata includes recent
 verification and ownership conditions; administrative advisory previews are explicitly

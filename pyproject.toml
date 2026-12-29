@@ -164,7 +164,7 @@ profile = "black"
 line_length = 88
 
 [tool.mypy]
-exclude = ["^build/", "^production-smoke/"]
+exclude = ["^build/"]
 plugins = ["pydantic.mypy"]
 python_version = "3.11"
 warn_return_any = true

@@ -8,7 +8,7 @@ Architecture Overview
 
 The marketplace subsystem follows BSM's ``UI > API > Subsystems`` layering:
 
-- ``marketplace/service.py`` (``MarketplaceService``) owns source CRUD, per-source locking, concurrent bounded catalog caching, provenance tracking, and delegating installs to ``plugins/installer.py`` and ``core/themes.py``.
+- ``marketplace/service.py`` (``MarketplaceService``) owns source CRUD, per-source locking, concurrent bounded catalog caching, provenance tracking, and delegating installs to registered ``ArtifactHandler`` implementations (wired in ``services/marketplace_handlers.py`` for ``plugins/host/installer.py`` and ``web/themes.py``).
 - ``marketplace/models.py`` defines immutable ``SourceSnapshot`` DTOs (decoupling providers from SQLAlchemy ORM models) and Pydantic ``CatalogPluginEntry`` / ``SourceFetchResult`` models with external URL and CSS palette sanitization.
 - ``marketplace/http.py`` provides SSRF-hardened, multi-hop redirect-validated, byte-bounded HTTP helpers shared by remote providers.
 - ``marketplace/catalog.py`` normalizes ``catalog.json`` / ``plugin.json`` envelopes (``items``, ``plugins``, ``themes``, lists, and single objects) and deduplicates entries by ``(kind, plugin_id)``.

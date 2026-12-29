@@ -18,10 +18,10 @@ Administrators can inspect accounts in **Users**, create invitations, and edit a
 
 ### Selectable account permissions (`role` vs. `custom`)
 
-Every account uses one of two permission modes, managed via `GET/PUT /api/access/users/{user_id}/permissions` and previewed with `POST /api/access/users/{user_id}/permissions/preview` (requires `access:manage`):
+Every account uses one of two permission modes, managed via `GET/PUT /api/v1/access/users/{user_id}/permissions` and previewed with `POST /api/v1/access/users/{user_id}/permissions/preview` (requires `access:manage`):
 
 - **`role` (default):** Effective permissions come from the account's base role (`user`, `moderator`, or `admin`).
-- **`custom`:** Effective permissions are the explicitly selected permission list plus personal account permissions (`account:read`, `account:manage`, `sessions:manage`, `tokens:manage`, `health:read`, `plugins:pages`, `runtime:metrics`, `tasks:read`). Changing an account's base role via `POST /api/users/{user_id}/role` clears custom permissions and reverts the account to `role` mode.
+- **`custom`:** Effective permissions are the explicitly selected permission list plus personal account permissions (`account:read`, `account:manage`, `sessions:manage`, `tokens:manage`, `health:read`, `plugins:pages`, `runtime:metrics`, `tasks:read`). Changing an account's base role via `POST /api/v1/users/{user_id}/role` clears custom permissions and reverts the account to `role` mode.
 
 Administrative guardrails enforced on all account and invitation permission changes:
 
@@ -30,7 +30,7 @@ Administrative guardrails enforced on all account and invitation permission chan
 
 ### Per-server access grants
 
-Administrators can leave an account's server access unrestricted (`all`) or restrict it to `assigned` servers (`GET/PUT /api/access/users/{user_id}/servers`) with specific server-scoped permissions (for example, `servers:read`, `servers:lifecycle`, `servers:command`, and `backups:create`). Per-server assignments narrow access within the account's **effective account permissions** (either its role defaults or its custom permission selection)—they never grant a permission the account does not hold. Use `POST /api/access/users/{user_id}/servers/preview` to inspect effective capabilities before saving.
+Administrators can leave an account's server access unrestricted (`all`) or restrict it to `assigned` servers (`GET/PUT /api/v1/access/users/{user_id}/servers`) with specific server-scoped permissions (for example, `servers:read`, `servers:lifecycle`, `servers:command`, and `backups:create`). Per-server assignments narrow access within the account's **effective account permissions** (either its role defaults or its custom permission selection)—they never grant a permission the account does not hold. Use `POST /api/v1/access/users/{user_id}/servers/preview` to inspect effective capabilities before saving.
 
 ### Role and permission reference
 
@@ -142,8 +142,8 @@ Open **Account** to manage your profile, security credentials, and API integrati
 
 ### Passkeys, TOTP MFA, and trusted devices
 
-- **WebAuthn Passkeys:** Each user can register up to 20 passkeys (`POST /api/account/security/passkeys/register/options` and `/verify`) with user verification required (`uv=required`). Passkeys support direct passwordless sign-in from the login page (`POST /auth/passkey/options` and `/verify`) and satisfy recent-auth step-up prompts (`POST /api/account/security/passkeys/verify/options` and `/verify`). Accounts with at least one registered passkey and no TOTP enrolled automatically require passkey sign-in (`401` with `X-BSM-MFA: passkey`); enrolling TOTP allows password + TOTP sign-in alongside passkeys.
-- **TOTP MFA & recovery codes:** Enrolling an authenticator app (`POST /api/account/security/mfa/enroll` and `/confirm`) generates a 160-bit Base32 TOTP secret (SHA-1, 6 digits, 30-second period) and **10 single-use 20-character hexadecimal recovery codes**. Store recovery codes offline; if you lose your authenticator and have no passkey or recovery code, an administrator can clear MFA from **Users** (`DELETE /api/access/users/{user_id}/mfa`, requires `sessions:admin`) or locally via `bedrock-server-manager reset-mfa <user>`. When `security.require_admin_mfa` is enabled in Global Settings, `admin` accounts and any custom-permission account holding privileged admin capabilities (`users:manage`, `access:manage`, `settings:manage`, or `plugins:manage`) are restricted to onboarding and account-security routes until TOTP or a passkey is configured.
+- **WebAuthn Passkeys:** Each user can register up to 20 passkeys (`POST /api/v1/account/security/passkeys/register/options` and `/verify`) with user verification required (`uv=required`). Passkeys support direct passwordless sign-in from the login page (`POST /api/v1/auth/passkey/options` and `/verify`) and satisfy recent-auth step-up prompts (`POST /api/v1/account/security/passkeys/verify/options` and `/verify`). Accounts with at least one registered passkey and no TOTP enrolled automatically require passkey sign-in (`401` with `X-BSM-MFA: passkey`); enrolling TOTP allows password + TOTP sign-in alongside passkeys.
+- **TOTP MFA & recovery codes:** Enrolling an authenticator app (`POST /api/v1/account/security/mfa/enroll` and `/confirm`) generates a 160-bit Base32 TOTP secret (SHA-1, 6 digits, 30-second period) and **10 single-use 20-character hexadecimal recovery codes**. Store recovery codes offline; if you lose your authenticator and have no passkey or recovery code, an administrator can clear MFA from **Users** (`DELETE /api/v1/access/users/{user_id}/mfa`, requires `sessions:admin`) or locally via `bedrock-server-manager reset-mfa <user>`. When `security.require_admin_mfa` is enabled in Global Settings, `admin` accounts and any custom-permission account holding privileged admin capabilities (`users:manage`, `access:manage`, `settings:manage`, or `plugins:manage`) are restricted to onboarding and account-security routes until TOTP or a passkey is configured.
 - **Trusted devices:** Checking **Remember this device for 30 days** during MFA verification registers a device cookie (`bsm_trusted_device_<owner_id>`, opaque token prefix `bsm_td_`) valid for 30 days (up to 20 trusted devices per user); non-cookie API clients pass the token in `X-BSM-Trusted-Device-Token`. Manage or revoke trusted devices from **Account → Sessions** or via `bsm-cli api call list_trusted_devices` / `revoke_trusted_devices`.
 
 ### Integration tokens (`bsm_it_...`)
@@ -151,17 +151,17 @@ Open **Account** to manage your profile, security credentials, and API integrati
 Integration tokens allow scripts, CI/CD pipelines, and `bsm-cli auth login --token` to authenticate without interactive cookies or MFA prompts:
 
 - Each user can maintain up to 100 active tokens (`tokens:manage`), and administrators can inspect or revoke any user's tokens (`access:manage`).
-- A token's requested scopes cannot include non-delegatable permissions (`tokens:manage`, `access:manage`, `account:manage`, `users:manage`, `sessions:manage`, and `sessions:admin`).
+- A token's requested scopes cannot include non-delegatable permissions (`access:manage`, `account:manage`, `credentials:read`, `credentials:manage`, `credentials:delete`, `sessions:manage`, `sessions:admin`, `tokens:manage`, `users:manage`, and `users:delete`).
 - Effective token permissions are evaluated **live** on every request as the intersection of the token's granted scopes and the owning user's current effective account permissions (role or custom) and server assignments. If the owning user's permissions are reduced, server access is removed, or account is disabled, the token immediately loses that access without needing manual revocation.
 
 ### Invitations and password requirements
 
-- **Invitations:** Administrators create single-use registration links (`POST /api/register/generate-token`, requires `users:manage`) choosing the invitee's initial `role` (`user`, `moderator`, or `admin`), `permission_mode` (`"role"` or `"custom"`), and an optional `permissions` list when `permission_mode` is `"custom"`. Custom-permission invitations also require `access:manage` and are bounded by the creator's delegation ceiling. Invitations expire after **24 hours**.
+- **Invitations:** Administrators create single-use registration links (`POST /api/v1/register/generate-token`, requires `users:manage`) choosing the invitee's initial `role` (`user`, `moderator`, or `admin`), `permission_mode` (`"role"` or `"custom"`), and an optional `permissions` list when `permission_mode` is `"custom"`. Custom-permission invitations also require `access:manage` and are bounded by the creator's delegation ceiling. Invitations expire after **24 hours**.
 - **Password policy:** Passwords must be at least **8 characters** (up to **1024 UTF-8 bytes**), contain at least **4 distinct characters**, and not appear in the packaged common-passwords blocklist. Changing a password revokes all other sessions and trusted devices for that account.
 
 ### Security audit log
 
-Administrators (`audit:read`) can paginate the structured security and administrative audit trail (newest first) in the Web UI (**Audit Log**, `GET /audit-log/list?limit=100&offset=0`, `limit` 1–500) or from the CLI (`bsm-cli audit --limit 100 --offset 0`).
+Administrators (`audit:read`) can paginate the structured security and administrative audit trail (newest first) in the Web UI (**Audit Log**, `GET /api/v1/audit-log/list?limit=100&offset=0`, `limit` 1–500) or from the CLI (`bsm-cli audit --limit 100 --offset 0`).
 
 Your BSM role describes access to the manager; it does not grant Minecraft operator permissions. See [HTTP permissions and browser authentication](../developer/http_access.md) for full details on scopes, MFA, passkeys, and token policies.
 

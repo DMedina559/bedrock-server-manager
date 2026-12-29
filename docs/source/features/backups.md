@@ -409,7 +409,7 @@ The extraction destination must not exist. BSM validates the archive before
 publishing extracted components and `manifest.json`. Extraction does not install
 Bedrock or automatically turn the extracted layout into a runnable server.
 
-Offline **application** backups (`.bsmappbackup`, covering the BSM configuration directory, database, and optional data) are managed separately with `bedrock-server-manager backup create`, `list`, `inspect`, `drill`, and `restore` (pass `--prompt-recovery-key`, `--recovery-key-file <path>`, or `BSM_RECOVERY_KEY` for encrypted `.bsmappbackup` archives):
+Offline **application** backups (`.bsmappbackup`, covering the BSM configuration directory, database, and optional data) are managed separately with `bedrock-server-manager backup create`, `list`, `inspect`, `drill`, and `restore` (pass `--prompt-recovery-key`, `--recovery-key-file <path>`, or `BSM_RECOVERY_KEY` for encrypted `.bsmappbackup` archives). Application restore enforces offline execution, preflights targets against symlinks, verifies staged SHA-256 digests before touching live files, and performs clean replacement (retiring stale entries absent from the archive via atomic swaps with automatic rollback if any component fails):
 
 ```console
 bedrock-server-manager backup inspect app-backup.bsmappbackup --prompt-recovery-key

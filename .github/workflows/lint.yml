@@ -23,3 +23,4 @@ jobs:
         python scripts/check_architecture.py
         python scripts/check_api_callers.py
         python scripts/generate_plugin_api.py --check
+        python scripts/update_password_blocklist.py --check
