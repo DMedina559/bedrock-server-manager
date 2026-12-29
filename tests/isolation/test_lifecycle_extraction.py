@@ -110,7 +110,34 @@ def test_lifecycle_manager_runs_without_bsm(tmp_path: Path) -> None:
             else:
                 raise AssertionError("Expected startup failure")
             assert failing.phase == LifecyclePhase.FAILED
-            assert rollback_log == ["start:db", "stop:db"]
+            assert rollback_log == ["start:db", "stop:broken", "stop:db"]
+
+            # A failed dependent retains its dependencies, but not unrelated resources.
+            stop_log: list[str] = []
+            should_fail = True
+
+            def stop_worker():
+                if should_fail:
+                    raise RuntimeError("still running")
+                stop_log.append("worker")
+
+            retained = LifecycleManager()
+            retained.register("db", stop=lambda: stop_log.append("db"))
+            retained.register("other", stop=lambda: stop_log.append("other"))
+            retained.register("worker", stop=stop_worker, depends_on=("db",))
+            await retained.start()
+            try:
+                await retained.stop()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected shutdown failure")
+            assert retained.started_components == ("db", "worker")
+            assert stop_log == ["other"]
+            should_fail = False
+            await retained.stop()
+            assert stop_log == ["other", "worker", "db"]
+            assert retained.started_components == ()
 
             # Dependency cycles are rejected.
             cyclic = LifecycleManager()

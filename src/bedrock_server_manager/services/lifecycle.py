@@ -186,7 +186,7 @@ class LifecycleManager:
         :raises RuntimeError: When called while the manager is active.
         :raises ValueError: When ``name`` is empty or already registered.
         """
-        if self._phase in {
+        if self._started or self._phase in {
             LifecyclePhase.STARTING,
             LifecyclePhase.READY,
             LifecyclePhase.STOPPING,
@@ -239,8 +239,8 @@ class LifecycleManager:
     async def start(self) -> None:
         """Start all registered components in dependency order.
 
-        If any component fails, already-started components are stopped in
-        reverse order before the original exception is re-raised.
+        If any component fails, cleanup includes the partially started component.
+        Dependencies of components that cannot stop remain owned for retry.
 
         :raises RuntimeError: When called while already starting, ready, or stopping.
         """
@@ -262,6 +262,7 @@ class LifecycleManager:
             self._started = []
             try:
                 for component in order:
+                    self._started.append(component.name)
                     if component.start is not None:
                         await run_stage(
                             f"start:{component.name}",
@@ -271,7 +272,6 @@ class LifecycleManager:
                             owned_tasks=self.owned_tasks,
                             diagnostics=self.diagnostics,
                         )
-                    self._started.append(component.name)
             except BaseException:
                 self._phase = LifecyclePhase.FAILED
                 await self._stop_started(ignore_errors=True)
@@ -290,9 +290,31 @@ class LifecycleManager:
 
     async def _stop_started(self, *, ignore_errors: bool) -> BaseException | None:
         first_error: BaseException | None = None
-        remaining: list[str] = []
+        retained: set[str] = set()
+
+        def retain_with_dependencies(name: str) -> None:
+            if name in retained:
+                return
+            retained.add(name)
+            for dependency in self._components[name].depends_on:
+                retain_with_dependencies(dependency)
+
         for name in reversed(self._started):
+            if name in retained:
+                continue
             component = self._components[name]
+            if any(
+                not task.done()
+                and task.get_name()
+                in {f"lifecycle:start:{name}", f"lifecycle:stop:{name}"}
+                for task in self.owned_tasks
+            ):
+                retain_with_dependencies(name)
+                if not ignore_errors and first_error is None:
+                    first_error = RuntimeError(
+                        f"Lifecycle component '{name}' still has an active stage"
+                    )
+                continue
             if component.stop is None:
                 continue
             try:
@@ -305,8 +327,8 @@ class LifecycleManager:
                     diagnostics=self.diagnostics,
                 )
             except BaseException as error:
-                remaining.append(name)
+                retain_with_dependencies(name)
                 if not ignore_errors and first_error is None:
                     first_error = error
-        self._started = list(reversed(remaining))
+        self._started = [name for name in self._started if name in retained]
         return first_error
