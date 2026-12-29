@@ -1972,3 +1972,35 @@ async def test_source_token_update_restores_previous_on_cancel(
         load_source_token(app_context.settings.config_dir, source_id) == "initial-token"
     )
     assert (await marketplace.get_source(source_id))["location"] == source["location"]
+
+
+async def test_source_delete_restores_token_when_credential_removal_fails(
+    app_context, monkeypatch
+):
+    marketplace = app_context.marketplace
+    source = await marketplace.create_source(
+        name="Delete rollback",
+        source_type="github",
+        mode="catalog",
+        location="example-org/delete-test",
+        token="delete-token",
+        sync_immediately=False,
+    )
+    source_id = source["id"]
+    from bedrock_server_manager.marketplace import service as marketplace_module
+
+    original = marketplace_module.run_in_thread
+
+    async def fail_after_delete(func, *args, **kwargs):
+        result = await original(func, *args, **kwargs)
+        if func == marketplace._credential_store.delete_token:
+            raise OSError("credential removal failed")
+        return result
+
+    monkeypatch.setattr(marketplace_module, "run_in_thread", fail_after_delete)
+    with pytest.raises(Exception, match="Database transaction failed"):
+        await marketplace.delete_source(source_id)
+    assert (
+        load_source_token(app_context.settings.config_dir, source_id) == "delete-token"
+    )
+    assert (await marketplace.get_source(source_id))["id"] == source_id
