@@ -369,17 +369,17 @@ class TargetAdapterRegistry:
     ) -> Any:
         manager = getattr(self.context, "_plugin_manager", None)
         plugin_name = adapter.owner.removeprefix("plugin:")
-        tasks = (
-            manager.plugin_tasks.setdefault(plugin_name, [])
-            if manager is not None and adapter.owner.startswith("plugin:")
-            else []
-        )
         if (
             manager is not None
             and adapter.owner.startswith("plugin:")
             and not manager.accepts_owned_work(plugin_name)
         ):
             raise RuntimeError("Target adapter owner is unloading")
+        tasks = (
+            manager.plugin_tasks.setdefault(plugin_name, [])
+            if manager is not None and adapter.owner.startswith("plugin:")
+            else []
+        )
         task = asyncio.create_task(
             call(*args), name=f"target-adapter:{adapter.resource_type}"
         )
@@ -411,6 +411,10 @@ class TargetAdapterRegistry:
         except BaseException:
             if not task.done():
                 task.cancel()
+                try:
+                    await asyncio.wait({task}, timeout=2.0)
+                except BaseException:
+                    pass
             raise
 
 
@@ -447,7 +451,7 @@ def register_builtin_target_adapters(
             if server_enumerator is not None
             else set(context.state.servers.servers)
         )
-        if known and target_id not in known:
+        if target_id not in known:
             raise LookupError(f"Server '{target_id}' not found")
         return context.get_server(target_id, require_installation=False)
 
@@ -552,7 +556,7 @@ def register_builtin_target_adapters(
                 TargetOption(
                     id=src_id,
                     label=str(src.get("name") or src_id),
-                    description=src.get("url"),
+                    description=src.get("location") or src.get("url"),
                     metadata={"enabled": bool(src.get("enabled", True))},
                 )
             )

@@ -619,15 +619,15 @@ class Scheduler:
         manager = self.context._plugin_manager if self.context is not None else None
         current = asyncio.current_task()
         plugin_name = definition.owner.removeprefix("plugin:")
+        if definition.owner.startswith("plugin:") and self.context is not None:
+            self.context.events.check_owner(definition.owner, definition.generation)
+            if manager and not manager.accepts_owned_work(plugin_name):
+                raise RuntimeError("Scheduled task owner is unloading")
         plugin_tasks = (
             manager.plugin_tasks.setdefault(plugin_name, [])
             if manager and definition.owner.startswith("plugin:")
             else []
         )
-        if definition.owner.startswith("plugin:") and self.context is not None:
-            self.context.events.check_owner(definition.owner, definition.generation)
-            if manager and not manager.accepts_owned_work(plugin_name):
-                raise RuntimeError("Scheduled task owner is unloading")
         added = current is not None and current not in plugin_tasks
         if added and current is not None:
             plugin_tasks.append(current)
@@ -1019,11 +1019,9 @@ class Scheduler:
             server_name = self._extract_server_name(
                 target_exec.get("target_payload"), definition
             )
-            if not server_name:
-                continue
 
             async def reconcile(
-                task: TaskDefinition, name: str, execution: dict[str, Any]
+                task: TaskDefinition, name: str | None, execution: dict[str, Any]
             ) -> None:
                 with self._owned_task(task):
                     async with (
@@ -1031,7 +1029,11 @@ class Scheduler:
                         if task.timeout_seconds is not None
                         else nullcontext()
                     ):
-                        server = await self.targets.resolve("servers", name)
+                        server = (
+                            await self.targets.resolve("servers", name)
+                            if name
+                            else None
+                        )
                         if (
                             task.reconcile_handler is not None
                             and await task.reconcile_handler(
