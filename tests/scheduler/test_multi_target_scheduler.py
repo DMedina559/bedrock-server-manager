@@ -594,15 +594,15 @@ async def test_plugin_custom_target_adapter_and_cleanup(app_context):
     assert not service.targets.available("demo_plugin:channels")
 
 
-def test_alembic_migration_m49c378e0fa6_migrates_legacy_schedules_and_runs(tmp_path):
+def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
     db_file = tmp_path / "migration_test.db"
     db_url = f"sqlite:///{db_file}"
     cfg = Config("src/bedrock_server_manager/db/alembic.ini")
     cfg.set_main_option("script_location", "src/bedrock_server_manager/db/migrations")
     cfg.set_main_option("sqlalchemy.url", db_url)
 
-    # Upgrade to the revision immediately preceding our migration
-    command.upgrade(cfg, "l38b267d9ef5")
+    # Upgrade to the 4.1 revision immediately preceding the consolidated 4.2 migration
+    command.upgrade(cfg, "g83c712e49a0")
 
     engine = sa.create_engine(db_url)
     with engine.begin() as conn:
@@ -643,7 +643,7 @@ def test_alembic_migration_m49c378e0fa6_migrates_legacy_schedules_and_runs(tmp_p
             },
         )
 
-    # Upgrade to head (m49c378e0fa6)
+    # Upgrade to head (consolidated 4.2 migration h94d823f5ab1)
     command.upgrade(cfg, "head")
 
     inspector = sa.inspect(engine)
@@ -680,8 +680,8 @@ def test_alembic_migration_m49c378e0fa6_migrates_legacy_schedules_and_runs(tmp_p
         assert len(targets) == 1
         assert targets[0] == ("r" * 32, "servers:survival", "completed")
 
-    # Downgrade back to l38b267d9ef5 restores schedule_runs cleanly
-    command.downgrade(cfg, "l38b267d9ef5")
+    # Downgrade back to g83c712e49a0 restores schedule_runs cleanly
+    command.downgrade(cfg, "g83c712e49a0")
     inspector = sa.inspect(engine)
     assert inspector.has_table("schedule_runs")
     assert not inspector.has_table("execution_groups")
