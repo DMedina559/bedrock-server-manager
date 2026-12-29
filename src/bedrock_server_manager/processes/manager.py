@@ -98,7 +98,7 @@ class ProcessManager:
             )
 
     def _track_pending_cleanup(self, task: asyncio.Task[None]) -> None:
-        if task.done():
+        if task.done() or task in self._pending_cleanup_tasks:
             return
         self._pending_cleanup_tasks.add(task)
 
@@ -140,26 +140,35 @@ class ProcessManager:
         runtime.drain_tasks.clear()
         if not tasks:
             return
-        grace = 0.25 if timeout is None else max(0.05, min(0.25, timeout))
-        if cancel:
+        try:
+            grace = 0.25 if timeout is None else max(0.05, min(0.25, timeout))
+            if cancel:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                _, still_pending = await asyncio.wait(tasks, timeout=grace)
+                for task in still_pending:
+                    self._track_pending_cleanup(task)
+                return
+            wait_budget = 2.0 if timeout is None else max(0.0, timeout)
+            if wait_budget > 0:
+                _, pending = await asyncio.wait(tasks, timeout=wait_budget)
+            else:
+                pending = {task for task in tasks if not task.done()}
+            if pending:
+                for task in pending:
+                    task.cancel()
+                _, still_pending = await asyncio.wait(pending, timeout=grace)
+                for task in still_pending:
+                    self._track_pending_cleanup(task)
+        except BaseException:
+            # The runtime list was cleared above. Keep ownership even when
+            # the caller is cancelled while waiting for output callbacks.
             for task in tasks:
                 if not task.done():
                     task.cancel()
-            _, still_pending = await asyncio.wait(tasks, timeout=grace)
-            for task in still_pending:
-                self._track_pending_cleanup(task)
-            return
-        wait_budget = 2.0 if timeout is None else max(0.0, timeout)
-        if wait_budget > 0:
-            _, pending = await asyncio.wait(tasks, timeout=wait_budget)
-        else:
-            pending = {task for task in tasks if not task.done()}
-        if pending:
-            for task in pending:
-                task.cancel()
-            _, still_pending = await asyncio.wait(pending, timeout=grace)
-            for task in still_pending:
-                self._track_pending_cleanup(task)
+                    self._track_pending_cleanup(task)
+            raise
 
     async def _cleanup_pid_file(self, expected_pid: int | None) -> None:
         if self.spec.pid_file is None:

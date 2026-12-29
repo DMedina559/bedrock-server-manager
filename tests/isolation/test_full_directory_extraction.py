@@ -136,6 +136,49 @@ def test_full_directory_foundation_filesystem_and_processes_extraction(
             await asyncio.sleep(0.05)
             assert stalled_mgr.pending_cleanup_count == 0
 
+            # Cancelling wait() while an output callback drains must retain
+            # the callback until it finishes, even after the child has exited.
+            entered = asyncio.Event()
+            release_wait = asyncio.Event()
+
+            async def blocked_output(_chunk: bytes) -> None:
+                entered.set()
+                while not release_wait.is_set():
+                    try:
+                        await release_wait.wait()
+                    except asyncio.CancelledError:
+                        pass
+
+            completed_spec = ProcessSpec(
+                name="completed-worker",
+                executable=sys.executable,
+                working_directory=TMP_DIR,
+                args=("-c", "print('done')"),
+            )
+            completed_mgr = ProcessManager(completed_spec)
+            await completed_mgr.start(on_stdout=blocked_output)
+            await entered.wait()
+            async with asyncio.timeout(2):
+                while completed_mgr.returncode is None:
+                    await asyncio.sleep(0.01)
+            waiting = asyncio.create_task(completed_mgr.wait())
+            async with asyncio.timeout(2):
+                while completed_mgr._runtime.drain_tasks:
+                    await asyncio.sleep(0.01)
+            waiting.cancel()
+            try:
+                await waiting
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise AssertionError("Expected caller cancellation")
+            assert completed_mgr.pending_cleanup_count == 1
+            release_wait.set()
+            async with asyncio.timeout(2):
+                while completed_mgr.pending_cleanup_count:
+                    await asyncio.sleep(0.01)
+            await completed_mgr.stop()
+
         asyncio.run(main())
         """,
     )
