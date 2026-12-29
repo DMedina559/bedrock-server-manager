@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import typing
+import weakref
 from contextlib import nullcontext
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast
@@ -145,18 +146,7 @@ def _schema_key(field_name: str, field_info: Any) -> str:
     return field_name
 
 
-def _validation_key(field_name: str, field_info: Any) -> str:
-    """Return the primary key accepted by ``model_validate_json`` for a field."""
-    val_alias = field_info.validation_alias
-    if isinstance(val_alias, str) and val_alias:
-        return val_alias
-    if isinstance(val_alias, AliasChoices):
-        for choice in val_alias.choices:
-            if isinstance(choice, str) and choice:
-                return choice
-    if isinstance(field_info.alias, str) and field_info.alias:
-        return field_info.alias
-    return field_name
+_validation_key = _schema_key
 
 
 def _field_lookup_maps(
@@ -410,13 +400,17 @@ class PluginCredentialsStore:
         self.context = context
         self._models_provider = models_provider
         self._lifecycle_lock_provider = lifecycle_lock_provider
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, dict[str, asyncio.Lock]
+        ] = weakref.WeakKeyDictionary()
 
     def _plugin_lock(self, plugin_id: str) -> asyncio.Lock:
-        lock = self._locks.get(plugin_id)
+        loop = asyncio.get_running_loop()
+        loop_locks = self._locks.setdefault(loop, {})
+        lock = loop_locks.get(plugin_id)
         if lock is None:
             lock = asyncio.Lock()
-            self._locks[plugin_id] = lock
+            loop_locks[plugin_id] = lock
         return lock
 
     def _lifecycle_lock(self) -> Any:

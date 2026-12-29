@@ -834,8 +834,8 @@ async def test_mfa_mixed_key_recovery_preserves_keys_on_db_commit_failure(
     real_tx = app_context.storage.transaction
 
     @asynccontextmanager
-    async def failing_commit_tx():
-        async with real_tx() as session:
+    async def failing_commit_tx(*, durable: bool = False):
+        async with real_tx(durable=durable) as session:
             yield session
             raise RuntimeError("Simulated DB commit failure")
 
