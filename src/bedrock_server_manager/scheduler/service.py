@@ -124,6 +124,7 @@ class Scheduler:
         self._settings_lock = asyncio.Lock()
         self._migration_lock = asyncio.Lock()
         self._last_idle_maintenance_at: float = 0.0
+        self._jobs: dict[str, asyncio.Task[Any]] = {}
         self.last_tick_at: float | None = None
         self._last_tick_monotonic: float | None = None
         self.last_error_type: str | None = None
@@ -987,16 +988,39 @@ class Scheduler:
             return
         self._last_idle_maintenance_at = now_mono
         for name in sorted(self._enumerate_targets()):
-            try:
-                server = self._resolve_server(name)
-                if self._idle_maintenance is not None:
-                    await self._idle_maintenance(server)
-                elif hasattr(server, "backups"):
-                    await server.backups.maintain_backups()
-            except Exception:
-                logger.warning(
-                    "Backup maintenance failed for '%s'.", name, exc_info=True
-                )
+            existing = self._jobs.get(name)
+            if existing is not None and not existing.done():
+                continue
+
+            async def _maintain(target_name: str = name) -> None:
+                try:
+                    server = self._resolve_server(target_name)
+                    if self._idle_maintenance is not None:
+                        await self._idle_maintenance(server)
+                    elif hasattr(server, "backups"):
+                        await server.backups.maintain_backups()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Backup maintenance failed for '%s'.",
+                        target_name,
+                        exc_info=True,
+                    )
+
+            task = asyncio.create_task(
+                _maintain(), name=f"scheduler:maintenance:{name}"
+            )
+            self._jobs[name] = task
+
+            def _cleanup(
+                done: asyncio.Task[Any],
+                target_name: str = name,
+            ) -> None:
+                if self._jobs.get(target_name) is done:
+                    self._jobs.pop(target_name, None)
+
+            task.add_done_callback(_cleanup)
 
     async def tick_once(self, *, now: datetime | None = None) -> None:
         """Execute a single scheduler evaluation and dispatch cycle (useful in tests)."""
@@ -1229,6 +1253,15 @@ class Scheduler:
                 }
             )
             await self.coordinator.shutdown()
+            await self._shutdown_maintenance_jobs()
+
+    async def _shutdown_maintenance_jobs(self) -> None:
+        jobs = list(self._jobs.values())
+        for job in jobs:
+            job.cancel()
+        if jobs:
+            await asyncio.gather(*jobs, return_exceptions=True)
+        self._jobs.clear()
 
     async def shutdown(self) -> None:
         """Cancel and await the scheduler loop and any active target workers."""
@@ -1241,5 +1274,6 @@ class Scheduler:
         self.task = None
         if self._coordinator is not None:
             await self._coordinator.shutdown()
+        await self._shutdown_maintenance_jobs()
 
     stop = shutdown
