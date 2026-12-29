@@ -100,7 +100,7 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
                 delay_seconds: int,
                 max_concurrency: int | None,
                 continue_on_failure: bool,
-                targets: list[dict],
+                targets,
                 status: str = "pending",
                 correlation_id: str | None = None,
                 error: str | None = None,
