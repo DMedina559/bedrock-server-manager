@@ -208,6 +208,21 @@ class ProcessManager:
                 await proc.wait()
         return proc.returncode if proc.returncode is not None else -1
 
+    @staticmethod
+    async def _shielded_step(coro: Any) -> Any:
+        task = asyncio.ensure_future(coro)
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+        try:
+            return task.result()
+        finally:
+            if cancelled:
+                raise asyncio.CancelledError
+
     async def start(
         self,
         *,
@@ -286,13 +301,23 @@ class ProcessManager:
                 return proc.pid
             except BaseException:
                 # Terminate & reap while drain tasks remain active, then stop drainers.
-                await asyncio.shield(self._terminate_and_reap(proc))
-                await asyncio.shield(
-                    self._finish_drain_tasks(runtime, cancel=True, timeout=0.25)
-                )
+                cancelled = False
+                for step in (
+                    self._terminate_and_reap(proc),
+                    self._finish_drain_tasks(runtime, cancel=True, timeout=0.25),
+                ):
+                    try:
+                        await self._shielded_step(step)
+                    except asyncio.CancelledError:
+                        cancelled = True
                 self._close_process_transports(proc)
-                await asyncio.shield(self._cleanup_pid_file(proc.pid))
+                try:
+                    await self._shielded_step(self._cleanup_pid_file(proc.pid))
+                except asyncio.CancelledError:
+                    cancelled = True
                 self._runtime = None
+                if cancelled:
+                    raise asyncio.CancelledError
                 raise
 
     async def wait(self, timeout: float | None = None) -> int:
@@ -304,11 +329,24 @@ class ProcessManager:
             code = await asyncio.wait_for(runtime.process.wait(), timeout=timeout)
         finally:
             if runtime.process.returncode is not None:
-                await self._finish_drain_tasks(runtime, cancel=False)
-                self._close_process_transports(runtime.process)
+                cancelled = False
                 async with self._lock:
+                    try:
+                        await self._shielded_step(
+                            self._finish_drain_tasks(runtime, cancel=False)
+                        )
+                    except asyncio.CancelledError:
+                        cancelled = True
+                    self._close_process_transports(runtime.process)
                     if self._runtime is runtime:
-                        await self._cleanup_pid_file(runtime.process.pid)
+                        try:
+                            await self._shielded_step(
+                                self._cleanup_pid_file(runtime.process.pid)
+                            )
+                        except asyncio.CancelledError:
+                            cancelled = True
+                if cancelled:
+                    raise asyncio.CancelledError
         return code
 
     async def stop(self, timeout: float = 10.0) -> int | None:
@@ -318,11 +356,29 @@ class ProcessManager:
             if runtime is None:
                 return None
             deadline = time.monotonic() + max(0.0, timeout)
-            code = await self._terminate_and_reap(runtime.process, timeout=timeout)
+            cancelled = False
+            code: int | None
+            try:
+                code = await self._shielded_step(
+                    self._terminate_and_reap(runtime.process, timeout=timeout)
+                )
+            except asyncio.CancelledError:
+                cancelled = True
+                code = runtime.process.returncode
             remaining = max(0.0, deadline - time.monotonic())
-            await self._finish_drain_tasks(
-                runtime, cancel=(remaining == 0.0), timeout=min(remaining, 2.0)
-            )
+            try:
+                await self._shielded_step(
+                    self._finish_drain_tasks(
+                        runtime, cancel=(remaining == 0.0), timeout=min(remaining, 2.0)
+                    )
+                )
+            except asyncio.CancelledError:
+                cancelled = True
             self._close_process_transports(runtime.process)
-            await self._cleanup_pid_file(runtime.process.pid)
+            try:
+                await self._shielded_step(self._cleanup_pid_file(runtime.process.pid))
+            except asyncio.CancelledError:
+                cancelled = True
+            if cancelled:
+                raise asyncio.CancelledError
             return code
