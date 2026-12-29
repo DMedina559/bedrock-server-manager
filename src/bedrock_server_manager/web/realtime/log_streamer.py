@@ -148,6 +148,7 @@ class LogStreamer:
                         self._file_identities.pop(key, None)
                         self._decoders.pop(key, None)
                         self._failures.failures.pop(key[1], None)
+                        self._failures.failures.pop(f"log-delivery:{key[0]}", None)
                 self._failures.recover("log streaming")
 
             except asyncio.CancelledError:

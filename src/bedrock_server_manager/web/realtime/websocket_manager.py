@@ -86,6 +86,9 @@ class ConnectionManager:
         # Maps a topic to a registered DataProvider
         self.data_providers: Dict[str, DataProvider] = {}
 
+    MAX_ACTIVE_CONNECTIONS = 1024
+    MAX_TOPICS_PER_CLIENT = 128
+
     async def connect(
         self,
         websocket: WebSocket,
@@ -94,6 +97,10 @@ class ConnectionManager:
         authorization: Authorization | None = None,
     ) -> str:
         """Accepts a new WebSocket connection, tracks it, and returns the client ID."""
+        if not self._accepting:
+            raise RuntimeError("WebSocket manager is shutting down.")
+        if len(self.active_connections) >= self.MAX_ACTIVE_CONNECTIONS:
+            raise RuntimeError("Maximum concurrent WebSocket connections reached.")
         # Connection is accepted in the router
         client_id = f"{user.username}:{uuid.uuid4()}"
         client = Client(
@@ -126,8 +133,10 @@ class ConnectionManager:
 
             logger.debug("Client disconnected: %s", client_id)
 
-    async def _authorization_changed(self, client) -> None:
-        try:
+    async def _authorization_changed(
+        self, client, *, holding_lock: bool = False
+    ) -> None:
+        async def _notify_and_close() -> None:
             if client.authorization is not None:
                 try:
                     await asyncio.wait_for(
@@ -146,6 +155,14 @@ class ConnectionManager:
                 ),
                 timeout=self.io_timeout,
             )
+
+        try:
+            if holding_lock:
+                await _notify_and_close()
+            else:
+                async with asyncio.timeout(self.io_timeout * 2):
+                    async with client.send_lock:
+                        await _notify_and_close()
         except Exception as error:
             log_operation_error(
                 logger,
@@ -157,12 +174,18 @@ class ConnectionManager:
         finally:
             await self.disconnect(client.id, reason="authorization_changed")
 
-    async def revoke_user(self, username: str) -> None:
+    async def revoke_user(
+        self, username: str, *, locked_client_id: str | None = None
+    ) -> None:
         for client in list(self.active_connections.values()):
             if client.user.username == username:
-                await self._authorization_changed(client)
+                await self._authorization_changed(
+                    client, holding_lock=(client.id == locked_client_id)
+                )
 
-    async def refresh_authorization(self, client_id: str) -> bool:
+    async def refresh_authorization(
+        self, client_id: str, *, holding_lock: bool = False
+    ) -> bool:
         client = self.active_connections.get(client_id)
         if client is None:
             return False
@@ -176,7 +199,7 @@ class ConnectionManager:
                 client.user, client.authorization.token_id, **options
             )
             if refreshed is None or refreshed.owner_id != client.authorization.owner_id:
-                await self._authorization_changed(client)
+                await self._authorization_changed(client, holding_lock=holding_lock)
                 return False
             client.authorization = refreshed
         if self.user_provider is None:
@@ -196,7 +219,10 @@ class ConnectionManager:
             or user.id != client.user.id
             or user.role != client.user.role
         ):
-            await self.revoke_user(client.user.username)
+            await self.revoke_user(
+                client.user.username,
+                locked_client_id=client_id if holding_lock else None,
+            )
             return False
         client.user = UserResponse.model_validate(user, from_attributes=True)
         return True
@@ -220,10 +246,18 @@ class ConnectionManager:
         """Subscribes a client to a given topic."""
         if client_id not in self.active_connections:
             return
+        if topic in self.subscriptions and client_id in self.subscriptions[topic]:
+            return
+        current_count = sum(
+            1 for members in self.subscriptions.values() if client_id in members
+        )
+        if current_count >= self.MAX_TOPICS_PER_CLIENT:
+            raise ValueError(
+                f"Maximum topic subscriptions ({self.MAX_TOPICS_PER_CLIENT}) exceeded."
+            )
         if topic not in self.subscriptions:
             self.subscriptions[topic] = []
-        if client_id not in self.subscriptions[topic]:
-            self.subscriptions[topic].append(client_id)
+        self.subscriptions[topic].append(client_id)
 
     async def unsubscribe(self, client_id: str, topic: str):
         """Unsubscribes a client from a given topic."""
@@ -370,7 +404,7 @@ class ConnectionManager:
             async with asyncio.timeout(self.io_timeout):
                 async with client.send_lock:
                     if not self._accepting or not await self.refresh_authorization(
-                        client_id
+                        client_id, holding_lock=True
                     ):
                         return DeliveryResult(targeted=1, unavailable=1)
                     if self.active_connections.get(client_id) is not client:
@@ -421,6 +455,13 @@ class ConnectionManager:
                 self.record_failure(reason, error)
             log_operation_error(logger, "WebSocket delivery failed", error=error)
             await self.disconnect(client_id, reason=reason)
+            try:
+                await asyncio.wait_for(
+                    client.websocket.close(code=1011, reason=reason),
+                    timeout=min(self.io_timeout, 1.0),
+                )
+            except Exception:
+                pass
             return DeliveryResult(targeted=1, failed=1)
         finally:
             client.pending_sends -= 1

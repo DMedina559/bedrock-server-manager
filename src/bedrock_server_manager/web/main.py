@@ -216,8 +216,13 @@ def run_web_server(
             try:
                 next_context = current_context.clone_for_restart()
                 asyncio.run(next_context.load())
-                startup_checks(next_context)
-                _reapply_bootstrap_logging(next_context)
+                try:
+                    startup_checks(next_context)
+                    _reapply_bootstrap_logging(next_context)
+                except BaseException:
+                    if next_context._db is not None:
+                        asyncio.run(next_context._db.shutdown())
+                    raise
             finally:
                 if installed_sigterm:
                     signal.signal(signal.SIGTERM, previous_sigterm)

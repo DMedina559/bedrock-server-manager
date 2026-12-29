@@ -76,7 +76,7 @@ class ReloadLaunchState(BaseModel):
 
 def default_reload_dir() -> Path:
     """Return the installed ``bedrock_server_manager`` package directory."""
-    return Path(__file__).resolve().parent.parent
+    return Path(__file__).resolve().parent.parent.parent
 
 
 def resolve_reload_watch_config(

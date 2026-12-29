@@ -20,6 +20,8 @@ class AuthBodyLimit:
             or not (
                 path.startswith("/api/auth/")
                 or path.startswith("/api/account/security/")
+                or path == "/api/setup/create-first-user"
+                or path.startswith("/api/register/")
             )
         ):
             return await self.app(scope, receive, send)

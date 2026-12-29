@@ -338,8 +338,6 @@ async def websocket_endpoint(  # noqa: C901
             log_operation_error(
                 logger, "Error in WebSocket for client %s: %s", client_id, e, error=e
             )
-    except ValidationError:
-        raise
     except Exception as e:
         log_operation_error(
             logger, "Error in WebSocket for client %s: %s", client_id, e, error=e
