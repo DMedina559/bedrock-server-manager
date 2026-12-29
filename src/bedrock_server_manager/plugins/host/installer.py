@@ -29,7 +29,7 @@ from ...foundation.concurrency import run_in_thread
 from ...models.plugins import DeletePluginResponse, PluginUploadResponse
 from ..sdk.plugin_base import PluginBase
 from ..sdk.scopes import plugin_permissions
-from ..sdk.version import check_plugin_api_compatibility
+from ..sdk.version import check_plugin_api_compatibility, validate_plugin_version
 from .files import RESERVED_PLUGIN_NAMES, plugin_path, purge_plugin_credentials
 
 if TYPE_CHECKING:
@@ -238,15 +238,10 @@ def _inspect_staged_plugin(
                 f"Plugin '{plugin_name}' does not define a concrete PluginBase subclass."
             )
 
-        version = getattr(plugin_class, "version", None)
-        if (
-            not isinstance(version, str)
-            or not version.strip()
-            or version.strip() == "N/A"
-        ):
-            raise UserInputError(
-                f"Plugin '{plugin_name}' must define a non-empty 'version' class attribute (not 'N/A')."
-            )
+        try:
+            version = validate_plugin_version(getattr(plugin_class, "version", None))
+        except ValueError as error:
+            raise UserInputError(f"Plugin '{plugin_name}': {error}") from error
 
         compat = check_plugin_api_compatibility(
             getattr(plugin_class, "plugin_api_version", None)

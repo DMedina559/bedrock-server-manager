@@ -65,6 +65,7 @@ from ..sdk.version import (
     PluginApiCompatibility,
     check_plugin_api_compatibility,
     use_plugin_ext_prefix,
+    validate_plugin_version,
 )
 from .discovery import sort_plugin_dependencies
 from .generic_host import GenericPluginLoader
@@ -1020,12 +1021,10 @@ class PluginManager:
                     self._record_discovery_failure(p_name)
                     continue
 
-                version = getattr(p_class, "version", None)
-                if not version or version == "N/A":
-                    logger.error(
-                        "Plugin '%s' is missing a valid 'version' attribute.",
-                        p_name,
-                    )
+                try:
+                    version = validate_plugin_version(getattr(p_class, "version", None))
+                except ValueError as error:
+                    logger.error("Plugin '%s' has invalid version: %s", p_name, error)
                     self._record_discovery_failure(p_name)
                     continue
 
@@ -2226,6 +2225,18 @@ class PluginManager:
                         plugin_name,
                         "ERROR",
                         error_message="Plugin failed to import or no PluginBase subclass was found.",
+                    )
+                return False
+
+            try:
+                validate_plugin_version(getattr(p_class, "version", None))
+            except ValueError as error:
+                logger.error("Cannot load plugin '%s': %s", plugin_name, error)
+                self._discovered_classes.pop(plugin_name, None)
+                self._loader.purge_plugin_modules(plugin_name)
+                if plugin_name in self.plugin_config:
+                    self._set_runtime_status(
+                        plugin_name, "ERROR", error_message=str(error)
                     )
                 return False
 
