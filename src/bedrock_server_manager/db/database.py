@@ -386,16 +386,43 @@ class Database:
         self._tables_created = True
 
     @asynccontextmanager
-    async def session_manager(self) -> AsyncGenerator[AsyncSession, None]:
+    async def session_manager(
+        self, *, durable: bool = False
+    ) -> AsyncGenerator[AsyncSession, None]:
         """Async context manager for database sessions.
 
+        :param durable: Require SQLite's FULL synchronous policy for this session.
         :Yields: *AsyncSession* -- An async database session."""
         if not self.SessionLocal:
             self.initialize()
         await self._ensure_tables_created()
         assert self.SessionLocal is not None
-        async with self.SessionLocal() as db:
-            yield db
+        assert self.engine is not None
+        if not durable or self.engine.dialect.name != "sqlite":
+            async with self.SessionLocal() as db:
+                yield db
+            return
+
+        # The caller may remove a filesystem recovery journal after commit.
+        # WAL synchronous=NORMAL is not sufficient for that power-loss boundary.
+        async with self.engine.connect() as connection:
+            original = int(
+                (await connection.exec_driver_sql("PRAGMA synchronous")).scalar_one()
+            )
+            try:
+                await connection.exec_driver_sql("PRAGMA synchronous=FULL")
+                await connection.commit()
+                async with self.SessionLocal(bind=connection) as db:
+                    yield db
+            finally:
+                # Restore the pooled connection's original policy after the session closes.
+                try:
+                    await connection.rollback()
+                    await connection.exec_driver_sql(f"PRAGMA synchronous={original}")
+                    await connection.commit()
+                except BaseException:
+                    await connection.invalidate()
+                    raise
 
     def close(self) -> None:
         """Closes the database connection engine synchronously if possible."""

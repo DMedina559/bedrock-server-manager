@@ -412,7 +412,13 @@ class MarketplaceService:
                 await self._apply_token(source_id, token)
 
             try:
-                async with self.app_context.storage.transaction() as session:
+                storage = self.app_context.storage
+                transaction = (
+                    storage.transaction(durable=True)
+                    if self._durable_credentials
+                    else storage.transaction()
+                )
+                async with transaction as session:
                     yield session, stage
             except BaseException:
                 if pending is not None:

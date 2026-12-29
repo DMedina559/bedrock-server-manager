@@ -2012,6 +2012,8 @@ async def test_source_credential_journal_recovers_uncommitted_and_committed_muta
     """Recover both sides of the database commit boundary using real private files."""
     from uuid import uuid4
 
+    from sqlalchemy import text
+
     from bedrock_server_manager.marketplace import service as marketplace_module
     from bedrock_server_manager.marketplace.credentials import (
         CredentialMutation,
@@ -2033,7 +2035,10 @@ async def test_source_credential_journal_recovers_uncommitted_and_committed_muta
     )
     source_id = source["id"]
     storage = app_context.storage
+    async with storage.transaction(durable=True) as session:
+        assert (await session.execute(text("PRAGMA synchronous"))).scalar_one() == 2
     async with storage.transaction() as session:
+        assert (await session.execute(text("PRAGMA synchronous"))).scalar_one() == 1
         row = await storage.marketplace_repo.get_source(session, source_id)
         old_revision = row.credential_revision
     assert old_revision is not None

@@ -133,7 +133,9 @@ class MarketplaceStorageProtocol(Protocol):
     @property
     def write_lock(self) -> AbstractAsyncContextManager[Any]: ...
 
-    def transaction(self) -> AbstractAsyncContextManager[AsyncSession]: ...
+    def transaction(
+        self, *, durable: bool = False
+    ) -> AbstractAsyncContextManager[AsyncSession]: ...
 
 
 class MarketplaceSettingsProtocol(Protocol):

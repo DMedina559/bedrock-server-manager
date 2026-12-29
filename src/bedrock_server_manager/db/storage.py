@@ -108,7 +108,9 @@ class Storage:
         return self._flush_lock
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncGenerator[AsyncSession, None]:
+    async def transaction(
+        self, *, durable: bool = False
+    ) -> AsyncGenerator[AsyncSession, None]:
         """Observe transactions without making diagnostic writes part of the transaction."""
         diagnostics = self.diagnostics
         started = time.monotonic()
@@ -117,7 +119,10 @@ class Storage:
         stats.attempts += 1
         stats.active += 1
         try:
-            async with self._transaction() as session:
+            transaction = (
+                self._transaction(durable=True) if durable else self._transaction()
+            )
+            async with transaction as session:
                 yield session
         except BaseException as failure:
             error = failure
@@ -138,9 +143,16 @@ class Storage:
                     )
 
     @asynccontextmanager
-    async def _transaction(self) -> AsyncGenerator[AsyncSession, None]:
+    async def _transaction(
+        self, *, durable: bool = False
+    ) -> AsyncGenerator[AsyncSession, None]:
         """Commit once; a rolled-back unit of work must be replayed by its caller."""
-        async with self.db.session_manager() as session:
+        manager = (
+            self.db.session_manager(durable=True)
+            if durable
+            else self.db.session_manager()
+        )
+        async with manager as session:
             try:
                 yield session
                 await session.commit()
