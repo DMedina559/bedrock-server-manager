@@ -741,33 +741,53 @@ class MarketplaceService:
     async def delete_source(self, source_id: str) -> None:
         """Delete a configured marketplace source and its stored credentials."""
         async with self._source_lock(source_id):
-            async with self.app_context.storage.write_lock:
-                async with self.app_context.storage.transaction() as session:
-                    repo = self.app_context.storage.marketplace_repo
-                    existing = await repo.get_source(session, source_id)
-                    if existing is None:
-                        deleted = False
-                    elif _is_default_source(existing):
-                        raise UserInputError(
-                            "The default BSM Marketplace source cannot be deleted. "
-                            "Disable it instead."
-                        )
-                    else:
-                        deleted = await repo.delete_source(session, source_id)
-            if not deleted:
-                raise ResourceNotFoundError(
-                    f"Marketplace source '{source_id}' not found."
-                )
-            try:
-                await run_in_thread(
-                    self._credential_store.delete_token, self._config_dir, source_id
-                )
-            except Exception:
-                logger.warning(
-                    "Deleted marketplace source '%s' from DB but failed to remove token file.",
-                    source_id,
-                    exc_info=True,
-                )
+
+            async def persist() -> None:
+                previous_token: str | None = None
+                credential_staged = False
+                try:
+                    async with self.app_context.storage.write_lock:
+                        async with self.app_context.storage.transaction() as session:
+                            repo = self.app_context.storage.marketplace_repo
+                            existing = await repo.get_source(session, source_id)
+                            if existing is None:
+                                raise ResourceNotFoundError(
+                                    f"Marketplace source '{source_id}' not found."
+                                )
+                            if _is_default_source(existing):
+                                raise UserInputError(
+                                    "The default BSM Marketplace source cannot be deleted. "
+                                    "Disable it instead."
+                                )
+                            previous_token = await run_in_thread(
+                                self._credential_store.load_token,
+                                self._config_dir,
+                                source_id,
+                            )
+                            credential_staged = True
+                            await run_in_thread(
+                                self._credential_store.delete_token,
+                                self._config_dir,
+                                source_id,
+                            )
+                            await repo.delete_source(session, source_id)
+                except BaseException:
+                    if credential_staged and previous_token is not None:
+                        try:
+                            await run_in_thread(
+                                self._credential_store.save_token,
+                                self._config_dir,
+                                source_id,
+                                previous_token,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Failed to restore credential for source '%s'.",
+                                source_id,
+                            )
+                    raise
+
+            await _finish_source_mutation(persist())
             self._source_locks.pop(source_id, None)
 
     def _is_cache_fresh(self, source: "MarketplaceSource") -> bool:
