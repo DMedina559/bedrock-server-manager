@@ -852,9 +852,9 @@ def extract_internal_imports(
             is_builtin = isinstance(func, ast.Name) and func.id == "__import__"
             first = node.args[0]
             if (is_import_module or is_builtin) and isinstance(first, ast.Constant):
-                target = first.value
-                if isinstance(target, str):
-                    if is_import_module and target.startswith("."):
+                dynamic_target = first.value
+                if isinstance(dynamic_target, str):
+                    if is_import_module and dynamic_target.startswith("."):
                         package_arg = (
                             node.args[1]
                             if len(node.args) > 1
@@ -883,15 +883,17 @@ def extract_internal_imports(
                                 package = source_module
                         if package:
                             try:
-                                target = importlib.util.resolve_name(target, package)
+                                dynamic_target = importlib.util.resolve_name(
+                                    dynamic_target, package
+                                )
                             except ImportError:
-                                target = ""
-                    if _matches_prefix(target, PACKAGE_NAME):
+                                dynamic_target = ""
+                    if _matches_prefix(dynamic_target, PACKAGE_NAME):
                         refs.append(
                             ImportRef(
                                 source_file=source_file,
                                 source_module=source_module,
-                                target_module=target,
+                                target_module=dynamic_target,
                                 lineno=node.lineno,
                                 in_type_checking=in_tc,
                             )
