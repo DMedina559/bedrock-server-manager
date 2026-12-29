@@ -1,5 +1,7 @@
 """Interactive session and factor management; never delegated to integration tokens."""
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Security
 
 from ...context import AppContext
@@ -36,6 +38,7 @@ from ..security.trusted_devices import (
     device_token,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Account Security"], dependencies=[Depends(no_store)])
 
 
@@ -113,6 +116,7 @@ async def revoke(
     if session_id != getattr(request.state, "session_id", None):
         await require_recent_session(request, user, context)
     await context.session_service.revoke(self_owner(user), identifier=session_id)
+    logger.info("User '%s' revoked session '%s'.", user.username, session_id)
     return BaseApiResponse(status="success", message="Session signed out")
 
 
@@ -137,6 +141,7 @@ async def revoke_many(
         self_owner(user),
         except_id=request.state.session_id if payload.mode == "others" else None,
     )
+    logger.info("User '%s' revoked sessions (mode=%s).", user.username, payload.mode)
     return BaseApiResponse(status="success", message="Sessions signed out")
 
 
@@ -250,7 +255,9 @@ async def enroll(
     context: AppContext = Depends(get_app_context),
 ):
     await require_recent_session(request, user, context)
-    return await context.session_service.enrollment(self_owner(user), user.username)
+    result = await context.session_service.enrollment(self_owner(user), user.username)
+    logger.info("User '%s' started MFA enrollment.", user.username)
+    return result
 
 
 @router.post(
@@ -277,6 +284,7 @@ async def confirm(
     result = await context.session_service.confirm_enrollment(
         identity, payload.code, keep_session_id=request.state.session_id
     )
+    logger.info("User '%s' enabled MFA.", user.username)
     return result
 
 
@@ -299,11 +307,13 @@ async def recovery(
     current_device = await context.trusted_device_service.validate(
         self_owner(user), device_token(request, self_owner(user))
     )
-    return await context.session_service.change_factor(
+    result = await context.session_service.change_factor(
         self_owner(user),
         keep_session_id=request.state.session_id,
         keep_trusted_device=current_device,
     )
+    logger.info("User '%s' regenerated MFA recovery codes.", user.username)
+    return result
 
 
 @router.delete(
@@ -340,6 +350,7 @@ async def disable(
     await context.session_service.change_factor(
         identity, disable=True, keep_session_id=request.state.session_id
     )
+    logger.info("User '%s' disabled MFA.", user.username)
     return BaseApiResponse(status="success", message="Second factor disabled")
 
 
@@ -379,6 +390,12 @@ async def admin_revoke(
     await context.session_service.event(
         user.id, "admin_session_revoked", target_user_id=user_id, session_id=session_id
     )
+    logger.info(
+        "User '%s' revoked session '%s' for user ID %s.",
+        user.username,
+        session_id,
+        user_id,
+    )
     return BaseApiResponse(status="success", message="Session signed out")
 
 
@@ -406,6 +423,7 @@ async def admin_reset_mfa(
     await context.session_service.event(
         user.id, "admin_mfa_reset", target_user_id=user_id
     )
+    logger.info("User '%s' reset MFA for user ID %s.", user.username, user_id)
     return BaseApiResponse(
         status="success",
         message="Second factor reset; the account's logins were signed out",
@@ -429,6 +447,9 @@ async def admin_revoke_all(
     )
     await context.session_service.event(
         user.id, "admin_sessions_revoked", target_user_id=user_id
+    )
+    logger.info(
+        "User '%s' revoked all sessions for user ID %s.", user.username, user_id
     )
     return BaseApiResponse(status="success", message="Account sessions signed out")
 
@@ -476,6 +497,7 @@ async def revoke_trusted_device(
         == device_id
     ):
         clear_device(response, request, owner_id)
+    logger.info("User '%s' revoked trusted device '%s'.", user.username, device_id)
     return BaseApiResponse(status="success", message="Remembered device removed")
 
 
@@ -505,6 +527,9 @@ async def revoke_trusted_devices(
         and getattr(request.state, "credential_source", None) == "cookie"
     ):
         clear_device(response, request, owner_id)
+    logger.info(
+        "User '%s' revoked trusted devices (mode=%s).", user.username, payload.mode
+    )
     return BaseApiResponse(status="success", message="Remembered devices removed")
 
 
@@ -562,9 +587,11 @@ async def complete_passkey_registration(
     context: AppContext = Depends(get_app_context),
 ):
     await require_recent_session(request, user, context)
-    return await context.session_service.complete_passkey_registration(
+    result = await context.session_service.complete_passkey_registration(
         self_owner(user), payload, request
     )
+    logger.info("User '%s' registered a passkey.", user.username)
+    return result
 
 
 @router.patch(
@@ -614,6 +641,7 @@ async def revoke_passkey(
         is_admin_role=(user.role == "admin"),
         keep_session_id=recent.id,
     )
+    logger.info("User '%s' deleted passkey '%s'.", user.username, passkey_id)
     return BaseApiResponse(status="success", message="Passkey removed")
 
 

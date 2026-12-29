@@ -30,7 +30,7 @@ async def add_server_ban(
     server_name = request.server_name
     if not getattr(app_context, "_storage", None):
         raise BSMError("Database is not initialized.")
-    logger.info(
+    logger.debug(
         "Adding/updating %s ban(s) on server '%s'.",
         len(request.players),
         server_name,
@@ -60,7 +60,7 @@ async def remove_server_ban(
     server_name = request.server_name
     if not getattr(app_context, "_storage", None):
         raise BSMError("Database is not initialized.")
-    logger.info(
+    logger.debug(
         "Removing %s ban(s) on server '%s'.",
         len(request.players),
         server_name,

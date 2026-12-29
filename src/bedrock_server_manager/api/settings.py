@@ -114,7 +114,7 @@ async def set_global_setting(
     logger.debug("Updating global setting '%s'.", key)
     try:
         await app_context.settings.set(key, value)
-        logger.info("Successfully wrote to global setting '%s'.", key)
+        logger.debug("Successfully wrote to global setting '%s'.", key)
         return SetGlobalSettingResponse(
             message=f"Global setting '{key}' updated successfully."
         )
@@ -133,7 +133,7 @@ async def set_custom_global_setting(
     logger.debug("Updating global setting '%s'.", key)
     try:
         await app_context.settings.set(key, value)
-        logger.info("Successfully wrote to global setting '%s'.", key)
+        logger.debug("Successfully wrote to global setting '%s'.", key)
         return SetCustomGlobalSettingResponse(
             message=f"Global setting '{key}' updated successfully."
         )
@@ -148,5 +148,5 @@ async def reload_global_settings(
     """Forces a reload of settings and logging config from the file."""
     logger.debug("Received request to reload global settings and logging.")
     await app_context.reload()
-    logger.info("Global settings successfully reloaded.")
+    logger.debug("Global settings successfully reloaded.")
     return ReloadGlobalSettingsResponse(message="Global settings have been reloaded.")

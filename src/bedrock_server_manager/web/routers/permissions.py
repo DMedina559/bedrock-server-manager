@@ -37,13 +37,20 @@ async def post_permissions_set(
     server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> SetPermissionsResponse:
-    return await permissions_api.set_permissions(
+    result = await permissions_api.set_permissions(
         request=SetPermissionsRequest(
             server_name=server_name,
             players=payload.players,
         ),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' updated permissions for %d player(s) on server '%s'.",
+        current_user.username,
+        len(payload.players),
+        server_name,
+    )
+    return result
 
 
 @router.delete(
@@ -60,13 +67,20 @@ async def delete_permissions_remove(
     server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> RemovePermissionsResponse:
-    return await permissions_api.remove_permissions(
+    result = await permissions_api.remove_permissions(
         request=RemovePermissionsRequest(
             server_name=server_name,
             players=payload.players,
         ),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' removed permissions for %d player(s) on server '%s'.",
+        current_user.username,
+        len(payload.players),
+        server_name,
+    )
+    return result
 
 
 @router.get(

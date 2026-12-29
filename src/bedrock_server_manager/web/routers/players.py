@@ -83,11 +83,7 @@ async def get_all_players(
     result = await player_api.get_all_known_players(
         request=GetAllKnownPlayersRequest(), app_context=app_context
     )
-    logger.debug(
-        "API Get All Players: Successfully retrieved %s players. Message: %s",
-        len(result.players),
-        result.message,
-    )
+    logger.debug("Retrieved %d player(s).", len(result.players))
     return result
 
 

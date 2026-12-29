@@ -135,6 +135,7 @@ async def register_user(
     app_context: AppContext = Depends(get_app_context),
 ):
     """Create a new user from a registration token."""
+    peer = request.client.host if request.client else "unknown"
     await app_context.session_service.throttle(
         username=data.username,
         peer=request.client.host if request.client else "",
@@ -142,6 +143,11 @@ async def register_user(
     )
     # Reject invalid/expired invitations through a cheap lookup before computing password hash
     if not await app_context.user_service.validate_registration_token(token):
+        logger.warning(
+            "Failed registration attempt for '%s' from %s: invalid or expired invite token.",
+            data.username,
+            peer,
+        )
         raise HTTPException(
             status_code=404, detail="Invalid or expired registration token."
         )
@@ -156,11 +162,21 @@ async def register_user(
         token=token,
     )
     if record is None:
+        logger.warning(
+            "Failed registration attempt for '%s' from %s: invalid or expired invite token.",
+            data.username,
+            peer,
+        )
         raise HTTPException(
             status_code=404, detail="Invalid or expired registration token."
         )
     await app_context.session_service.event(
         record.id, "account_registered", role=record.role
+    )
+    logger.info(
+        "User '%s' registered via invite link (role='%s').",
+        record.username,
+        record.role,
     )
     return JSONResponse(
         content={

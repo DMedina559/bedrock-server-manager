@@ -98,10 +98,17 @@ async def delete_allowlist(
     server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> RemoveFromAllowlistResponse:
-    return await allowlist_api.remove_from_allowlist(
+    result = await allowlist_api.remove_from_allowlist(
         request=RemoveFromAllowlistRequest(
             server_name=server_name,
             players=payload.players,
         ),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' removed %d player(s) from allowlist for server '%s'.",
+        current_user.username,
+        len(payload.players),
+        server_name,
+    )
+    return result

@@ -539,7 +539,7 @@ class BedrockDownloader:
                                         await report_stage(
                                             f"Downloading server software: {bucket * 10}%"
                                         )
-                        self.logger.info(
+                        self.logger.debug(
                             "Bedrock download complete (%s bytes): '%s'.",
                             bytes_written,
                             self.zip_file_path,
@@ -744,7 +744,7 @@ class BedrockDownloader:
             raise AppFileNotFoundError(self.zip_file_path, "ZIP file to extract")
 
         await report_stage("Extracting server software")
-        self.logger.info("Extracting Bedrock server files into '%s'.", self.server_dir)
+        self.logger.debug("Extracting Bedrock server files into '%s'.", self.server_dir)
         self.logger.debug(
             "Extraction mode: %s",
             "Update (preserving config/worlds)" if is_update else "Fresh install",

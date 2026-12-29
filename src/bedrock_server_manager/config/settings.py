@@ -83,4 +83,4 @@ class Settings:
         """Reloads the settings from the database asynchronously."""
         logger.debug("Reloading configuration from database")
         await self.load()
-        logger.info("Configuration reloaded successfully.")
+        logger.debug("Configuration reloaded successfully.")

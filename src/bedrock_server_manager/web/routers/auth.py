@@ -92,7 +92,10 @@ async def api_login_for_access_token(
     if not authenticated_username and owner_user_id:
         await app_context.session_service.event(owner_user_id, "login_failed")
     if not authenticated_username:
-        logger.warning("Invalid API login attempt")
+        peer = request.client.host if request.client else "unknown"
+        logger.warning(
+            "Failed login attempt for user '%s' from %s.", form_data.username, peer
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",

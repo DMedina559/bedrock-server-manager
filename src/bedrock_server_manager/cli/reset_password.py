@@ -1,7 +1,11 @@
+import logging
+
 import click
 
 from ..error import UserInputError
 from ..utils.general import run_async
+
+logger = logging.getLogger(__name__)
 
 
 @click.command("reset-password", help="Resets the password for a user.")
@@ -21,6 +25,7 @@ def reset_password_command(ctx, username: str):
         if not success:
             raise click.ClickException(f"User '{username}' not found.")
 
+        logger.info("Password reset via CLI for user '%s'.", username)
         click.secho(
             f"Password for user '{username}' has been reset successfully.",
             fg="green",
@@ -58,6 +63,7 @@ def reset_mfa_command(ctx, username: str):
             identifier, disable=True, reset_passkeys=True
         )
         await app_context.session_service.event(user_id, "local_mfa_reset")
+        logger.info("MFA reset via CLI for user '%s'.", username)
         click.echo(
             "MFA reset. All login sessions were signed out; integration credentials are unchanged."
         )

@@ -22,7 +22,7 @@ async def validate_server_exists(
         if not await server_utils.validate_server(
             server_name=server_name, app_context=app_context
         ):
-            logger.warning("Dependency: Server '%s' not found or invalid.", server_name)
+            logger.debug("Server '%s' not found or invalid.", server_name)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Server '{server_name}' is not installed or the installation is invalid.",
@@ -31,9 +31,7 @@ async def validate_server_exists(
         return server_name  # Can return the validated item if needed by the route
 
     except InvalidServerNameError as e:  # If server_name format is invalid
-        logger.warning(
-            "Dependency: Invalid server name format for '%s': %s", server_name, e
-        )
+        logger.debug("Invalid server name format for '%s': %s", server_name, e)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid server name."
         )

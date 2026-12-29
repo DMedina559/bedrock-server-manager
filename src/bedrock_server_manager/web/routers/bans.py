@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, Security
 
 from ...api.ban import add_server_ban, remove_server_ban
@@ -18,6 +20,7 @@ from ..deps.auth import require_permissions
 from ..schemas import UserResponse
 from ..security.access_policy import Permission
 
+logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/server/{server_name}/bans",
     tags=["Server Access"],
@@ -47,13 +50,20 @@ async def post_add_server_ban(
     app_context: AppContext = Depends(get_app_context),
 ) -> AddServerBanResponse:
     """Add or update players on the server ban list."""
-    return await add_server_ban(
+    result = await add_server_ban(
         request=AddServerBanRequest(
             server_name=server_name,
             players=payload.players,
         ),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' added/updated %d ban(s) on server '%s'.",
+        user.username,
+        len(payload.players),
+        server_name,
+    )
+    return result
 
 
 @router.delete(
@@ -66,10 +76,17 @@ async def delete_remove_server_ban(
     app_context: AppContext = Depends(get_app_context),
 ) -> RemoveServerBanResponse:
     """Remove players from the server ban list."""
-    return await remove_server_ban(
+    result = await remove_server_ban(
         request=RemoveServerBanRequest(
             server_name=server_name,
             players=payload.players,
         ),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' removed %d ban(s) on server '%s'.",
+        user.username,
+        len(payload.players),
+        server_name,
+    )
+    return result

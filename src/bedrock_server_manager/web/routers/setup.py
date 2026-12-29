@@ -5,6 +5,8 @@ This module provides endpoints for:
 - Handling the creation of the first user (System Admin).
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from jose import jwt
 
@@ -18,6 +20,7 @@ from ..security.auth import (
 )
 from ..security.cookies import deliver_session
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/setup", tags=["Application Setup"])
 
 
@@ -71,6 +74,9 @@ async def create_first_user(
             status_code=400, detail="Could not create the first account."
         )
     app_context._needs_setup = False
+    logger.info(
+        "Initial setup completed: created first admin user '%s'.", record.username
+    )
     access_token = await create_access_token(
         data={"sub": record.username}, app_context=app_context
     )

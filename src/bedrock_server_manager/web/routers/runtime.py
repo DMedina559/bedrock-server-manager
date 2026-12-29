@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import logging
 import time
 from typing import Literal
 
@@ -29,6 +30,7 @@ from ..hosting.runtime import (
 from ..security.access_metadata import describe_access
 from ..security.access_policy import Permission
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/runtime", tags=["Runtime"])
 HEALTH_PERMISSION = Permission.HEALTH_READ
 SHUTDOWN_PERMISSION = Permission.RUNTIME_SHUTDOWN
@@ -180,6 +182,7 @@ async def shutdown_runtime(
     runtime: WebRuntime = Depends(get_web_runtime),
 ) -> ShutdownResponse:
     receipt, cancelled_restart_id = runtime.accept_shutdown_with_cancellation(actor)
+    logger.info("Web runtime shutdown requested by '%s'.", actor)
     if cancelled_restart_id is not None:
         runtime.pop_cancelled_restart()
         app_context = getattr(http_request.app.state, "app_context", None)
@@ -224,6 +227,7 @@ async def restart_runtime(
     try:
         receipt, newly_accepted, restart_id = runtime.accept_restart_with_status(actor)
     except RestartRateLimitError as error:
+        logger.warning("Web runtime restart rate-limited for '%s'.", actor)
         if diagnostics is not None and diagnostics.accepting:
             diagnostics.record(
                 "runtime",
@@ -238,6 +242,8 @@ async def restart_runtime(
             detail=str(error),
             headers={"Retry-After": str(error.retry_after_seconds)},
         ) from error
+    if newly_accepted:
+        logger.info("Web runtime restart requested by '%s' (id=%s).", actor, restart_id)
     if newly_accepted and diagnostics is not None and diagnostics.accepting:
         diagnostics.record(
             "runtime",

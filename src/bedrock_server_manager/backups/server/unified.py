@@ -358,7 +358,7 @@ class UnifiedServerBackups(ManagedBackups):
                 compression = self.server.settings.get(
                     "backups.compression", "balanced"
                 )
-                self.logger.info(
+                self.logger.debug(
                     "Backup capture started: mode=%s components=%s encrypted=%s purpose=%s compression=%s",
                     mode,
                     ",".join(chosen),

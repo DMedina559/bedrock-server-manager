@@ -86,9 +86,7 @@ def create_cli_app():
             try:
                 logger = setup_logging(force_reconfigure=True)
                 log_separator(logger, app_name=app_name_title, app_version=__version__)
-                logger.info(
-                    "Starting %s v%s (CLI context)...", app_name_title, __version__
-                )
+                logger.info("Starting %s v%s...", app_name_title, __version__)
             except Exception as log_setup_e:
                 click.secho(
                     f"CRITICAL ERROR: Failed to set up logging: {log_setup_e}",

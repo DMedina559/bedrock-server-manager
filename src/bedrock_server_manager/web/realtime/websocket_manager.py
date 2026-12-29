@@ -111,12 +111,18 @@ class ConnectionManager:
             policy_revision=self.policy_revision_provider(),
         )
         self.active_connections[client_id] = client
-        logger.debug("New client connected: %s for user '%s'", client_id, user.username)
+        logger.info(
+            "WebSocket client connected for user '%s' (id=%s).",
+            user.username,
+            client_id,
+        )
         return client_id
 
     async def disconnect(self, client_id: str, *, reason: str = "peer_closed"):
         """Remove a client's connection and all their subscriptions."""
         if client_id in self.active_connections:
+            client = self.active_connections[client_id]
+            username = client.user.username
             self.disconnects_by_reason[reason] += 1
             del self.active_connections[client_id]
 
@@ -131,7 +137,20 @@ class ConnectionManager:
             for topic in empty_topics:
                 del self.subscriptions[topic]
 
-            logger.debug("Client disconnected: %s", client_id)
+            if reason == "authorization_changed":
+                logger.warning(
+                    "WebSocket client disconnected for user '%s' (id=%s, reason=%s).",
+                    username,
+                    client_id,
+                    reason,
+                )
+            else:
+                logger.info(
+                    "WebSocket client disconnected for user '%s' (id=%s, reason=%s).",
+                    username,
+                    client_id,
+                    reason,
+                )
 
     async def _authorization_changed(
         self, client, *, holding_lock: bool = False

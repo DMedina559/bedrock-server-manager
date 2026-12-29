@@ -147,6 +147,11 @@ async def post_snapshot(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """Capture one server backup using the configured encryption default."""
+    logger.info(
+        "User '%s' requested backup for server '%s'.",
+        current_user.username,
+        server_name,
+    )
     return await _accepted(
         app_context,
         current_user,
@@ -219,6 +224,12 @@ async def post_snapshot_restore(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """Restore explicitly selected components using a current review token."""
+    logger.info(
+        "User '%s' requested restore of backup '%s' for server '%s'.",
+        current_user.username,
+        backup_id,
+        server_name,
+    )
     return await _accepted(
         app_context,
         current_user,
@@ -241,10 +252,17 @@ async def delete_snapshot(
     app_context: AppContext = Depends(get_app_context),
 ) -> ManageSnapshotResponse:
     """Delete an unprotected local backup archive for a server."""
-    return await backup_restore_api.delete_server_backup(
+    result = await backup_restore_api.delete_server_backup(
         DeleteSnapshotRequest(server_name=server_name, backup_id=backup_id),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' deleted backup '%s' for server '%s'.",
+        current_user.username,
+        backup_id,
+        server_name,
+    )
+    return result
 
 
 @router.get(
@@ -304,9 +322,16 @@ async def import_snapshot(
 ) -> ListSnapshotsResponse:
     """Validate an uploaded archive before publishing it under a fresh local ID."""
     try:
-        return await backup_transfer.import_snapshot_upload(
+        result = await backup_transfer.import_snapshot_upload(
             app_context, server_name, file, recovery_key
         )
+        logger.info(
+            "User '%s' imported backup archive '%s' for server '%s'.",
+            current_user.username,
+            file.filename,
+            server_name,
+        )
+        return result
     except backup_transfer.BackupUploadTooLargeError as error:
         raise HTTPException(413, str(error)) from error
     finally:
@@ -348,6 +373,12 @@ async def export_snapshot(
         server_name,
         backup_id,
         payload.recovery_key.get_secret_value() if payload.recovery_key else None,
+    )
+    logger.info(
+        "User '%s' exported decrypted backup '%s' for server '%s'.",
+        current_user.username,
+        backup_id,
+        server_name,
     )
     return StreamingResponse(
         stream,
@@ -391,6 +422,11 @@ async def retry_recovery(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """Retry journal recovery; stop a running server before rolling back data."""
+    logger.info(
+        "User '%s' requested backup recovery for server '%s'.",
+        current_user.username,
+        server_name,
+    )
     return await _accepted(
         app_context,
         current_user,
@@ -433,6 +469,13 @@ async def manage_snapshot(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """Verify, pin, retry a destination copy, or test an emergency recovery key."""
+    logger.info(
+        "User '%s' requested '%s' on backup '%s' for server '%s'.",
+        current_user.username,
+        payload.action,
+        backup_id,
+        server_name,
+    )
     return await _accepted(
         app_context,
         current_user,
@@ -505,6 +548,12 @@ async def cleanup_destination(
     app_context: AppContext = Depends(get_app_context),
 ) -> TaskAcceptedResponse:
     """Preview external cleanup; a reviewed token explicitly authorizes deletion."""
+    logger.info(
+        "User '%s' requested cleanup of backup destination '%s' for server '%s'.",
+        current_user.username,
+        destination,
+        server_name,
+    )
     return await _accepted(
         app_context,
         current_user,

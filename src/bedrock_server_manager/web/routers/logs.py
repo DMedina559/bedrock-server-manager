@@ -1,6 +1,7 @@
 """Bounded log history, file browsing, structured filtering, downloads, and DB-free logging config."""
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import AsyncIterator, Literal
 
@@ -42,6 +43,8 @@ from ..schemas import UserResponse
 from ..security.access_metadata import describe_access
 from ..security.access_policy import Permission
 from ..security.authorization import server_collection
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/logs",
@@ -518,5 +521,11 @@ async def update_logging_config(
         console_logging_level=updated["console_logging_level"],
         log_max_bytes=updated["log_max_bytes"],
         log_backup_count=updated["log_backup_count"],
+    )
+    logger.info(
+        "User '%s' updated logging configuration (file=%s, console=%s).",
+        current_user.username,
+        updated["logging_level"],
+        updated["console_logging_level"],
     )
     return LoggingConfigResponse.model_validate(updated)

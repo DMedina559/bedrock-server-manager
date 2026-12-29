@@ -412,7 +412,7 @@ class ServerProperties:
                 output_lines.append(new_property_line)
             try:
                 await save_lines(output_lines, server_properties_path)
-                self.logger.info(
+                self.logger.debug(
                     "Successfully set property '%s' for '%s'.",
                     property_key,
                     self.server.server_name,

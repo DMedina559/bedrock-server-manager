@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, Security, status
 
 from ...api import properties as properties_api
@@ -16,6 +18,7 @@ from ..deps.auth import require_permissions
 from ..schemas import UserResponse
 from ..security.access_policy import Permission
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Server Properties"])
 
 
@@ -39,6 +42,12 @@ async def post_properties_set(
             server_name=server_name, properties_to_update=properties_data
         ),
         app_context=app_context,
+    )
+    logger.info(
+        "User '%s' updated %d server propert(y/ies) for server '%s'.",
+        current_user.username,
+        len(properties_data),
+        server_name,
     )
     return result
 
