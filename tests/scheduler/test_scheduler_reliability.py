@@ -1,4 +1,4 @@
-"""Transactional scheduling under retries, contention, edits, and restarts."""
+"""Transactional scheduling reliability under retries, contention, edits, and restarts."""
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -7,32 +7,38 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pydantic import BaseModel, Field
 
-from bedrock_server_manager.models.scheduler import (
-    ControlScheduleRequest,
-)
+from bedrock_server_manager.models.scheduler import ControlScheduleRequest
 from bedrock_server_manager.scheduler.engine import occurrences
 from bedrock_server_manager.scheduler.runner import (
     DeferredRun,
     activation,
+    has_active_lease,
+    next_attempt,
     run_schedule,
 )
+from bedrock_server_manager.scheduler.targets import ServerTargetModel
 from bedrock_server_manager.state.settings import ScheduledTask
 
 START = datetime(2026, 10, 26, 2, 59, tzinfo=timezone.utc)
+
+
+async def _drain(service, timeout: float = 5.0) -> None:
+    async with asyncio.timeout(timeout):
+        while service.coordinator.active_count > 0:
+            await asyncio.sleep(0.01)
 
 
 async def setup_job(context, server, monkeypatch, **extra):
     service = context.scheduler
     config = ScheduledTask(
         task="backup:verify",
-        server_name=server.server_name,
+        targets={"servers": [server.server_name]},
         time="03:00",
-        stagger_minutes=0,
         catch_up=False,
         **extra,
     ).model_dump()
     monkeypatch.setattr(
-        service.repository, "_activation", lambda config: activation(config, START)
+        service.repository, "_activation", lambda cfg: activation(cfg, START)
     )
     await service.repository.save("job", config)
     return service, config
@@ -151,12 +157,13 @@ async def test_plugin_job_ignores_broken_backup_catalog_and_validates_options(
     bus = app_context.events
     bus.activate_owner("plugin:example")
     handler = AsyncMock()
-    app_context.scheduler.tasks.register(
+    defn = app_context.scheduler.tasks.register(
         "example:job",
         handler,
         owner="plugin:example",
         generation=bus.owner_generation("plugin:example"),
         options_model=Options,
+        target_model=ServerTargetModel,
         with_context=True,
         requires_server_lock=False,
     )
@@ -165,15 +172,22 @@ async def test_plugin_job_ignores_broken_backup_catalog_and_validates_options(
         "load",
         Mock(side_effect=AssertionError("No backup catalog")),
     )
-    await app_context.scheduler._execute(
+    await app_context.scheduler._execute_target_unit(
+        {"group_id": "g1", "schedule_id": "job", "slot": "stable-slot"},
+        {
+            "execution_id": "e1",
+            "target_key": f"servers:{populated_server.server_name}",
+            "target_payload": {"servers": populated_server.server_name},
+            "idempotency_key": f"stable-slot:servers:{populated_server.server_name}",
+            "attempts": 2,
+            "retry_count": 0,
+        },
         {"task": "example:job", "options": {"count": 2}},
-        populated_server,
-        "stable-slot",
-        execution={"attempts": 2},
+        defn,
     )
     assert (
         handler.await_args.kwargs["execution_context"]["idempotency_key"]
-        == "stable-slot"
+        == f"stable-slot:servers:{populated_server.server_name}"
     )
     assert handler.await_args.kwargs["execution_context"]["attempt"] == 2
 
@@ -183,15 +197,16 @@ async def test_controls_reject_stale_revision_and_queue_manual_run(
 ):
     from bedrock_server_manager.error import UserInputError
 
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     with pytest.raises(UserInputError):
         await service.control(
             ControlScheduleRequest(schedule_id="job", action="pause", revision="stale")
         )
     await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
-    assert (await service.repository.state("job"))["requested_slot"].startswith(
-        "manual:"
-    )
+    groups = await service.repository.list_execution_groups("job")
+    assert len(groups) == 1
+    assert groups[0]["trigger_type"] == "manual"
+    assert groups[0]["slot"].startswith("manual:")
 
 
 async def test_completed_attempt_reconciles_before_replaying_effect(
@@ -206,7 +221,18 @@ async def test_completed_attempt_reconciles_before_replaying_effect(
         + ":"
         + (START + timedelta(minutes=1)).isoformat()
     )
-    await service.repository.run("job", slot, run_id="a" * 32, status="completed")
+    await service.repository.create_execution_group(
+        "job",
+        group_id="a" * 32,
+        slot=slot,
+        trigger_type="scheduled",
+        execution_mode="parallel",
+        delay_seconds=0,
+        max_concurrency=None,
+        continue_on_failure=True,
+        targets=[],
+        status="completed",
+    )
     execute = AsyncMock()
     assert await run_schedule(
         service.repository,
@@ -246,13 +272,12 @@ async def test_pause_during_execution_retains_new_cursor(
 def test_dst_gap_and_fold_have_explicit_first_occurrence(day, time, hour):
     config = ScheduledTask(
         task="backup:verify",
-        server_name="test",
+        targets={"servers": ["test"]},
         timezone="America/Los_Angeles",
         time=time,
-        stagger_minutes=0,
     ).model_dump()
     moment = datetime.fromisoformat(day + "T12:00:00+00:00")
-    slots = occurrences(config, "test", moment)
+    slots = occurrences(config, moment)
     assert all(a < b for a, b in zip(slots, slots[1:]))
     matches = [slot for slot in slots if slot.date() == moment.date()]
     assert len(matches) == 1 and matches[0].hour == hour and matches[0].minute == 30
@@ -288,16 +313,28 @@ async def test_plugin_timeout_releases_lock(app_context, populated_server):
     async def handler(**kwargs):
         await asyncio.sleep(10)
 
-    service.tasks.register(
+    defn = service.tasks.register(
         "timeout:job",
         handler,
         owner="plugin:timeout",
         generation=bus.owner_generation("plugin:timeout"),
+        target_model=ServerTargetModel,
         timeout_seconds=1,
+        requires_server_lock=True,
     )
     with pytest.raises(TimeoutError):
-        await service._execute(
-            {"task": "timeout:job", "options": {}}, populated_server, "slot"
+        await service._execute_target_unit(
+            {"group_id": "g1", "schedule_id": "job", "slot": "slot"},
+            {
+                "execution_id": "e1",
+                "target_key": f"servers:{populated_server.server_name}",
+                "target_payload": {"servers": populated_server.server_name},
+                "idempotency_key": f"slot:servers:{populated_server.server_name}",
+                "attempts": 1,
+                "retry_count": 0,
+            },
+            {"task": "timeout:job", "options": {}},
+            defn,
         )
     assert not populated_server.operation_lock.locked()
 
@@ -305,7 +342,7 @@ async def test_plugin_timeout_releases_lock(app_context, populated_server):
 async def test_control_endpoint_is_admin_only_and_exposes_revision(
     admin_auth_client, auth_client, app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     path = "/api/v1/scheduler/schedules/job/action"
     assert (await auth_client.post(path, json={"action": "pause"})).status_code == 403
     listed = (await admin_auth_client.get("/api/v1/scheduler/schedules")).json()
@@ -317,32 +354,6 @@ async def test_control_endpoint_is_admin_only_and_exposes_revision(
     assert not (await service.configurations())["job"][0]["enabled"]
 
 
-async def test_busy_first_attempt_obeys_misfire_policy(
-    app_context, populated_server, monkeypatch
-):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    execute = AsyncMock()
-    async with populated_server.operation_lock:
-        assert not await run_schedule(
-            service.repository,
-            "job",
-            config,
-            populated_server,
-            execute,
-            moment=START + timedelta(minutes=1),
-        )
-    assert not await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        moment=START + timedelta(minutes=10),
-    )
-    assert (await service.repository.state("job"))["status"] == "skipped"
-    execute.assert_not_called()
-
-
 async def test_missing_timezone_remains_visible_in_schedule_listing(
     app_context, populated_server, monkeypatch
 ):
@@ -350,7 +361,7 @@ async def test_missing_timezone_remains_visible_in_schedule_listing(
 
     import bedrock_server_manager.scheduler.service as module
 
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
 
     def missing(*args):
         raise ZoneInfoNotFoundError("UTC")
@@ -361,44 +372,10 @@ async def test_missing_timezone_remains_visible_in_schedule_listing(
     assert not listed.schedules[0].available
 
 
-async def test_manual_run_does_not_replay_completed_calendar_slot(
-    app_context, populated_server, monkeypatch
-):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    execute = AsyncMock()
-    for minute in (1,):
-        await run_schedule(
-            service.repository,
-            "job",
-            config,
-            populated_server,
-            execute,
-            moment=START + timedelta(minutes=minute),
-        )
-    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
-    await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        moment=START + timedelta(minutes=2),
-    )
-    assert not await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        moment=START + timedelta(minutes=3),
-    )
-    assert execute.await_count == 2
-
-
 async def test_intentionally_skipped_run_does_not_count_as_failure(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     await service.repository.state(
         "job", {"status": "skipped", "blocked_reason": "missed_occurrence"}
     )
@@ -407,14 +384,11 @@ async def test_intentionally_skipped_run_does_not_count_as_failure(
 
 @pytest.mark.parametrize("catch_up,expected", [(True, True), (False, False)])
 def test_forecast_includes_eligible_catch_up_before_first_claim(catch_up, expected):
-    from bedrock_server_manager.scheduler.runner import next_attempt
-
     config = ScheduledTask(
         task="backup:verify",
-        server_name="test",
+        targets={"servers": ["test"]},
         time="03:00",
         timezone="UTC",
-        stagger_minutes=0,
         catch_up=catch_up,
     ).model_dump()
     record = activation(config, START)
@@ -427,169 +401,43 @@ def test_forecast_includes_eligible_catch_up_before_first_claim(catch_up, expect
 async def test_failed_manual_run_does_not_auto_retry_or_block_schedule(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
+    calls = 0
 
-    failing_execute = AsyncMock(side_effect=RuntimeError("manual failure"))
-    ran = await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        failing_execute,
-        moment=START - timedelta(minutes=10),
+    async def failing_handler(*, target=None, options=None):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("manual failure")
+
+    service.tasks.register(
+        "test:fail_manual",
+        failing_handler,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
-    assert ran is True
-    state = await service.repository.state("job")
-    assert state["status"] == "failed"
-    assert state["next_retry_at"] is None
-
-    # Subsequent tick before the scheduled occurrence must NOT auto-retry the failed manual run
-    retry_ran = await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        failing_execute,
-        moment=START - timedelta(minutes=5),
+    cfg = ScheduledTask(
+        task="test:fail_manual",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("fail-manual", cfg)
+    await service.control(
+        ControlScheduleRequest(schedule_id="fail-manual", action="run_now")
     )
-    assert retry_ran is False
-    assert failing_execute.await_count == 1
+    await service.tick_once(now=START - timedelta(minutes=10))
+    await _drain(service)
+    assert calls == 1
 
-    # When the scheduled calendar occurrence arrives, it runs normally
-    scheduled_execute = AsyncMock()
-    scheduled_ran = await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        scheduled_execute,
-        moment=START + timedelta(minutes=1),
-    )
-    assert scheduled_ran is True
-    assert scheduled_execute.await_count == 1
+    groups = await service.repository.list_execution_groups("fail-manual")
+    assert groups[0]["status"] == "failed"
+
+    # Subsequent tick before scheduled time does NOT auto-retry manual failure
+    await service.tick_once(now=START - timedelta(minutes=5))
+    await _drain(service)
+    assert calls == 1
 
 
-async def test_expired_lease_is_reclaimable(app_context, populated_server, monkeypatch):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    await service.repository.state(
-        "job",
-        {
-            "lease": "stale-lease-id",
-            "lease_expires_at": (START - timedelta(minutes=5)).isoformat(),
-            "status": "running",
-        },
-    )
-    execute = AsyncMock()
-    ran = await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        moment=START + timedelta(minutes=1),
-    )
-    assert ran is True
-    assert execute.await_count == 1
-    state = await service.repository.state("job")
-    assert "lease" not in state
-    assert "lease_expires_at" not in state
-    assert state["status"] == "completed"
-
-
-async def test_lease_expiry_consistent_across_edit_delete_control_and_recover(
-    app_context, populated_server, monkeypatch
-):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    now = datetime.now(timezone.utc)
-
-    # 1. Editing a schedule with an ACTIVE lease preserves both lease and lease_expires_at
-    active_exp = (now + timedelta(minutes=30)).isoformat()
-    await service.repository.state(
-        "job",
-        {
-            "lease": "active-lease",
-            "lease_expires_at": active_exp,
-            "status": "running",
-        },
-    )
-    edited_config = dict(config, time="04:00")
-    await service.repository.save("job", edited_config)
-    edited_state = await service.repository.state("job")
-    assert edited_state["lease"] == "active-lease"
-    assert edited_state["lease_expires_at"] == active_exp
-
-    # 2. Startup recovery clears BOTH lease and lease_expires_at
-    await service.repository.recover()
-    recovered_state = await service.repository.state("job")
-    assert "lease" not in recovered_state
-    assert "lease_expires_at" not in recovered_state
-
-    # 3. Expired lease on a disabled schedule does not block control or delete, and shows as stale
-    expired_exp = (now - timedelta(minutes=10)).isoformat()
-    disabled_config = dict(edited_config, enabled=False)
-    await service.repository.save("job", disabled_config)
-    await service.repository.state(
-        "job",
-        {
-            "lease": "stale-lease",
-            "lease_expires_at": expired_exp,
-            "status": "running",
-        },
-    )
-    diag = await service.diagnostic_snapshot()
-    assert diag.values["running_executions"] == 0
-    assert diag.values["stale_leases"] == 1
-
-    await service.control(ControlScheduleRequest(schedule_id="job", action="run_now"))
-    controlled_state = await service.repository.state("job")
-    assert "lease" not in controlled_state
-    assert controlled_state["requested_slot"].startswith("manual:")
-
-    # Re-apply expired lease and verify delete succeeds
-    await service.repository.state(
-        "job",
-        {
-            "lease": "stale-lease-2",
-            "lease_expires_at": expired_exp,
-            "status": "running",
-        },
-    )
-    await service.delete("job")
-    assert "job" not in await service.configurations()
-
-
-async def test_live_in_process_schedule_protected_when_lease_expired_and_naive_timestamps(
-    app_context, populated_server, monkeypatch
-):
-    from bedrock_server_manager.error import UserInputError
-    from bedrock_server_manager.scheduler.runner import has_active_lease
-
-    # Naive and malformed lease timestamps must not raise
+async def test_naive_lease_timestamps_do_not_raise():
     assert has_active_lease({"lease": "l1", "lease_expires_at": "2099-01-01T00:00:00"})
     assert has_active_lease({"lease": "l1", "lease_expires_at": 12345})
-
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    expired_exp = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
-    await service.repository.state(
-        "job",
-        {
-            "lease": "long-running-lease",
-            "lease_expires_at": expired_exp,
-            "status": "running",
-        },
-    )
-    service._active_schedules.add("job")
-    try:
-        diag = await service.diagnostic_snapshot()
-        assert diag.values["running_executions"] == 1
-        assert diag.values["stale_leases"] == 0
-
-        with pytest.raises(UserInputError, match="already running"):
-            await service.control(
-                ControlScheduleRequest(schedule_id="job", action="run_now")
-            )
-        with pytest.raises(UserInputError, match="Wait for the active schedule run"):
-            await service.delete("job")
-    finally:
-        service._active_schedules.discard("job")

@@ -17,6 +17,7 @@ from bedrock_server_manager.models import (
     CleanupBackupDestinationResponse,
     CompareDiagnosticSnapshotsRequest,
     CompareDiagnosticSnapshotsResponse,
+    ControlExecutionGroupRequest,
     ControlScheduleRequest,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
@@ -32,6 +33,7 @@ from bedrock_server_manager.models import (
     DisableAddonResponse,
     EnableAddonRequest,
     EnableAddonResponse,
+    ExecutionGroupDetail,
     ExportWorldRequest,
     ExportWorldResponse,
     GeneratePluginCredentialsRequest,
@@ -64,6 +66,7 @@ from bedrock_server_manager.models import (
     GetDiagnosticRunsResponse,
     GetDiagnosticTraceRequest,
     GetDiagnosticTraceResponse,
+    GetExecutionGroupRequest,
     GetGlobalSettingRequest,
     GetGlobalSettingResponse,
     GetPermissionsRequest,
@@ -114,6 +117,8 @@ from bedrock_server_manager.models import (
     ListAvailableAddonsResponse,
     ListAvailableWorldsRequest,
     ListAvailableWorldsResponse,
+    ListExecutionGroupsRequest,
+    ListExecutionGroupsResponse,
     ListHostCredentialsRequest,
     ListHostCredentialsResponse,
     ListInstalledAddonsRequest,
@@ -124,6 +129,8 @@ from bedrock_server_manager.models import (
     ListSchedulesResponse,
     ListSnapshotsRequest,
     ListSnapshotsResponse,
+    ListTargetOptionsRequest,
+    ListTargetOptionsResponse,
     ManageSnapshotRequest,
     ManageSnapshotResponse,
     PlanSnapshotRestoreRequest,
@@ -160,6 +167,7 @@ from bedrock_server_manager.models import (
     RestoreRecoveryResponse,
     RestoreSnapshotRequest,
     RestoreSnapshotResponse,
+    RetryExecutionGroupRequest,
     RotateHostCredentialRequest,
     RotateHostCredentialResponse,
     SaveScheduleRequest,
@@ -561,6 +569,10 @@ class PropertiesAPI(Protocol):
 
 
 class SchedulerAPI(Protocol):
+    async def control_execution_group(
+        self, request: ControlExecutionGroupRequest | Mapping[str, object]
+    ) -> ExecutionGroupDetail: ...
+
     async def control_schedule(
         self, request: ControlScheduleRequest | Mapping[str, object]
     ) -> SuccessResponse: ...
@@ -569,9 +581,25 @@ class SchedulerAPI(Protocol):
         self, request: DeleteScheduleRequest | Mapping[str, object]
     ) -> SuccessResponse: ...
 
+    async def get_execution_group(
+        self, request: GetExecutionGroupRequest | Mapping[str, object]
+    ) -> ExecutionGroupDetail: ...
+
+    async def list_schedule_groups(
+        self, request: ListExecutionGroupsRequest | Mapping[str, object]
+    ) -> ListExecutionGroupsResponse: ...
+
+    async def list_scheduler_targets(
+        self, request: ListTargetOptionsRequest | Mapping[str, object]
+    ) -> ListTargetOptionsResponse: ...
+
     async def list_schedules(
         self, request: ListSchedulesRequest | Mapping[str, object]
     ) -> ListSchedulesResponse: ...
+
+    async def retry_execution_group(
+        self, request: RetryExecutionGroupRequest | Mapping[str, object]
+    ) -> ExecutionGroupDetail: ...
 
     async def save_schedule(
         self, request: SaveScheduleRequest | Mapping[str, object]
@@ -912,9 +940,14 @@ API_METHODS: dict[str, dict[str, str]] = {
         "validate_property_value": "validate_property_value",
     },
     "scheduler": {
+        "control_execution_group": "control_execution_group",
         "control_schedule": "control_schedule",
         "delete_schedule": "delete_schedule",
+        "get_execution_group": "get_execution_group",
+        "list_schedule_groups": "list_schedule_groups",
+        "list_scheduler_targets": "list_scheduler_targets",
         "list_schedules": "list_schedules",
+        "retry_execution_group": "retry_execution_group",
         "save_schedule": "save_schedule",
     },
     "server": {

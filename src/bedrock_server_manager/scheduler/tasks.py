@@ -1,10 +1,11 @@
-"""Unified task definition registry and options schemas for the scheduler."""
+"""Unified task definition registry and options/target schemas for the scheduler."""
 
 from __future__ import annotations
 
 import inspect
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from typing import TYPE_CHECKING, Annotated, Any, Awaitable, Callable
@@ -13,11 +14,15 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from ..backups.kernel.contents import BackupComponents, BackupMode
 from .runner import DeferredRun
+from .targets import ServerTargetModel, extract_target_resources
 
 if TYPE_CHECKING:
     from ..context import AppContext
 
 logger = logging.getLogger(__name__)
+
+VALID_EXECUTION_MODES: tuple[str, ...] = ("parallel", "sequential", "staggered")
+_UNSET: Any = object()
 
 
 class BackupScheduleOptions(BaseModel):
@@ -69,7 +74,7 @@ class SyncMarketplaceSourcesScheduleOptions(BaseModel):
 
 
 class EmptyScheduleOptions(BaseModel):
-    """Options model for scheduled API tasks that take only server_name."""
+    """Options model for scheduled API tasks that take no extra options."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -83,15 +88,111 @@ class TaskDefinition:
     owner: str = "application"
     generation: int = 0
     options_model: type[BaseModel] | None = None
+    target_model: type[BaseModel] | None = None
+    execution_modes: tuple[str, ...] = VALID_EXECUTION_MODES
+    fan_out: bool = True
     timeout_seconds: float | None = 300
     requires_server_lock: bool = True
     with_context: bool = False
     manage_server_lock: bool = True
     exclude_unset_options: bool = False
     reconcile_handler: Callable[[Any, str], Awaitable[bool]] | None = None
-    options_validator: Callable[[Any, str, dict[str, Any]], None] | None = None
+    options_validator: (
+        Callable[[Any, dict[str, Any] | None, dict[str, Any]], None] | None
+    ) = None
     description: str = ""
     api_method_name: str | None = None
+
+    def target_resources(self) -> dict[str, str]:
+        """Return resource adapter mappings extracted from :attr:`target_model`."""
+        return extract_target_resources(self.target_model)
+
+    def to_metadata(self) -> dict[str, Any]:
+        """Return JSON-serializable task metadata exposed to clients."""
+        return {
+            "options_schema": (
+                self.options_model.model_json_schema()
+                if self.options_model is not None
+                else None
+            ),
+            "target_schema": (
+                self.target_model.model_json_schema()
+                if self.target_model is not None
+                else None
+            ),
+            "target_resources": self.target_resources(),
+            "execution_modes": list(self.execution_modes),
+            "fan_out": self.fan_out,
+            "timeout_seconds": self.timeout_seconds,
+            "requires_server_lock": self.requires_server_lock,
+            "with_context": self.with_context,
+            "description": self.description,
+            "owner": self.owner,
+        }
+
+
+def build_handler_kwargs(
+    definition: TaskDefinition,
+    *,
+    target_payload: dict[str, Any] | None,
+    raw_targets: dict[str, Any] | None,
+    server_name: str | None,
+    options: dict[str, Any],
+    execution_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Adapt target, options, and context arguments to a task handler signature."""
+    params: Mapping[str, inspect.Parameter]
+    try:
+        sig = inspect.signature(definition.handler)
+        params = sig.parameters
+    except (ValueError, TypeError):
+        params = {}
+
+    has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    kwargs: dict[str, Any] = {}
+
+    if "options" in params or has_varkw:
+        kwargs["options"] = options
+
+    if execution_context is not None and (
+        definition.with_context or "execution_context" in params
+    ):
+        kwargs["execution_context"] = execution_context
+
+    if definition.target_model is not None:
+        if definition.fan_out:
+            unit_value: Any = target_payload
+            if (
+                isinstance(target_payload, dict)
+                and len(target_payload) == 1
+                and "servers" in target_payload
+                and isinstance(target_payload["servers"], str)
+            ):
+                unit_value = target_payload["servers"]
+            if "target" in params or has_varkw:
+                kwargs["target"] = unit_value
+            if "server_name" in params and server_name is not None:
+                kwargs["server_name"] = server_name
+            elif (
+                has_varkw
+                and "target" not in params
+                and server_name is not None
+                and "server_name" not in kwargs
+            ):
+                kwargs["server_name"] = server_name
+        else:
+            batch_targets = (
+                target_payload if target_payload is not None else raw_targets
+            )
+            if "targets" in params or has_varkw:
+                kwargs["targets"] = batch_targets
+            elif "target" in params:
+                kwargs["target"] = batch_targets
+    else:
+        if "server_name" in params and params["server_name"].default is inspect._empty:
+            kwargs["server_name"] = ""
+
+    return kwargs
 
 
 def _derive_api_options_model(
@@ -142,6 +243,25 @@ def _derive_api_options_model(
     )
 
 
+def _normalize_execution_modes(
+    execution_modes: tuple[str, ...] | list[str] | None,
+    *,
+    target_model: type[BaseModel] | None,
+    fan_out: bool,
+) -> tuple[str, ...]:
+    if execution_modes is None:
+        if target_model is None or not fan_out:
+            return ("parallel",)
+        return VALID_EXECUTION_MODES
+    normalized = tuple(dict.fromkeys(execution_modes))
+    if not normalized:
+        raise ValueError("Task execution_modes must not be empty")
+    invalid = set(normalized) - set(VALID_EXECUTION_MODES)
+    if invalid:
+        raise ValueError(f"Unsupported execution modes: {sorted(invalid)}")
+    return normalized
+
+
 class TaskRegistry:
     """Unified registry for scheduler task definitions."""
 
@@ -185,13 +305,18 @@ class TaskRegistry:
         owner: str = "application",
         generation: int = 0,
         options_model: type[BaseModel] | None = None,
+        target_model: Any = _UNSET,
+        execution_modes: tuple[str, ...] | list[str] | None = None,
+        fan_out: bool = True,
         timeout_seconds: float | None = 300,
-        requires_server_lock: bool = True,
+        requires_server_lock: bool | None = None,
         with_context: bool = False,
         manage_server_lock: bool | None = None,
         exclude_unset_options: bool = False,
         reconcile_handler: Callable[[Any, str], Awaitable[bool]] | None = None,
-        options_validator: Callable[[Any, str, dict[str, Any]], None] | None = None,
+        options_validator: (
+            Callable[[Any, dict[str, Any] | None, dict[str, Any]], None] | None
+        ) = None,
         description: str = "",
         api_method_name: str | None = None,
     ) -> TaskDefinition:
@@ -218,26 +343,42 @@ class TaskRegistry:
         if name in self._handlers and self.available(name):
             raise ValueError("Scheduled task is already registered")
 
-        if options_model is None:
-            try:
-                sig = inspect.signature(handler)
-                opt_param = sig.parameters.get("options")
-                if (
-                    opt_param is not None
-                    and inspect.isclass(opt_param.annotation)
-                    and issubclass(opt_param.annotation, BaseModel)
-                ):
-                    options_model = opt_param.annotation
-                if not with_context and "execution_context" in sig.parameters:
-                    with_context = True
-            except (ValueError, TypeError):
-                pass
+        handler_sig: inspect.Signature | None = None
+        try:
+            handler_sig = inspect.signature(handler)
+        except (ValueError, TypeError):
+            handler_sig = None
+
+        if options_model is None and handler_sig is not None:
+            opt_param = handler_sig.parameters.get("options")
+            if (
+                opt_param is not None
+                and inspect.isclass(opt_param.annotation)
+                and issubclass(opt_param.annotation, BaseModel)
+            ):
+                options_model = opt_param.annotation
+            if not with_context and "execution_context" in handler_sig.parameters:
+                with_context = True
+
+        resolved_target_model: type[BaseModel] | None
+        if target_model is _UNSET:
+            if handler_sig is not None and "server_name" in handler_sig.parameters:
+                resolved_target_model = ServerTargetModel
+            else:
+                resolved_target_model = None
+        else:
+            resolved_target_model = target_model
 
         if options_model is not None and (
             not inspect.isclass(options_model)
             or not issubclass(options_model, BaseModel)
         ):
             raise TypeError("Task options_model must be a Pydantic model class")
+        if resolved_target_model is not None and (
+            not inspect.isclass(resolved_target_model)
+            or not issubclass(resolved_target_model, BaseModel)
+        ):
+            raise TypeError("Task target_model must be a Pydantic model class")
         if timeout_seconds is not None and (
             type(timeout_seconds) not in (int, float)
             or not 1 <= timeout_seconds <= 86400
@@ -245,6 +386,16 @@ class TaskRegistry:
             raise ValueError("Task timeout must be from 1 through 86400 seconds")
         if options_model is not None:
             options_model.model_json_schema()
+        if resolved_target_model is not None:
+            resolved_target_model.model_json_schema()
+
+        normalized_modes = _normalize_execution_modes(
+            execution_modes, target_model=resolved_target_model, fan_out=fan_out
+        )
+
+        if requires_server_lock is None:
+            resources = extract_target_resources(resolved_target_model)
+            requires_server_lock = "servers" in resources.values()
 
         effective_manage_lock = (
             requires_server_lock if manage_server_lock is None else manage_server_lock
@@ -255,6 +406,9 @@ class TaskRegistry:
             owner=owner,
             generation=generation,
             options_model=options_model,
+            target_model=resolved_target_model,
+            execution_modes=normalized_modes,
+            fan_out=fan_out,
             timeout_seconds=timeout_seconds,
             requires_server_lock=requires_server_lock,
             with_context=with_context,
@@ -276,14 +430,19 @@ class TaskRegistry:
         owner: str = "application",
         generation: int = 0,
         options_model: type[BaseModel] | None = None,
+        target_model: Any = _UNSET,
+        execution_modes: tuple[str, ...] | list[str] | None = None,
+        fan_out: bool = True,
         default_options: dict[str, Any] | None = None,
         slot_field: str | None = None,
         timeout_seconds: float | None = 300,
-        requires_server_lock: bool = True,
+        requires_server_lock: bool | None = None,
         manage_server_lock: bool = False,
         exclude_unset_options: bool = True,
         reconcile_handler: Callable[[Any, str], Awaitable[bool]] | None = None,
-        options_validator: Callable[[Any, str, dict[str, Any]], None] | None = None,
+        options_validator: (
+            Callable[[Any, dict[str, Any] | None, dict[str, Any]], None] | None
+        ) = None,
         description: str = "",
         failure_message: str | None = None,
     ) -> TaskDefinition:
@@ -397,6 +556,14 @@ class TaskRegistry:
                 except (ValueError, TypeError):
                     pass
 
+        if target_model is _UNSET:
+            if request_cls is not None and "server_name" in request_cls.model_fields:
+                resolved_target_model: type[BaseModel] | None = ServerTargetModel
+            else:
+                resolved_target_model = None
+        else:
+            resolved_target_model = target_model
+
         if options_model is None and request_cls is not None:
             options_model = _derive_api_options_model(request_cls, default_options)
 
@@ -409,7 +576,8 @@ class TaskRegistry:
 
         async def _api_handler(
             *,
-            server_name: str,
+            target: Any = None,
+            server_name: str | None = None,
             options: dict[str, Any],
             execution_context: dict[str, Any] | None = None,
         ) -> Any:
@@ -417,10 +585,25 @@ class TaskRegistry:
                 self.context.events.check_owner(owner, generation)
             payload: dict[str, Any] = dict(default_options or {})
             payload.update(options)
+
+            resolved_server = server_name
+            if resolved_server is None:
+                if isinstance(target, str):
+                    resolved_server = target
+                elif isinstance(target, dict):
+                    candidate_server = target.get("servers") or target.get("server")
+                    if isinstance(candidate_server, str):
+                        resolved_server = candidate_server
+
             if request_cls is None or "server_name" in request_cls.model_fields:
-                payload["server_name"] = server_name
-            if slot_field and execution_context and "slot" in execution_context:
-                payload[slot_field] = execution_context["slot"]
+                if resolved_server is not None:
+                    payload["server_name"] = resolved_server
+            if slot_field and execution_context:
+                idempotency = execution_context.get(
+                    "idempotency_key"
+                ) or execution_context.get("slot")
+                if idempotency:
+                    payload[slot_field] = idempotency
 
             if plugin_api_call is not None:
                 result = plugin_api_call(request=payload)
@@ -452,12 +635,14 @@ class TaskRegistry:
                 status = getattr(result, "status")
                 detail = getattr(result, "message", None)
                 if status == "skipped":
-                    try:
-                        server = self.context.get_server(
-                            server_name, require_installation=False
-                        )
-                    except Exception:
-                        server = None
+                    server = None
+                    if resolved_server:
+                        try:
+                            server = self.context.get_server(
+                                resolved_server, require_installation=False
+                            )
+                        except Exception:
+                            server = None
                     if (server is not None and server.operation_lock.locked()) or (
                         isinstance(detail, str)
                         and "already in progress" in detail.lower()
@@ -483,6 +668,9 @@ class TaskRegistry:
             owner=owner,
             generation=generation,
             options_model=options_model,
+            target_model=resolved_target_model,
+            execution_modes=execution_modes,
+            fan_out=fan_out,
             timeout_seconds=timeout_seconds,
             requires_server_lock=requires_server_lock,
             with_context=bool(slot_field),

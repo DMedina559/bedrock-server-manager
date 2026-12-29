@@ -367,26 +367,92 @@ class Schedule(Base):
     state: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 
-class ScheduleRun(Base):
-    """Bounded per-attempt outcomes, independent of archive catalogs."""
+class ExecutionGroup(Base):
+    """Parent occurrence tracking a single scheduled or manual fan-out run."""
 
-    __tablename__ = "schedule_runs"
+    __tablename__ = "execution_groups"
     __table_args__ = (
         Index(
-            "ix_schedule_runs_schedule_started_run",
+            "ix_execution_groups_schedule_created_group",
             "schedule_id",
-            "started_at",
-            "run_id",
+            "created_at",
+            "group_id",
         ),
     )
-    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+    group_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     schedule_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
-    slot: Mapped[str] = mapped_column(String(200), nullable=False)
-    status: Mapped[str] = mapped_column(String(24), nullable=False)
-    started_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    slot: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    trigger_type: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="scheduled"
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    task_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    options_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    config_revision: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    execution_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="parallel"
+    )
+    delay_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    continue_on_failure: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
+    total_targets: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completed_targets: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_targets: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_targets: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    started_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     correlation_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class TargetExecution(Base):
+    """Child per-target execution state, lease, backoff, and idempotency record."""
+
+    __tablename__ = "target_executions"
+    __table_args__ = (
+        Index(
+            "ix_target_executions_group_seq",
+            "group_id",
+            "sequence_index",
+        ),
+        Index(
+            "ix_target_executions_status_not_before",
+            "status",
+            "not_before",
+        ),
+    )
+
+    execution_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    group_id: Mapped[str] = mapped_column(
+        String(32),
+        ForeignKey("execution_groups.group_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    schedule_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    target_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    target_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    sequence_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    not_before: Mapped[str | None] = mapped_column(
+        String(40), nullable=True, index=True
+    )
+    next_retry_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(
+        String(255), nullable=False, index=True
+    )
+    started_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class AccessRevision(Base):

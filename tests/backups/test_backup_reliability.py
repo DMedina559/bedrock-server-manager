@@ -174,10 +174,9 @@ async def test_schedules_catch_up_once_and_survive_restart(
     activated = datetime(2026, 10, 19, 2, tzinfo=timezone.utc)
     config = ScheduledTask(
         task="backup:create",
-        server_name=name,
+        targets={"servers": [name]},
         time="03:00",
         timezone="UTC",
-        stagger_minutes=0,
     ).model_dump()
     monkeypatch.setattr(
         service.repository, "_activation", lambda cfg: activation(cfg, activated)
@@ -316,10 +315,9 @@ async def test_scheduled_failures_have_bounded_retries(
     activated = datetime(2026, 10, 19, 2, tzinfo=timezone.utc)
     config = ScheduledTask(
         task="backup:create",
-        server_name=name,
+        targets={"servers": [name]},
         time="03:00",
         timezone="UTC",
-        stagger_minutes=0,
         catch_up=False,
     ).model_dump()
     monkeypatch.setattr(
@@ -359,10 +357,9 @@ async def test_scheduled_capture_uses_backup_hooks(
     activated = datetime(2026, 10, 19, 2, tzinfo=timezone.utc)
     config = ScheduledTask(
         task="backup:create",
-        server_name=name,
+        targets={"servers": [name]},
         time="03:00",
         timezone="UTC",
-        stagger_minutes=0,
     ).model_dump()
     monkeypatch.setattr(
         service.repository, "_activation", lambda cfg: activation(cfg, activated)

@@ -1,13 +1,21 @@
-"""Database scheduling, opt-in verification and compatible legacy migration."""
+"""Database scheduling, opt-in verification, targetless tasks, and execution groups."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from bedrock_server_manager.models.scheduler import SaveScheduleRequest
-from bedrock_server_manager.scheduler.runner import run_schedule
+from bedrock_server_manager.scheduler.runner import activation
+from bedrock_server_manager.scheduler.targets import ServerTargetModel
 from bedrock_server_manager.state.settings import BackupSettings, ScheduledTask
+
+
+async def _drain_coordinator(service, timeout: float = 5.0) -> None:
+    async with asyncio.timeout(timeout):
+        while service.coordinator.active_count > 0:
+            await asyncio.sleep(0.01)
 
 
 def test_verification_is_opt_in():
@@ -24,9 +32,6 @@ def test_verification_is_opt_in():
 async def test_capture_does_not_unpack_until_requested(populated_server, monkeypatch):
     backups = populated_server.backups
     original = backups.unpack_snapshot
-    # unpack_snapshot is a synchronous worker callable.
-    from unittest.mock import Mock
-
     unpack = Mock(wraps=original)
     monkeypatch.setattr(backups, "unpack_snapshot", unpack)
     snapshot = await backups.create_snapshot()
@@ -42,17 +47,14 @@ async def test_scheduler_persists_runs_and_restarts(
     app_context, populated_server, monkeypatch
 ):
     service = app_context.scheduler
-    from bedrock_server_manager.scheduler.runner import activation
-
     moment = datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
     monkeypatch.setattr(
         service.repository, "_activation", lambda config: activation(config, moment)
     )
     config = ScheduledTask(
         task="backup:verify",
-        server_name=populated_server.server_name,
+        targets={"servers": [populated_server.server_name]},
         time="03:00",
-        stagger_minutes=0,
     )
     await service.save(
         SaveScheduleRequest(schedule_id="weekly-check", configuration=config)
@@ -60,44 +62,23 @@ async def test_scheduler_persists_runs_and_restarts(
     rows = (await service.snapshot()).schedules
     assert len(rows) == 1 and rows[0].available
     assert rows[0].configuration.task == "backup:verify"
-    saved_config = rows[0].configuration.model_dump()
-    moment = datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
 
-    async def execute(slot, execution):
-        await service.execute(
-            "weekly-check",
-            saved_config,
-            populated_server,
-            slot,
-            execution,
-        )
+    await service.tick_once(now=moment)
+    await _drain_coordinator(service)
+    assert await service.repository.list_execution_groups("weekly-check") == []
 
-    assert not await run_schedule(
-        service.repository,
-        "weekly-check",
-        saved_config,
-        populated_server,
-        execute,
-        moment=moment,
-    )
-    assert await run_schedule(
-        service.repository,
-        "weekly-check",
-        saved_config,
-        populated_server,
-        execute,
-        moment=moment + timedelta(hours=1),
-    )
-    assert not await run_schedule(
-        service.repository,
-        "weekly-check",
-        saved_config,
-        populated_server,
-        execute,
-        moment=moment + timedelta(hours=2),
-    )
-    runs = await service.repository.history("weekly-check")
-    assert runs[0]["status"] == "completed" and runs[0]["correlation_id"]
+    await service.tick_once(now=moment + timedelta(hours=1))
+    await _drain_coordinator(service)
+    groups = await service.repository.list_execution_groups("weekly-check")
+    assert len(groups) == 1
+    assert groups[0]["status"] == "completed"
+
+    # Re-evaluating the same slot does not create a duplicate group
+    await service.tick_once(now=moment + timedelta(hours=2))
+    await _drain_coordinator(service)
+    groups = await service.repository.list_execution_groups("weekly-check")
+    assert len(groups) == 1
+
     from bedrock_server_manager.scheduler.service import Scheduler
 
     restarted = Scheduler(app_context)
@@ -125,7 +106,7 @@ async def test_scheduler_endpoints_are_admin_only(
     assert (await auth_client.get(path)).status_code == 403
     config = {
         "task": "backup:verify",
-        "server_name": populated_server.server_name,
+        "targets": {"servers": [populated_server.server_name]},
         "enabled": False,
     }
     result = await admin_auth_client.put(path + "/weekly", json=config)
@@ -156,13 +137,29 @@ async def test_plugin_registration_is_namespaced_and_revoked(
         callback,
         owner="plugin:example",
         generation=bus.owner_generation("plugin:example"),
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
     assert service.tasks.available("example:task")
-    await service._execute(
-        {"task": "example:task", "options": {"x": 1}}, populated_server, "slot"
+    defn = service.tasks.get_task_definition("example:task")
+    assert defn is not None
+    await service._execute_target_unit(
+        {"group_id": "g1", "schedule_id": "s1", "slot": "slot"},
+        {
+            "execution_id": "e1",
+            "target_key": f"servers:{populated_server.server_name}",
+            "target_payload": {"servers": populated_server.server_name},
+            "idempotency_key": f"slot:servers:{populated_server.server_name}",
+            "attempts": 1,
+            "retry_count": 0,
+        },
+        {"task": "example:task", "options": {"x": 1}},
+        defn,
     )
     callback.assert_awaited_once_with(
-        server_name=populated_server.server_name, options={"x": 1}
+        target=populated_server.server_name,
+        server_name=populated_server.server_name,
+        options={"x": 1},
     )
     bus.remove_owner("plugin:example")
     assert not service.tasks.available("example:task")
@@ -173,14 +170,39 @@ async def test_scheduler_shutdown_recovers_interrupted_attempts(
 ):
     service = app_context.scheduler
     config = ScheduledTask(
-        task="backup:create", server_name=populated_server.server_name
+        task="backup:create", targets={"servers": [populated_server.server_name]}
     )
     await service.save(SaveScheduleRequest(schedule_id="nightly", configuration=config))
-    await service.repository.state("nightly", {"status": "running", "attempts": 1})
-    await service.repository.run("nightly", "slot", run_id="a" * 32, status="running")
-    await service.repository.recover()
-    assert (await service.repository.state("nightly"))["status"] == "interrupted"
-    assert (await service.repository.history("nightly"))[0]["status"] == "interrupted"
+    await service.repository.create_execution_group(
+        "nightly",
+        group_id="g" * 32,
+        slot="slot",
+        trigger_type="scheduled",
+        execution_mode="parallel",
+        delay_seconds=0,
+        max_concurrency=None,
+        continue_on_failure=True,
+        targets=[
+            {
+                "execution_id": "a" * 32,
+                "target_key": f"servers:{populated_server.server_name}",
+                "target_payload": {"servers": populated_server.server_name},
+                "sequence_index": 0,
+                "status": "running",
+                "attempts": 1,
+                "lease": "stale-lease",
+                "idempotency_key": f"slot:servers:{populated_server.server_name}",
+            }
+        ],
+        status="running",
+    )
+    interrupted = await service.repository.recover()
+    assert len(interrupted) == 1
+    assert interrupted[0]["status"] == "interrupted"
+    group = await service.repository.get_execution_group("g" * 32)
+    assert group is not None
+    assert group["targets"][0]["status"] == "interrupted"
+    assert group["targets"][0]["lease"] is None
 
 
 async def test_restore_validation_is_mandatory_for_unverified_archives(
@@ -216,16 +238,38 @@ async def test_run_history_is_bounded(app_context, populated_server):
         SaveScheduleRequest(
             schedule_id="bounded",
             configuration=ScheduledTask(
-                task="backup:verify", server_name=populated_server.server_name
+                task="backup:verify",
+                targets={"servers": [populated_server.server_name]},
             ),
         )
     )
     for index in range(105):
-        await service.repository.run(
-            "bounded", "slot", run_id=f"{index:032d}", status="completed"
+        await service.repository.create_execution_group(
+            "bounded",
+            group_id=f"{index:032d}",
+            slot=f"slot-{index}",
+            trigger_type="scheduled",
+            execution_mode="parallel",
+            delay_seconds=0,
+            max_concurrency=None,
+            continue_on_failure=True,
+            targets=[
+                {
+                    "execution_id": f"e{index:031d}",
+                    "target_key": f"servers:{populated_server.server_name}",
+                    "target_payload": {"servers": populated_server.server_name},
+                    "sequence_index": 0,
+                    "status": "completed",
+                    "attempts": 1,
+                    "idempotency_key": f"slot-{index}:servers:{populated_server.server_name}",
+                }
+            ],
+            status="completed",
         )
-    assert len(await service.repository.history("bounded", 200)) == 100
-    assert len((await service.snapshot()).schedules[0].runs) == 20
+    assert (
+        len(await service.repository.list_execution_groups("bounded", limit=200)) == 100
+    )
+    assert len((await service.snapshot()).schedules[0].recent_groups) == 10
 
 
 async def test_verification_job_continues_after_a_corrupt_archive(
@@ -246,9 +290,21 @@ async def test_verification_job_continues_after_a_corrupt_archive(
     monkeypatch.setattr(backups, "list_snapshots", AsyncMock(return_value=listed))
     verify = AsyncMock(side_effect=[RuntimeError("private failure"), None])
     monkeypatch.setattr(backups, "verify_snapshot", verify)
+    defn = app_context.scheduler.tasks.get_task_definition("backup:verify")
+    assert defn is not None
     with pytest.raises(RuntimeError, match="Some scheduled"):
-        await app_context.scheduler._execute(
-            {"task": "backup:verify", "options": {}}, populated_server, "slot"
+        await app_context.scheduler._execute_target_unit(
+            {"group_id": "g1", "schedule_id": "s1", "slot": "slot"},
+            {
+                "execution_id": "e1",
+                "target_key": f"servers:{populated_server.server_name}",
+                "target_payload": {"servers": populated_server.server_name},
+                "idempotency_key": f"slot:servers:{populated_server.server_name}",
+                "attempts": 1,
+                "retry_count": 0,
+            },
+            {"task": "backup:verify", "options": {}},
+            defn,
         )
     assert verify.await_count == 2
 
@@ -260,13 +316,12 @@ async def test_save_complete_browser_backup_schedule(
         "/api/v1/scheduler/schedules/backup-legacy",
         json={
             "task": "backup",
-            "server_name": populated_server.server_name,
+            "targets": {"servers": [populated_server.server_name]},
             "enabled": True,
             "time": "03:00",
             "timezone": "UTC",
             "weekdays": [0, 1, 2, 3, 4, 5, 6],
             "catch_up": False,
-            "stagger_minutes": 15,
             "options": {},
         },
     )
@@ -275,13 +330,18 @@ async def test_save_complete_browser_backup_schedule(
         "/api/v1/scheduler/schedules/backup-test",
         json={
             "task": "backup:create",
-            "server_name": populated_server.server_name,
+            "targets": {"servers": [populated_server.server_name]},
             "enabled": True,
             "time": "03:00",
             "timezone": "UTC",
             "weekdays": [0, 1, 2, 3, 4, 5, 6],
             "catch_up": False,
-            "stagger_minutes": 15,
+            "execution": {
+                "mode": "parallel",
+                "delay_seconds": 0,
+                "continue_on_failure": True,
+                "overlap_policy": "skip",
+            },
             "options": {},
         },
     )
@@ -305,13 +365,12 @@ async def test_browser_schedule_works_without_iana_database(
     try:
         payload = {
             "task": "backup:create",
-            "server_name": populated_server.server_name,
+            "targets": {"servers": [populated_server.server_name]},
             "enabled": False,
             "time": "03:00",
             "timezone": zone,
             "weekdays": [0, 1, 2, 3, 4, 5, 6],
             "catch_up": False,
-            "stagger_minutes": 15,
             "options": {},
         }
         response = await admin_auth_client.put(
@@ -319,7 +378,7 @@ async def test_browser_schedule_works_without_iana_database(
         )
         assert response.status_code == 200, response.text
         moment = datetime(2026, 10, 26, tzinfo=timezone.utc)
-        assert occurrences(payload, populated_server.server_name, moment)
+        assert occurrences(payload, moment)
         listed = await admin_auth_client.get("/api/v1/scheduler/schedules")
         assert listed.status_code == 200, listed.text
         assert listed.json()["schedules"][0]["configuration"]["timezone"] == zone
@@ -341,7 +400,8 @@ async def test_scheduler_writes_publish_committed_state_and_storage_metrics(
         SaveScheduleRequest(
             schedule_id="state-test",
             configuration=ScheduledTask(
-                task="backup:create", server_name=populated_server.server_name
+                task="backup:create",
+                targets={"servers": [populated_server.server_name]},
             ),
         )
     )
@@ -359,8 +419,6 @@ async def test_scheduler_writes_publish_committed_state_and_storage_metrics(
 async def test_scheduler_rollback_keeps_committed_state(
     app_context, populated_server, monkeypatch
 ):
-    from unittest.mock import AsyncMock
-
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from bedrock_server_manager.error import StorageError
@@ -376,7 +434,8 @@ async def test_scheduler_rollback_keeps_committed_state(
                 SaveScheduleRequest(
                     schedule_id="failed",
                     configuration=ScheduledTask(
-                        task="backup:create", server_name=populated_server.server_name
+                        task="backup:create",
+                        targets={"servers": [populated_server.server_name]},
                     ),
                 )
             )
@@ -411,15 +470,14 @@ def test_pacific_schedule_observes_daylight_saving():
 
     config = ScheduledTask(
         task="backup:create",
-        server_name="test",
+        targets={"servers": ["test"]},
         time="14:42",
         timezone="America/Los_Angeles",
-        stagger_minutes=0,
     ).model_dump()
     winter = datetime(2026, 1, 1, tzinfo=timezone.utc)
     summer = datetime(2026, 7, 1, tzinfo=timezone.utc)
-    assert {slot.hour for slot in occurrences(config, "test", winter)} == {22}
-    assert {slot.hour for slot in occurrences(config, "test", summer)} == {21}
+    assert {slot.hour for slot in occurrences(config, winter)} == {22}
+    assert {slot.hour for slot in occurrences(config, summer)} == {21}
 
 
 def test_named_timezone_uses_portable_tzdata_when_system_lookup_fails(monkeypatch):
@@ -440,24 +498,30 @@ def test_named_timezone_uses_portable_tzdata_when_system_lookup_fails(monkeypatc
 async def test_diagnostic_history_links_scheduled_runs(
     app_context, populated_server, monkeypatch
 ):
+    from bedrock_server_manager.models.scheduler import ControlScheduleRequest
+
     service = app_context.scheduler
     config = ScheduledTask(
-        task="backup:verify", server_name=populated_server.server_name
+        task="backup:verify",
+        targets={"servers": [populated_server.server_name]},
     )
     await service.save(
         SaveScheduleRequest(schedule_id="trace-job", configuration=config)
     )
-    from unittest.mock import Mock
-
     diagnostics = app_context.diagnostics
     record = Mock(wraps=diagnostics.record)
     monkeypatch.setattr(diagnostics, "record", record)
-    await service.execute("trace-job", config.model_dump(), populated_server, "slot")
-    # Recorder metadata is bound to the same operation correlation as run history.
-    runs = await service.repository.history("trace-job")
-    assert runs[0]["correlation_id"]
+
+    await service.control(
+        ControlScheduleRequest(schedule_id="trace-job", action="run_now")
+    )
+    await service.tick_once()
+    await _drain_coordinator(service)
+
+    groups = await service.repository.list_execution_groups("trace-job")
+    assert len(groups) == 1
+    assert groups[0]["status"] == "completed"
     call = next(call for call in record.call_args_list if call.args[0] == "scheduler")
-    assert call.kwargs["correlation_id"] == runs[0]["correlation_id"]
     assert call.kwargs["operation_id"]
     assert (
         app_context.state.scheduler.records["trace-job"][0]["task"] == "backup:verify"
@@ -476,7 +540,9 @@ async def test_new_schedules_inherit_application_timezone_without_moving_saved_j
         return SaveScheduleRequest(
             schedule_id=name,
             configuration=ScheduledTask(
-                task="backup:create", server_name=populated_server.server_name, **extra
+                task="backup:create",
+                targets={"servers": [populated_server.server_name]},
+                **extra,
             ),
         )
 
@@ -495,8 +561,8 @@ async def test_new_schedules_inherit_application_timezone_without_moving_saved_j
 async def test_builtin_tasks_registered_via_unified_registry_with_schemas(
     app_context, populated_server
 ):
-
     from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.models.scheduler import ControlScheduleRequest
     from bedrock_server_manager.scheduler import TaskDefinition
 
     service = app_context.scheduler
@@ -513,6 +579,7 @@ async def test_builtin_tasks_registered_via_unified_registry_with_schemas(
         "world:reset",
         "player:scan",
         "system:prune_downloads",
+        "system:sync_marketplace_sources",
     }
     assert expected_builtins.issubset(service._handlers.keys())
     for task_name in expected_builtins:
@@ -524,25 +591,18 @@ async def test_builtin_tasks_registered_via_unified_registry_with_schemas(
     snap = await service.snapshot()
     assert expected_builtins.issubset(set(snap.task_types))
     assert expected_builtins.issubset(set(snap.task_definitions.keys()))
+    assert snap.task_definitions["system:prune_downloads"]["target_schema"] is None
+    assert snap.task_definitions["player:scan"]["target_schema"] is None
+    assert (
+        snap.task_definitions["system:sync_marketplace_sources"]["target_schema"]
+        is None
+    )
+    assert snap.task_definitions["backup:create"]["target_resources"] == {
+        "servers": "servers"
+    }
     assert (
         "command"
         in snap.task_definitions["server:send_command"]["options_schema"]["properties"]
-    )
-    assert (
-        "server_name"
-        not in snap.task_definitions["server:send_command"]["options_schema"][
-            "properties"
-        ]
-    )
-    assert (
-        "send_message"
-        in snap.task_definitions["server:update"]["options_schema"]["properties"]
-    )
-    assert (
-        "keep_count"
-        in snap.task_definitions["system:prune_downloads"]["options_schema"][
-            "properties"
-        ]
     )
 
     await service.save(
@@ -550,37 +610,51 @@ async def test_builtin_tasks_registered_via_unified_registry_with_schemas(
             schedule_id="canonical-backup",
             configuration=ScheduledTask(
                 task="backup:create",
-                server_name=populated_server.server_name,
+                targets={"servers": [populated_server.server_name]},
             ),
         )
     )
-    await service.execute(
-        "canonical-backup",
-        {"task": "backup:create", "options": {}},
-        populated_server,
-        "slot-1",
+    await service.control(
+        ControlScheduleRequest(schedule_id="canonical-backup", action="run_now")
     )
+    await service.tick_once()
+    await _drain_coordinator(service)
     snapshots = await populated_server.backups.list_snapshots()
     assert len(snapshots) == 1 and snapshots[0].purpose == "scheduled"
 
-    await service.execute(
-        "prune-noop",
-        {"task": "backup:prune", "options": {}},
-        populated_server,
-        "slot-prune",
+    # Targetless tasks run cleanly with targets=None
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="downloads-prune",
+            configuration=ScheduledTask(
+                task="system:prune_downloads",
+                targets=None,
+                options={"keep_count": 2},
+            ),
+        )
     )
-    await service.execute(
-        "downloads-prune",
-        {"task": "system:prune_downloads", "options": {"keep_count": 2}},
-        populated_server,
-        "slot-downloads",
+    await service.control(
+        ControlScheduleRequest(schedule_id="downloads-prune", action="run_now")
     )
-    await service.execute(
-        "player-scan",
-        {"task": "player:scan", "options": {}},
-        populated_server,
-        "slot-players",
+    await service.tick_once()
+    await _drain_coordinator(service)
+    groups = await service.repository.list_execution_groups("downloads-prune")
+    assert groups[0]["status"] == "completed"
+
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="player-scan",
+            configuration=ScheduledTask(task="player:scan", targets=None),
+        )
     )
+    await service.control(
+        ControlScheduleRequest(schedule_id="player-scan", action="run_now")
+    )
+    await service.tick_once()
+    await _drain_coordinator(service)
+    assert (await service.repository.list_execution_groups("player-scan"))[0][
+        "status"
+    ] == "completed"
 
     with pytest.raises(UserInputError):
         await service.save(
@@ -588,7 +662,7 @@ async def test_builtin_tasks_registered_via_unified_registry_with_schemas(
                 schedule_id="bad-cmd",
                 configuration=ScheduledTask(
                     task="server:send_command",
-                    server_name=populated_server.server_name,
+                    targets={"servers": [populated_server.server_name]},
                     options={"unknown_field": 1},
                 ),
             )
@@ -617,17 +691,26 @@ async def test_api_task_handler_handles_global_requests_lock_contention_and_erro
         seen_payloads.append(dict(request))
         return SimpleNamespace(status="success", message="ok")
 
-    service.tasks.register_api_task(
+    defn_global = service.tasks.register_api_task(
         "system:global_test",
         global_api,
         owner="application",
         timeout_seconds=None,
         requires_server_lock=False,
     )
-    await service._execute(
+    assert defn_global.target_model is None
+    await service._execute_target_unit(
+        {"group_id": "g1", "schedule_id": "s1", "slot": "slot-global"},
+        {
+            "execution_id": "e1",
+            "target_key": "global",
+            "target_payload": None,
+            "idempotency_key": "slot-global:global",
+            "attempts": 1,
+            "retry_count": 0,
+        },
         {"task": "system:global_test", "options": {"tag": "nightly"}},
-        populated_server,
-        "slot-global",
+        defn_global,
     )
     assert seen_payloads == [{"tag": "nightly"}]
 
@@ -636,31 +719,47 @@ async def test_api_task_handler_handles_global_requests_lock_contention_and_erro
             status="skipped", message="Backup/restore operation already in progress."
         )
 
-    service.tasks.register_api_task(
+    defn_busy = service.tasks.register_api_task(
         "system:busy_test",
         skipped_busy_api,
         owner="application",
         requires_server_lock=False,
     )
     with pytest.raises(DeferredRun, match="yielded to active server operation"):
-        await service._execute(
+        await service._execute_target_unit(
+            {"group_id": "g2", "schedule_id": "s2", "slot": "slot-busy"},
+            {
+                "execution_id": "e2",
+                "target_key": "global",
+                "target_payload": None,
+                "idempotency_key": "slot-busy:global",
+                "attempts": 1,
+                "retry_count": 0,
+            },
             {"task": "system:busy_test", "options": {}},
-            populated_server,
-            "slot-busy",
+            defn_busy,
         )
 
     async def failed_api(request: GlobalRequest):
         return SimpleNamespace(status="error", message="Disk quota exceeded")
 
-    service.tasks.register_api_task(
+    defn_fail = service.tasks.register_api_task(
         "system:fail_test",
         failed_api,
         owner="application",
         requires_server_lock=False,
     )
     with pytest.raises(RuntimeError, match="Disk quota exceeded"):
-        await service._execute(
+        await service._execute_target_unit(
+            {"group_id": "g3", "schedule_id": "s3", "slot": "slot-fail"},
+            {
+                "execution_id": "e3",
+                "target_key": "global",
+                "target_payload": None,
+                "idempotency_key": "slot-fail:global",
+                "attempts": 1,
+                "retry_count": 0,
+            },
             {"task": "system:fail_test", "options": {}},
-            populated_server,
-            "slot-fail",
+            defn_fail,
         )

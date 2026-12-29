@@ -495,10 +495,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from bedrock_server_manager import (
     PluginBase,
+    ServerTargetModel,
     app_event,
     data_provider,
     diagnostic_provider,
     scheduled_task,
+    target_adapter,
 )
 
 
@@ -526,7 +528,11 @@ class ModernPlugin(PluginBase):
             self.api.backup_restore.prune_old_backups,
         )
 
-    @scheduled_task("custom_job", requires_server_lock=False)
+    @target_adapter("regions", label="Regions")
+    async def list_regions(self):
+        return [{"id": "us-west", "label": "US West"}]
+
+    @scheduled_task("custom_job", target_model=ServerTargetModel, requires_server_lock=False)
     async def run_custom(self, server_name: str, options: JobOptions, execution_context: dict):
         self.calls.append((server_name, options, execution_context["slot"]))
 
@@ -552,11 +558,22 @@ class ModernPlugin(PluginBase):
     assert app_context.scheduler.tasks.available("modern_plugin:custom_job")
     assert app_context.scheduler.tasks.available("modern_plugin:cmd")
     assert app_context.scheduler.tasks.available("modern_plugin:prune_api")
+    assert app_context.scheduler.targets.available("modern_plugin:regions")
 
-    await app_context.scheduler._execute(
+    defn = app_context.scheduler.tasks.get_task_definition("modern_plugin:custom_job")
+    assert defn is not None
+    await app_context.scheduler._execute_target_unit(
+        {"group_id": "g1", "schedule_id": "s1", "slot": "slot-a"},
+        {
+            "execution_id": "e1",
+            "target_key": f"servers:{populated_server.server_name}",
+            "target_payload": {"servers": populated_server.server_name},
+            "idempotency_key": f"slot-a:servers:{populated_server.server_name}",
+            "attempts": 1,
+            "retry_count": 0,
+        },
         {"task": "modern_plugin:custom_job", "options": {}},
-        populated_server,
-        "slot-a",
+        defn,
     )
     assert plugin.calls == [(populated_server.server_name, {"step": 3}, "slot-a")]
 
@@ -564,6 +581,7 @@ class ModernPlugin(PluginBase):
     assert not app_context.scheduler.tasks.available("modern_plugin:custom_job")
     assert not app_context.scheduler.tasks.available("modern_plugin:cmd")
     assert not app_context.scheduler.tasks.available("modern_plugin:prune_api")
+    assert not app_context.scheduler.targets.available("modern_plugin:regions")
     assert app_context.connection_manager.get_data_provider("modern_topic") is None
 
 

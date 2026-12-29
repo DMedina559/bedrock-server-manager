@@ -37,9 +37,22 @@ if TYPE_CHECKING:
     from .plugins.sdk.decorators import data_provider as data_provider
     from .plugins.sdk.decorators import diagnostic_provider as diagnostic_provider
     from .plugins.sdk.decorators import scheduled_task as scheduled_task
+    from .plugins.sdk.decorators import target_adapter as target_adapter
     from .plugins.sdk.scopes import PluginScope as PluginScope
     from .plugins.sdk.settings import ExistingServerName as ExistingServerName
     from .plugins.sdk.task_loop import task_loop as task_loop
+    from .scheduler.targets import (
+        BackupDestinationTargetModel as BackupDestinationTargetModel,
+    )
+    from .scheduler.targets import (
+        MarketplaceSourceTargetModel as MarketplaceSourceTargetModel,
+    )
+    from .scheduler.targets import PlayerTargetModel as PlayerTargetModel
+    from .scheduler.targets import ServerPlayerTargetModel as ServerPlayerTargetModel
+    from .scheduler.targets import ServerTargetModel as ServerTargetModel
+    from .scheduler.targets import TargetModel as TargetModel
+    from .scheduler.targets import TargetOption as TargetOption
+    from .scheduler.targets import resource_ids_field as resource_ids_field
     from .web.deps.auth import get_current_user as get_current_user
     from .web.deps.auth import get_current_user_optional as get_current_user_optional
     from .web.deps.auth import require_permissions as require_permissions
@@ -58,6 +71,21 @@ _EXPORTS = {
     "Permission": ("web.security.access_policy", "Permission"),
     "app_event": ("plugins", "app_event"),
     "scheduled_task": ("plugins", "scheduled_task"),
+    "target_adapter": ("plugins", "target_adapter"),
+    "TargetModel": ("scheduler.targets", "TargetModel"),
+    "TargetOption": ("scheduler.targets", "TargetOption"),
+    "ServerTargetModel": ("scheduler.targets", "ServerTargetModel"),
+    "PlayerTargetModel": ("scheduler.targets", "PlayerTargetModel"),
+    "ServerPlayerTargetModel": ("scheduler.targets", "ServerPlayerTargetModel"),
+    "MarketplaceSourceTargetModel": (
+        "scheduler.targets",
+        "MarketplaceSourceTargetModel",
+    ),
+    "BackupDestinationTargetModel": (
+        "scheduler.targets",
+        "BackupDestinationTargetModel",
+    ),
+    "resource_ids_field": ("scheduler.targets", "resource_ids_field"),
     "diagnostic_provider": ("plugins", "diagnostic_provider"),
     "data_provider": ("plugins", "data_provider"),
     "task_loop": ("plugins", "task_loop"),
@@ -116,6 +144,15 @@ __all__ = [
     "Permission",
     "app_event",
     "scheduled_task",
+    "target_adapter",
+    "TargetModel",
+    "TargetOption",
+    "ServerTargetModel",
+    "PlayerTargetModel",
+    "ServerPlayerTargetModel",
+    "MarketplaceSourceTargetModel",
+    "BackupDestinationTargetModel",
+    "resource_ids_field",
     "diagnostic_provider",
     "data_provider",
     "task_loop",

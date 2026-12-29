@@ -3928,6 +3928,430 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## ExecutionGroupDetail
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Detailed execution group including all child per-target executions.",
+  "properties": {
+    "completed_targets": {
+      "default": 0,
+      "title": "Completed Targets",
+      "type": "integer"
+    },
+    "config_revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Revision"
+    },
+    "continue_on_failure": {
+      "default": true,
+      "title": "Continue On Failure",
+      "type": "boolean"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "delay_seconds": {
+      "default": 0,
+      "title": "Delay Seconds",
+      "type": "integer"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "execution_mode": {
+      "default": "parallel",
+      "title": "Execution Mode",
+      "type": "string"
+    },
+    "failed_targets": {
+      "default": 0,
+      "title": "Failed Targets",
+      "type": "integer"
+    },
+    "finished_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finished At"
+    },
+    "group_id": {
+      "title": "Group Id",
+      "type": "string"
+    },
+    "max_concurrency": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Concurrency"
+    },
+    "options_snapshot": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Options Snapshot"
+    },
+    "schedule_id": {
+      "title": "Schedule Id",
+      "type": "string"
+    },
+    "skipped_targets": {
+      "default": 0,
+      "title": "Skipped Targets",
+      "type": "integer"
+    },
+    "slot": {
+      "title": "Slot",
+      "type": "string"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    },
+    "targets": {
+      "items": {
+        "$ref": "#/$defs/TargetExecutionEntry"
+      },
+      "title": "Targets",
+      "type": "array"
+    },
+    "task_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Name"
+    },
+    "total_targets": {
+      "default": 0,
+      "title": "Total Targets",
+      "type": "integer"
+    },
+    "trigger_type": {
+      "default": "scheduled",
+      "title": "Trigger Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group_id",
+    "schedule_id",
+    "slot",
+    "status",
+    "created_at"
+  ],
+  "title": "ExecutionGroupDetail",
+  "type": "object"
+}
+```
+
+## ExecutionGroupSummary
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Aggregate summary of a single multi-target schedule occurrence.",
+  "properties": {
+    "completed_targets": {
+      "default": 0,
+      "title": "Completed Targets",
+      "type": "integer"
+    },
+    "config_revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Revision"
+    },
+    "continue_on_failure": {
+      "default": true,
+      "title": "Continue On Failure",
+      "type": "boolean"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "delay_seconds": {
+      "default": 0,
+      "title": "Delay Seconds",
+      "type": "integer"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "execution_mode": {
+      "default": "parallel",
+      "title": "Execution Mode",
+      "type": "string"
+    },
+    "failed_targets": {
+      "default": 0,
+      "title": "Failed Targets",
+      "type": "integer"
+    },
+    "finished_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finished At"
+    },
+    "group_id": {
+      "title": "Group Id",
+      "type": "string"
+    },
+    "max_concurrency": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Concurrency"
+    },
+    "options_snapshot": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Options Snapshot"
+    },
+    "schedule_id": {
+      "title": "Schedule Id",
+      "type": "string"
+    },
+    "skipped_targets": {
+      "default": 0,
+      "title": "Skipped Targets",
+      "type": "integer"
+    },
+    "slot": {
+      "title": "Slot",
+      "type": "string"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    },
+    "task_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Name"
+    },
+    "total_targets": {
+      "default": 0,
+      "title": "Total Targets",
+      "type": "integer"
+    },
+    "trigger_type": {
+      "default": "scheduled",
+      "title": "Trigger Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group_id",
+    "schedule_id",
+    "slot",
+    "status",
+    "created_at"
+  ],
+  "title": "ExecutionGroupSummary",
+  "type": "object"
+}
+```
+
+## ExecutionPolicy
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Per-schedule multi-target execution strategy and concurrency policy.",
+  "properties": {
+    "continue_on_failure": {
+      "default": true,
+      "title": "Continue On Failure",
+      "type": "boolean"
+    },
+    "delay_seconds": {
+      "default": 0,
+      "maximum": 86400,
+      "minimum": 0,
+      "title": "Delay Seconds",
+      "type": "integer"
+    },
+    "max_concurrency": {
+      "anyOf": [
+        {
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Concurrency"
+    },
+    "mode": {
+      "default": "parallel",
+      "enum": [
+        "parallel",
+        "sequential",
+        "staggered"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "overlap_policy": {
+      "default": "skip",
+      "enum": [
+        "skip",
+        "queue",
+        "allow"
+      ],
+      "title": "Overlap Policy",
+      "type": "string"
+    }
+  },
+  "title": "ExecutionPolicy",
+  "type": "object"
+}
+```
+
 ## ExportWorldRequest
 
 ```json
@@ -5406,6 +5830,26 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "history"
   ],
   "title": "GetDiagnosticTraceResponse",
+  "type": "object"
+}
+```
+
+## GetExecutionGroupRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "group_id": {
+      "pattern": "^[a-zA-Z0-9_.-]{1,64}$",
+      "title": "Group Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group_id"
+  ],
+  "title": "GetExecutionGroupRequest",
   "type": "object"
 }
 ```
@@ -7349,6 +7793,65 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## ListExecutionGroupsRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "limit": {
+      "default": 20,
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "schedule_id": {
+      "pattern": "^[a-zA-Z0-9_.-]{1,100}$",
+      "title": "Schedule Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schedule_id"
+  ],
+  "title": "ListExecutionGroupsRequest",
+  "type": "object"
+}
+```
+
+## ListExecutionGroupsResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "groups": {
+      "items": {
+        "$ref": "#/$defs/ExecutionGroupSummary"
+      },
+      "title": "Groups",
+      "type": "array"
+    },
+    "schedule_id": {
+      "title": "Schedule Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schedule_id"
+  ],
+  "title": "ListExecutionGroupsResponse",
+  "type": "object"
+}
+```
+
 ## ListInstalledAddonsRequest
 
 ```json
@@ -7470,6 +7973,16 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Server Time"
     },
+    "target_adapters": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "type": "object"
+      },
+      "title": "Target Adapters",
+      "type": "object"
+    },
     "task_definitions": {
       "additionalProperties": {
         "additionalProperties": {
@@ -7565,6 +8078,63 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "backups"
   ],
   "title": "ListSnapshotsResponse",
+  "type": "object"
+}
+```
+
+## ListTargetOptionsRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "resource_type": {
+      "maxLength": 160,
+      "pattern": "^[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)?$",
+      "title": "Resource Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "resource_type"
+  ],
+  "title": "ListTargetOptionsRequest",
+  "type": "object"
+}
+```
+
+## ListTargetOptionsResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "label": {
+      "title": "Label",
+      "type": "string"
+    },
+    "options": {
+      "items": {
+        "$ref": "#/$defs/TargetOption"
+      },
+      "title": "Options",
+      "type": "array"
+    },
+    "resource_type": {
+      "title": "Resource Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "resource_type",
+    "label"
+  ],
+  "title": "ListTargetOptionsResponse",
   "type": "object"
 }
 ```
@@ -12042,6 +12612,9 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Enabled",
       "type": "boolean"
     },
+    "execution": {
+      "$ref": "#/$defs/ExecutionPolicy"
+    },
     "options": {
       "additionalProperties": {
         "$ref": "#/$defs/JsonValue"
@@ -12049,18 +12622,20 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Options",
       "type": "object"
     },
-    "server_name": {
-      "maxLength": 160,
-      "minLength": 1,
-      "title": "Server Name",
-      "type": "string"
-    },
-    "stagger_minutes": {
-      "default": 15,
-      "maximum": 120,
-      "minimum": 0,
-      "title": "Stagger Minutes",
-      "type": "integer"
+    "targets": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Targets"
     },
     "task": {
       "maxLength": 160,
@@ -12090,8 +12665,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     }
   },
   "required": [
-    "task",
-    "server_name"
+    "task"
   ],
   "title": "ScheduleConfigurationView",
   "type": "object"
@@ -12176,6 +12750,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Last Success At"
     },
+    "missing_targets": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing Targets",
+      "type": "array"
+    },
     "next_attempt_at": {
       "anyOf": [
         {
@@ -12200,6 +12781,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Next Run At"
     },
+    "recent_groups": {
+      "items": {
+        "$ref": "#/$defs/ExecutionGroupSummary"
+      },
+      "title": "Recent Groups",
+      "type": "array"
+    },
     "retry_exhausted": {
       "default": false,
       "title": "Retry Exhausted",
@@ -12216,16 +12804,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Revision"
-    },
-    "runs": {
-      "items": {
-        "additionalProperties": {
-          "$ref": "#/$defs/JsonValue"
-        },
-        "type": "object"
-      },
-      "title": "Runs",
-      "type": "array"
     },
     "schedule_id": {
       "title": "Schedule Id",
@@ -13659,6 +14237,240 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "folder_name"
   ],
   "title": "Subpack",
+  "type": "object"
+}
+```
+
+## TargetExecutionEntry
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Per-target execution state inside an :class:`ExecutionGroupDetail`.",
+  "properties": {
+    "attempts": {
+      "default": 0,
+      "title": "Attempts",
+      "type": "integer"
+    },
+    "config_revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Revision"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "execution_id": {
+      "title": "Execution Id",
+      "type": "string"
+    },
+    "finished_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finished At"
+    },
+    "group_id": {
+      "title": "Group Id",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "next_retry_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Next Retry At"
+    },
+    "not_before": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Not Before"
+    },
+    "options_snapshot": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Options Snapshot"
+    },
+    "retry_count": {
+      "default": 0,
+      "title": "Retry Count",
+      "type": "integer"
+    },
+    "schedule_id": {
+      "title": "Schedule Id",
+      "type": "string"
+    },
+    "sequence_index": {
+      "default": 0,
+      "title": "Sequence Index",
+      "type": "integer"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    },
+    "target_key": {
+      "title": "Target Key",
+      "type": "string"
+    },
+    "target_payload": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Payload"
+    },
+    "task_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Name"
+    }
+  },
+  "required": [
+    "execution_id",
+    "group_id",
+    "schedule_id",
+    "target_key",
+    "status",
+    "idempotency_key"
+  ],
+  "title": "TargetExecutionEntry",
+  "type": "object"
+}
+```
+
+## TargetOption
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Selectable resource item returned by a target adapter enumerator.",
+  "properties": {
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "label": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "metadata": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "label"
+  ],
+  "title": "TargetOption",
   "type": "object"
 }
 ```

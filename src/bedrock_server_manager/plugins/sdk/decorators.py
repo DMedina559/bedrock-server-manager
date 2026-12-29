@@ -8,21 +8,28 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
 F = TypeVar("F", bound=Callable[..., Any])
+_UNSET: Any = object()
 
 
 def scheduled_task(
     name: str | None = None,
     *,
     options_model: type[BaseModel] | None = None,
+    target_model: Any = _UNSET,
+    execution_modes: tuple[str, ...] | list[str] | None = None,
+    fan_out: bool = True,
     timeout_seconds: float = 300,
-    requires_server_lock: bool = True,
+    requires_server_lock: bool | None = None,
     with_context: bool = False,
     description: str = "",
 ) -> Callable[[F], F]:
-    """Declare a periodic cron-scheduled plugin task.
+    """Declare a periodic scheduled plugin task.
 
     The task name is automatically prefixed with ``<plugin_name>:`` when a
-    namespace prefix is omitted.
+    namespace prefix is omitted. Tasks default to targetless
+    (``target_model=None``) unless a Pydantic target model is supplied or a
+    legacy handler declares a ``server_name`` parameter without specifying
+    ``target_model``.
     """
 
     def decorator(func: F) -> F:
@@ -32,6 +39,12 @@ def scheduled_task(
             {
                 "name": task_name,
                 "options_model": options_model,
+                "target_model": None if target_model is _UNSET else target_model,
+                "target_model_explicit": target_model is not _UNSET,
+                "execution_modes": (
+                    tuple(execution_modes) if execution_modes is not None else None
+                ),
+                "fan_out": fan_out,
                 "timeout_seconds": timeout_seconds,
                 "requires_server_lock": requires_server_lock,
                 "with_context": with_context,
@@ -40,6 +53,44 @@ def scheduled_task(
             }
         )
         setattr(func, "_scheduled_task_configs", tuple(configs))
+        return func
+
+    return decorator
+
+
+def target_adapter(
+    resource_type: str | None = None,
+    *,
+    label: str = "",
+    description: str = "",
+    resolver: str | Callable[..., Any] | None = None,
+) -> Callable[[F], F]:
+    """Declare a custom scheduler target resource enumerator on a plugin method.
+
+    The resource type is automatically prefixed with ``<plugin_name>:`` when a
+    namespace prefix is omitted. The decorated method must return an iterable
+    of target IDs, ``{"id": ..., "label": ...}`` dicts, or ``TargetOption``
+    instances. ``resolver`` may be either a callable or the name of a sibling
+    method on the same plugin instance.
+    """
+
+    def decorator(func: F) -> F:
+        adapter_name = (
+            resource_type
+            if resource_type is not None
+            else getattr(func, "__name__", "")
+        )
+        configs = list(getattr(func, "_target_adapter_configs", ()))
+        configs.append(
+            {
+                "resource_type": adapter_name,
+                "label": label,
+                "description": description
+                or (getattr(func, "__doc__", "") or "").strip(),
+                "resolver": resolver,
+            }
+        )
+        setattr(func, "_target_adapter_configs", tuple(configs))
         return func
 
     return decorator

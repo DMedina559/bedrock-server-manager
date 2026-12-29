@@ -1594,18 +1594,39 @@ class PluginManager:
         cm = self.connection_manager_provider()
 
         for _, method in inspect.getmembers(instance, predicate=inspect.ismethod):
+            for adapter_cfg in getattr(method, "_target_adapter_configs", ()):
+                if scheduler is not None:
+                    resolver = adapter_cfg.get("resolver")
+                    if isinstance(resolver, str):
+                        resolver = getattr(instance, resolver, None)
+                    scheduler.targets.register(
+                        adapter_cfg["resource_type"],
+                        method,
+                        resolve_fn=resolver,
+                        label=adapter_cfg.get("label", ""),
+                        description=adapter_cfg.get("description", ""),
+                        owner=owner,
+                        generation=generation,
+                    )
             for task_cfg in getattr(method, "_scheduled_task_configs", ()):
                 if scheduler is not None:
+                    reg_kwargs: dict[str, Any] = {
+                        "owner": owner,
+                        "generation": generation,
+                        "options_model": task_cfg.get("options_model"),
+                        "execution_modes": task_cfg.get("execution_modes"),
+                        "fan_out": task_cfg.get("fan_out", True),
+                        "timeout_seconds": task_cfg.get("timeout_seconds", 300),
+                        "requires_server_lock": task_cfg.get("requires_server_lock"),
+                        "with_context": task_cfg.get("with_context", False),
+                        "description": task_cfg.get("description", ""),
+                    }
+                    if task_cfg.get("target_model_explicit", True):
+                        reg_kwargs["target_model"] = task_cfg.get("target_model")
                     scheduler.tasks.register(
                         task_cfg["name"],
                         method,
-                        owner=owner,
-                        generation=generation,
-                        options_model=task_cfg.get("options_model"),
-                        timeout_seconds=task_cfg.get("timeout_seconds", 300),
-                        requires_server_lock=task_cfg.get("requires_server_lock", True),
-                        with_context=task_cfg.get("with_context", False),
-                        description=task_cfg.get("description", ""),
+                        **reg_kwargs,
                     )
             for diag_name in getattr(method, "_diagnostic_provider_names", ()):
                 if diagnostics is not None:
@@ -1640,19 +1661,24 @@ class PluginManager:
                         if isinstance(api_target, str)
                         else getattr(api_target, "__name__", "api_task")
                     )
+                    register_kwargs: dict[str, Any] = {
+                        "owner": owner,
+                        "generation": generation,
+                        "options_model": api_entry.get("options_model"),
+                        "execution_modes": api_entry.get("execution_modes"),
+                        "fan_out": api_entry.get("fan_out", True),
+                        "default_options": api_entry.get("default_options"),
+                        "slot_field": api_entry.get("slot_field"),
+                        "timeout_seconds": api_entry.get("timeout_seconds", 300),
+                        "requires_server_lock": api_entry.get("requires_server_lock"),
+                        "description": api_entry.get("description", ""),
+                    }
+                    if "target_model" in api_entry:
+                        register_kwargs["target_model"] = api_entry["target_model"]
                     scheduler.tasks.register_api_task(
                         task_name,
                         api_target,
-                        owner=owner,
-                        generation=generation,
-                        options_model=api_entry.get("options_model"),
-                        default_options=api_entry.get("default_options"),
-                        slot_field=api_entry.get("slot_field"),
-                        timeout_seconds=api_entry.get("timeout_seconds", 300),
-                        requires_server_lock=api_entry.get(
-                            "requires_server_lock", True
-                        ),
-                        description=api_entry.get("description", ""),
+                        **register_kwargs,
                     )
                 elif isinstance(api_entry, (tuple, list)) and len(api_entry) == 2:
                     task_name, api_target = api_entry
@@ -2079,6 +2105,11 @@ class PluginManager:
             self._sync_web_routes(plugin_key)
             for owner in self._event_owners(target_instance):
                 self.events.remove_owner(owner)
+                scheduler = self.scheduler_provider()
+                if scheduler is not None:
+                    scheduler.tasks.remove_owner(owner)
+                    if hasattr(scheduler, "targets"):
+                        scheduler.targets.remove_owner(owner)
 
             cm = self.connection_manager_provider()
             if cm is not None:
