@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -1937,3 +1938,37 @@ class RepairMarketPlugin(PluginBase):
     assert app_context.state.servers.get("srv_market_repair").custom["repair_plug"] == {
         "theme": "server_dark"
     }
+
+
+async def test_source_token_update_restores_previous_on_cancel(
+    app_context, monkeypatch
+):
+    marketplace = app_context.marketplace
+    source = await marketplace.create_source(
+        name="Cancellation test",
+        source_type="github",
+        mode="catalog",
+        location="example-org/example",
+        token="initial-token",
+        sync_immediately=False,
+    )
+    source_id = source["id"]
+    from bedrock_server_manager.marketplace import service as marketplace_module
+
+    original = marketplace_module.run_in_thread
+
+    async def cancel_after_write(func, *args, **kwargs):
+        result = await original(func, *args, **kwargs)
+        if func == marketplace._credential_store.save_token and args[-1] == "new-token":
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr(marketplace_module, "run_in_thread", cancel_after_write)
+    with pytest.raises(asyncio.CancelledError):
+        await marketplace.update_source(
+            source_id, location="different-org/example", token="new-token"
+        )
+    assert (
+        load_source_token(app_context.settings.config_dir, source_id) == "initial-token"
+    )
+    assert (await marketplace.get_source(source_id))["location"] == source["location"]
