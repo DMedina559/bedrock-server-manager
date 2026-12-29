@@ -18,7 +18,7 @@ another caller after the task finishes.
 
 ```python
 import asyncio
-from fastapi import APIRouter, Security
+from fastapi import Security
 from bedrock_server_manager import (
     PluginBase,
     TaskAcceptedResponse,
@@ -29,6 +29,7 @@ from bedrock_server_manager import (
 
 class MyTaskPlugin(PluginBase):
     version = "4.0.0"
+    plugin_api_version = ">=1.0,<2.0"
     http_permissions = [
         ("collect", "Run collection task", ["admin"]),
     ]
@@ -39,7 +40,7 @@ class MyTaskPlugin(PluginBase):
 
     @app_event("on_load")
     async def on_load(self, **kwargs):
-        self.router = APIRouter(prefix="/my_task_plugin", tags=["My Task Plugin"])
+        self.router = self.create_router(tags=["My Task Plugin"])
 
         @self.router.post(
             "/collect",

@@ -41,101 +41,104 @@ class _AddonRegistryMixin:
             pack_uuid,
             pack_version_list,
         )
-        packs_list = []
-        try:
-            if await aiofiles.ospath.exists(world_json_file_path):
-                async with aiofiles.open(
-                    world_json_file_path, "r", encoding="utf-8"
-                ) as f:
-                    content = await f.read()
-                    if content.strip():
-                        loaded_packs = json.loads(content)
-                        if isinstance(loaded_packs, list):
-                            packs_list = loaded_packs
-                        else:
-                            self.logger.warning(
-                                "'%s' content not a list. Will overwrite.",
-                                json_filename_basename,
-                            )
-        except ValueError as e:
-            self.logger.warning(
-                "Invalid JSON in '%s'. Will overwrite. Error: %s",
-                json_filename_basename,
-                e,
-            )
-        except OSError as e:
-            raise FileOperationError(
-                f"Failed to read world pack JSON '{json_filename_basename}': {e}"
-            ) from e
-        pack_entry_found = False
-        input_version_tuple = tuple(pack_version_list)
-        for i, existing_pack_entry in enumerate(packs_list):
-            if (
-                isinstance(existing_pack_entry, dict)
-                and existing_pack_entry.get("pack_id") == pack_uuid
-            ):
-                pack_entry_found = True
-                existing_version_list = existing_pack_entry.get("version")
+        lock = self.server.get_file_lock(world_json_file_path)
+        async with lock:
+            packs_list = []
+            try:
+                if await aiofiles.ospath.exists(world_json_file_path):
+                    async with aiofiles.open(
+                        world_json_file_path, "r", encoding="utf-8"
+                    ) as f:
+                        content = await f.read()
+                        if content.strip():
+                            loaded_packs = json.loads(content)
+                            if isinstance(loaded_packs, list):
+                                packs_list = loaded_packs
+                            else:
+                                self.logger.warning(
+                                    "'%s' content not a list. Will overwrite.",
+                                    json_filename_basename,
+                                )
+            except ValueError as e:
+                self.logger.warning(
+                    "Invalid JSON in '%s'. Will overwrite. Error: %s",
+                    json_filename_basename,
+                    e,
+                )
+            except OSError as e:
+                raise FileOperationError(
+                    f"Failed to read world pack JSON '{json_filename_basename}': {e}"
+                ) from e
+            pack_entry_found = False
+            input_version_tuple = tuple(pack_version_list)
+            for i, existing_pack_entry in enumerate(packs_list):
                 if (
-                    isinstance(existing_version_list, list)
-                    and len(existing_version_list) == 3
+                    isinstance(existing_pack_entry, dict)
+                    and existing_pack_entry.get("pack_id") == pack_uuid
                 ):
-                    existing_version_tuple = tuple(existing_version_list)
-                    if input_version_tuple != existing_version_tuple:
-                        if input_version_tuple > existing_version_tuple:
-                            self.logger.debug(
-                                "Updating pack '%s' in '%s' from v%s to v%s.",
-                                pack_uuid,
-                                json_filename_basename,
-                                existing_version_list,
-                                pack_version_list,
-                            )
-                        elif input_version_tuple < existing_version_tuple:
-                            self.logger.warning(
-                                "Downgrading pack '%s' in '%s' from v%s to v%s.",
-                                pack_uuid,
-                                json_filename_basename,
-                                existing_version_list,
-                                pack_version_list,
-                            )
-                            self.logger.warning(
-                                "Downgrading packs can cause compatibility issues or data loss."
-                            )
+                    pack_entry_found = True
+                    existing_version_list = existing_pack_entry.get("version")
+                    if (
+                        isinstance(existing_version_list, list)
+                        and len(existing_version_list) == 3
+                    ):
+                        existing_version_tuple = tuple(existing_version_list)
+                        if input_version_tuple != existing_version_tuple:
+                            if input_version_tuple > existing_version_tuple:
+                                self.logger.debug(
+                                    "Updating pack '%s' in '%s' from v%s to v%s.",
+                                    pack_uuid,
+                                    json_filename_basename,
+                                    existing_version_list,
+                                    pack_version_list,
+                                )
+                            elif input_version_tuple < existing_version_tuple:
+                                self.logger.warning(
+                                    "Downgrading pack '%s' in '%s' from v%s to v%s.",
+                                    pack_uuid,
+                                    json_filename_basename,
+                                    existing_version_list,
+                                    pack_version_list,
+                                )
+                                self.logger.warning(
+                                    "Downgrading packs can cause compatibility issues or data loss."
+                                )
+                            packs_list[i] = {
+                                "pack_id": pack_uuid,
+                                "version": pack_version_list,
+                            }
+                    else:
+                        self.logger.warning(
+                            "Pack '%s' in '%s' has invalid version. Overwriting with v%s.",
+                            pack_uuid,
+                            json_filename_basename,
+                            pack_version_list,
+                        )
                         packs_list[i] = {
                             "pack_id": pack_uuid,
                             "version": pack_version_list,
                         }
-                else:
-                    self.logger.warning(
-                        "Pack '%s' in '%s' has invalid version. Overwriting with v%s.",
-                        pack_uuid,
-                        json_filename_basename,
-                        pack_version_list,
-                    )
-                    packs_list[i] = {"pack_id": pack_uuid, "version": pack_version_list}
-                break
-        if not pack_entry_found:
-            self.logger.debug(
-                "Adding new pack '%s' v%s to '%s'.",
-                pack_uuid,
-                pack_version_list,
-                json_filename_basename,
-            )
-            packs_list.append({"pack_id": pack_uuid, "version": pack_version_list})
-        try:
-            await run_in_thread(
-                os.makedirs, os.path.dirname(world_json_file_path), exist_ok=True
-            )
-            lock = self.server.get_file_lock(world_json_file_path)
-            async with lock:
+                    break
+            if not pack_entry_found:
+                self.logger.debug(
+                    "Adding new pack '%s' v%s to '%s'.",
+                    pack_uuid,
+                    pack_version_list,
+                    json_filename_basename,
+                )
+                packs_list.append({"pack_id": pack_uuid, "version": pack_version_list})
+            try:
+                await run_in_thread(
+                    os.makedirs, os.path.dirname(world_json_file_path), exist_ok=True
+                )
                 await save_json(packs_list, world_json_file_path, indent=2)
-            self.logger.debug(
-                "Successfully wrote updated packs to '%s'.", json_filename_basename
-            )
-        except OSError as e:
-            raise FileOperationError(
-                f"Failed to write world pack JSON '{json_filename_basename}': {e}"
-            ) from e
+                self.logger.debug(
+                    "Successfully wrote updated packs to '%s'.", json_filename_basename
+                )
+            except OSError as e:
+                raise FileOperationError(
+                    f"Failed to write world pack JSON '{json_filename_basename}': {e}"
+                ) from e
 
     async def _scan_physical_packs(
         self, world_dir: str, pack_folder_name: str
@@ -300,7 +303,9 @@ class _AddonRegistryMixin:
             if not original_packs_list:
                 return
             updated_packs_list = [
-                p for p in original_packs_list if p.get("pack_id") != pack_uuid
+                p
+                for p in original_packs_list
+                if not (isinstance(p, dict) and p.get("pack_id") == pack_uuid)
             ]
             if len(original_packs_list) == len(updated_packs_list):
                 self.logger.debug(

@@ -66,12 +66,13 @@ async def set_filesystem_permissions(server: "BedrockServer") -> None:
 
 async def _delete_all_data(server: "BedrockServer") -> None:
     """Remove files first, then discard persisted and runtime state."""
-    if await server.is_running():
+    if await server.is_running(force_scan=True):
         await server.stop()
-    if await server.is_running():
+    if await server.is_running(force_scan=True):
         raise FileOperationError(
             f"Cannot delete running server '{server.server_name}'."
         )
+    await server.process.drain()
 
     paths = [
         server.paths.server_dir,

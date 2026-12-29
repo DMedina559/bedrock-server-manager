@@ -1,5 +1,7 @@
 """Administrator scheduler configuration, execution group, and target endpoints."""
 
+import logging
+
 from fastapi import APIRouter, Depends, Query, Response, Security
 
 from ...api import scheduler as api
@@ -28,6 +30,7 @@ from ..deps.auth import require_permissions
 from ..schemas import UserResponse
 from ..security.access_policy import Permission
 
+logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/scheduler",
     tags=["Scheduler"],
@@ -70,10 +73,12 @@ async def save_schedule(
     ),
     context: AppContext = Depends(get_app_context),
 ) -> SuccessResponse:
-    return await api.save_schedule(
+    result = await api.save_schedule(
         SaveScheduleRequest(schedule_id=schedule_id, configuration=configuration),
         app_context=context,
     )
+    logger.info("User '%s' saved schedule '%s'.", user.username, schedule_id)
+    return result
 
 
 @router.delete(
@@ -88,9 +93,11 @@ async def delete_schedule(
     ),
     context: AppContext = Depends(get_app_context),
 ) -> SuccessResponse:
-    return await api.delete_schedule(
+    result = await api.delete_schedule(
         DeleteScheduleRequest(schedule_id=schedule_id), app_context=context
     )
+    logger.info("User '%s' deleted schedule '%s'.", user.username, schedule_id)
+    return result
 
 
 @router.post(
@@ -106,10 +113,17 @@ async def control_schedule(
     ),
     context: AppContext = Depends(get_app_context),
 ) -> SuccessResponse:
-    return await api.control_schedule(
+    result = await api.control_schedule(
         ControlScheduleRequest(schedule_id=schedule_id, **payload.model_dump()),
         app_context=context,
     )
+    logger.info(
+        "User '%s' triggered '%s' on schedule '%s'.",
+        user.username,
+        payload.action,
+        schedule_id,
+    )
+    return result
 
 
 @router.get(
@@ -168,9 +182,13 @@ async def retry_execution_group(
     context: AppContext = Depends(get_app_context),
 ) -> ExecutionGroupDetail:
     """Retry failed, interrupted, skipped, or cancelled targets in an execution group in-place."""
-    return await api.retry_execution_group(
+    result = await api.retry_execution_group(
         RetryExecutionGroupRequest(group_id=group_id), app_context=context
     )
+    logger.info(
+        "User '%s' retried scheduler execution group '%s'.", user.username, group_id
+    )
+    return result
 
 
 @router.post(
@@ -187,10 +205,17 @@ async def control_execution_group(
     context: AppContext = Depends(get_app_context),
 ) -> ExecutionGroupDetail:
     """Pause, resume, or cancel an active or paused execution group."""
-    return await api.control_execution_group(
+    result = await api.control_execution_group(
         ControlExecutionGroupRequest(group_id=group_id, action=payload.action),
         app_context=context,
     )
+    logger.info(
+        "User '%s' triggered '%s' on scheduler execution group '%s'.",
+        user.username,
+        payload.action,
+        group_id,
+    )
+    return result
 
 
 @router.get(

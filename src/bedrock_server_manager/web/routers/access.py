@@ -1,5 +1,6 @@
 """Manage named credentials and explicit account/server restrictions."""
 
+import logging
 from typing import Literal
 
 from fastapi import (
@@ -36,6 +37,7 @@ from ..security.authorization import (
     server_collection,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Access Management"], dependencies=[Depends(no_store)])
 
 
@@ -140,7 +142,14 @@ async def create_token(
     context: AppContext = Depends(get_app_context),
 ):
     await require_recent_session(request, user, context)
-    return await context.access_service.create_token(user, payload)
+    created = await context.access_service.create_token(user, payload)
+    logger.info(
+        "User '%s' created integration token '%s' (id=%s).",
+        user.username,
+        created.credential.name,
+        created.credential.id,
+    )
+    return created
 
 
 @router.post(
@@ -161,7 +170,9 @@ async def rotate_token(
     context: AppContext = Depends(get_app_context),
 ):
     await require_recent_session(request, user, context)
-    return await context.access_service.rotate_token(user, token_id)
+    rotated = await context.access_service.rotate_token(user, token_id)
+    logger.info("User '%s' rotated integration token '%s'.", user.username, token_id)
+    return rotated
 
 
 @router.delete(
@@ -178,6 +189,7 @@ async def revoke_token(
     context: AppContext = Depends(get_app_context),
 ):
     await context.access_service.revoke_token(user, user.id, token_id)
+    logger.info("User '%s' revoked integration token '%s'.", user.username, token_id)
     return BaseApiResponse(status="success", message="Credential revoked")
 
 
@@ -202,6 +214,7 @@ async def revoke_credentials(
         raise HTTPException(401, "Account authorization unavailable")
     await require_recent_session(request, user, context)
     await context.session_service.revoke_credentials(authorization.owner_id)
+    logger.info("User '%s' revoked all integration tokens.", user.username)
     return BaseApiResponse(status="success", message="Integration credentials revoked")
 
 
@@ -233,7 +246,11 @@ async def set_server_access(
     ),
     context: AppContext = Depends(get_app_context),
 ):
-    return await context.access_service.set_server_access(user, user_id, payload)
+    result = await context.access_service.set_server_access(user, user_id, payload)
+    logger.info(
+        "User '%s' updated server access scope for user ID %s.", user.username, user_id
+    )
+    return result
 
 
 @router.get(
@@ -270,6 +287,12 @@ async def revoke_user_token(
     context: AppContext = Depends(get_app_context),
 ):
     await context.access_service.revoke_token(user, user_id, token_id)
+    logger.info(
+        "User '%s' revoked integration token '%s' for user ID %s.",
+        user.username,
+        token_id,
+        user_id,
+    )
     return BaseApiResponse(status="success", message="Credential revoked")
 
 
@@ -342,7 +365,16 @@ async def set_account_permissions(
     context: AppContext = Depends(get_app_context),
 ):
     """Set an account to inherit role grants or use explicit selectable permissions."""
-    return await context.access_service.set_account_permissions(user, user_id, payload)
+    result = await context.access_service.set_account_permissions(
+        user, user_id, payload
+    )
+    logger.info(
+        "User '%s' updated account permissions for user ID %s (mode=%s).",
+        user.username,
+        user_id,
+        result.mode,
+    )
+    return result
 
 
 @router.post(

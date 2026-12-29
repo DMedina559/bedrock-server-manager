@@ -26,7 +26,6 @@ from ..plugins.sdk.scopes import (
     GRANTABLE_PATH_SCOPES,
     PluginScope,
     global_setting_permission,
-    plugin_has_permission,
     require_plugin_permission,
 )
 
@@ -83,10 +82,13 @@ async def get_all_global_settings(
     if plugin_name is not None:
         paths = all_settings.get("paths")
         if isinstance(paths, dict):
-            plugin = app_context.plugin_manager.get_plugin(plugin_name)
+            granted = (
+                app_context.plugin_manager.get_granted_permissions(plugin_name)
+                or frozenset()
+            )
             filtered_paths = {}
             for scope in GRANTABLE_PATH_SCOPES:
-                if plugin_has_permission(plugin, f"path:{scope}") and scope in paths:
+                if f"path:{scope}" in granted and scope in paths:
                     filtered_paths[scope] = paths[scope]
             if filtered_paths:
                 all_settings["paths"] = filtered_paths
@@ -112,7 +114,7 @@ async def set_global_setting(
     logger.debug("Updating global setting '%s'.", key)
     try:
         await app_context.settings.set(key, value)
-        logger.info("Successfully wrote to global setting '%s'.", key)
+        logger.debug("Successfully wrote to global setting '%s'.", key)
         return SetGlobalSettingResponse(
             message=f"Global setting '{key}' updated successfully."
         )
@@ -131,7 +133,7 @@ async def set_custom_global_setting(
     logger.debug("Updating global setting '%s'.", key)
     try:
         await app_context.settings.set(key, value)
-        logger.info("Successfully wrote to global setting '%s'.", key)
+        logger.debug("Successfully wrote to global setting '%s'.", key)
         return SetCustomGlobalSettingResponse(
             message=f"Global setting '{key}' updated successfully."
         )
@@ -146,5 +148,5 @@ async def reload_global_settings(
     """Forces a reload of settings and logging config from the file."""
     logger.debug("Received request to reload global settings and logging.")
     await app_context.reload()
-    logger.info("Global settings successfully reloaded.")
+    logger.debug("Global settings successfully reloaded.")
     return ReloadGlobalSettingsResponse(message="Global settings have been reloaded.")

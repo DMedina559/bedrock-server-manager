@@ -117,41 +117,47 @@ class PlayerIdentityWriter:
         async with self._flush_lock:
             batch = dict(list(self.pending.items())[:256])
             server_batch = dict(self.pending_servers)
-            session_batch = list(self.pending_sessions)[:256]
+            session_batch: list[PendingSessionEvent] = []
+            for _ in range(min(256, len(self.pending_sessions))):
+                session_batch.append(self.pending_sessions.popleft())
             if not batch and not server_batch and not session_batch:
                 return
-            updated_servers = await self.storage.record_player_activity_batch(
-                [
-                    {
-                        "xuid": xuid,
-                        "name": item.name,
-                        "server_name": item.server_name,
-                        "seen_at": item.seen_at,
-                    }
-                    for xuid, item in batch.items()
-                ],
-                server_batch,
-                [
-                    {
-                        "xuid": ev.xuid,
-                        "name": ev.name,
-                        "server_name": ev.server_name,
-                        "action": ev.action,
-                        "timestamp": ev.timestamp,
-                        "reason": ev.reason,
-                    }
-                    for ev in session_batch
-                ],
-            )
+            try:
+                updated_servers = await self.storage.record_player_activity_batch(
+                    [
+                        {
+                            "xuid": xuid,
+                            "name": item.name,
+                            "server_name": item.server_name,
+                            "seen_at": item.seen_at,
+                        }
+                        for xuid, item in batch.items()
+                    ],
+                    server_batch,
+                    [
+                        {
+                            "xuid": ev.xuid,
+                            "name": ev.name,
+                            "server_name": ev.server_name,
+                            "action": ev.action,
+                            "timestamp": ev.timestamp,
+                            "reason": ev.reason,
+                        }
+                        for ev in session_batch
+                    ],
+                )
+            except BaseException:
+                # Re-prepend unpersisted session events within the bounded capacity.
+                for ev in reversed(session_batch):
+                    if len(self.pending_sessions) < 8192:
+                        self.pending_sessions.appendleft(ev)
+                raise
             for xuid, item in batch.items():
                 if self.pending.get(xuid) == item:
                     self.pending.pop(xuid, None)
             for server_name, ts in server_batch.items():
                 if self.pending_servers.get(server_name) == ts:
                     self.pending_servers.pop(server_name, None)
-            for _ in range(len(session_batch)):
-                if self.pending_sessions:
-                    self.pending_sessions.popleft()
             if self.state is not None and updated_servers:
                 for server_name, iso_ts in updated_servers.items():
                     current = self.state.servers.get(server_name)

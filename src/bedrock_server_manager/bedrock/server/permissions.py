@@ -120,7 +120,7 @@ class ServerPermissions:
                         self.server.paths.permissions_json_path,
                         indent=4,
                     )
-                    self.logger.info(
+                    self.logger.debug(
                         "Successfully updated permissions for %s player(s) for '%s'.",
                         len(applied),
                         self.server.server_name,
@@ -192,7 +192,7 @@ class ServerPermissions:
                         self.server.paths.permissions_json_path,
                         indent=4,
                     )
-                    self.logger.info(
+                    self.logger.debug(
                         "Successfully removed permissions for %s player(s) for '%s'.",
                         len(applied),
                         self.server.server_name,

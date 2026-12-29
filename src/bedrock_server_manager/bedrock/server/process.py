@@ -216,16 +216,18 @@ class ServerProcess:
         if self._run is not None:
             await self._run.stop()
         for run in list(self._draining_runs):
-            results = await asyncio.gather(*run.tasks, return_exceptions=True)
+            try:
+                results = await asyncio.gather(*run.tasks, return_exceptions=True)
+                if run.exit_task is not None:
+                    await asyncio.shield(run.exit_task)
+                for task in (run._stop_task, run._failure_task):
+                    if task is not None:
+                        await asyncio.gather(task, return_exceptions=True)
+            finally:
+                self._draining_runs.discard(run)
             for result in results:
                 if isinstance(result, Exception):
                     raise result
-            if run.exit_task is not None:
-                await asyncio.shield(run.exit_task)
-            for task in (run._stop_task, run._failure_task):
-                if task is not None:
-                    await asyncio.gather(task, return_exceptions=True)
-            self._draining_runs.discard(run)
 
     async def start(self) -> None:
         """Start the Bedrock server process asynchronously."""
@@ -481,6 +483,7 @@ class ServerProcess:
             self._process = None
         self.intentionally_stopped = True
         await system_process.remove_pid_file_if_exists(self.server.get_pid_file_path())
+        await run_in_thread(remove_file, self._record_path(), missing_ok=True)
         if self._run is None:
             self._publish_running(False)
 
@@ -556,20 +559,25 @@ class ServerProcess:
         timeout = self.server.settings.get(
             "lifecycle.server_stop_timeout_seconds", 10.0
         )
-        created_at = await run_in_thread(process.create_time)
+        created_at: float | None = None
         try:
-            # A survivor has no graceful console path; report termination honestly.
-            with contextlib.suppress(
-                system_process.psutil.NoSuchProcess, ProcessLookupError
-            ):
-                process.terminate()
-            await self._wait_for_exit(process, timeout * 0.7)
-        except TimeoutError:
-            with contextlib.suppress(
-                system_process.psutil.NoSuchProcess, ProcessLookupError
-            ):
-                process.kill()
-            await self._wait_for_exit(process, timeout * 0.3)
+            created_at = await run_in_thread(process.create_time)
+        except (system_process.psutil.NoSuchProcess, ProcessLookupError):
+            created_at = None
+        if created_at is not None:
+            try:
+                # A survivor has no graceful console path; report termination honestly.
+                with contextlib.suppress(
+                    system_process.psutil.NoSuchProcess, ProcessLookupError
+                ):
+                    process.terminate()
+                await self._wait_for_exit(process, timeout * 0.7)
+            except TimeoutError:
+                with contextlib.suppress(
+                    system_process.psutil.NoSuchProcess, ProcessLookupError
+                ):
+                    process.kill()
+                await self._wait_for_exit(process, timeout * 0.3)
         self._process = None
         self._publish_running(False)
 
@@ -577,7 +585,10 @@ class ServerProcess:
             record = system_process.read_process_record(self._record_path())
             if record is not None and (
                 record["pid"] != process.pid
-                or abs(record["created_at"] - created_at) > 0.001
+                or (
+                    created_at is not None
+                    and abs(record["created_at"] - created_at) > 0.001
+                )
             ):
                 return
             if record is not None:

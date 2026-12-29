@@ -71,7 +71,7 @@ async def add_user_to_request(request: Request, call_next):
     if unsafe:
         origin = request.headers.get("origin")
         raw_allowed = request.app.state.app_context.settings.get("web.cors_origins", ())
-        allowed = (
+        raw_list = (
             [raw_allowed]
             if isinstance(raw_allowed, str)
             else (
@@ -80,6 +80,11 @@ async def add_user_to_request(request: Request, call_next):
                 else []
             )
         )
+        allowed = [
+            item
+            for item in raw_list
+            if isinstance(item, str) and item.strip().lower() != "null"
+        ]
         establishing = canonical_path in {
             "/api/auth/token",
             "/api/auth/passkey/options",

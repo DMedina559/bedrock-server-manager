@@ -175,6 +175,12 @@ async def upload_content_file(
                 status_code=413,
                 detail="Uploaded content file exceeds the maximum allowed size.",
             ) from error
+        logger.info(
+            "User '%s' uploaded content '%s' to %s.",
+            current_user.username,
+            safe_filename,
+            category,
+        )
         return ContentUploadResponse(
             filename=safe_filename,
             category=category,
@@ -258,6 +264,12 @@ async def delete_content_file(
         raise HTTPException(
             status_code=500, detail="Could not delete content file."
         ) from error
+    logger.info(
+        "User '%s' deleted content '%s' from %s.",
+        current_user.username,
+        filename,
+        category,
+    )
     return BaseApiResponse(
         status="success",
         message=f"Deleted '{filename}' from {category}.",

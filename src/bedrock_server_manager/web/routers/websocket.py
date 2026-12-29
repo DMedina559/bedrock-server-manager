@@ -69,6 +69,7 @@ async def websocket_endpoint(  # noqa: C901
     Reject missing authentication, unsupported actions and unauthorized topics.
     """
     await websocket.accept()
+    peer = websocket.client.host if websocket.client else "unknown"
     app_context: AppContext = websocket.app.state.app_context
 
     # Wait for the first message to authenticate
@@ -80,7 +81,9 @@ async def websocket_endpoint(  # noqa: C901
         action = auth_frame.action
 
         if action != "authenticate":
-            logger.warning("WebSocket auth failed: Missing authentication message")
+            logger.warning(
+                "WebSocket auth failed from %s: Missing authentication message", peer
+            )
             await websocket.close(code=1008, reason="Missing authentication message")
             return
 
@@ -110,7 +113,8 @@ async def websocket_endpoint(  # noqa: C901
 
         if not token:
             logger.warning(
-                "WebSocket auth failed: Missing token in payload and cookies"
+                "WebSocket auth failed from %s: Missing token in payload and cookies",
+                peer,
             )
             await websocket.close(code=1008, reason="Missing token")
             return
@@ -145,15 +149,17 @@ async def websocket_endpoint(  # noqa: C901
         logger.debug("WebSocket auth failed: Client disconnected during authentication")
         return
     except asyncio.TimeoutError:
-        logger.warning("WebSocket auth failed: Authentication timeout")
+        logger.warning("WebSocket auth failed from %s: Authentication timeout", peer)
         await websocket.close(code=1008, reason="Authentication timeout")
         return
     except WebSocketException as e:
-        logger.warning("WebSocket auth failed: %s", e.reason)
+        logger.warning("WebSocket auth failed from %s: %s", peer, e.reason)
         await websocket.close(code=e.code, reason=e.reason)
         return
     except ValidationError:
-        logger.debug("WebSocket auth failed: Invalid authentication message.")
+        logger.warning(
+            "WebSocket auth failed from %s: Invalid authentication message.", peer
+        )
         await websocket.close(code=1008, reason="Invalid authentication message")
         return
     except Exception as e:
@@ -338,8 +344,6 @@ async def websocket_endpoint(  # noqa: C901
             log_operation_error(
                 logger, "Error in WebSocket for client %s: %s", client_id, e, error=e
             )
-    except ValidationError:
-        raise
     except Exception as e:
         log_operation_error(
             logger, "Error in WebSocket for client %s: %s", client_id, e, error=e

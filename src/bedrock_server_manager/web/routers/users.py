@@ -9,6 +9,7 @@ This module provides endpoints for:
 - Updating user roles (Admin).
 """
 
+import logging
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Security
@@ -21,6 +22,7 @@ from ..schemas import BaseApiResponse, UpdateUserRolePayload
 from ..schemas import UserResponse as UserSchema
 from ..security.access_policy import Permission
 
+logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/users",
     tags=["User Management"],
@@ -64,6 +66,7 @@ async def delete_user(
         raise HTTPException(
             status_code=404, detail=f"User with id {user_id} not found."
         )
+    logger.info("User '%s' deleted user ID %s.", current_user.username, user_id)
     return BaseApiResponse(status="success")
 
 
@@ -84,6 +87,7 @@ async def disable_user(
         raise HTTPException(
             status_code=404, detail=f"User with id {user_id} not found."
         )
+    logger.info("User '%s' disabled user ID %s.", current_user.username, user_id)
     return BaseApiResponse(status="success")
 
 
@@ -104,6 +108,7 @@ async def enable_user(
         raise HTTPException(
             status_code=404, detail=f"User with id {user_id} not found."
         )
+    logger.info("User '%s' enabled user ID %s.", current_user.username, user_id)
     return BaseApiResponse(status="success")
 
 
@@ -128,4 +133,10 @@ async def update_user_role(
         raise HTTPException(
             status_code=404, detail=f"User with id {user_id} not found."
         )
+    logger.info(
+        "User '%s' changed role for user ID %s to '%s'.",
+        current_user.username,
+        user_id,
+        data.role,
+    )
     return BaseApiResponse(status="success")

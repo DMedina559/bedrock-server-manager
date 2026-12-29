@@ -76,6 +76,7 @@ When an account's permissions, credentials, or session validity change while con
 - **Close code `1008` (Policy Violation):** Sent when authentication fails, times out, MFA enrollment is required, or the backing session/user/token is disabled or revoked.
 - **Close code `1001` (Going Away):** Sent during graceful BSM web server shutdown.
 - **Outbound queue limit (`web.outbound_queue_limit`):** Outbound sends are serialized per client with a bounded queue (default `64` messages, configurable from `1` to `10000`). If a slow client falls behind, the newest excess send is dropped rather than blocking other clients.
+- **Connection and subscription caps:** The WebSocket manager enforces a maximum of `1024` concurrent active connections and `128` subscribed topics per client connection to bound memory and fan-out work.
 
 ## Request / response data providers
 

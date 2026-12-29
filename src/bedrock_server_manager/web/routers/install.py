@@ -331,8 +331,8 @@ async def put_prune_downloads(
             reject_symlink=True,
         )
     except BSMError as exc:
-        logger.error(
-            "API Prune Downloads: Security violation - Invalid directory path '%s'.",
+        logger.warning(
+            "Rejected download cache prune: invalid directory path '%s'.",
             payload.directory,
         )
         raise HTTPException(
@@ -343,8 +343,8 @@ async def put_prune_downloads(
     full_download_dir_path = str(resolved_target)
 
     if not await aiofiles.ospath.isdir(full_download_dir_path):
-        logger.warning(
-            "API Prune Downloads: Target cache directory not found: %s (from relative: '%s')",
+        logger.debug(
+            "Download cache directory not found: %s (relative: '%s').",
             full_download_dir_path,
             payload.directory,
         )

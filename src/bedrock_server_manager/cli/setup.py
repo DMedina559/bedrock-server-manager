@@ -80,16 +80,16 @@ def setup(ctx: click.Context):  # noqa: C901
                 click.secho(f"Database URL set to: {safe_url}", fg="green")
         else:
             # If they say no, ensure the db_url is cleared so the default is used
-            if "db_url" in current_config:
-                config = bcm_config.load_config()
-                del config["db_url"]
-                bcm_config.save_config(config)
+            raw_config = bcm_config._read_raw_config()
+            if "db_url" in raw_config:
+                del raw_config["db_url"]
+                bcm_config.save_config(raw_config)
             click.echo("Using the default SQLite database.")
 
-        # --- Load AppContext & Save Web UI Settings in a Single Event Loop ---
-        async def _configure_web_settings() -> tuple[str, str]:
+        # --- Load defaults, prompt outside the event loop, then save ---
+        async def _load_web_defaults() -> tuple[str, str]:
             if app_context._db is not None:
-                app_context._db.close()
+                await app_context._db.shutdown()
             app_context._db = None
             app_context._db_url = None
             app_context._data_dir = None
@@ -97,29 +97,40 @@ def setup(ctx: click.Context):  # noqa: C901
             app_context._settings = None
             await app_context.load()
             settings = app_context.settings
+            default_host = str(settings.get("web.host", "127.0.0.1"))
+            default_port = str(settings.get("web.port", "11325"))
+            if app_context._db is not None:
+                await app_context._db.shutdown()
+            return default_host, default_port
 
-            click.echo("\n--- Web UI Configuration ---")
-            web_host = _ask_or_abort(
-                questionary.text(
-                    "Enter the web UI host address:",
-                    default=settings.get("web.host", "127.0.0.1"),
-                ).ask()
-            )
+        default_host, default_port = run_async(_load_web_defaults())
+
+        click.echo("\n--- Web UI Configuration ---")
+        web_host = _ask_or_abort(
+            questionary.text(
+                "Enter the web UI host address:",
+                default=default_host,
+            ).ask()
+        )
+        web_port = _ask_or_abort(
+            questionary.text(
+                "Enter the web UI port:",
+                default=default_port,
+                validate=_is_valid_port,
+            ).ask()
+        )
+
+        async def _save_web_settings() -> None:
+            await app_context.load()
+            settings = app_context.settings
             if web_host:
                 await settings.set("web.host", web_host)
-
-            web_port = _ask_or_abort(
-                questionary.text(
-                    "Enter the web UI port:",
-                    default=str(settings.get("web.port", "11325")),
-                    validate=_is_valid_port,
-                ).ask()
-            )
             if web_port:
                 await settings.set("web.port", int(web_port))
-            return web_host, web_port
+            if app_context._db is not None:
+                await app_context._db.shutdown()
 
-        web_host, web_port = run_async(_configure_web_settings())
+        run_async(_save_web_settings())
 
         click.secho(
             f"Web UI will be hosted at: http://{web_host}:{web_port}", fg="green"

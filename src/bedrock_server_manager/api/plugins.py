@@ -127,7 +127,7 @@ async def set_plugin_status(
     if not changed:
         raise BSMError(f"Could not change runtime status for plugin '{plugin_name}'.")
     action = "enabled" if enabled else "disabled"
-    logger.info("Plugin '%s' successfully %s.", plugin_name, action)
+    logger.debug("Plugin '%s' successfully %s.", plugin_name, action)
     return SetPluginStatusResponse(
         status="success", message=f"Plugin '{plugin_name}' has been {action}."
     )
@@ -151,7 +151,7 @@ async def reload_single_plugin(
             )
             raise UserInputError(detail)
         raise BSMError(f"Failed to reload plugin '{plugin_name}'.")
-    logger.info("Plugin '%s' reloaded successfully.", plugin_name)
+    logger.debug("Plugin '%s' reloaded successfully.", plugin_name)
     return ReloadSinglePluginResponse(
         status="success",
         message=f"Plugin '{plugin_name}' reloaded successfully.",
@@ -166,7 +166,7 @@ async def reload_plugins(
     logger.debug("Attempting to reload all plugins.")
     pm = app_context.plugin_manager
     await pm.reload()
-    logger.info("Plugins reloaded successfully.")
+    logger.debug("Plugins reloaded successfully.")
     return ReloadPluginsResponse(
         status="success", message="Plugins have been reloaded successfully."
     )

@@ -31,8 +31,8 @@ Discover and enable the plugin through management, then check its load log. Inte
 
 ### Discovery and naming rules
 
-- **Required metadata:** Your `PluginBase` subclass must define a non-empty `version` (other than `"N/A"`). Declare `plugin_api_version = ">=1.0,<2.0"` to target Plugin API `1.0` explicitly (plugins omitting `plugin_api_version` fall back to legacy `1.x` compatibility with a deprecation warning; incompatible specifiers are marked `INCOMPATIBLE` and blocked from loading). Put the human-readable description in the class docstring (or `description = "..."`), and optionally define `author`, `dependencies`, and `optional_dependencies`.
-- **Allowed plugin names:** Files or directories starting with `_` or `.` are ignored during discovery. The names `public`, `shared`, and `private` are reserved by the plugin file storage system and are never discovered as plugins. If your plugin declares `global_settings_model` or `server_settings_model`, `<plugin_name>` must also be a single safe namespace segment (no `.` or `__`).
+- **Required metadata:** Your `PluginBase` subclass must define a valid PEP 440 `version` string (e.g., `"1.0.0"`, parsed via `packaging.version.Version`). Declare `plugin_api_version = ">=1.0,<2.0"` to target Plugin API `1.0` explicitly (plugins omitting `plugin_api_version` fall back to legacy `1.x` compatibility with a deprecation warning; incompatible specifiers are marked `INCOMPATIBLE` and blocked from loading). Put the human-readable description in the class docstring (or `description = "..."`), and optionally define `author`, `dependencies`, and `optional_dependencies`.
+- **Allowed plugin names:** Files or directories starting with `_` or `.` are ignored during discovery. The names `public`, `shared`, `private`, and `credentials` are reserved by the plugin file storage system and are never discovered as plugins. If your plugin declares `global_settings_model` or `server_settings_model`, `<plugin_name>` must also be a single safe namespace segment (no `.` or `__`).
 - **Package vs. single-file layout:** Single-file plugins (`<data_dir>/plugins/my_plugin.py`) work for most hooks, tasks, and API routes. If your plugin mounts local static web assets via `static_mounts`, use a package directory (`<data_dir>/plugins/my_plugin/__init__.py`) so its assets reside inside `<data_dir>/plugins/my_plugin/...`.
 - **Dependencies:** `dependencies` and `optional_dependencies` list other BSM plugin identities (their file/package stems), not PyPI package names. Install third-party Python packages into BSM's Python environment separately.
 
@@ -45,6 +45,7 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 | Event listeners | `@app_event("event_name")` | Listen to lifecycle, before/after operation, or custom events |
 | Periodic background loops | `@task_loop(interval=60)` | Run an async or sync method repeatedly while the plugin is loaded |
 | Scheduled server tasks | `@scheduled_task(...)` | Register an async handler in the server scheduler (`<plugin_name>:<task>`) |
+| Scheduled target adapters | `@target_adapter(...)` | Register custom schedulable target types for multi-target schedules |
 | Scheduled API tasks | `scheduled_apis = [...]` | Expose existing `@api_method` APIs or dotted API paths in the scheduler |
 | Diagnostic providers | `@diagnostic_provider(...)` | Contribute bounded async numeric/boolean telemetry to `plugin:<plugin_name>:<name>` |
 | WebSocket data providers | `@data_provider("topic")` | Handle WebSocket `request` messages for `topic` (use `"<plugin_name>:..."` by convention) |
@@ -52,8 +53,8 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 | Static asset mounts | `static_mounts = [(prefix, path, name)]` | Mount static directories under the plugin web namespace |
 | Capability permissions | `permissions = ["path:servers", "servers:read", ...]` | Declare required API and filesystem capability scopes |
 | HTTP permissions | `http_permissions = [(perm, description, roles[, server_scoped])]` | Register custom `plugin:<plugin_name>:<perm>` HTTP scopes |
-| Typed settings | `settings_model`, `global_settings_model`, `server_settings_model` | Validate plugin, global, and per-server settings and generate web forms |
-| Scoped plugin files | `self.api.runtime.read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` | Read and write private (`<config_dir>/plugins/<plugin_name>/`) or shared (`<config_dir>/plugins/public/`) files |
+| Typed settings & credentials | `settings_model`, `global_settings_model`, `server_settings_model`, `credentials_model` | Validate plugin, global, per-server settings, and protected credentials and generate web forms |
+| Scoped plugin files | `self.api.runtime.read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` | Read and write private (`<config_dir>/plugins/<plugin_name>/`), shared (`public`), or OS-protected (`scope="credentials"`) files |
 
 ## Diagnostic and WebSocket data providers
 

@@ -182,7 +182,6 @@ class TaskManager:
         """Helper function to update the status of a task and notify client."""
         if task_id in self._tasks:
             task_name = self._metadata.get(task_id, {}).get("name", "background_task")
-            correlation_id = self._metadata.get(task_id, {}).get("correlation_id")
             if status == "failed":
                 error_code = ""
                 detail = ""
@@ -202,27 +201,26 @@ class TaskManager:
                     "invalid_server_name",
                     "unauthorized",
                 }
-                logger.log(
-                    logging.WARNING if expected_failure else logging.ERROR,
-                    "Task %s status=%s name=%s correlation_id=%s: %s",
-                    task_id,
-                    status,
-                    task_name,
-                    correlation_id,
-                    detail,
-                )
+                if expected_failure:
+                    logger.warning(
+                        "Task '%s' (%s) failed: %s",
+                        task_name,
+                        task_id,
+                        detail,
+                    )
+                else:
+                    logger.error(
+                        "Task '%s' (%s) failed: %s",
+                        task_name,
+                        task_id,
+                        detail,
+                    )
             else:
-                logger.log(
-                    (
-                        logging.INFO
-                        if status in {"completed", "cancelled"}
-                        else logging.DEBUG
-                    ),
-                    "Task %s status=%s name=%s correlation_id=%s",
+                logger.debug(
+                    "Task '%s' (%s) status=%s",
+                    task_name,
                     task_id,
                     status,
-                    task_name,
-                    correlation_id,
                 )
             data = dict(self._tasks[task_id])
             data.update(
@@ -287,8 +285,6 @@ class TaskManager:
                 result = future.result()
                 await self._update_task(task_id, "completed", "Task completed.", result)
             except Exception as e:
-                log_operation_error(logger, "Task %s failed: %s", task_id, e, error=e)
-
                 formatter = self._error_formatter or get_default_task_error_formatter()
                 error: APIErrorResponse
                 if formatter is not None:
@@ -315,6 +311,21 @@ class TaskManager:
                     error = APIErrorResponse(
                         code="internal_error",
                         message="Task execution failed.",
+                    )
+                expected_failure = error.code in {
+                    "validation_error",
+                    "conflict",
+                    "forbidden",
+                    "not_found",
+                    "operation_canceled",
+                    "invalid_server_name",
+                    "unauthorized",
+                }
+                if not expected_failure and not getattr(
+                    e, "_bsm_failure_log_level", None
+                ):
+                    log_operation_error(
+                        logger, "Task %s failed: %s", task_id, e, error=e
                     )
                 await self._update_task(
                     task_id,

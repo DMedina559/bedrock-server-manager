@@ -22,7 +22,7 @@ In addition to `web start`, `web health`, `web restart`, and `web stop`, the loc
 | `bedrock-server-manager service` | Configure, enable, disable, remove, or check OS service status (`configure`, `enable`, `disable`, `remove`, `status`) |
 | `bedrock-server-manager database` | Inspect schema status, run migrations, or back up and restore the database (`status`, `upgrade`, `downgrade`, `backup`, `restore`) |
 | `bedrock-server-manager logs` | List, view, or follow application and server logs with verified PID status (`--app`, `--server`, `--list`, `--file`, `--lines`, `--follow`) |
-| `bedrock-server-manager cleanup` | Clean Python `__pycache__` bytecode (`--cache`), old `.log` files (`--logs`, `--log-dir`), or orphaned plugin/server/addon artifacts (`--orphans`, `--plugins`, `--servers`, `--addons`, `--all`, `--dry-run`) |
+| `bedrock-server-manager cleanup` | Clean Python `__pycache__` bytecode (`--cache`), old `.log` files (`--logs`, `--log-dir`), or orphaned plugin/server/addon artifacts (`--orphans`, `--plugins`, `--servers`, `--addons`, `--purge-plugin-credentials`, `--all`, `--dry-run`) |
 | `bedrock-server-manager backup` | Offline application backup and recovery (`create`, `restore`, `inspect`, `drill`, `list`, `extract`) |
 | `bedrock-server-manager reset-password` | Reset a local user account's password and revoke its existing sessions |
 | `bedrock-server-manager reset-mfa` | Clear MFA, passkeys, and trusted devices for a locked-out local account (integration tokens remain active) |

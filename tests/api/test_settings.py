@@ -85,3 +85,26 @@ async def test_global_settings_round_trip_monitoring_and_validation(app_context)
         GetAllGlobalSettingsRequest(), app_context=app_context
     )
     assert snapshot.settings["retention"]["downloads"] == 7
+
+
+async def test_global_settings_filters_paths_by_granted_plugin_permissions(app_context):
+    """Plugins only see `paths` entries present in their granted `path:*` permissions."""
+    pm = app_context.plugin_manager
+
+    # No granted path:* permissions -> paths key stripped completely.
+    pm._granted_permissions["scoped_plugin"] = set()
+    no_paths = await get_all_global_settings(
+        GetAllGlobalSettingsRequest(),
+        app_context=app_context,
+        plugin_name="scoped_plugin",
+    )
+    assert "paths" not in no_paths.settings
+
+    # Only path:servers granted -> only paths.servers exposed.
+    pm._granted_permissions["scoped_plugin"] = {"path:servers"}
+    one_path = await get_all_global_settings(
+        GetAllGlobalSettingsRequest(),
+        app_context=app_context,
+        plugin_name="scoped_plugin",
+    )
+    assert set(one_path.settings["paths"].keys()) == {"servers"}

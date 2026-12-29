@@ -160,7 +160,7 @@ class ServerAllowlist:
                         self.server.paths.allowlist_json_path,
                         indent=4,
                     )
-                    self.logger.info(
+                    self.logger.debug(
                         "Successfully updated allowlist for '%s'. %s player(s) added or updated.",
                         self.server.server_name,
                         len(applied),
@@ -224,7 +224,7 @@ class ServerAllowlist:
                         self.server.paths.allowlist_json_path,
                         indent=4,
                     )
-                    self.logger.info(
+                    self.logger.debug(
                         "Successfully removed %s player(s) from allowlist for '%s'.",
                         len(applied),
                         self.server.server_name,

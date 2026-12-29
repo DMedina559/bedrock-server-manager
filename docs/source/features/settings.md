@@ -27,6 +27,7 @@ Application settings include retention limits and monitoring intervals.
 | `general.timezone` | `"UTC"` | Valid IANA timezone | Default timezone offered for new schedules and application time display |
 | `general.io_workers` | `0` | `0–32` | Concurrent worker threads for bulk file I/O such as backups, restores, and archive extraction (`0` auto-selects up to 8 based on CPU cores; `1` forces sequential I/O on HDDs) |
 | `scheduler.max_concurrent_servers` | `4` | `1–32` | Maximum concurrent scheduled tasks across servers (applies after restart) |
+| `scheduler.max_fan_out` | `250` | `1–5000` | Maximum targets expanded per scheduled task execution group |
 | `scheduler.poll_interval_seconds` | `60` | `1–60` | Maximum interval between scheduler loop checks in seconds (applies after restart) |
 
 See [Schedule automated tasks](scheduler.md) for timezone behavior, staggering, and retry policies.
@@ -102,6 +103,8 @@ drains; a deadline does not imply that an underlying disk write has disappeared.
 | `web.frame_ancestors` | `null` (unset) | Optional CSP source string | When set (e.g., `"'self' https://home.example.com"`), emits `Content-Security-Policy: frame-ancestors ...`. Leave unset (`null`) to allow cross-origin framing such as Home Assistant dashboards |
 | `web.csp_report_only` | `null` (unset) | Optional CSP policy string | When set to a full policy string, emits `Content-Security-Policy-Report-Only` for testing proxy or ingress policies |
 | `web.max_content_upload_bytes` | `4294967296` (4 GiB) | `>= 1` | Maximum upload size in bytes for `/api/v1/content/upload` and `/api/v1/downloads/custom/upload` (`413` if exceeded) |
+| `web.max_plugin_upload_bytes` | `52428800` (50 MiB) | `>= 1` | Maximum upload size in bytes for `/api/v1/plugins/upload` (`413` if exceeded) |
+| `web.max_theme_upload_bytes` | `2097152` (2 MiB) | `>= 1` | Maximum upload size in bytes for `/api/v1/themes/upload` (`413` if exceeded) |
 
 `web.cors_origins` entries must omit URL paths, credentials, queries, and fragments. Same-origin browser access does not require a CORS entry. Changes to `web.cors_origins` or `web.forwarded_allow_ips` take effect after restarting the web server. Existing bootstrap JSON `web.cors_origins` values are imported only when no database policy exists; once imported, the database is authoritative and the legacy JSON entry can be removed.
 

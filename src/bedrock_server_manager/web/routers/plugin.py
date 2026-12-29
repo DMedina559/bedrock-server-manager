@@ -392,7 +392,7 @@ async def update_plugin_settings(
         SETTINGS_PERMISSIONS[payload.scope][1],
         payload.server_name,
     )
-    return await plugins_api.update_plugin_settings(
+    result = await plugins_api.update_plugin_settings(
         UpdatePluginSettingsRequest(
             target_plugin_name=plugin_name,
             settings=payload.settings,
@@ -401,3 +401,11 @@ async def update_plugin_settings(
         ),
         app_context=app_context,
     )
+    logger.info(
+        "User '%s' updated settings for plugin '%s' (scope=%s, server=%s).",
+        current_user.username,
+        plugin_name,
+        payload.scope,
+        payload.server_name or "global",
+    )
+    return result

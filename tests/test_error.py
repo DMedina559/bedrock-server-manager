@@ -61,3 +61,12 @@ def test_incomplete_operation_error_preserves_result():
     err = IncompleteOperationError("Partial failure", result=payload)
     assert str(err) == "Partial failure"
     assert err.result == payload
+
+
+def test_classify_failure_maps_permission_error_to_403():
+    from bedrock_server_manager.failures import classify_failure
+
+    info = classify_failure(PermissionError("denied"))
+    assert info.error.code == "forbidden"
+    assert info.status_code == 403
+    assert info.expected is False

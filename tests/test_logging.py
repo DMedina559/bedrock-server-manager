@@ -530,3 +530,24 @@ async def test_server_polling_is_quiet_at_debug_level(real_bedrock_server, caplo
         or "PID file not found" in record.getMessage()
     ]
     assert noisy == []
+
+
+def test_credential_redaction_covers_recovery_key_without_mangling_auth_token_url():
+    assert (
+        bsm_logging._safe_text("recovery_key=super-secret-value")
+        == "recovery_key=[redacted]"
+    )
+    assert (
+        bsm_logging._safe_text(
+            "POST /api/v1/auth/token: 401: Incorrect username or password"
+        )
+        == "POST /api/v1/auth/token: 401: Incorrect username or password"
+    )
+    assert bsm_logging._safe_text("token=abc123") == "token=[redacted]"
+
+
+def test_invalid_log_int_overrides_fall_back_safely():
+    assert bsm_logging._coerce_int_override("not-an-int", 5, minimum=1) == 5
+    assert bsm_logging._coerce_int_override(True, 5, minimum=1) == 5
+    assert bsm_logging._coerce_int_override(-5, 5, minimum=0) == 5
+    assert bsm_logging._coerce_int_override(12, 5, minimum=1) == 12

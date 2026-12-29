@@ -78,14 +78,14 @@ async def set_properties(
     if not isinstance(properties_to_update, dict):
         raise TypeError("Properties must be a dict.")
     _validate_properties_payload(properties_to_update)
-    async with server_lifecycle_manager(
-        server_name,
-        stop_before=restart_after_modify,
-        restart_on_success_only=True,
-        app_context=app_context,
-    ):
-        server = app_context.get_server(server_name)
-        async with server.operation_lock:
+    server = app_context.get_server(server_name)
+    async with server.operation_lock:
+        async with server_lifecycle_manager(
+            server_name,
+            stop_before=restart_after_modify,
+            restart_on_success_only=True,
+            app_context=app_context,
+        ):
             for prop_name, prop_value in properties_to_update.items():
                 await server.properties.set_server_property(prop_name, prop_value)
     return SetPropertiesResponse(

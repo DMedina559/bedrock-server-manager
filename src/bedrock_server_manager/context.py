@@ -1275,8 +1275,8 @@ class AppContext:
         if server_name in self._servers:
             server = self._servers[server_name]
 
-            # 2. Stop the server if it is running.
-            if await server.is_running():
+            # 2. Stop the server if it is running (do not reconcile state back into memory).
+            if await server.is_running(reconcile=False):
                 await server.stop()
 
             if self.loop is not None:

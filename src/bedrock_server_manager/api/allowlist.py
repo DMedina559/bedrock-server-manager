@@ -31,7 +31,7 @@ async def add_to_allowlist(
         player.model_dump(mode="python", exclude_none=True, exclude={"alias"})
         for player in request.players
     ]
-    logger.info(
+    logger.debug(
         "Adding %s player(s) to allowlist for '%s'.", len(players_data), server_name
     )
     server = app_context.get_server(server_name)

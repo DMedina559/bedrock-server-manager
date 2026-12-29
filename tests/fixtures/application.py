@@ -37,9 +37,17 @@ _SERVER_TEMPLATE_VERSION: str = "1.20.0.01"
 @pytest.fixture(autouse=True)
 def isolated_bcm_config(monkeypatch, tmp_path):
     """Isolate bootstrap configuration while preserving the caller's overrides."""
-    for setting in ("config_dir", "data_dir", "db_url", "log_level"):
+    for setting in (
+        "config_dir",
+        "data_dir",
+        "db_url",
+        "log_level",
+        "console_log_level",
+    ):
         monkeypatch.delenv(f"BSM_{setting.upper()}", raising=False)
         monkeypatch.setattr(bcm_config, f"_custom_{setting}", None)
+    for env_var in ("BSM_LOG_KEEP", "BSM_LOG_MAX_BYTES", "BSM_LOG_BACKUP_COUNT"):
+        monkeypatch.delenv(env_var, raising=False)
 
     data_dir = tmp_path / "test_data"
     data_dir.mkdir()

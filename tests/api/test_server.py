@@ -65,12 +65,13 @@ async def test_server_api_lifecycle_settings_commands_and_deletion(
     await app_context.reload()
     assert await real_bedrock_server.get_autoupdate()
 
-    # Blocked command rejected
-    with pytest.raises(BlockedCommandError):
-        await send_command(
-            SendCommandRequest(server_name=name, command="stop"),
-            app_context=app_context,
-        )
+    # Blocked commands rejected (including leading slashes and whitespace bypass attempts)
+    for blocked in ("stop", "/stop", "  /stop  ", "stop\t "):
+        with pytest.raises(BlockedCommandError):
+            await send_command(
+                SendCommandRequest(server_name=name, command=blocked),
+                app_context=app_context,
+            )
 
     # Status and lifecycle controls
     assert (

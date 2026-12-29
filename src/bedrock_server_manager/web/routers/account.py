@@ -8,6 +8,8 @@ This module provides endpoints for:
 - Changing passwords.
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Security, status
 from fastapi.responses import JSONResponse
 
@@ -30,6 +32,7 @@ from ..security.authorization import current_authorization
 # bedrock_server_manager/web/routers/account_router.py
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Account Management"], dependencies=[Depends(no_store)])
 
 
@@ -168,4 +171,5 @@ async def post_change_password(
             detail="User not found.",
         )
 
+    logger.info("User '%s' changed their password.", user.username)
     return BaseApiResponse(status="success", message="Password updated successfully")
