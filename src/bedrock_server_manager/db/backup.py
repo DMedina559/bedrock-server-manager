@@ -1,10 +1,11 @@
+import asyncio
 import hashlib
 import json
 import os
+import tempfile
 from datetime import datetime
 from typing import Any, Dict, Optional, cast
 
-import aiofiles
 import sqlalchemy as sa
 from sqlalchemy import Connection, delete, inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -22,6 +23,7 @@ MODELS_TO_MANAGE = [
     models.Plugin,
     models.RegistrationToken,
     models.Player,
+    models.PlayerSession,
     models.AuditLog,
     models.DiagnosticHistoryRow,
     models.Schedule,
@@ -39,6 +41,8 @@ MODELS_TO_MANAGE = [
     models.TrustedDevice,
     models.PasskeyCredential,
     models.PasskeyChallenge,
+    models.MarketplaceSource,
+    models.MarketplaceInstallation,
 ]
 
 
@@ -115,10 +119,42 @@ async def backup_database(db: Database, output_path: str) -> None:
     async with db.engine.connect() as connection:
         backup_data = await connection.run_sync(_read_snapshot)
 
-    async with aiofiles.open(output_path, "w", encoding="utf-8") as f:
-        await f.write(json.dumps(backup_data, default=default_serializer, indent=4))
-    if os.name != "nt":
-        os.chmod(output_path, 0o600)
+    payload = json.dumps(backup_data, default=default_serializer, indent=4)
+
+    def _write_atomic() -> None:
+        parent = os.path.dirname(os.path.abspath(output_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".db_backup.",
+            suffix=".tmp",
+            dir=parent or ".",
+        )
+        try:
+            if os.name != "nt":
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, output_path)
+            if os.name != "nt" and parent:
+                try:
+                    dir_fd = os.open(parent, os.O_RDONLY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except OSError:
+                    pass
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    await asyncio.to_thread(_write_atomic)
 
 
 async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
