@@ -27,6 +27,7 @@ from .models import (
     COMPONENTS,
     DIRECTORY_COMPONENTS,
     PREFIXES,
+    AppBackupManifest,
     BackupHeader,
     BackupManifest,
     GenericArchiveManifest,
@@ -148,7 +149,7 @@ COMPRESSION_LEVELS = {"fast": 1, "balanced": 6, "small": 9}
 def build_payload(
     staging: Path,
     target: Path,
-    manifest: BackupManifest | GenericArchiveManifest,
+    manifest: BackupManifest | GenericArchiveManifest | AppBackupManifest,
     compression: str = "balanced",
     cancellation_event: threading.Event | None = None,
     *,
@@ -246,7 +247,7 @@ def build_payload(
 def write_archive(
     staging: Path,
     target: Path,
-    manifest: BackupManifest | GenericArchiveManifest,
+    manifest: BackupManifest | GenericArchiveManifest | AppBackupManifest,
     password: str | None,
     key_id: str | None,
     cancellation_event: threading.Event | None = None,
@@ -307,7 +308,7 @@ def publish_archive(source: Path, destination: Path) -> None:
 
 
 def manifest_requirements(
-    manifest: BackupManifest | GenericArchiveManifest,
+    manifest: BackupManifest | GenericArchiveManifest | AppBackupManifest,
 ) -> dict[str, int]:
     """Use the same entry/byte accounting as the portable reader."""
     encoded = json.dumps(manifest.model_dump(mode="json"), allow_nan=False).encode()
@@ -447,14 +448,18 @@ def unpack(
             )
             if source is None:
                 raise ValueError("Missing backup payload stream")
-            with source as decrypted, packed.open("wb") as output:
-                total = 0
-                while chunk := decrypted.read(1024 * 1024):
-                    check_cancellation(cancellation_event)
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise ValueError("Archive exceeds size limit")
-                    output.write(chunk)
+            try:
+                with source as decrypted, packed.open("wb") as output:
+                    total = 0
+                    while chunk := decrypted.read(1024 * 1024):
+                        check_cancellation(cancellation_event)
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise ValueError("Archive exceeds size limit")
+                        output.write(chunk)
+            except BaseException:
+                packed.unlink(missing_ok=True)
+                raise
         logging.getLogger(__name__).debug(
             "Backup payload authenticated: duration_ms=%.3f",
             (time.monotonic() - authenticated_at) * 1000,
@@ -518,226 +523,267 @@ def unpack(
             if work is not None:
                 work.record_file(bytes_count=len(data), timings=timings)
 
-        with ExitStack() as unpack_stack:
-            writer_pool: ThreadPoolExecutor | None = None
-            pending_writes: set[Future[None]] = set()
-            abort_event = threading.Event()
-            max_in_flight = workers * 4
-            if materialize and workers > 1:
-                writer_pool = unpack_stack.enter_context(
-                    ThreadPoolExecutor(
-                        max_workers=workers,
-                        thread_name_prefix="bsm-unpack-write",
+        destination_resolved = destination.resolve()
+        try:
+            with ExitStack() as unpack_stack:
+                writer_pool: ThreadPoolExecutor | None = None
+                pending_writes: set[Future[None]] = set()
+                abort_event = threading.Event()
+                max_in_flight = workers * 4
+                if materialize and workers > 1:
+                    writer_pool = unpack_stack.enter_context(
+                        ThreadPoolExecutor(
+                            max_workers=workers,
+                            thread_name_prefix="bsm-unpack-write",
+                        )
                     )
-                )
 
-            try:
-                with tarfile.open(packed, "r|gz", tarinfo=BoundedTarInfo) as payload:
-                    for member in payload:
-                        check_cancellation(cancellation_event)
-                        name = safe_name(member.name)
-                        folded = name.casefold()
-                        if (
-                            folded in seen
-                            or not (member.isfile() or member.isdir())
-                            or len(seen) >= max_files
-                        ):
-                            raise ValueError("Invalid or duplicate entry")
-                        parents = {
-                            str(parent).casefold()
-                            for parent in PurePosixPath(name).parents
-                        }
-                        if any(seen.get(parent) is False for parent in parents):
-                            raise ValueError("Conflicting entry")
-                        if member.isfile() and folded in ancestors:
-                            raise ValueError("Conflicting entry")
-                        ancestors.update(parents)
-                        seen[folded] = member.isdir()
-                        total += member.size
-                        if total > max_bytes or member.size < 0:
-                            raise ValueError("Archive exceeds size limit")
-                        if manifest is None:
+                try:
+                    with tarfile.open(
+                        packed, "r|gz", tarinfo=BoundedTarInfo
+                    ) as payload:
+                        for member in payload:
+                            check_cancellation(cancellation_event)
+                            name = safe_name(member.name)
+                            folded = name.casefold()
                             if (
-                                name != "manifest.json"
-                                or not member.isfile()
-                                or member.size > MAX_METADATA
+                                folded in seen
+                                or not (member.isfile() or member.isdir())
+                                or len(seen) >= max_files
                             ):
-                                raise ValueError("Manifest must be first")
-                            stream = payload.extractfile(member)
-                            if stream is None:
-                                raise ValueError("Missing manifest stream")
-                            resolved_model = manifest_model or BackupManifest
-                            manifest = resolved_model.model_validate_json(stream.read())
-                            if manifest_validator is not None:
-                                manifest_validator(manifest)
-                            check_manifest_limits(manifest, max_bytes, max_files)
-                            if materialize:
-                                from .space import ensure_free_space
-
-                                ensure_free_space(
-                                    destination,
-                                    sum(item.size for item in manifest.files)
-                                    + len(manifest.files) * 4096
-                                    + len(manifest.directories) * 4096,
-                                )
-                            file_inventory = {
-                                item.path: item for item in manifest.files
+                                raise ValueError("Invalid or duplicate entry")
+                            parents = {
+                                str(parent).casefold()
+                                for parent in PurePosixPath(name).parents
                             }
-                            directory_inventory = set(manifest.directories)
-                            continue
-                        expected_file = file_inventory.get(name)
-                        if member.isfile() and (
-                            expected_file is None or expected_file.size != member.size
-                        ):
-                            raise ValueError("Unexpected file")
-                        if member.isdir() and name not in directory_inventory:
-                            raise ValueError("Unexpected directory")
-                        target = destination / name
-                        if member.isdir():
-                            if materialize and target not in created_dirs:
-                                target.mkdir(parents=True, exist_ok=True, mode=0o700)
-                                created_dirs.add(target)
-                        else:
-                            if expected_file is None:
-                                raise ValueError("Unexpected file")
-                            if materialize and target.parent not in created_dirs:
-                                target.parent.mkdir(
-                                    parents=True, exist_ok=True, mode=0o700
-                                )
-                                created_dirs.add(target.parent)
-                            stream = payload.extractfile(member)
-                            if stream is None:
-                                raise ValueError("Missing archive file stream")
-                            if (
-                                writer_pool is not None
-                                and expected_file.size <= UNPACK_SMALL_FILE_LIMIT
-                            ):
-                                with stream:
-                                    with work.phase("read") if work else nullcontext():
-                                        data = stream.read()
-                                check_cancellation(cancellation_event)
-                                with work.phase("hash") if work else nullcontext():
-                                    digest_hex = hashlib.sha256(data).hexdigest()
-                                if digest_hex != expected_file.sha256:
-                                    raise ValueError("Checksum mismatch")
-                                while len(pending_writes) >= max_in_flight:
-                                    done, pending_writes = wait(
-                                        pending_writes, return_when=FIRST_COMPLETED
-                                    )
-                                    for future in done:
-                                        future.result()
-                                pending_writes.add(
-                                    writer_pool.submit(
-                                        _write_buffered_file,
-                                        target,
-                                        data,
-                                        expected_file.executable,
-                                        abort_event,
-                                    )
-                                )
-                                completed_files += 1
-                                moment = time.monotonic()
+                            if any(seen.get(parent) is False for parent in parents):
+                                raise ValueError("Conflicting entry")
+                            if member.isfile() and folded in ancestors:
+                                raise ValueError("Conflicting entry")
+                            ancestors.update(parents)
+                            seen[folded] = member.isdir()
+                            total += member.size
+                            if total > max_bytes or member.size < 0:
+                                raise ValueError("Archive exceeds size limit")
+                            if manifest is None:
                                 if (
-                                    stage_callback is not None
-                                    and moment - last_progress >= 1
+                                    name != "manifest.json"
+                                    or not member.isfile()
+                                    or member.size > MAX_METADATA
                                 ):
-                                    stage_callback(
-                                        f"Validating backup contents ({completed_files}/{len(manifest.files)} files)"
-                                    )
-                                    last_progress = moment
-                                continue
-
-                            checksum = hashlib.sha256()
-                            with work.phase("open") if work else nullcontext():
-                                extracted_output = (
-                                    target.open("wb") if materialize else None
+                                    raise ValueError("Manifest must be first")
+                                stream = payload.extractfile(member)
+                                if stream is None:
+                                    raise ValueError("Missing manifest stream")
+                                resolved_model = manifest_model or BackupManifest
+                                manifest = resolved_model.model_validate_json(
+                                    stream.read()
                                 )
-                            try:
-                                with stream:
-                                    while True:
-                                        check_cancellation(cancellation_event)
+                                if manifest_validator is not None:
+                                    manifest_validator(manifest)
+                                check_manifest_limits(manifest, max_bytes, max_files)
+                                if materialize:
+                                    from .space import ensure_free_space
+
+                                    ensure_free_space(
+                                        destination,
+                                        sum(item.size for item in manifest.files)
+                                        + len(manifest.files) * 4096
+                                        + len(manifest.directories) * 4096,
+                                    )
+                                file_inventory = {
+                                    item.path: item for item in manifest.files
+                                }
+                                directory_inventory = set(manifest.directories)
+                                continue
+                            expected_file = file_inventory.get(name)
+                            if member.isfile() and (
+                                expected_file is None
+                                or expected_file.size != member.size
+                            ):
+                                raise ValueError("Unexpected file")
+                            if member.isdir() and name not in directory_inventory:
+                                raise ValueError("Unexpected directory")
+                            target = destination / name
+                            if materialize:
+                                probe = destination_resolved
+                                for part in PurePosixPath(name).parts:
+                                    probe = probe / part
+                                    if probe.is_symlink():
+                                        raise ValueError(
+                                            "Destination contains a symbolic link"
+                                        )
+                                if not target.resolve().is_relative_to(
+                                    destination_resolved
+                                ):
+                                    raise ValueError(
+                                        "Archive entry escapes destination"
+                                    )
+                            if member.isdir():
+                                if materialize and target not in created_dirs:
+                                    target.mkdir(
+                                        parents=True, exist_ok=True, mode=0o700
+                                    )
+                                    created_dirs.add(target)
+                            else:
+                                if expected_file is None:
+                                    raise ValueError("Unexpected file")
+                                if materialize and target.parent not in created_dirs:
+                                    target.parent.mkdir(
+                                        parents=True, exist_ok=True, mode=0o700
+                                    )
+                                    created_dirs.add(target.parent)
+                                stream = payload.extractfile(member)
+                                if stream is None:
+                                    raise ValueError("Missing archive file stream")
+                                if (
+                                    writer_pool is not None
+                                    and expected_file.size <= UNPACK_SMALL_FILE_LIMIT
+                                ):
+                                    with stream:
                                         with (
                                             work.phase("read")
                                             if work
                                             else nullcontext()
                                         ):
-                                            chunk = stream.read(1024 * 1024)
-                                        if not chunk:
-                                            break
-                                        check_cancellation(cancellation_event)
-                                        with (
-                                            work.phase("hash")
-                                            if work
-                                            else nullcontext()
-                                        ):
-                                            checksum.update(chunk)
-                                        if extracted_output is not None:
+                                            data = stream.read()
+                                    check_cancellation(cancellation_event)
+                                    with work.phase("hash") if work else nullcontext():
+                                        digest_hex = hashlib.sha256(data).hexdigest()
+                                    if digest_hex != expected_file.sha256:
+                                        raise ValueError("Checksum mismatch")
+                                    while len(pending_writes) >= max_in_flight:
+                                        done, pending_writes = wait(
+                                            pending_writes,
+                                            return_when=FIRST_COMPLETED,
+                                        )
+                                        for future in done:
+                                            future.result()
+                                    pending_writes.add(
+                                        writer_pool.submit(
+                                            _write_buffered_file,
+                                            target,
+                                            data,
+                                            expected_file.executable,
+                                            abort_event,
+                                        )
+                                    )
+                                    completed_files += 1
+                                    moment = time.monotonic()
+                                    if (
+                                        stage_callback is not None
+                                        and moment - last_progress >= 1
+                                    ):
+                                        stage_callback(
+                                            f"Validating backup contents ({completed_files}/{len(manifest.files)} files)"
+                                        )
+                                        last_progress = moment
+                                    continue
+
+                                checksum = hashlib.sha256()
+                                with work.phase("open") if work else nullcontext():
+                                    extracted_output = (
+                                        target.open("wb") if materialize else None
+                                    )
+                                try:
+                                    with stream:
+                                        while True:
+                                            check_cancellation(cancellation_event)
                                             with (
-                                                work.phase("write")
+                                                work.phase("read")
                                                 if work
                                                 else nullcontext()
                                             ):
-                                                extracted_output.write(chunk)
-                                        moment = time.monotonic()
-                                        if (
-                                            stage_callback is not None
-                                            and moment - last_progress >= 1
+                                                chunk = stream.read(1024 * 1024)
+                                            if not chunk:
+                                                break
+                                            check_cancellation(cancellation_event)
+                                            with (
+                                                work.phase("hash")
+                                                if work
+                                                else nullcontext()
+                                            ):
+                                                checksum.update(chunk)
+                                            if extracted_output is not None:
+                                                with (
+                                                    work.phase("write")
+                                                    if work
+                                                    else nullcontext()
+                                                ):
+                                                    extracted_output.write(chunk)
+                                            moment = time.monotonic()
+                                            if (
+                                                stage_callback is not None
+                                                and moment - last_progress >= 1
+                                            ):
+                                                stage_callback(
+                                                    f"Validating backup contents ({completed_files}/{len(manifest.files)} files)"
+                                                )
+                                                last_progress = moment
+                                    if checksum.hexdigest() != expected_file.sha256:
+                                        raise ValueError("Checksum mismatch")
+                                    if extracted_output is not None and durable:
+                                        with (
+                                            work.phase("permissions")
+                                            if work
+                                            else nullcontext()
                                         ):
-                                            stage_callback(
-                                                f"Validating backup contents ({completed_files}/{len(manifest.files)} files)"
-                                            )
-                                            last_progress = moment
-                                if checksum.hexdigest() != expected_file.sha256:
-                                    raise ValueError("Checksum mismatch")
-                                if extracted_output is not None and durable:
-                                    with (
-                                        work.phase("permissions")
-                                        if work
-                                        else nullcontext()
+                                            if hasattr(os, "fchmod"):
+                                                os.fchmod(
+                                                    extracted_output.fileno(),
+                                                    (
+                                                        0o700
+                                                        if expected_file.executable
+                                                        else 0o600
+                                                    ),
+                                                )
+                                        check_cancellation(cancellation_event)
+                                        with (
+                                            work.phase("flush")
+                                            if work
+                                            else nullcontext()
+                                        ):
+                                            extracted_output.flush()
+                                        with (
+                                            work.phase("fsync")
+                                            if work
+                                            else nullcontext()
+                                        ):
+                                            os.fsync(extracted_output.fileno())
+                                    elif (
+                                        materialize
+                                        and expected_file.executable
+                                        and os.name != "nt"
                                     ):
-                                        if hasattr(os, "fchmod"):
-                                            os.fchmod(
-                                                extracted_output.fileno(),
-                                                (
-                                                    0o700
-                                                    if expected_file.executable
-                                                    else 0o600
-                                                ),
-                                            )
-                                    check_cancellation(cancellation_event)
-                                    with work.phase("flush") if work else nullcontext():
-                                        extracted_output.flush()
-                                    with work.phase("fsync") if work else nullcontext():
-                                        os.fsync(extracted_output.fileno())
-                                elif (
-                                    materialize
-                                    and expected_file.executable
-                                    and os.name != "nt"
-                                ):
-                                    target.chmod(0o700)
-                            finally:
-                                if extracted_output is not None:
-                                    with work.phase("close") if work else nullcontext():
-                                        extracted_output.close()
-                            completed_files += 1
-                            if work is not None:
-                                work.record_file(bytes_count=expected_file.size)
+                                        target.chmod(0o700)
+                                finally:
+                                    if extracted_output is not None:
+                                        with (
+                                            work.phase("close")
+                                            if work
+                                            else nullcontext()
+                                        ):
+                                            extracted_output.close()
+                                completed_files += 1
+                                if work is not None:
+                                    work.record_file(bytes_count=expected_file.size)
 
-                while pending_writes:
-                    check_cancellation(cancellation_event)
-                    done, pending_writes = wait(
-                        pending_writes, return_when=FIRST_COMPLETED
-                    )
-                    for future in done:
-                        future.result()
-            except BaseException:
-                abort_event.set()
-                for future in pending_writes:
-                    future.cancel()
-                raise
-        if read_stats is not None:
-            read_stats["payload_bytes"] = packed.stat().st_size
-        packed.unlink()
+                    while pending_writes:
+                        check_cancellation(cancellation_event)
+                        done, pending_writes = wait(
+                            pending_writes, return_when=FIRST_COMPLETED
+                        )
+                        for future in done:
+                            future.result()
+                except BaseException:
+                    abort_event.set()
+                    for future in pending_writes:
+                        future.cancel()
+                    raise
+            if read_stats is not None:
+                read_stats["payload_bytes"] = packed.stat().st_size
+        finally:
+            packed.unlink(missing_ok=True)
         if manifest is None:
             raise ValueError("Missing manifest")
         expected = {item.path.casefold(): False for item in manifest.files}

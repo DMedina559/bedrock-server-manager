@@ -146,6 +146,14 @@ def copy_source(
         work.finish(status)
 
 
+def _open_private_write(path: Path, *, executable: bool = False) -> BinaryIO:
+    if os.name != "nt":
+        mode = 0o700 if executable else 0o600
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        return os.fdopen(fd, "wb")
+    return path.open("wb")
+
+
 def _collect_copy_tasks(
     source: Path,
     target: Path,
@@ -174,7 +182,7 @@ def _collect_copy_tasks(
             parent = target.parent
             with work.phase("metadata"):
                 if parent not in created_dirs:
-                    parent.mkdir(parents=True, exist_ok=True)
+                    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                     created_dirs.add(parent)
         return [(source, target, st)]
     if not directory:
@@ -186,7 +194,7 @@ def _collect_copy_tasks(
         check_cancellation(cancellation_event)
         with work.phase("metadata"):
             if materialize and dst_dir not in created_dirs:
-                dst_dir.mkdir(parents=True, exist_ok=True)
+                dst_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
                 created_dirs.add(dst_dir)
             if spool is not None:
                 spool.record_directory(dst_dir)
@@ -310,7 +318,7 @@ def _copy_single_file(
             mtime_ns: int | None = None
             if materialize:
                 t_open = time.perf_counter()
-                output = target.open("wb")
+                output = _open_private_write(target, executable=executable)
                 _add("target_open", t_open)
                 try:
                     if data:
@@ -354,7 +362,7 @@ def _copy_single_file(
         target_output: BinaryIO | None = None
         if materialize:
             t_open = time.perf_counter()
-            target_output = target.open("wb")
+            target_output = _open_private_write(target, executable=executable)
             _add("target_open", t_open)
         try:
             if spool is not None:
@@ -687,16 +695,28 @@ def sync_tree(
                     raise InterruptedError("File sync aborted.")
                 timings: dict[str, float] = {}
                 t_open = time.perf_counter()
-                stream = item.open("r+b")
-                timings["open"] = time.perf_counter() - t_open
-                try:
-                    t_sync = time.perf_counter()
-                    os.fsync(stream.fileno())
-                    timings["fsync"] = time.perf_counter() - t_sync
-                finally:
-                    t_close = time.perf_counter()
-                    stream.close()
-                    timings["close"] = time.perf_counter() - t_close
+                if os.name != "nt":
+                    fd = os.open(item, os.O_RDONLY)
+                    timings["open"] = time.perf_counter() - t_open
+                    try:
+                        t_sync = time.perf_counter()
+                        os.fsync(fd)
+                        timings["fsync"] = time.perf_counter() - t_sync
+                    finally:
+                        t_close = time.perf_counter()
+                        os.close(fd)
+                        timings["close"] = time.perf_counter() - t_close
+                else:
+                    stream = item.open("r+b")
+                    timings["open"] = time.perf_counter() - t_open
+                    try:
+                        t_sync = time.perf_counter()
+                        os.fsync(stream.fileno())
+                        timings["fsync"] = time.perf_counter() - t_sync
+                    finally:
+                        t_close = time.perf_counter()
+                        stream.close()
+                        timings["close"] = time.perf_counter() - t_close
                 work.record_file(bytes_count=size, timings=timings)
 
             run_concurrent_tasks(

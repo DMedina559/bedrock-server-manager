@@ -1,5 +1,6 @@
 """Snapshot download, import, decrypted export, and credential management helpers."""
 
+import asyncio
 import os
 import tempfile
 from pathlib import Path
@@ -23,6 +24,21 @@ class BackupUploadTooLargeError(ValueError):
     """Raised when an uploaded snapshot archive exceeds the configured size limit."""
 
 
+async def _shielded_cleanup(fn: Any, *args: Any) -> None:
+    task = asyncio.ensure_future(run_in_thread(fn, *args))
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    try:
+        task.result()
+    finally:
+        if cancelled:
+            raise asyncio.CancelledError
+
+
 async def open_snapshot_download(
     app_context: "AppContext", server_name: str, backup_id: str
 ) -> tuple[Path, int, AsyncIterator[bytes]]:
@@ -40,7 +56,7 @@ async def open_snapshot_download(
         path, size = await run_in_thread(open_archive)
     except BaseException:
         if stream is not None:
-            await run_in_thread(stream.close)
+            await _shielded_cleanup(stream.close)
         raise
 
     async def chunks() -> AsyncIterator[bytes]:
@@ -48,7 +64,7 @@ async def open_snapshot_download(
             while chunk := await run_in_thread(stream.read, 1024 * 1024):
                 yield chunk
         finally:
-            await run_in_thread(stream.close)
+            await _shielded_cleanup(stream.close)
 
     return path, size, chunks()
 
@@ -90,7 +106,7 @@ async def import_snapshot_upload(
                         await run_in_thread(output.write, chunk)
                 finally:
                     if output is not None:
-                        await run_in_thread(output.close)
+                        await _shielded_cleanup(output.close)
                 password = await run_in_thread(backups._password, archive, recovery_key)
                 contents = await run_in_thread(private_directory, staging / "contents")
                 manifest = await backup_worker(
@@ -154,9 +170,9 @@ async def export_decrypted_snapshot(
         await run_in_thread(open_export, exported)
     except BaseException:
         if stream is not None:
-            await run_in_thread(stream.close)
+            await _shielded_cleanup(stream.close)
         if temporary is not None:
-            await run_in_thread(temporary.cleanup)
+            await _shielded_cleanup(temporary.cleanup)
         raise
 
     async def chunks() -> AsyncIterator[bytes]:
@@ -164,7 +180,9 @@ async def export_decrypted_snapshot(
             while chunk := await run_in_thread(stream.read, 1024 * 1024):
                 yield chunk
         finally:
-            await run_in_thread(stream.close)
-            await run_in_thread(temporary.cleanup)
+            try:
+                await _shielded_cleanup(stream.close)
+            finally:
+                await _shielded_cleanup(temporary.cleanup)
 
     return chunks()

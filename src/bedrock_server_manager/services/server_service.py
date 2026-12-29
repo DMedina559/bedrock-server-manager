@@ -59,6 +59,7 @@ class ServerService:
         request: ServerUpdate,
         *,
         before_publish: Callable[[], Awaitable[None]] | None = None,
+        durable: bool = False,
     ) -> ServerConfigState:
         request = ServerUpdate.model_validate(request)
 
@@ -76,6 +77,7 @@ class ServerService:
             save=self.storage.server_repo.save_server,
             publish=self.state.servers.publish,
             before_publish=before_publish,
+            durable=durable,
         )
 
     async def update_setting(

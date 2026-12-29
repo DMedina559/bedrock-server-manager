@@ -46,7 +46,7 @@ async def apply_settings(
     )
     task = asyncio.create_task(
         ServerService(server.state, server.storage).apply_update(
-            update, before_publish=before_publish
+            update, before_publish=before_publish, durable=True
         )
     )
     try:
@@ -173,8 +173,29 @@ class RestoreJournal:
         atomic_json(self.record, state)
 
     async def recover(self) -> None:
+        def _inspect_path() -> str:
+            if self.path.is_symlink():
+                return "symlink"
+            if not self.path.exists():
+                return "absent"
+            if not self.record.exists() and not self.record.is_symlink():
+                # Crash between mkdir(.bsm-restore) and writing journal.json before
+                # any target was modified. Only auto-clean if no saved entries exist.
+                children = list(self.path.iterdir())
+                if all(c.name.startswith(".") for c in children):
+                    shutil.rmtree(self.path)
+                    return "cleaned"
+                raise BackupRestoreError(
+                    "Incomplete restore journal is missing journal.json."
+                )
+            return "present"
 
-        if not await run_in_thread(self.path.exists):
+        status = await run_in_thread(_inspect_path)
+        if status == "symlink":
+            raise BackupRestoreError(
+                "Recovery storage must not contain symbolic links."
+            )
+        if status in {"absent", "cleaned"}:
             return
         state = await run_in_thread(self._load)
         if state["committed"]:
