@@ -160,6 +160,12 @@ def classify_failure(error: Exception) -> ClassifiedFailure:
             "A required network service is unavailable.",
         ),
         (SystemError, "system_error", 500, "The system operation failed."),
+        (
+            PermissionError,
+            "forbidden",
+            403,
+            str(error) or "Permission denied.",
+        ),
         (OSError, "file_error", 500, "The filesystem operation failed."),
         (BSMError, "application_error", 500, "The application operation failed."),
     )

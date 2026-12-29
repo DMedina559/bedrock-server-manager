@@ -9,7 +9,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
-from typing import Optional
+from typing import Any, Optional
 from uuid import uuid4
 
 from .failures import classify_failure
@@ -42,7 +42,7 @@ _NOISY_DEPENDENCY_LOGGERS = (
 
 # Protect common credential representations in URLs, messages, and tracebacks.
 _CREDENTIAL = re.compile(
-    r"(?i)(\b(?:access_token|refresh_token|trusted_device_token|bsm_trusted_device_[a-f0-9]{32}|token|password|secret|jwt_secret_key|authorization|api_key|otp|recovery_codes|provisioning_uri|qr_svg)"
+    r"(?i)(\b(?:access_token|refresh_token|trusted_device_token|bsm_trusted_device_[a-f0-9]{32}|token|password|secret|jwt_secret_key|authorization|api_key|otp|recovery_key|recovery_codes|provisioning_uri|qr_svg)"
     r"['\"]?\s*[:=]\s*)(?:\[[^\]]*\]|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s&,'\"}]+)"
 )
 _OPAQUE_CREDENTIAL = re.compile(r"\bbsm_(?:td|it)_[a-fA-F0-9]{32}\.[A-Za-z0-9_-]+")
@@ -238,15 +238,27 @@ def _prune_old_logs(
         )
 
 
+def _coerce_int_override(raw: Any, default: int, *, minimum: int = 1) -> int:
+    if isinstance(raw, bool):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value >= minimum else default
+
+
 def _configured_log_keep(keep: int | None) -> int:
     if keep is not None:
-        return keep
+        return _coerce_int_override(keep, DEFAULT_LOG_KEEP, minimum=1)
     try:
         from .config.bcm_config import get_explicit_logging_overrides
 
         explicit = get_explicit_logging_overrides()
         if "log_keep" in explicit:
-            return int(explicit["log_keep"])
+            return _coerce_int_override(
+                explicit["log_keep"], DEFAULT_LOG_KEEP, minimum=1
+            )
     except Exception:
         pass
     return DEFAULT_LOG_KEEP
@@ -379,9 +391,15 @@ def setup_logging(
         explicit = get_explicit_logging_overrides()
     except Exception:
         explicit = {}
-    keep_count = int(explicit.get("log_keep", DEFAULT_LOG_KEEP))
-    max_bytes = int(explicit.get("log_max_bytes", MAX_LOG_BYTES))
-    backup_count = int(explicit.get("log_backup_count", LOG_BACKUP_COUNT))
+    keep_count = _coerce_int_override(
+        explicit.get("log_keep"), DEFAULT_LOG_KEEP, minimum=1
+    )
+    max_bytes = _coerce_int_override(
+        explicit.get("log_max_bytes"), MAX_LOG_BYTES, minimum=1024
+    )
+    backup_count = _coerce_int_override(
+        explicit.get("log_backup_count"), LOG_BACKUP_COUNT, minimum=0
+    )
 
     owned = [
         handler for handler in root.handlers if getattr(handler, _HANDLER_MARKER, False)
@@ -508,7 +526,9 @@ def log_separator(
         "=" * 100,
     ]
     for handler in logger.handlers:
-        if not isinstance(handler, logging.FileHandler):
+        if not isinstance(handler, logging.FileHandler) or not getattr(
+            handler, _HANDLER_MARKER, False
+        ):
             continue
         handler.acquire()
         try:

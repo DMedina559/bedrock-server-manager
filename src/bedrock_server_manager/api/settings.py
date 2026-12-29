@@ -26,7 +26,6 @@ from ..plugins.sdk.scopes import (
     GRANTABLE_PATH_SCOPES,
     PluginScope,
     global_setting_permission,
-    plugin_has_permission,
     require_plugin_permission,
 )
 
@@ -83,10 +82,13 @@ async def get_all_global_settings(
     if plugin_name is not None:
         paths = all_settings.get("paths")
         if isinstance(paths, dict):
-            plugin = app_context.plugin_manager.get_plugin(plugin_name)
+            granted = (
+                app_context.plugin_manager.get_granted_permissions(plugin_name)
+                or frozenset()
+            )
             filtered_paths = {}
             for scope in GRANTABLE_PATH_SCOPES:
-                if plugin_has_permission(plugin, f"path:{scope}") and scope in paths:
+                if f"path:{scope}" in granted and scope in paths:
                     filtered_paths[scope] = paths[scope]
             if filtered_paths:
                 all_settings["paths"] = filtered_paths

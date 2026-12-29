@@ -390,12 +390,12 @@ async def send_command(
                 "Commands cannot contain newline or control characters."
             )
         blacklist = API_COMMAND_BLACKLIST or []
-        command_check = command_clean.lstrip("/").strip().lower()
+        command_check = " ".join(command_clean.lstrip("/").lower().split())
         first_token = command_check.split()[0] if command_check else ""
         for blocked_cmd_prefix in blacklist:
             if not isinstance(blocked_cmd_prefix, str):
                 continue
-            blocked = blocked_cmd_prefix.strip().lower()
+            blocked = " ".join(blocked_cmd_prefix.lower().split())
             if not blocked:
                 continue
             if " " in blocked:

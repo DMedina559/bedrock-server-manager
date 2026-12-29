@@ -33,7 +33,7 @@ import aiofiles.os
 import aiofiles.ospath
 
 from ..context import AppContext
-from ..error import FileOperationError
+from ..error import AppFileNotFoundError, FileOperationError
 from ..events import trigger_event
 from ..models.world import (
     ExportWorldRequest,
@@ -200,9 +200,7 @@ async def import_world(
         )
 
         if not await aiofiles.ospath.isfile(selected_file_path):
-            raise FileNotFoundError(
-                f"Source .mcworld file not found: {selected_file_path}"
-            )
+            raise AppFileNotFoundError(selected_file_path, "Source .mcworld file")
         imported_world_name: Optional[str] = None
         async with server_lifecycle_manager(
             server_name, stop_before=stop_start_server, app_context=app_context
