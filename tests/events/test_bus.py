@@ -210,6 +210,8 @@ from bedrock_server_manager.plugins import PluginBase
 class Payload(BaseModel):
     count: int
 class Events(PluginBase):
+    version = "1.0.0"
+
     def on_load(self):
         self.received = []
         self.api.events.define("typed_events:changed", Payload)
