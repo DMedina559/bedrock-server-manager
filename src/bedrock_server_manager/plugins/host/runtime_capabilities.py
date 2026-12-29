@@ -305,24 +305,33 @@ def register_api_task(
     app_context: AppContext,
     plugin_name: str,
     options_model=None,
+    target_model: Any = ...,
+    execution_modes: tuple[str, ...] | list[str] | None = None,
+    fan_out: bool = True,
     default_options: dict[str, Any] | None = None,
     slot_field: str | None = None,
     timeout_seconds: float = 300,
-    requires_server_lock: bool = True,
+    requires_server_lock: bool | None = None,
     description: str = "",
 ):
     """Register an API method or callable to run as a scheduled plugin task."""
     owner = f"plugin:{plugin_name}"
     bus = app_context.events
+    extra: dict[str, Any] = {}
+    if target_model is not ...:
+        extra["target_model"] = target_model
     return app_context.scheduler.tasks.register_api_task(
         name,
         api_method,
         owner=owner,
         generation=bus.owner_generation(owner),
         options_model=options_model,
+        execution_modes=execution_modes,
+        fan_out=fan_out,
         default_options=default_options,
         slot_field=slot_field,
         timeout_seconds=timeout_seconds,
         requires_server_lock=requires_server_lock,
         description=description,
+        **extra,
     )

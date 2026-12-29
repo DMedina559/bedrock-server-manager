@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from .sdk.decorators import data_provider as data_provider
     from .sdk.decorators import diagnostic_provider as diagnostic_provider
     from .sdk.decorators import scheduled_task as scheduled_task
+    from .sdk.decorators import target_adapter as target_adapter
     from .sdk.plugin_base import PluginBase as PluginBase
     from .sdk.plugin_base import PluginContext as PluginContext
     from .sdk.scopes import PluginScope as PluginScope
@@ -35,6 +36,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "data_provider": (".sdk.decorators", "data_provider"),
     "diagnostic_provider": (".sdk.decorators", "diagnostic_provider"),
     "scheduled_task": (".sdk.decorators", "scheduled_task"),
+    "target_adapter": (".sdk.decorators", "target_adapter"),
     "PluginBase": (".sdk.plugin_base", "PluginBase"),
     "PluginContext": (".sdk.plugin_base", "PluginContext"),
     "PluginScope": (".sdk.scopes", "PluginScope"),
@@ -67,6 +69,7 @@ __all__ = [
     "api_method",
     "app_event",
     "scheduled_task",
+    "target_adapter",
     "diagnostic_provider",
     "data_provider",
     "CancellableEvent",

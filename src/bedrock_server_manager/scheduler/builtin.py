@@ -14,6 +14,7 @@ from ..backups.server.assurance import parsed_time
 from ..error import BackupRestoreError, UserInputError
 from ..foundation.concurrency import run_in_thread
 from .runner import DeferredRun
+from .targets import ServerTargetModel
 from .tasks import (
     BackupScheduleOptions,
     PruneDownloadsScheduleOptions,
@@ -31,15 +32,20 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     """Register core backup/restore, server management, and system APIs into the scheduler."""
 
     def _validate_backup_options(
-        sched: Scheduler, server_name: str, options: dict[str, Any]
+        sched: Scheduler, targets: dict[str, Any] | None, options: dict[str, Any]
     ) -> None:
         from ..models.backup_restore import CreateSnapshotRequest
 
         allowed = {"encrypted", "mode", "components", "stop_start_server"}
         if set(options) - allowed:
             raise UserInputError("Unknown scheduled task option")
+        sample_server = "server"
+        if isinstance(targets, dict):
+            servers = targets.get("servers")
+            if isinstance(servers, list) and servers:
+                sample_server = str(servers[0])
         try:
-            CreateSnapshotRequest(server_name=server_name or "all", **options)
+            CreateSnapshotRequest(server_name=sample_server, **options)
             selection(
                 sched.context.settings,
                 options.get("mode"),
@@ -50,13 +56,15 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
                 "Invalid backup content or encryption options"
             ) from error
 
-    async def _reconcile_backup_slot(server: Any, slot: str) -> bool:
+    async def _reconcile_backup_slot(server: Any, idempotency_key: str) -> bool:
+        if server is None or not hasattr(server, "backups"):
+            return False
         async with server.operation_lock:
 
             def _has_slot_archive() -> bool:
                 value = server.backups.catalog.load()
                 return any(
-                    item.get("schedule_slot") == slot
+                    item.get("schedule_slot") == idempotency_key
                     and (server.backups.catalog.directory / filename).is_file()
                     for filename, item in value["archives"].items()
                 )
@@ -64,9 +72,9 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
             return await run_in_thread(_has_slot_archive)
 
     def _validate_verify_options(
-        sched: Scheduler, server_name: str, options: dict[str, Any]
+        sched: Scheduler, targets: dict[str, Any] | None, options: dict[str, Any]
     ) -> None:
-
+        del sched, targets
         allowed = {"minimum_age_hours"}
         if set(options) - allowed:
             raise UserInputError("Unknown scheduled task option")
@@ -77,7 +85,6 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
     async def _verify_backups_handler(
         *, server_name: str, options: dict[str, Any]
     ) -> None:
-
         server = scheduler.context.get_server(server_name, require_installation=False)
         age = options.get("minimum_age_hours", 168)
         failed = 0
@@ -108,6 +115,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "backup_restore.create_server_backup",
         owner="application",
         options_model=BackupScheduleOptions,
+        target_model=ServerTargetModel,
         default_options={"purpose": "scheduled"},
         slot_field="schedule_slot",
         timeout_seconds=None,
@@ -124,6 +132,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         _verify_backups_handler,
         owner="application",
         options_model=VerifyScheduleOptions,
+        target_model=ServerTargetModel,
         timeout_seconds=None,
         requires_server_lock=True,
         manage_server_lock=False,
@@ -135,6 +144,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "backup:prune",
         "backup_restore.prune_old_backups",
         owner="application",
+        target_model=ServerTargetModel,
         timeout_seconds=None,
         requires_server_lock=True,
         manage_server_lock=False,
@@ -144,6 +154,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "server:start",
         "server.start",
         owner="application",
+        target_model=ServerTargetModel,
         requires_server_lock=True,
         manage_server_lock=False,
         description="Start the Bedrock server.",
@@ -152,6 +163,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "server:stop",
         "server.stop",
         owner="application",
+        target_model=ServerTargetModel,
         requires_server_lock=True,
         manage_server_lock=False,
         description="Stop the Bedrock server.",
@@ -160,6 +172,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "server:restart",
         "server.restart",
         owner="application",
+        target_model=ServerTargetModel,
         requires_server_lock=True,
         manage_server_lock=False,
         description="Restart the Bedrock server.",
@@ -168,6 +181,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "server:update",
         "install.update_server",
         owner="application",
+        target_model=ServerTargetModel,
         timeout_seconds=None,
         requires_server_lock=True,
         manage_server_lock=False,
@@ -177,6 +191,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "server:send_command",
         "server.send_command",
         owner="application",
+        target_model=ServerTargetModel,
         requires_server_lock=False,
         manage_server_lock=False,
         description="Send a console command to a running Bedrock server.",
@@ -185,6 +200,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "world:export",
         "world.export_world",
         owner="application",
+        target_model=ServerTargetModel,
         timeout_seconds=None,
         requires_server_lock=True,
         manage_server_lock=False,
@@ -194,6 +210,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "world:reset",
         "world.reset_world",
         owner="application",
+        target_model=ServerTargetModel,
         timeout_seconds=None,
         requires_server_lock=True,
         manage_server_lock=False,
@@ -203,16 +220,14 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         "player:scan",
         "player.scan_and_update_player_db",
         owner="application",
+        target_model=None,
         timeout_seconds=None,
         requires_server_lock=False,
         manage_server_lock=False,
         description="Scan server logs to discover and update known players in the database.",
     )
 
-    async def _prune_downloads_handler(
-        *, server_name: str, options: dict[str, Any]
-    ) -> None:
-
+    async def _prune_downloads_handler(*, options: dict[str, Any]) -> None:
         base_dir = scheduler.context.settings.get("paths.downloads")
         if not base_dir:
             raise RuntimeError("DOWNLOAD_DIR setting is missing in configuration")
@@ -241,6 +256,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         _prune_downloads_handler,
         owner="application",
         options_model=PruneDownloadsScheduleOptions,
+        target_model=None,
         timeout_seconds=None,
         requires_server_lock=False,
         manage_server_lock=False,
@@ -248,10 +264,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         description="Prune old downloaded Bedrock server installer archives.",
     )
 
-    async def _sync_marketplace_sources_handler(
-        *, server_name: str, options: dict[str, Any]
-    ) -> None:
-        del server_name
+    async def _sync_marketplace_sources_handler(*, options: dict[str, Any]) -> None:
         force = bool(options.get("force", False))
         results = await scheduler.context.marketplace.sync_all_sources(force=force)
         failed = [
@@ -269,6 +282,7 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         _sync_marketplace_sources_handler,
         owner="application",
         options_model=SyncMarketplaceSourcesScheduleOptions,
+        target_model=None,
         timeout_seconds=None,
         requires_server_lock=False,
         manage_server_lock=False,

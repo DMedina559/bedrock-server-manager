@@ -218,6 +218,7 @@ class LifecycleSettings(SettingsRecord):
 class SchedulerSettings(SettingsRecord):
     max_concurrent_servers: int = Field(default=4, ge=1, le=32)
     poll_interval_seconds: int = Field(default=60, ge=1, le=60)
+    max_fan_out: int = Field(default=250, ge=1, le=5000)
 
 
 class BackupDestination(SettingsRecord):
@@ -228,6 +229,20 @@ class BackupDestination(SettingsRecord):
     min_free_bytes: int = Field(default=1073741824, ge=0)
 
 
+ExecutionMode = Literal["parallel", "sequential", "staggered"]
+OverlapPolicy = Literal["skip", "queue", "allow"]
+
+
+class ExecutionPolicy(SettingsRecord):
+    """Per-schedule multi-target execution strategy and concurrency policy."""
+
+    mode: ExecutionMode = "parallel"
+    delay_seconds: int = Field(default=0, ge=0, le=86400)
+    max_concurrency: int | None = Field(default=None, ge=1, le=32)
+    continue_on_failure: bool = True
+    overlap_policy: OverlapPolicy = "skip"
+
+
 class BackupSchedule(SettingsRecord):
     enabled: bool = True
     time: str = Field(default="03:00", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -236,7 +251,6 @@ class BackupSchedule(SettingsRecord):
         default_factory=lambda: list(range(7)), min_length=1, max_length=7
     )
     catch_up: bool = True
-    stagger_minutes: int = Field(default=15, ge=0, le=120)
 
     @field_validator("timezone")
     @classmethod
@@ -258,7 +272,8 @@ class BackupSchedule(SettingsRecord):
 
 class ScheduledTask(BackupSchedule):
     task: str = Field(pattern=r"^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$", max_length=160)
-    server_name: str = Field(min_length=1, max_length=160)
+    targets: dict[str, JsonValue] | None = None
+    execution: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     options: dict[str, JsonValue] = Field(default_factory=dict)
 
 

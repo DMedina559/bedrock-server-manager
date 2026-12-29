@@ -1,4 +1,4 @@
-"""Durable daily schedules with timezone, catch-up, staggering, and retry limits."""
+"""Durable daily schedules with timezone, catch-up, and backup status lookup."""
 
 import hashlib
 import json
@@ -9,16 +9,24 @@ from ..foundation.timezones import resolve_timezone
 
 
 def signature(config):
+    """Return a deterministic 16-char digest of a schedule configuration."""
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def occurrences(config, name, moment):
+def occurrences(config, name_or_moment=None, moment=None):
+    """Compute UTC scheduled occurrence instants around ``moment``.
+
+    Supports both ``occurrences(config, moment)`` and the legacy 3-argument
+    ``occurrences(config, name, moment)`` calling shape.
+    """
+    if moment is None:
+        if isinstance(name_or_moment, datetime):
+            moment = name_or_moment
+        else:
+            moment = datetime.now(timezone.utc)
     zone = resolve_timezone(config["timezone"])
     local = moment.astimezone(zone)
     hour, minute = map(int, config["time"].split(":"))
-    offset = int(hashlib.sha256(name.encode()).hexdigest()[:8], 16) % (
-        config["stagger_minutes"] + 1
-    )
     slots = []
     for delta in range(-8, 9):
         date = (local + timedelta(days=delta)).date()
@@ -28,17 +36,29 @@ def occurrences(config, name, moment):
         wall = datetime(
             date.year, date.month, date.day, hour, minute, tzinfo=zone, fold=0
         )
-        slots.append(wall.astimezone(timezone.utc) + timedelta(minutes=offset))
+        slots.append(wall.astimezone(timezone.utc))
     return sorted(slots)
 
 
+def _targets_server(config: dict, server_name: str) -> bool:
+    targets = config.get("targets")
+    if isinstance(targets, dict):
+        servers = targets.get("servers")
+        if isinstance(servers, list):
+            return server_name in servers
+    return False
+
+
 def status(backups, value=None, moment=None):
+    """Return backup schedule status summary for a single server."""
+    del value
     state = getattr(backups.server, "state", None)
     records = getattr(getattr(state, "scheduler", None), "records", {}) or {}
+    server_name = backups.server.server_name
     matching = [
         (config, record)
         for config, record in records.values()
-        if config.get("server_name") == backups.server.server_name
+        if _targets_server(config, server_name)
         and config.get("task") == "backup:create"
     ]
     if not matching:
@@ -54,11 +74,7 @@ def status(backups, value=None, moment=None):
     config, record = matching[0]
     moment = moment or datetime.now(timezone.utc)
     try:
-        future = [
-            slot
-            for slot in occurrences(config, backups.server.server_name, moment)
-            if slot > moment
-        ]
+        future = [slot for slot in occurrences(config, moment) if slot > moment]
     except (ValueError, KeyError):
         future = []
     return {

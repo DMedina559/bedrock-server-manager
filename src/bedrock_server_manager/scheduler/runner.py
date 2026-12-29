@@ -82,11 +82,7 @@ def candidate(config, record, moment, name=""):
                 return None
             return record["slot"], occurrence, bool(record.get("manual"))
     activated = datetime.fromisoformat(record["activated_at"])
-    due = [
-        s
-        for s in occurrences(config, config["server_name"], moment)
-        if activated <= s <= moment
-    ]
+    due = [s for s in occurrences(config, moment) if activated <= s <= moment]
     if not due:
         return None
     occurrence = due[-1]

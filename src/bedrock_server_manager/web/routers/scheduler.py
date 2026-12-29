@@ -1,6 +1,6 @@
-"""Administrator scheduler configuration and status endpoints."""
+"""Administrator scheduler configuration, execution group, and target endpoints."""
 
-from fastapi import APIRouter, Depends, Response, Security
+from fastapi import APIRouter, Depends, Query, Response, Security
 
 from ...api import scheduler as api
 from ...context import AppContext
@@ -9,8 +9,15 @@ from ...models.scheduler import (
     ControlSchedulePayload,
     ControlScheduleRequest,
     DeleteScheduleRequest,
+    ExecutionGroupDetail,
+    GetExecutionGroupRequest,
+    ListExecutionGroupsRequest,
+    ListExecutionGroupsResponse,
     ListSchedulesRequest,
     ListSchedulesResponse,
+    ListTargetOptionsRequest,
+    ListTargetOptionsResponse,
+    RetryExecutionGroupRequest,
     SaveScheduleRequest,
 )
 from ...state.settings import ScheduledTask
@@ -100,4 +107,85 @@ async def control_schedule(
     return await api.control_schedule(
         ControlScheduleRequest(schedule_id=schedule_id, **payload.model_dump()),
         app_context=context,
+    )
+
+
+@router.get(
+    "/schedules/{schedule_id}/groups",
+    operation_id="list_schedule_groups",
+    response_model=ListExecutionGroupsResponse,
+)
+async def list_schedule_groups(
+    schedule_id: str,
+    response: Response,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SCHEDULER_READ]
+    ),
+    context: AppContext = Depends(get_app_context),
+) -> ListExecutionGroupsResponse:
+    """List execution groups for a schedule."""
+    response.headers["Cache-Control"] = "no-store"
+    return await api.list_schedule_groups(
+        ListExecutionGroupsRequest(schedule_id=schedule_id, limit=limit, offset=offset),
+        app_context=context,
+    )
+
+
+@router.get(
+    "/groups/{group_id}",
+    operation_id="get_execution_group",
+    response_model=ExecutionGroupDetail,
+)
+async def get_execution_group(
+    group_id: str,
+    response: Response,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SCHEDULER_READ]
+    ),
+    context: AppContext = Depends(get_app_context),
+) -> ExecutionGroupDetail:
+    """Get detailed per-target execution state for a single execution group."""
+    response.headers["Cache-Control"] = "no-store"
+    return await api.get_execution_group(
+        GetExecutionGroupRequest(group_id=group_id), app_context=context
+    )
+
+
+@router.post(
+    "/groups/{group_id}/retry",
+    operation_id="retry_execution_group",
+    response_model=ExecutionGroupDetail,
+)
+async def retry_execution_group(
+    group_id: str,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SCHEDULER_MANAGE]
+    ),
+    context: AppContext = Depends(get_app_context),
+) -> ExecutionGroupDetail:
+    """Retry failed, interrupted, or skipped targets in an execution group in-place."""
+    return await api.retry_execution_group(
+        RetryExecutionGroupRequest(group_id=group_id), app_context=context
+    )
+
+
+@router.get(
+    "/targets/{resource_type}",
+    operation_id="list_scheduler_targets",
+    response_model=ListTargetOptionsResponse,
+)
+async def list_scheduler_targets(
+    resource_type: str,
+    response: Response,
+    user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SCHEDULER_READ]
+    ),
+    context: AppContext = Depends(get_app_context),
+) -> ListTargetOptionsResponse:
+    """Enumerate selectable options for a registered target resource adapter."""
+    response.headers["Cache-Control"] = "no-store"
+    return await api.list_scheduler_targets(
+        ListTargetOptionsRequest(resource_type=resource_type), app_context=context
     )
