@@ -354,9 +354,19 @@ class EventBus:
                 self.unsubscribe(token, owner=owner)
 
         self.track_waiter(owner, future)
-        token = self.subscribe(
-            name, receive, owner=owner, generation=generation, active=active
-        )
+        try:
+            token = self.subscribe(
+                name, receive, owner=owner, generation=generation, active=active
+            )
+        except BaseException:
+            future.cancel()
+            with self._lock:
+                waiters = self._waiters.get(owner)
+                if waiters is not None:
+                    waiters.discard(future)
+                    if not waiters:
+                        self._waiters.pop(owner, None)
+            raise
         try:
             async with asyncio.timeout(timeout):
                 return await future
@@ -1301,32 +1311,45 @@ class EventBus:
     async def close(self) -> None:
         deadline = monotonic() + self.options.listener_timeout_seconds
         self.accepting = False
-        for futures in self._waiters.values():
-            for future in futures:
-                future.cancel()
-        self._waiters.clear()
-        for workers in self._workers.values():
-            for cancellation in workers.values():
-                cancellation.set()
-        tasks = self._tasks - {asyncio.current_task()}
-        if tasks:
-            _, pending = await asyncio.wait(
-                tasks, timeout=max(0, deadline - monotonic())
-            )
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.wait(pending, timeout=1)
-        pending_workers = {
-            worker for owned in self._workers.values() for worker in owned
-        }
-        if pending_workers:
-            await asyncio.wait(pending_workers, timeout=max(0, deadline - monotonic()))
-        self._subscriptions.clear()
-        self._subscription_stats.clear()
-        self._subscription_leases.clear()
-        self._persistent_subscriptions.clear()
-        self._owners.clear()
+        with self._lock:
+            waiter_snapshot = [
+                future for futures in self._waiters.values() for future in futures
+            ]
+            self._waiters.clear()
+            cancellations = [
+                cancellation
+                for workers in self._workers.values()
+                for cancellation in workers.values()
+            ]
+        for future in waiter_snapshot:
+            future.cancel()
+        for cancellation in cancellations:
+            cancellation.set()
+        try:
+            tasks = self._tasks - {asyncio.current_task()}
+            if tasks:
+                _, pending = await asyncio.wait(
+                    tasks, timeout=max(0, deadline - monotonic())
+                )
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.wait(pending, timeout=1)
+            with self._lock:
+                pending_workers = {
+                    worker for owned in self._workers.values() for worker in owned
+                }
+            if pending_workers:
+                await asyncio.wait(
+                    pending_workers, timeout=max(0, deadline - monotonic())
+                )
+        finally:
+            with self._lock:
+                self._subscriptions.clear()
+                self._subscription_stats.clear()
+                self._subscription_leases.clear()
+                self._persistent_subscriptions.clear()
+                self._owners.clear()
 
 
 class EventWorkerCapacityError(RuntimeError):

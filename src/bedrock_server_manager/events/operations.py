@@ -364,15 +364,15 @@ class OperationService:
                 )
                 raise
             finally:
-                handle.snapshot = handle.snapshot.model_copy(
-                    update={
-                        "status": status,
-                        "finished_at": time(),
-                        "outcome": handle.snapshot.outcome
-                        or ("completed" if status == "finished" else status),
-                    }
-                )
                 with self._lock:
+                    handle.snapshot = handle.snapshot.model_copy(
+                        update={
+                            "status": status,
+                            "finished_at": time(),
+                            "outcome": handle.snapshot.outcome
+                            or ("completed" if status == "finished" else status),
+                        }
+                    )
                     if len(sequence.records) == self.history_limit:
                         sequence.truncated = True
                     sequence.records.append(handle.snapshot)
@@ -381,9 +381,9 @@ class OperationService:
                     self._completed += 1
                 _frames.reset(token)
                 if not frames:
-                    sequence.active = False
-                    sequence.records.clear()
                     with self._lock:
+                        sequence.active = False
+                        sequence.records.clear()
                         self._active.pop(sequence.sequence_id, None)
                 logging.getLogger(__name__).debug(
                     "Operation %s finished: %s (%s)",
