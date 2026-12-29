@@ -10,6 +10,7 @@ import zipfile
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from uuid import uuid4
 
 import aiofiles
 import aiofiles.ospath
@@ -130,14 +131,15 @@ class ServerWorlds:
                         ):
                             if len(entries) == 1 and entries[0].is_dir():
                                 nested = entries[0]
-                                for item in nested.iterdir():
+                                temp_nested = staging / f".bsm-unwrap-{uuid4().hex}"
+                                nested.rename(temp_nested)
+                                for item in temp_nested.iterdir():
                                     shutil.move(str(item), staging)
-                                nested.rmdir()
+                                temp_nested.rmdir()
                         if not any(
-                            (
-                                (staging / name).is_file()
-                                for name in ("level.dat", "level.txt")
-                            )
+                            item.is_file()
+                            and item.name.lower() in ("level.dat", "level.txt")
+                            for item in staging.iterdir()
                         ):
                             raise zipfile.BadZipFile(
                                 "Archive contains no world metadata"

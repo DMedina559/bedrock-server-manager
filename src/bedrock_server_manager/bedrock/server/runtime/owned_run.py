@@ -288,6 +288,11 @@ class OwnedBDSRun:
             with contextlib.suppress(asyncio.QueueFull):
                 self._raw.put_nowait(None)
             if self.process.returncode is None and not self.stop_requested:
+                # Allow SIGCHLD / transport process_exited a brief window to arrive
+                # after stdout EOF on normal in-game /stop or crash exits.
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(self.process.wait(), timeout=0.5)
+            if self.process.returncode is None and not self.stop_requested:
                 self._fail("Output pipe closed while process remained alive.")
 
     def feed(self, data: bytes) -> None:

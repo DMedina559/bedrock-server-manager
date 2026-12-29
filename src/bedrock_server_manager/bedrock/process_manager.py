@@ -164,6 +164,8 @@ class BedrockProcessManager:
                 is_running = await server.is_running()
 
                 if not is_running:
+                    if server.process.has_pending_work:
+                        await server.process.drain()
                     return
 
                 try:

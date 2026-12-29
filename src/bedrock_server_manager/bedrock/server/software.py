@@ -82,7 +82,7 @@ async def _install_or_update(
                 target_version_specification,
             )
             return
-    if await server.is_running():
+    if await server.is_running(force_scan=True):
         logger.debug(
             "Server '%s' is running. Stopping before install/update.",
             server.server_name,
@@ -95,7 +95,7 @@ async def _install_or_update(
             raise ServerStopError(
                 f"Failed to stop server '{server.server_name}' before install/update: {e_stop}"
             ) from e_stop
-    if await server.is_running():
+    if await server.is_running(force_scan=True):
         raise ServerStopError(
             f"Server '{server.server_name}' is still running; cannot replace its files."
         )
@@ -139,6 +139,7 @@ async def _install_or_update(
         actual_version_downloaded = await downloader.full_server_setup(
             is_update_op_for_extraction
         )
+        await server.set_version(actual_version_downloaded)
         try:
             await set_filesystem_permissions(server)
         except PermissionsError:
@@ -154,7 +155,6 @@ async def _install_or_update(
             raise PermissionsError(
                 f"Unexpected error setting permissions for '{server.paths.server_dir}'."
             ) from e_perm
-        await server.set_version(actual_version_downloaded)
         await server.set_status_in_config(
             "UPDATED" if is_update_op_for_extraction else "INSTALLED"
         )

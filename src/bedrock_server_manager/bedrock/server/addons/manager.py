@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -720,16 +721,41 @@ class ServerAddons(_AddonArchiveMixin, _AddonRegistryMixin):
                 )
 
                 def _do_export():
-                    with zipfile.ZipFile(
-                        export_file_path, "w", zipfile.ZIP_DEFLATED
-                    ) as zipf:
-                        for root, _dirs, files in os.walk(pack_source_path):
-                            for file in files:
-                                file_path = os.path.join(root, file)
-                                archive_name = os.path.relpath(
-                                    file_path, pack_source_path
-                                )
-                                zipf.write(file_path, archive_name)
+                    import tempfile
+
+                    from ....foundation.io import replace_file
+
+                    fd, tmp_path = tempfile.mkstemp(
+                        prefix=".bsm-addon-export-", suffix=".tmp", dir=export_dir
+                    )
+                    os.close(fd)
+                    try:
+                        with zipfile.ZipFile(
+                            tmp_path, "w", zipfile.ZIP_DEFLATED
+                        ) as zipf:
+                            for root, dirs, files in os.walk(
+                                pack_source_path, followlinks=False
+                            ):
+                                dirs[:] = [
+                                    d
+                                    for d in dirs
+                                    if not os.path.islink(os.path.join(root, d))
+                                ]
+                                for file in files:
+                                    file_path = os.path.join(root, file)
+                                    if os.path.islink(file_path):
+                                        continue
+                                    archive_name = os.path.relpath(
+                                        file_path, pack_source_path
+                                    )
+                                    zipf.write(file_path, archive_name)
+                        with open(tmp_path, "r+b") as handle:
+                            os.fsync(handle.fileno())
+                        replace_file(tmp_path, export_file_path)
+                    except BaseException:
+                        with contextlib.suppress(OSError):
+                            os.unlink(tmp_path)
+                        raise
 
                 await run_in_thread(_do_export)
                 self.logger.info(
@@ -777,9 +803,11 @@ class ServerAddons(_AddonArchiveMixin, _AddonRegistryMixin):
             target_pack = next(
                 (p for p in physical_packs if p["uuid"] == pack_uuid), None
             )
+            world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
+            await self._remove_pack_from_world_json(world_json_path, pack_uuid)
             if not target_pack:
                 self.logger.warning(
-                    "Pack files for UUID '%s' not found. Attempting to clean activation JSON.",
+                    "Pack files for UUID '%s' not found. Cleaned activation JSON.",
                     pack_uuid,
                 )
             else:
@@ -795,5 +823,3 @@ class ServerAddons(_AddonArchiveMixin, _AddonRegistryMixin):
                     raise FileOperationError(
                         f"Failed to delete addon folder for '{pack_name}': {e}"
                     ) from e
-            world_json_path = os.path.join(world_dir, f"world_{pack_folder_name}.json")
-            await self._remove_pack_from_world_json(world_json_path, pack_uuid)

@@ -764,16 +764,27 @@ class BedrockDownloader:
                 io_workers = get_io_workers(self.settings)
 
                 def prepare(cancellation_event: threading.Event | None = None) -> None:
+                    def _is_preserved(filename: str) -> bool:
+                        normalized = filename.replace("\\", "/").lstrip("/")
+                        while normalized.startswith("./"):
+                            normalized = normalized[2:]
+                        folded = normalized.casefold()
+                        for item in self.PRESERVED_ITEMS_ON_UPDATE:
+                            target = item.replace("\\", "/").lstrip("/").casefold()
+                            if target.endswith("/"):
+                                if folded == target.rstrip("/") or folded.startswith(
+                                    target
+                                ):
+                                    return True
+                            elif folded == target or folded.startswith(target + "/"):
+                                return True
+                        return False
+
                     with zipfile.ZipFile(archive_path, "r") as archive:
                         members = [
                             member
                             for member in archive.infolist()
-                            if not is_update
-                            or not any(
-                                member.filename.replace("\\", "/") == item
-                                or member.filename.replace("\\", "/").startswith(item)
-                                for item in self.PRESERVED_ITEMS_ON_UPDATE
-                            )
+                            if not is_update or not _is_preserved(member.filename)
                         ]
                         extract_archive(
                             archive,

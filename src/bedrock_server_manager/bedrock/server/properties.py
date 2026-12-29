@@ -349,7 +349,10 @@ class ServerProperties:
                     "Property key cannot be empty and must be a string."
                 )
             if (
-                any(ord(c) < 32 or ord(c) == 127 for c in property_key)
+                any(
+                    ord(c) < 32 or ord(c) == 127 or c in ("\x85", "\u2028", "\u2029")
+                    for c in property_key
+                )
                 or "=" in property_key
                 or "#" in property_key
             ):
@@ -357,7 +360,12 @@ class ServerProperties:
                     f"Property key '{property_key}' contains invalid characters."
                 )
             str_value = str(property_value)
-            if any((ord(c) < 32 for c in str_value if c != "\t")):
+            if any(
+                (ord(c) < 32 and c != "\t")
+                or ord(c) == 127
+                or c in ("\x85", "\u2028", "\u2029")
+                for c in str_value
+            ):
                 raise UserInputError(
                     f"Property value for '{property_key}' contains invalid control characters."
                 )
