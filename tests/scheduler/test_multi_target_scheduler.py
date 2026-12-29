@@ -26,7 +26,11 @@ from bedrock_server_manager.models.scheduler import (
     SaveScheduleRequest,
 )
 from bedrock_server_manager.plugins.sdk.version import PLUGIN_API_VERSION
-from bedrock_server_manager.scheduler.planner import ExecutionPlanner
+from bedrock_server_manager.scheduler.planner import (
+    ExecutionPlanner,
+    build_idempotency_key,
+    build_target_key,
+)
 from bedrock_server_manager.scheduler.tasks import TaskDefinition
 from bedrock_server_manager.state.settings import ExecutionPolicy, ScheduledTask
 
@@ -686,4 +690,591 @@ def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
     assert inspector.has_table("schedule_runs")
     assert not inspector.has_table("execution_groups")
     assert not inspector.has_table("target_executions")
+    engine.dispose()
+
+
+def test_target_key_and_idempotency_key_prevent_type_and_delimiter_collisions():
+    k_int = build_target_key({"a": 1})
+    k_str = build_target_key({"a": "1"})
+    assert k_int != k_str
+
+    k_delim_1 = build_target_key({"a": "x|b:y"})
+    k_delim_2 = build_target_key({"a": "x", "b": "y"})
+    assert k_delim_1 != k_delim_2
+
+    idem_int = build_idempotency_key("slot-1", k_int, target_payload={"a": 1})
+    idem_str = build_idempotency_key("slot-1", k_str, target_payload={"a": "1"})
+    assert idem_int != idem_str
+    assert len(idem_int) <= 255
+
+
+@pytest.mark.asyncio
+async def test_shutdown_while_waiting_for_global_capacity_does_not_leak_lease(
+    app_context,
+):
+    await _register_servers(app_context, "cap-1", "cap-2")
+    service = app_context.scheduler
+    service.coordinator.set_concurrency_limit(1)
+
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def slow_task(server_name: str, options: dict):
+        if server_name == "cap-1":
+            first_started.set()
+            await release_first.wait()
+
+    service.tasks.register(
+        "test:cap_cancel",
+        slow_task,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="cap-sched",
+            configuration=ScheduledTask(
+                task="test:cap_cancel",
+                targets={"servers": ["cap-1", "cap-2"]},
+                execution=ExecutionPolicy(mode="parallel", max_concurrency=2),
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="cap-sched", action="run_now")
+    )
+    await service.tick_once()
+    await asyncio.wait_for(first_started.wait(), timeout=2.0)
+
+    # Active workers reject concurrency limit changes
+    with pytest.raises(RuntimeError, match="active"):
+        service.coordinator.set_concurrency_limit(2)
+
+    # Shutdown cancels both the running worker (cap-1) and the semaphore-queued worker (cap-2)
+    await service.coordinator.shutdown()
+
+    groups = await service.list_groups("cap-sched")
+    detail = await service.get_group(groups.groups[0].group_id)
+    by_key = {t.target_key: t.status for t in detail.targets}
+    assert by_key["servers:cap-1"] == "interrupted"
+    # cap-2 never acquired the global semaphore so it was never claimed as running
+    assert by_key["servers:cap-2"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_sequential_execution_waits_for_retrying_target_before_advancing(
+    app_context,
+):
+    await _register_servers(app_context, "seq-r1", "seq-r2")
+    service = app_context.scheduler
+    ran: list[str] = []
+
+    async def flaky_seq(server_name: str, options: dict):
+        ran.append(server_name)
+        if server_name == "seq-r1":
+            raise RuntimeError("transient boom")
+
+    service.tasks.register(
+        "test:seq_retry",
+        flaky_seq,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="seq-retry-sched",
+            configuration=ScheduledTask(
+                task="test:seq_retry",
+                targets={"servers": ["seq-r1", "seq-r2"]},
+                execution=ExecutionPolicy(mode="sequential", continue_on_failure=False),
+            ),
+        )
+    )
+
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    definition = service.tasks.get_task_definition("test:seq_retry")
+    assert definition is not None
+    rows = await service.configurations()
+    cfg = rows["seq-retry-sched"][0]
+    plan = service.planner.plan(
+        "seq-retry-sched",
+        cfg,
+        definition,
+        slot="schedule:seq-retry-sched:test:2026-12-28T12:00:00+00:00",
+        trigger_type="scheduled",
+        now=now,
+    )
+    await service.repository.create_execution_group(
+        "seq-retry-sched",
+        group_id=plan.group_id,
+        slot=plan.slot,
+        trigger_type=plan.trigger_type,
+        execution_mode=plan.execution_mode,
+        delay_seconds=plan.delay_seconds,
+        max_concurrency=plan.max_concurrency,
+        continue_on_failure=plan.continue_on_failure,
+        targets=[t.to_repo_dict() for t in plan.targets],
+        task_name=plan.task_name,
+        options_snapshot=plan.options_snapshot,
+        config_revision=plan.config_revision,
+    )
+
+    # First tick runs seq-r1, which fails and schedules next_retry_at in the future
+    await service.tick_once(now=now)
+    await _drain(service)
+    assert ran == ["seq-r1"]
+
+    # Second tick before next_retry_at must NOT advance to seq-r2
+    await service.tick_once(now=now + timedelta(seconds=5))
+    await _drain(service)
+    assert ran == ["seq-r1"]
+
+    # next_wakeup_delay should wait for seq-r1's next_retry_at rather than returning 0
+    active = await service.repository.list_active_groups()
+    delay = service.coordinator.next_wakeup_delay(
+        active,
+        now + timedelta(seconds=5),
+        schedule_configs={"seq-retry-sched": cfg},
+    )
+    assert delay is not None and delay > 10.0
+
+
+@pytest.mark.asyncio
+async def test_immutable_group_snapshots_and_active_group_target_edit_guard(
+    app_context,
+):
+    await _register_servers(app_context, "snap-1", "snap-2")
+    service = app_context.scheduler
+    observed_options: list[dict] = []
+    fail_once = {"flag": True}
+
+    from pydantic import BaseModel
+
+    class SnapOptions(BaseModel):
+        tag: str = "v1"
+
+    async def snap_task(server_name: str, options: dict):
+        observed_options.append({"server": server_name, "tag": options.get("tag")})
+        if server_name == "snap-2" and fail_once["flag"]:
+            fail_once["flag"] = False
+            raise RuntimeError("fail once on snap-2")
+
+    service.tasks.register(
+        "test:snap_task",
+        snap_task,
+        options_model=SnapOptions,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="snap-sched",
+            configuration=ScheduledTask(
+                task="test:snap_task",
+                targets={"servers": ["snap-1", "snap-2"]},
+                options={"tag": "v1"},
+                execution=ExecutionPolicy(mode="sequential"),
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="snap-sched", action="run_now")
+    )
+
+    # Persisted active group blocks target edits even before any worker is launched
+    with pytest.raises(UserInputError, match="active schedule run"):
+        await service.save(
+            SaveScheduleRequest(
+                schedule_id="snap-sched",
+                configuration=ScheduledTask(
+                    task="test:snap_task",
+                    targets={"servers": ["snap-1"]},
+                    options={"tag": "v2"},
+                    execution=ExecutionPolicy(mode="sequential"),
+                ),
+            )
+        )
+
+    # Edit options to v2 while group is pending/active (targets unchanged)
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="snap-sched",
+            configuration=ScheduledTask(
+                task="test:snap_task",
+                targets={"servers": ["snap-1", "snap-2"]},
+                options={"tag": "v2"},
+                execution=ExecutionPolicy(mode="sequential"),
+            ),
+        )
+    )
+
+    # Run snap-1 then snap-2 (which fails once), then retry group — all must see original "v1"!
+    await service.tick_once()
+    await _drain(service)
+    await service.tick_once()
+    await _drain(service)
+
+    groups = await service.list_groups("snap-sched")
+    gid = groups.groups[0].group_id
+    detail = await service.get_group(gid)
+    assert detail.status == "partial"
+    assert detail.options_snapshot == {"tag": "v1"}
+
+    await service.retry_group(gid)
+    await service.tick_once()
+    await _drain(service)
+
+    assert all(entry["tag"] == "v1" for entry in observed_options)
+
+
+@pytest.mark.asyncio
+async def test_batch_mode_uses_persisted_target_payload_on_retry(app_context):
+    await _register_servers(app_context, "b-1", "b-2")
+    service = app_context.scheduler
+    seen_batches: list[dict] = []
+    fail_once = {"flag": True}
+
+    async def batch_task(targets: dict, options: dict):
+        seen_batches.append(dict(targets))
+        if fail_once["flag"]:
+            fail_once["flag"] = False
+            raise RuntimeError("first batch attempt failed")
+
+    service.tasks.register(
+        "test:batch_snap",
+        batch_task,
+        target_model=ServerTargetModel,
+        fan_out=False,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="batch-sched",
+            configuration=ScheduledTask(
+                task="test:batch_snap",
+                targets={"servers": ["b-1", "b-2"]},
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="batch-sched", action="run_now")
+    )
+    await service.tick_once()
+    await _drain(service)
+
+    groups = await service.list_groups("batch-sched")
+    gid = groups.groups[0].group_id
+
+    # Modify schedule targets to only b-1 after the failed batch group finished
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="batch-sched",
+            configuration=ScheduledTask(
+                task="test:batch_snap",
+                targets={"servers": ["b-1"]},
+            ),
+        )
+    )
+
+    # Retrying the historical group must still deliver its original persisted targets ["b-1", "b-2"]
+    await service.retry_group(gid)
+    await service.tick_once()
+    await _drain(service)
+
+    assert seen_batches == [
+        {"servers": ["b-1", "b-2"]},
+        {"servers": ["b-1", "b-2"]},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_transient_target_resolver_error_is_retriable(app_context):
+    service = app_context.scheduler
+    attempts = {"count": 0}
+
+    class FlakyTargets(TargetModel):
+        items: list[str] = resource_ids_field("test:flaky", description="Items")
+
+    async def enum_items(_ctx):
+        return [TargetOption(id="item-1", label="Item 1")]
+
+    async def resolve_item(_ctx, item_id: str):
+        attempts["count"] += 1
+        if attempts["count"] == 2:
+            # 1st call is save() validation; 2nd call is execution -> transient outage
+            raise RuntimeError("temporary upstream outage")
+        return item_id
+
+    async def run_item(target: dict, options: dict):
+        return None
+
+    service.targets.register("test:flaky", enum_items, resolve_fn=resolve_item)
+    service.tasks.register(
+        "test:flaky_task",
+        run_item,
+        target_model=FlakyTargets,
+        requires_server_lock=False,
+    )
+
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="flaky-sched",
+            configuration=ScheduledTask(
+                task="test:flaky_task",
+                targets={"items": ["item-1"]},
+            ),
+        )
+    )
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    definition = service.tasks.get_task_definition("test:flaky_task")
+    assert definition is not None
+    rows = await service.configurations()
+    cfg = rows["flaky-sched"][0]
+    plan = service.planner.plan(
+        "flaky-sched",
+        cfg,
+        definition,
+        slot="schedule:flaky-sched:test:2026-12-28T12:00:00+00:00",
+        trigger_type="scheduled",
+        now=now,
+    )
+    await service.repository.create_execution_group(
+        "flaky-sched",
+        group_id=plan.group_id,
+        slot=plan.slot,
+        trigger_type=plan.trigger_type,
+        execution_mode=plan.execution_mode,
+        delay_seconds=plan.delay_seconds,
+        max_concurrency=plan.max_concurrency,
+        continue_on_failure=plan.continue_on_failure,
+        targets=[t.to_repo_dict() for t in plan.targets],
+        task_name=plan.task_name,
+        options_snapshot=plan.options_snapshot,
+        config_revision=plan.config_revision,
+    )
+    await service.tick_once(now=now)
+    await _drain(service)
+
+    detail = await service.get_group(plan.group_id)
+    assert detail.targets[0].status == "failed"
+    # Transient RuntimeError must schedule an automatic retry instead of permanent TargetNotFoundError
+    assert detail.targets[0].next_retry_at is not None
+
+
+@pytest.mark.asyncio
+async def test_execution_group_pause_resume_and_cancel_controls(
+    app_context, admin_auth_client
+):
+    await _register_servers(app_context, "ctrl-1", "ctrl-2", "ctrl-3")
+    service = app_context.scheduler
+    await service.shutdown()
+    started_two = asyncio.Event()
+    release_two = asyncio.Event()
+    executed: list[str] = []
+
+    async def controlled_task(server_name: str, options: dict):
+        executed.append(server_name)
+        if server_name == "ctrl-2":
+            started_two.set()
+            await release_two.wait()
+
+    service.tasks.register(
+        "test:ctrl_group",
+        controlled_task,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="ctrl-group-sched",
+            configuration=ScheduledTask(
+                task="test:ctrl_group",
+                targets={"servers": ["ctrl-1", "ctrl-2", "ctrl-3"]},
+                execution=ExecutionPolicy(mode="sequential"),
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="ctrl-group-sched", action="run_now")
+    )
+    groups = await service.list_groups("ctrl-group-sched")
+    gid = groups.groups[0].group_id
+
+    # Pause before dispatch via HTTP endpoint
+    pause_resp = await admin_auth_client.post(
+        f"/api/v1/scheduler/groups/{gid}/action", json={"action": "pause"}
+    )
+    assert pause_resp.status_code == 200
+    assert pause_resp.json()["status"] == "paused"
+
+    # Tick while paused does not dispatch anything
+    await service.tick_once()
+    await _drain(service)
+    assert executed == []
+
+    # Resume via HTTP endpoint -> ctrl-1 runs
+    resume_resp = await admin_auth_client.post(
+        f"/api/v1/scheduler/groups/{gid}/action", json={"action": "resume"}
+    )
+    assert resume_resp.status_code == 200
+    assert resume_resp.json()["status"] == "pending"
+
+    await service.tick_once()
+    await _drain(service)
+    assert executed == ["ctrl-1"]
+
+    # Launch ctrl-2 (blocks) and cancel the group mid-flight
+    await service.tick_once()
+    await asyncio.wait_for(started_two.wait(), timeout=2.0)
+
+    cancel_resp = await admin_auth_client.post(
+        f"/api/v1/scheduler/groups/{gid}/action", json={"action": "cancel"}
+    )
+    assert cancel_resp.status_code == 200
+    await _drain(service)
+
+    detail = await service.get_group(gid)
+    assert detail.status == "cancelled"
+    by_key = {t.target_key: t.status for t in detail.targets}
+    assert by_key == {
+        "servers:ctrl-1": "completed",
+        "servers:ctrl-2": "cancelled",
+        "servers:ctrl-3": "cancelled",
+    }
+
+    # Cancelled groups can be retried in-place (completed ctrl-1 stays completed)
+    release_two.set()
+    retried = await service.retry_group(gid)
+    assert retried.status in ("pending", "running")
+    by_key_after = {t.target_key: t.status for t in retried.targets}
+    assert by_key_after == {
+        "servers:ctrl-1": "completed",
+        "servers:ctrl-2": "pending",
+        "servers:ctrl-3": "pending",
+    }
+
+
+@pytest.mark.asyncio
+async def test_legacy_plugin_scheduled_task_infers_server_target_model(app_context):
+    await _register_servers(app_context, "legacy-srv")
+    service = app_context.scheduler
+    called_with: list[str] = []
+
+    class LegacyPlugin(PluginBase):
+        version = "1.0.0"
+
+        @scheduled_task("legacy_srv_job")
+        async def legacy_srv_job(self, server_name: str, options: dict):
+            called_with.append(server_name)
+
+        @scheduled_task("explicit_global", target_model=None)
+        async def explicit_global(
+            self, server_name: str = "", options: dict | None = None
+        ):
+            return None
+
+    import logging
+
+    plugin = LegacyPlugin("legacy_plug", app_context.api, logging.getLogger("test"))
+    bus = app_context.events
+    gen = bus.owner_generation("plugin:legacy_plug")
+
+    for method in (plugin.legacy_srv_job, plugin.explicit_global):
+        for task_cfg in getattr(method, "_scheduled_task_configs", ()):
+            reg_kwargs = {
+                "owner": "plugin:legacy_plug",
+                "generation": gen,
+            }
+            if task_cfg.get("target_model_explicit", True):
+                reg_kwargs["target_model"] = task_cfg.get("target_model")
+            service.tasks.register(task_cfg["name"], method, **reg_kwargs)
+
+    legacy_def = service.tasks.get_task_definition("legacy_plug:legacy_srv_job")
+    assert legacy_def is not None
+    assert legacy_def.target_model is ServerTargetModel
+
+    global_def = service.tasks.get_task_definition("legacy_plug:explicit_global")
+    assert global_def is not None
+    assert global_def.target_model is None
+
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="legacy-plug-sched",
+            configuration=ScheduledTask(
+                task="legacy_plug:legacy_srv_job",
+                targets={"servers": ["legacy-srv"]},
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="legacy-plug-sched", action="run_now")
+    )
+    await service.tick_once()
+    await _drain(service)
+    assert called_with == ["legacy-srv"]
+
+
+def test_alembic_migration_preserves_completed_slot_identity(tmp_path):
+    import json
+
+    from bedrock_server_manager.scheduler.engine import signature
+
+    db_file = tmp_path / "slot_migration.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config("src/bedrock_server_manager/db/alembic.ini")
+    cfg.set_main_option("script_location", "src/bedrock_server_manager/db/migrations")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "g83c712e49a0")
+    old_cfg = {
+        "task": "backup:create",
+        "server_name": "survival",
+        "enabled": True,
+        "time": "03:00",
+        "timezone": "UTC",
+        "weekdays": [0, 1, 2, 3, 4, 5, 6],
+        "catch_up": True,
+        "stagger_minutes": 0,
+        "options": {},
+    }
+    old_sig = signature(old_cfg)
+    old_slot = f"schedule:daily-slot:{old_sig}:2026-12-28T03:00:00+00:00"
+    old_state = {
+        "status": "completed",
+        "slot": old_slot,
+        "last_planned_slot": old_slot,
+        "completed_slots": [old_slot],
+    }
+
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO schedules (schedule_id, configuration, state) VALUES (:id, :cfg, :st)"
+            ),
+            {
+                "id": "daily-slot",
+                "cfg": json.dumps(old_cfg),
+                "st": json.dumps(old_state),
+            },
+        )
+
+    command.upgrade(cfg, "head")
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            sa.text(
+                "SELECT configuration, state FROM schedules WHERE schedule_id = 'daily-slot'"
+            )
+        ).fetchone()
+        assert row is not None
+        new_cfg = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+        new_state = json.loads(row[1]) if isinstance(row[1], str) else row[1]
+
+    new_sig = signature(new_cfg)
+    expected_slot = f"schedule:daily-slot:{new_sig}:2026-12-28T03:00:00+00:00"
+    assert new_state["slot"] == expected_slot
+    assert new_state["last_planned_slot"] == expected_slot
+    assert expected_slot in new_state["completed_slots"]
     engine.dispose()
