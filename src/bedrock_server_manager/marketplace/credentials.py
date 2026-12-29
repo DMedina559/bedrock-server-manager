@@ -169,7 +169,7 @@ def read_credential_journals(config_dir: str) -> dict[str, CredentialMutation]:
             if mutation.next_exists and mutation.next_revision is None:
                 raise ValueError
             result[source_id] = mutation
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, UserInputError):
             raise ConfigurationError(
                 "Invalid marketplace credential transaction journal."
             ) from None

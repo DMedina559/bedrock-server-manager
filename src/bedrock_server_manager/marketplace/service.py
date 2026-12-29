@@ -782,7 +782,8 @@ class MarketplaceService:
 
     async def delete_source(self, source_id: str) -> None:
         """Delete a configured marketplace source and its stored credentials."""
-        async with self._source_lock(source_id):
+        lock = self._source_lock(source_id)
+        async with lock:
             await self.recover_credentials()
 
             async def persist() -> None:
@@ -801,6 +802,8 @@ class MarketplaceService:
                     await repo.delete_source(session, source_id)
 
             await _finish_source_mutation(persist())
+        if self._source_locks.get(source_id) is lock and not lock.locked():
+            self._source_locks.pop(source_id, None)
 
     def _is_cache_fresh(self, source: "MarketplaceSource") -> bool:
         synced = _as_utc(source.last_synced_at)
@@ -926,17 +929,18 @@ class MarketplaceService:
                 source["source_type"],
                 allow_insecure=bool(source.get("allow_insecure", False)),
             ):
-                async with self.app_context.storage.write_lock:
-                    async with self.app_context.storage.transaction() as session:
-                        await self.app_context.storage.marketplace_repo.save_sync_state(
-                            session,
-                            source["id"],
-                            etag=None,
-                            cached_catalog=None,
-                            last_synced_at=None,
-                            last_error=internet_error,
-                            update_etag=False,
-                        )
+                async with self._source_lock(source["id"]):
+                    async with self.app_context.storage.write_lock:
+                        async with self.app_context.storage.transaction() as session:
+                            await self.app_context.storage.marketplace_repo.save_sync_state(
+                                session,
+                                source["id"],
+                                etag=None,
+                                cached_catalog=None,
+                                last_synced_at=None,
+                                last_error=internet_error,
+                                update_etag=False,
+                            )
                 try:
                     return await self.get_source(source["id"])
                 except ResourceNotFoundError:
@@ -1034,19 +1038,20 @@ class MarketplaceService:
                         src.source_type,
                         allow_insecure=bool(getattr(src, "allow_insecure", False)),
                     ):
-                        async with self.app_context.storage.write_lock:
-                            async with (
-                                self.app_context.storage.transaction() as session
-                            ):
-                                await self.app_context.storage.marketplace_repo.save_sync_state(
-                                    session,
-                                    src.id,
-                                    etag=None,
-                                    cached_catalog=None,
-                                    last_synced_at=None,
-                                    last_error=internet_error,
-                                    update_etag=False,
-                                )
+                        async with self._source_lock(src.id):
+                            async with self.app_context.storage.write_lock:
+                                async with (
+                                    self.app_context.storage.transaction() as session
+                                ):
+                                    await self.app_context.storage.marketplace_repo.save_sync_state(
+                                        session,
+                                        src.id,
+                                        etag=None,
+                                        cached_catalog=None,
+                                        last_synced_at=None,
+                                        last_error=internet_error,
+                                        update_etag=False,
+                                    )
                         return
                     async with semaphore:
                         try:
@@ -1097,6 +1102,7 @@ class MarketplaceService:
             if theme_handler is not None
             else {}
         )
+        custom_installed_by_kind: dict[str, Any] = {}
         search_lower = search.strip().lower() if search and search.strip() else None
 
         items: list[dict[str, Any]] = []
@@ -1169,11 +1175,13 @@ class MarketplaceService:
                         else entry.plugin_id
                     )
                     handler = self._artifact_handlers.get(entry.kind)
-                    installed_map = (
-                        await handler.list_installed(self.app_context)
-                        if handler is not None
-                        else {}
-                    )
+                    if entry.kind not in custom_installed_by_kind:
+                        custom_installed_by_kind[entry.kind] = (
+                            await handler.list_installed(self.app_context)
+                            if handler is not None
+                            else {}
+                        )
+                    installed_map = custom_installed_by_kind[entry.kind]
                     if isinstance(installed_map, dict):
                         installed_cfg = installed_map.get(resolved_item_id)
                         is_installed = installed_cfg is not None
@@ -1514,67 +1522,75 @@ class MarketplaceService:
                 }
 
             if target_entry.kind not in {"plugin", "theme"}:
-                custom_result = await self.install_artifact(
-                    target_entry.kind,
-                    item_id=target_entry.plugin_id,
-                    artifact_path=artifact.path,
-                    filename=artifact.filename,
-                    overwrite=overwrite,
-                    max_bytes=max_bytes,
-                )
-                if isinstance(custom_result, dict):
-                    result_payload = dict(custom_result)
-                    installed_id = str(
-                        custom_result.get("item_id")
-                        or custom_result.get("plugin_name")
-                        or target_entry.plugin_id
+                handler = self.get_handler(target_entry.kind)
+                if handler is None:
+                    raise OperationConflictError(
+                        f"No artifact handler is registered for kind '{target_entry.kind}'."
                     )
-                elif hasattr(custom_result, "model_dump"):
-                    result_payload = custom_result.model_dump(mode="json")
-                    installed_id = str(
-                        result_payload.get("item_id")
-                        or result_payload.get("plugin_name")
-                        or target_entry.plugin_id
+                handler.validate_id(target_entry.plugin_id)
+                async with self._handler_lock(target_entry.kind):
+                    custom_result = await handler.install(
+                        host=self.app_context,
+                        artifact_path=artifact.path,
+                        filename=artifact.filename,
+                        overwrite=overwrite,
+                        max_bytes=max_bytes,
                     )
-                elif isinstance(custom_result, str) and custom_result.strip():
-                    result_payload = {"item_id": custom_result.strip()}
-                    installed_id = custom_result.strip()
-                else:
-                    result_payload = {}
-                    installed_id = str(
-                        getattr(custom_result, "item_id", None)
-                        or getattr(custom_result, "plugin_name", None)
-                        or target_entry.plugin_id
-                    )
-                recorded_source_name = source_snapshot.name
-                async with self.app_context.storage.write_lock:
-                    async with self.app_context.storage.transaction() as session:
-                        repo = self.app_context.storage.marketplace_repo
-                        current_source = await repo.get_source(
-                            session, source_snapshot.id
+                    if isinstance(custom_result, dict):
+                        result_payload = dict(custom_result)
+                        installed_id = str(
+                            custom_result.get("item_id")
+                            or custom_result.get("plugin_name")
+                            or target_entry.plugin_id
                         )
-                        if _source_matches_snapshot(current_source, source_snapshot):
-                            assert current_source is not None
-                            recorded_source_name = current_source.name
-                            await repo.upsert_installation(
-                                session,
-                                plugin_name=self._installation_record_key(
-                                    target_entry.kind, installed_id
-                                ),
-                                source_id=source_snapshot.id,
-                                source_name=recorded_source_name,
-                                source_plugin_id=target_entry.plugin_id,
-                                installed_version=target_entry.version,
-                                installed_ref=artifact.resolved_ref,
-                                sha256=artifact.sha256,
+                    elif hasattr(custom_result, "model_dump"):
+                        result_payload = custom_result.model_dump(mode="json")
+                        installed_id = str(
+                            result_payload.get("item_id")
+                            or result_payload.get("plugin_name")
+                            or target_entry.plugin_id
+                        )
+                    elif isinstance(custom_result, str) and custom_result.strip():
+                        result_payload = {"item_id": custom_result.strip()}
+                        installed_id = custom_result.strip()
+                    else:
+                        result_payload = {}
+                        installed_id = str(
+                            getattr(custom_result, "item_id", None)
+                            or getattr(custom_result, "plugin_name", None)
+                            or target_entry.plugin_id
+                        )
+                    recorded_source_name = source_snapshot.name
+                    async with self.app_context.storage.write_lock:
+                        async with self.app_context.storage.transaction() as session:
+                            repo = self.app_context.storage.marketplace_repo
+                            current_source = await repo.get_source(
+                                session, source_snapshot.id
                             )
-                        else:
-                            await repo.delete_installation(
-                                session,
-                                self._installation_record_key(
-                                    target_entry.kind, installed_id
-                                ),
-                            )
+                            if _source_matches_snapshot(
+                                current_source, source_snapshot
+                            ):
+                                assert current_source is not None
+                                recorded_source_name = current_source.name
+                                await repo.upsert_installation(
+                                    session,
+                                    plugin_name=self._installation_record_key(
+                                        target_entry.kind, installed_id
+                                    ),
+                                    source_id=source_snapshot.id,
+                                    source_name=recorded_source_name,
+                                    source_plugin_id=target_entry.plugin_id,
+                                    installed_version=target_entry.version,
+                                    installed_ref=artifact.resolved_ref,
+                                    sha256=artifact.sha256,
+                                )
+                            else:
+                                await repo.delete_installation(
+                                    session,
+                                    self._installation_record_key(
+                                        target_entry.kind, installed_id
+                                    ),
+                                )
                 return {
                     **result_payload,
                     "status": "success",

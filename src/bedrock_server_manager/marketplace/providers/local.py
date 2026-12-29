@@ -653,8 +653,12 @@ class LocalSourceProvider(MarketplaceSourceProvider):
         etag: str | None = None,
     ) -> SourceFetchResult:
         del token, etag
-        root = validate_local_directory(source.location)
-        entries = await run_in_thread(_scan_local_source, root, source.mode)
+
+        def _fetch() -> list[CatalogPluginEntry]:
+            root = validate_local_directory(source.location)
+            return _scan_local_source(root, source.mode)
+
+        entries = await run_in_thread(_fetch)
         return SourceFetchResult(entries=entries, etag=None, not_modified=False)
 
     async def download_artifact(
@@ -667,11 +671,11 @@ class LocalSourceProvider(MarketplaceSourceProvider):
         max_bytes: int | None = None,
     ) -> DownloadedArtifact:
         del token
-        root = validate_local_directory(source.location)
-        resolved = _resolve_safe_path(root, entry.artifact)
         item_id = validate_item_id(entry.plugin_id, entry.kind)
 
         def _stage() -> DownloadedArtifact:
+            root = validate_local_directory(source.location)
+            resolved = _resolve_safe_path(root, entry.artifact)
             if resolved.is_dir():
                 if entry.kind == "theme":
                     raise UserInputError(
