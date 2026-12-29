@@ -69,3 +69,4 @@ def test_classify_failure_maps_permission_error_to_403():
     info = classify_failure(PermissionError("denied"))
     assert info.error.code == "forbidden"
     assert info.status_code == 403
+    assert info.expected is False

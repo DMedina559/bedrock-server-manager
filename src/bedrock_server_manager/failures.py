@@ -178,7 +178,8 @@ def classify_failure(error: Exception) -> ClassifiedFailure:
             )
             return ClassifiedFailure(
                 status_code=status,
-                expected=status < 500 and not isinstance(error, AppFileNotFoundError),
+                expected=status < 500
+                and not isinstance(error, (AppFileNotFoundError, PermissionError)),
                 error=FailureInfo.model_validate(
                     {"code": code, "message": message, "details": details}
                 ),
