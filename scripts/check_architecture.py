@@ -314,6 +314,16 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.scheduler.tasks",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.services",
+        ),
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.scheduler.runner",
         layer="engine",
         forbid_prefixes=(
@@ -331,6 +341,7 @@ RULES: tuple[BoundaryRule, ...] = (
         module=f"{PACKAGE_NAME}.marketplace.protocols",
         layer="leaf",
         allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.db.models",),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.marketplace",
