@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import tempfile
+import weakref
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
@@ -30,7 +31,17 @@ class PlayerNameHistoryStore:
 
     def __init__(self, data_dir: str) -> None:
         self._path = os.path.join(data_dir, NAME_HISTORY_FILENAME)
-        self._lock = asyncio.Lock()
+        self._locks: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, asyncio.Lock
+        ] = weakref.WeakKeyDictionary()
+
+    def _get_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[loop] = lock
+        return lock
 
     @property
     def path(self) -> str:
@@ -96,7 +107,16 @@ class PlayerNameHistoryStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_path, self._path)
-        except Exception:
+            if os.name != "nt" and parent:
+                try:
+                    dir_fd = os.open(parent, os.O_RDONLY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except OSError:
+                    pass
+        except BaseException:
             try:
                 os.unlink(tmp_path)
             except OSError:
@@ -130,7 +150,7 @@ class PlayerNameHistoryStore:
         if not pending:
             return
 
-        async with self._lock:
+        async with self._get_lock():
 
             def _apply() -> None:
                 data = self._read_sync()
@@ -171,6 +191,6 @@ class PlayerNameHistoryStore:
         clean_xuid = (xuid or "").strip()
         if not clean_xuid:
             return []
-        async with self._lock:
+        async with self._get_lock():
             data = await run_in_thread(self._read_sync)
             return list(data.get(clean_xuid, []))

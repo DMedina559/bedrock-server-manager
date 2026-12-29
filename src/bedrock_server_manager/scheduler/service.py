@@ -6,8 +6,8 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable
-from contextlib import AbstractAsyncContextManager, nullcontext
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import AbstractAsyncContextManager, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
@@ -226,7 +226,7 @@ class Scheduler:
                 continue
             try:
                 available_ids = {
-                    opt.id for opt in await adapter.enumerate(self.context)
+                    opt.id for opt in await self.targets.enumerate(resource_type)
                 }
             except Exception:
                 missing.append(f"{resource_type}:<enumeration failed>")
@@ -266,8 +266,35 @@ class Scheduler:
                             units = self.planner.expand_units(
                                 definition, config.get("targets")
                             )
-                            if len(missing_targets) >= len(units):
-                                available = False
+                            missing = set(missing_targets)
+                            if "<missing targets>" in missing:
+                                raise ValueError("Target selection is missing")
+                            resources = definition.target_resources()
+
+                            def unit_available(unit: dict[str, Any] | None) -> bool:
+                                if unit is None:
+                                    return False
+                                for field, resource in resources.items():
+                                    selected = unit.get(field)
+                                    if selected is None:
+                                        continue
+                                    ids = (
+                                        selected
+                                        if isinstance(selected, list)
+                                        else [selected]
+                                    )
+                                    if (
+                                        f"{resource}:<adapter unavailable>" in missing
+                                        or f"{resource}:<enumeration failed>" in missing
+                                        or any(
+                                            f"{resource}:{item}" in missing
+                                            for item in ids
+                                        )
+                                    ):
+                                        return False
+                                return True
+
+                            available = any(unit_available(unit) for _, unit in units)
                         except Exception:
                             available = False
                 except Exception as error:
@@ -363,7 +390,7 @@ class Scheduler:
                     )
                 for target_id in selected:
                     try:
-                        await adapter.resolve(self.context, str(target_id))
+                        await self.targets.resolve(resource_type, str(target_id))
                     except Exception as error:
                         raise UserInputError(
                             f"Unknown target '{target_id}' for resource '{resource_type}'"
@@ -579,7 +606,7 @@ class Scheduler:
         adapter = self.targets.get(resource_type)
         if adapter is None:
             raise UserInputError(f"Unknown target resource type '{resource_type}'")
-        options: list[TargetOption] = await adapter.enumerate(self.context)
+        options: list[TargetOption] = await self.targets.enumerate(resource_type)
         return ListTargetOptionsResponse(
             resource_type=adapter.resource_type,
             label=adapter.label,
@@ -587,7 +614,47 @@ class Scheduler:
             options=options,
         )
 
+    @contextmanager
+    def _owned_task(self, definition: TaskDefinition) -> Iterator[None]:
+        manager = self.context._plugin_manager if self.context is not None else None
+        current = asyncio.current_task()
+        plugin_name = definition.owner.removeprefix("plugin:")
+        if definition.owner.startswith("plugin:") and self.context is not None:
+            self.context.events.check_owner(definition.owner, definition.generation)
+            if manager and not manager.accepts_owned_work(plugin_name):
+                raise RuntimeError("Scheduled task owner is unloading")
+        plugin_tasks = (
+            manager.plugin_tasks.setdefault(plugin_name, [])
+            if manager and definition.owner.startswith("plugin:")
+            else []
+        )
+        added = current is not None and current not in plugin_tasks
+        if added and current is not None:
+            plugin_tasks.append(current)
+        try:
+            yield
+        finally:
+            if added and current in plugin_tasks:
+                plugin_tasks.remove(current)
+
     async def _execute_target_unit(
+        self,
+        group: dict[str, Any],
+        target_exec: dict[str, Any],
+        config: dict[str, Any],
+        definition: TaskDefinition,
+    ) -> None:
+        with self._owned_task(definition):
+            async with (
+                asyncio.timeout(definition.timeout_seconds)
+                if definition.timeout_seconds is not None
+                else nullcontext()
+            ):
+                await self._execute_target_unit_inner(
+                    group, target_exec, config, definition
+                )
+
+    async def _execute_target_unit_inner(
         self,
         group: dict[str, Any],
         target_exec: dict[str, Any],
@@ -643,6 +710,14 @@ class Scheduler:
                                 f"Target '{tid}' ({resource_type}) not found"
                             ) from exc
 
+        if definition.owner.startswith("plugin:") and self.context is not None:
+            self.context.events.check_owner(definition.owner, definition.generation)
+            manager = self.context._plugin_manager
+            if manager and not manager.accepts_owned_work(
+                definition.owner.removeprefix("plugin:")
+            ):
+                raise RuntimeError("Scheduled task owner is unloading")
+
         # Reconcile on retry/recovery before re-executing external side effects.
         if (
             definition.reconcile_handler is not None
@@ -683,18 +758,6 @@ class Scheduler:
             "correlation_id": current_correlation_id(),
         }
 
-        manager = self.context._plugin_manager if self.context is not None else None
-        current = asyncio.current_task()
-        plugin_tasks = (
-            manager.plugin_tasks.setdefault(
-                definition.owner.removeprefix("plugin:"), []
-            )
-            if manager and definition.owner.startswith("plugin:")
-            else []
-        )
-        if current is not None and definition.owner.startswith("plugin:"):
-            plugin_tasks.append(current)
-
         op_scope = (
             self.context.events.operations.scope(
                 "scheduler.run", server_name=server_name
@@ -702,77 +765,68 @@ class Scheduler:
             if self.context is not None
             else nullcontext()
         )
-        try:
-            with op_scope as operation:
-                try:
-                    lock_cm: Any = nullcontext()
-                    if definition.manage_server_lock and server_name is not None:
-                        if self._lock_provider is not None:
-                            lock_cm = self._lock_provider(server_name)
-                        elif resolved_server is not None and hasattr(
-                            resolved_server, "operation_lock"
-                        ):
-                            lock_cm = resolved_server.operation_lock
-                        else:
-                            raise RuntimeError(
-                                f"Scheduled task '{task_name}' requires an operation lock, "
-                                f"but server '{server_name}' does not provide one."
-                            )
-
-                    async with (
-                        asyncio.timeout(definition.timeout_seconds)
-                        if definition.timeout_seconds is not None
-                        else nullcontext()
+        with op_scope as operation:
+            try:
+                lock_cm: Any = nullcontext()
+                if definition.manage_server_lock and server_name is not None:
+                    if self._lock_provider is not None:
+                        lock_cm = self._lock_provider(server_name)
+                    elif resolved_server is not None and hasattr(
+                        resolved_server, "operation_lock"
                     ):
-                        async with lock_cm:
-                            if self._task_executor is not None:
-                                unit_arg: Any = (
-                                    server_name
-                                    if server_name is not None
-                                    and isinstance(target_payload, dict)
-                                    and len(target_payload) == 1
-                                    else target_payload
-                                )
-                                await self._task_executor.execute(
-                                    task_name,
-                                    unit_arg,
-                                    options=options,
-                                    execution_context=execution_context,
-                                )
-                            else:
-                                kwargs = build_handler_kwargs(
-                                    definition,
-                                    target_payload=target_payload,
-                                    raw_targets=config.get("targets"),
-                                    server_name=server_name,
-                                    options=options,
-                                    execution_context=execution_context,
-                                )
-                                await definition.handler(**kwargs)
-                except BaseException as exc:
-                    failure = exc
-                    raise
-                finally:
-                    if (
-                        self.context is not None
-                        and getattr(self.context, "_diagnostics", None) is not None
-                    ):
-                        self.context._diagnostics.record(
-                            "scheduler",
-                            task_name,
-                            started=started,
-                            error=failure,
-                            correlation_id=current_correlation_id(),
-                            operation_id=(
-                                operation.snapshot.operation_id
-                                if operation is not None
-                                else None
-                            ),
-                            owner=definition.owner,
+                        lock_cm = resolved_server.operation_lock
+                    else:
+                        raise RuntimeError(
+                            f"Scheduled task '{task_name}' requires an operation lock, "
+                            f"but server '{server_name}' does not provide one."
                         )
-        finally:
-            if current in plugin_tasks:
-                plugin_tasks.remove(current)
+
+                async with lock_cm:
+                    if self._task_executor is not None:
+                        unit_arg: Any = (
+                            server_name
+                            if server_name is not None
+                            and isinstance(target_payload, dict)
+                            and len(target_payload) == 1
+                            else target_payload
+                        )
+                        await self._task_executor.execute(
+                            task_name,
+                            unit_arg,
+                            options=options,
+                            execution_context=execution_context,
+                        )
+                    else:
+                        kwargs = build_handler_kwargs(
+                            definition,
+                            target_payload=target_payload,
+                            raw_targets=config.get("targets"),
+                            server_name=server_name,
+                            options=options,
+                            execution_context=execution_context,
+                        )
+                        await definition.handler(**kwargs)
+            except BaseException as exc:
+                failure = exc
+                raise
+            finally:
+                if (
+                    self.context is not None
+                    and getattr(self.context, "_diagnostics", None) is not None
+                ):
+                    self.context._diagnostics.record(
+                        "scheduler",
+                        task_name,
+                        started=started,
+                        error=failure,
+                        correlation_id=current_correlation_id(),
+                        operation_id=(
+                            operation.snapshot.operation_id
+                            if operation is not None
+                            else None
+                        ),
+                        owner=definition.owner,
+                    )
 
     async def _evaluate_due_schedules(
         self,
@@ -955,28 +1009,54 @@ class Scheduler:
             if entry is None:
                 continue
             config, _ = entry
-            definition = self.tasks.get_task_definition(config["task"])
+            group = await self.repository.get_execution_group(target_exec["group_id"])
+            if group is None:
+                continue
+            task_name = group.get("task_name") or config["task"]
+            definition = self.tasks.get_task_definition(task_name)
             if definition is None or definition.reconcile_handler is None:
                 continue
             server_name = self._extract_server_name(
                 target_exec.get("target_payload"), definition
             )
-            if not server_name:
-                continue
-            try:
-                server = await self.targets.resolve("servers", server_name)
-                if await definition.reconcile_handler(
-                    server, target_exec["idempotency_key"]
-                ):
-                    await self.repository.reconcile_target_execution(
-                        target_exec["execution_id"], finished_at=now_iso
-                    )
-            except Exception:
+
+            async def reconcile(
+                task: TaskDefinition, name: str | None, execution: dict[str, Any]
+            ) -> None:
+                with self._owned_task(task):
+                    async with (
+                        asyncio.timeout(task.timeout_seconds)
+                        if task.timeout_seconds is not None
+                        else nullcontext()
+                    ):
+                        server = (
+                            await self.targets.resolve("servers", name)
+                            if name
+                            else None
+                        )
+                        if (
+                            task.reconcile_handler is not None
+                            and await task.reconcile_handler(
+                                server, execution["idempotency_key"]
+                            )
+                        ):
+                            await self.repository.reconcile_target_execution(
+                                execution["execution_id"], finished_at=now_iso
+                            )
+
+            # Do not register the scheduler's long-lived loop as a plugin task:
+            # unloading the plugin must only cancel its current reconciliation.
+            result = await asyncio.gather(
+                reconcile(definition, server_name, target_exec),
+                return_exceptions=True,
+            )
+            if isinstance(result[0], BaseException):
+                error = result[0]
                 logger.warning(
                     "Startup reconciliation failed for target '%s' (%s)",
                     target_exec.get("target_key"),
                     target_exec.get("execution_id"),
-                    exc_info=True,
+                    exc_info=(type(error), error, error.__traceback__),
                 )
 
     async def _run_idle_maintenance(self) -> None:

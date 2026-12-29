@@ -328,3 +328,53 @@ def test_plugin_sdk_generic_base_runs_without_bsm(tmp_path: Path) -> None:
         asyncio.run(run_host())
         """,
     )
+
+
+def test_sync_hook_timeout_retains_plugin_until_worker_finishes(tmp_path: Path) -> None:
+    run_vendored(
+        tmp_path,
+        files=PLUGIN_SDK_FILES,
+        script=r"""
+        import asyncio
+        import threading
+        from vendored_app.plugins.host.generic_host import GenericPluginHost
+
+        class API:
+            release = threading.Event()
+            finished = threading.Event()
+
+        async def main():
+            folder = TMP_DIR / "plugins"
+            folder.mkdir()
+            (folder / "slow.py").write_text(
+                "from vendored_app.plugins.sdk.generic import GenericPluginBase\n"
+                "class Slow(GenericPluginBase):\n"
+                "    version = '1.0.0'\n"
+                "    def on_load(self):\n"
+                "        self.api.release.wait()\n"
+                "        self.api.finished.set()\n",
+                encoding="utf-8",
+            )
+            api = API()
+            host = GenericPluginHost(api_factory=lambda _: api, hook_timeout=0.05)
+            try:
+                await host.load_all([folder])
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("Expected a hook timeout")
+            assert host.pending_cleanup == ("slow",)
+            assert not api.finished.is_set()
+            api.release.set()
+            async with asyncio.timeout(2):
+                while not api.finished.is_set():
+                    await asyncio.sleep(0.01)
+                while any(not task.done() for task in host._hook_tasks.values()):
+                    await asyncio.sleep(0.01)
+            await host.unload_all()
+            assert not host.plugins
+            host.close()
+
+        asyncio.run(main())
+        """,
+    )

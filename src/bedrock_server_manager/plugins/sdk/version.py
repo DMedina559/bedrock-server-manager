@@ -114,6 +114,29 @@ class PluginApiCompatibility:
     )
 
 
+def validate_plugin_version(raw: object) -> str:
+    """Validate a plugin's ``version`` declaration using PEP 440 parsing.
+
+    :param raw: Raw ``version`` attribute declared on a plugin class.
+    :returns: Stripped valid PEP 440 version string.
+    :raises ValueError: If ``raw`` is missing, ``"N/A"``, or not a valid PEP 440 version.
+    """
+    if not isinstance(raw, str):
+        raise ValueError("Plugin 'version' must be a non-empty PEP 440 version string.")
+    text = raw.strip()
+    if not text or text == "N/A":
+        raise ValueError(
+            "Plugin must define a non-empty 'version' class attribute (not 'N/A')."
+        )
+    try:
+        Version(text)
+    except InvalidVersion as error:
+        raise ValueError(
+            f"Invalid plugin version '{raw}': must be a valid PEP 440 version (e.g. '1.0.0')."
+        ) from error
+    return text
+
+
 def parse_plugin_api_specifier(raw: str) -> SpecifierSet:
     """Parse a plugin API version declaration into a PEP 440 ``SpecifierSet``.
 

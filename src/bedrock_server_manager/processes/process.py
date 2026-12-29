@@ -215,18 +215,26 @@ async def write_pid_to_file(pid_file_path: str, pid: int):
         raise MissingArgumentError("PID must be a positive integer.")
 
     directory = os.path.dirname(pid_file_path)
-    if directory and not await aiofiles.ospath.exists(directory):
+
+    def _write_pid_atomic() -> None:
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temporary = pid_file_path + "." + uuid4().hex + ".tmp"
         try:
-            await aiofiles.os.makedirs(directory, exist_ok=True)
-            logger.debug("Created directory for PID file: %s", directory)
-        except OSError as e:
-            raise FileOperationError(
-                f"Failed to create directory '{directory}' for PID file: {e}"
-            ) from e
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(str(pid))
+                handle.flush()
+                os.fsync(handle.fileno())
+            replace_file(temporary, pid_file_path)
+        finally:
+            try:
+                os.remove(temporary)
+            except FileNotFoundError:
+                pass
 
     try:
-        async with aiofiles.open(pid_file_path, "w", encoding="utf-8") as f:
-            await f.write(str(pid))
+        await run_in_thread(_write_pid_atomic)
         logger.debug("Wrote PID %s to '%s'", pid, pid_file_path)
     except OSError as e:
         raise FileOperationError(
@@ -265,7 +273,8 @@ async def write_process_record(path: str, record: dict[str, Any]) -> None:
 
     def write() -> None:
         directory = os.path.dirname(path)
-        os.makedirs(directory, exist_ok=True)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
         temporary = path + "." + uuid4().hex + ".tmp"
         try:
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

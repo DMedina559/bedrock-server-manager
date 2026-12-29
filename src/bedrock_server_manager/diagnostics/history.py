@@ -414,14 +414,18 @@ class DiagnosticHistoryStore:
         if self._worker is None and not self.queue.empty():
             self.start()
         self.accepting = False
-        if self._worker is None:
-            self.dropped += self.queue.qsize()
+        if self._worker is None or self._worker.done():
+            self._worker = None
+            while not self.queue.empty():
+                self.queue.get_nowait()
+                self.queue.task_done()
+                self.dropped += 1
             return
         try:
             async with asyncio.timeout(3):
                 await self.queue.join()
         except TimeoutError:
-            self.dropped += self.queue.qsize()
+            pass
         finally:
             self._worker.cancel()
             await asyncio.gather(self._worker, return_exceptions=True)
@@ -429,3 +433,4 @@ class DiagnosticHistoryStore:
             while not self.queue.empty():
                 self.queue.get_nowait()
                 self.queue.task_done()
+                self.dropped += 1

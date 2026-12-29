@@ -185,6 +185,17 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
             repo = _FakeRepo()
             executor = _FakeExecutor()
             registry = TaskRegistry(context=None)
+            try:
+                registry.register_api_task("unbound", "custom")
+            except RuntimeError as exc:
+                assert "No API task binder" in str(exc)
+            else:
+                raise AssertionError("Missing host binder must fail closed")
+
+            def bind_api_task(registry, name, api_function, **kwargs):
+                assert api_function == "custom"
+                return registry.register(name, noop_handler, owner=kwargs["owner"])
+
             locks_acquired: list[str] = []
 
             @asynccontextmanager
@@ -194,6 +205,9 @@ def test_scheduler_executes_job_without_bsm(tmp_path: Path) -> None:
 
             async def noop_handler(**kwargs):
                 pass
+
+            registry.configure_api_task_binder(bind_api_task)
+            assert registry.register_api_task("host:bound", "custom").name == "host:bound"
 
             definition = registry.register(
                 "custom:cleanup",

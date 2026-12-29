@@ -959,3 +959,46 @@ class RepairablePlugin(PluginBase):
     assert "repairable" not in app_context.state.settings.plugin_settings
     assert "repairable" not in app_context.state.settings.custom
     assert "repairable" not in app_context.state.servers.get("srv_repair").custom
+
+
+async def test_unload_retains_plugin_with_cancellation_resistant_task(
+    app_context, plugin_factory
+):
+    import asyncio
+
+    import pytest
+
+    await plugin_factory(
+        "draining_plugin",
+        """
+from bedrock_server_manager import PluginBase
+class DrainingPlugin(PluginBase):
+    version = "1.0.0"
+""",
+    )
+    manager = app_context.plugin_manager
+    await app_context.settings.set("lifecycle.plugin_timeout_seconds", 0.05)
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def resistant_task():
+        started.set()
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+
+    worker = asyncio.create_task(resistant_task())
+    manager.plugin_tasks.setdefault("draining_plugin", []).append(worker)
+    await started.wait()
+    try:
+        with pytest.raises(TimeoutError, match="tasks did not drain"):
+            await manager.unload_plugin_by_name("draining_plugin")
+        assert manager.get_plugin("draining_plugin") is not None
+        assert manager.has_pending_plugin_tasks
+    finally:
+        release.set()
+        await worker
+    assert await manager.unload_plugin_by_name("draining_plugin")
+    assert manager.get_plugin("draining_plugin") is None

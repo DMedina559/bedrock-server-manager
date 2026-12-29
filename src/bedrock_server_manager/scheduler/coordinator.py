@@ -85,8 +85,11 @@ class ExecutionGroupCoordinator:
 
     def cancel_group(self, group_id: str) -> None:
         """Request cancellation of all in-process workers belonging to ``group_id``."""
+        active_exec_ids = list(self._group_running.get(group_id, set()))
+        if not active_exec_ids:
+            return
         self._cancelled_groups.add(group_id)
-        for exec_id in list(self._group_running.get(group_id, set())):
+        for exec_id in active_exec_ids:
             task = self._running_tasks.get(exec_id)
             if task is not None and not task.done():
                 task.cancel()
@@ -231,7 +234,7 @@ class ExecutionGroupCoordinator:
                 if definition is None:
                     continue
                 dispatched += await self._dispatch_group(
-                    group, config, definition, moment
+                    group, config, definition, moment, clock_override=now
                 )
 
         return dispatched
@@ -242,6 +245,8 @@ class ExecutionGroupCoordinator:
         config: dict[str, Any],
         definition: TaskDefinition,
         moment: datetime,
+        *,
+        clock_override: datetime | None = None,
     ) -> int:
         group_id = group["group_id"]
         if group.get("status") == "paused" or group_id in self._cancelled_groups:
@@ -318,7 +323,9 @@ class ExecutionGroupCoordinator:
                 continue
 
             task = asyncio.create_task(
-                self._run_target(group, target, config, definition),
+                self._run_target(
+                    group, target, config, definition, clock_override=clock_override
+                ),
                 name=f"scheduler:target:{group['schedule_id']}:{target['target_key']}",
             )
             self._running_tasks[exec_id] = task
@@ -371,12 +378,29 @@ class ExecutionGroupCoordinator:
         if self._on_wake is not None:
             self._on_wake()
 
+    @staticmethod
+    async def _await_shielded(coro: Any) -> Any:
+        task = asyncio.ensure_future(coro)
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+        try:
+            return task.result()
+        finally:
+            if cancelled:
+                raise asyncio.CancelledError
+
     async def _run_target(
         self,
         group: dict[str, Any],
         target: dict[str, Any],
         config: dict[str, Any],
         definition: TaskDefinition,
+        *,
+        clock_override: datetime | None = None,
     ) -> None:
         exec_id = target["execution_id"]
         group_id = group["group_id"]
@@ -385,7 +409,7 @@ class ExecutionGroupCoordinator:
             if group_id in self._cancelled_groups:
                 return
             lease = uuid4().hex
-            now = datetime.now(timezone.utc)
+            now = clock_override or datetime.now(timezone.utc)
             claim_task = asyncio.create_task(
                 self.repository.claim_target_execution(
                     exec_id,
@@ -398,9 +422,13 @@ class ExecutionGroupCoordinator:
                 )
             )
             try:
-                claimed = await asyncio.shield(claim_task)
+                claimed = await self._await_shielded(claim_task)
             except asyncio.CancelledError:
-                claimed = await claim_task
+                claimed = (
+                    claim_task.result()
+                    if claim_task.done() and not claim_task.cancelled()
+                    else None
+                )
                 if claimed is not None:
                     cancel_status = (
                         "cancelled"
@@ -412,15 +440,18 @@ class ExecutionGroupCoordinator:
                         if cancel_status == "cancelled"
                         else "Task interrupted by shutdown."
                     )
-                    await asyncio.shield(
-                        self.repository.complete_target_execution(
-                            exec_id,
-                            lease=lease,
-                            status=cancel_status,
-                            finished_at=datetime.now(timezone.utc).isoformat(),
-                            error=cancel_msg,
+                    try:
+                        await self._await_shielded(
+                            self.repository.complete_target_execution(
+                                exec_id,
+                                lease=lease,
+                                status=cancel_status,
+                                finished_at=datetime.now(timezone.utc).isoformat(),
+                                error=cancel_msg,
+                            )
                         )
-                    )
+                    except asyncio.CancelledError:
+                        pass
                 raise
             if claimed is None:
                 return
@@ -465,7 +496,7 @@ class ExecutionGroupCoordinator:
                     if str(exc)
                     else "Scheduled task failed; inspect diagnostics and logs."
                 )
-                finished_now = datetime.now(timezone.utc)
+                finished_now = clock_override or datetime.now(timezone.utc)
                 attempts = int(claimed.get("attempts", 1))
                 created_at = _parse_iso(group.get("created_at")) or finished_now
                 can_retry = (
@@ -480,9 +511,13 @@ class ExecutionGroupCoordinator:
                 if next_retry_at is None:
                     skip_remaining = not bool(group.get("continue_on_failure", True))
             finally:
-                finished = datetime.now(timezone.utc)
+                finished = clock_override or datetime.now(timezone.utc)
                 if (
-                    outcome == "completed"
+                    (
+                        outcome == "completed"
+                        or (outcome == "failed" and next_retry_at is None)
+                    )
+                    and not skip_remaining
                     and group.get("execution_mode") == "sequential"
                     and int(group.get("delay_seconds", 0) or 0) > 0
                 ):
@@ -490,19 +525,23 @@ class ExecutionGroupCoordinator:
                         finished + timedelta(seconds=int(group["delay_seconds"]))
                     ).isoformat()
 
-                await asyncio.shield(
-                    self.repository.complete_target_execution(
-                        exec_id,
-                        lease=lease,
-                        status=outcome,
-                        finished_at=finished.isoformat(),
-                        error=error_msg,
-                        next_retry_at=next_retry_at,
-                        decrement_attempt=decrement_attempt,
-                        next_target_not_before=next_target_not_before,
-                        skip_remaining=skip_remaining,
+                try:
+                    await self._await_shielded(
+                        self.repository.complete_target_execution(
+                            exec_id,
+                            lease=lease,
+                            status=outcome,
+                            finished_at=finished.isoformat(),
+                            error=error_msg,
+                            next_retry_at=next_retry_at,
+                            decrement_attempt=decrement_attempt,
+                            next_target_not_before=next_target_not_before,
+                            skip_remaining=skip_remaining,
+                        )
                     )
-                )
+                except asyncio.CancelledError as cancel_during_complete:
+                    if cancelled_exc is None:
+                        cancelled_exc = cancel_during_complete
             if cancelled_exc is not None:
                 raise cancelled_exc
 

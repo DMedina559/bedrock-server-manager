@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 def register_builtin_tasks(scheduler: Scheduler) -> None:
     """Register core backup/restore, server management, and system APIs into the scheduler."""
+    from ..services.scheduled_api import register_api_task
+
+    scheduler.tasks.configure_api_task_binder(register_api_task)
 
     def _validate_backup_options(
         sched: Scheduler, targets: dict[str, Any] | None, options: dict[str, Any]

@@ -152,6 +152,13 @@ class Diagnostics:
         owner: str = "application",
     ) -> None:
         """Attach a custom health evaluator for a diagnostic section name."""
+        if not self.accepting:
+            raise ValueError("Diagnostic runtime is not active")
+        if owner != "application" and not name.startswith(f"{owner}:"):
+            raise ValueError("Plugin diagnostic evaluators must belong to their owner")
+        existing = self._evaluators.get(name)
+        if existing is not None and existing[0] != owner and owner != "application":
+            raise ValueError("Cannot overwrite evaluator belonging to another owner")
         self._evaluators[name] = (owner, evaluator)
 
     def _register(
@@ -559,9 +566,18 @@ class Diagnostics:
                     finished.exception() if not finished.cancelled() else None
                 )
             )
-        done, _ = await asyncio.wait(
-            {task}, timeout=self.options.provider_timeout_seconds
-        )
+        try:
+            done, _ = await asyncio.wait(
+                {task}, timeout=self.options.provider_timeout_seconds
+            )
+        except asyncio.CancelledError:
+            if not task.done():
+                self._timed_out.add(task)
+                task.cancel()
+            elif self._pending.get(name) is task:
+                self._pending.pop(name, None)
+                self._pending_owners.pop(name, None)
+            raise
         if self._registrations.get(name) is not registration:
             if task.done() and self._pending.get(name) is task:
                 self._pending.pop(name, None)
@@ -989,17 +1005,23 @@ class Diagnostics:
     async def close(self) -> None:
         if not self.accepting:
             return
-        await self.stop_subscriber_monitor()
-        await self._sampler.close()
-        self.record("runtime", "diagnostics_closed", started=time.monotonic())
         self.accepting = False
-        for task in self._pending.values():
-            task.cancel()
-        tasks = set(self._pending.values())
-        if tasks:
-            done, _ = await asyncio.wait(tasks, timeout=1)
-            for task in done:
-                self._timed_out.discard(task)
-                if not task.cancelled():
-                    task.exception()
-        await self.history.close()
+        try:
+            await self.stop_subscriber_monitor()
+            await self._sampler.close()
+            self.record("runtime", "diagnostics_closed", started=time.monotonic())
+        finally:
+            for task in self._pending.values():
+                task.cancel()
+            tasks = set(self._pending.values())
+            if tasks:
+                done, _ = await asyncio.wait(tasks, timeout=1)
+                for task in done:
+                    self._timed_out.discard(task)
+                    if not task.cancelled():
+                        task.exception()
+                for key, pending_task in list(self._pending.items()):
+                    if pending_task in done:
+                        self._pending.pop(key, None)
+                        self._pending_owners.pop(key, None)
+            await self.history.close()

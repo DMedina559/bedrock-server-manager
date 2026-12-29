@@ -4,7 +4,8 @@ Combines all 4.2 schema changes on top of the 4.1 revision (``g83c712e49a0``):
 - Drop unused columns and reconcile constraints, timezone-aware types, passkey
   credential narrowing, and query indexes.
 - Add ``account_permissions``, invitation permission columns,
-  ``marketplace_sources``, and ``marketplace_installations``.
+  ``marketplace_sources`` (including the credential transaction revision marker),
+  and ``marketplace_installations``.
 - Add player metadata, user linking, activity timestamps, custom data,
   ``servers.last_player_activity_at``, and ``player_sessions``.
 - Replace ``schedule_runs`` with ``execution_groups`` and ``target_executions``,
@@ -302,6 +303,7 @@ def upgrade():
                 nullable=False,
                 server_default=sa.false(),
             ),
+            sa.Column("credential_revision", sa.String(length=32), nullable=True),
             sa.Column("etag", sa.String(length=255), nullable=True),
             sa.Column("cached_catalog", sa.JSON(), nullable=True),
             sa.Column("last_synced_at", sa.DateTime(timezone=True), nullable=True),
@@ -316,6 +318,13 @@ def upgrade():
             "marketplace_sources",
             ["name"],
             unique=True,
+        )
+    elif "credential_revision" not in {
+        column["name"] for column in inspector.get_columns("marketplace_sources")
+    }:
+        op.add_column(
+            "marketplace_sources",
+            sa.Column("credential_revision", sa.String(length=32), nullable=True),
         )
 
     if not inspector.has_table("marketplace_installations"):

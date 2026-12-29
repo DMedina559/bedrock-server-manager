@@ -110,7 +110,76 @@ def test_lifecycle_manager_runs_without_bsm(tmp_path: Path) -> None:
             else:
                 raise AssertionError("Expected startup failure")
             assert failing.phase == LifecyclePhase.FAILED
-            assert rollback_log == ["start:db", "stop:db"]
+            assert rollback_log == ["start:db", "stop:broken", "stop:db"]
+
+            # A failed dependent retains its dependencies, but not unrelated resources.
+            stop_log: list[str] = []
+            should_fail = True
+
+            def stop_worker():
+                if should_fail:
+                    raise RuntimeError("still running")
+                stop_log.append("worker")
+
+            retained = LifecycleManager()
+            retained.register("db", stop=lambda: stop_log.append("db"))
+            retained.register("other", stop=lambda: stop_log.append("other"))
+            retained.register("worker", stop=stop_worker, depends_on=("db",))
+            await retained.start()
+            try:
+                await retained.stop()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected shutdown failure")
+            assert retained.started_components == ("db", "worker")
+            assert stop_log == ["other"]
+            should_fail = False
+            await retained.stop()
+            assert stop_log == ["other", "worker", "db"]
+            assert retained.started_components == ()
+
+            # A start hook that resists cancellation retains the dependency chain.
+            release = asyncio.Event()
+            stopped: list[str] = []
+
+            async def resistant_start():
+                asyncio.current_task().set_name("custom-worker-name")
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    await release.wait()
+
+            pending = LifecycleManager()
+            pending.register("db", stop=lambda: stopped.append("db"))
+            pending.register(
+                "worker",
+                start=resistant_start,
+                stop=lambda: stopped.append("worker"),
+                depends_on=("db",),
+                start_timeout=0.02,
+                grace=0.01,
+            )
+            try:
+                await pending.start()
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("Expected startup timeout")
+            assert pending.started_components == ("db", "worker")
+            assert not stopped
+            try:
+                await pending.stop()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Expected active stage to prevent cleanup")
+            release.set()
+            async with asyncio.timeout(2):
+                while any(not task.done() for task in pending.owned_tasks):
+                    await asyncio.sleep(0.01)
+            await pending.stop()
+            assert stopped == ["worker", "db"]
 
             # Dependency cycles are rejected.
             cyclic = LifecycleManager()

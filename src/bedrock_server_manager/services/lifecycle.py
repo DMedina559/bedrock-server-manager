@@ -67,6 +67,7 @@ async def run_stage(
     *,
     owned_tasks: set[asyncio.Task] | None = None,
     diagnostics: LifecycleDiagnosticsProtocol | None = None,
+    component_tasks: set[asyncio.Task] | None = None,
 ) -> None:
     """Cancel overdue work without waiting indefinitely for cancellation handlers."""
 
@@ -88,6 +89,9 @@ async def run_stage(
     if owned_tasks is not None:
         owned_tasks.add(task)
         task.add_done_callback(owned_tasks.discard)
+    if component_tasks is not None:
+        component_tasks.add(task)
+        task.add_done_callback(component_tasks.discard)
     logger.debug("Lifecycle stage '%s' started (deadline %.1fs).", name, timeout)
     try:
         done, _ = await asyncio.wait({task}, timeout=timeout)
@@ -155,6 +159,7 @@ class LifecycleManager:
     ) -> None:
         self.diagnostics = diagnostics
         self.owned_tasks: set[asyncio.Task] = set()
+        self._component_tasks: dict[str, set[asyncio.Task]] = {}
         self._components: dict[str, LifecycleComponent] = {}
         self._started: list[str] = []
         self._phase: LifecyclePhase = LifecyclePhase.STOPPED
@@ -186,7 +191,7 @@ class LifecycleManager:
         :raises RuntimeError: When called while the manager is active.
         :raises ValueError: When ``name`` is empty or already registered.
         """
-        if self._phase in {
+        if self._started or self._phase in {
             LifecyclePhase.STARTING,
             LifecyclePhase.READY,
             LifecyclePhase.STOPPING,
@@ -239,8 +244,8 @@ class LifecycleManager:
     async def start(self) -> None:
         """Start all registered components in dependency order.
 
-        If any component fails, already-started components are stopped in
-        reverse order before the original exception is re-raised.
+        If any component fails, cleanup includes the partially started component.
+        Dependencies of components that cannot stop remain owned for retry.
 
         :raises RuntimeError: When called while already starting, ready, or stopping.
         """
@@ -262,6 +267,7 @@ class LifecycleManager:
             self._started = []
             try:
                 for component in order:
+                    self._started.append(component.name)
                     if component.start is not None:
                         await run_stage(
                             f"start:{component.name}",
@@ -269,9 +275,11 @@ class LifecycleManager:
                             component.start_timeout,
                             component.grace,
                             owned_tasks=self.owned_tasks,
+                            component_tasks=self._component_tasks.setdefault(
+                                component.name, set()
+                            ),
                             diagnostics=self.diagnostics,
                         )
-                    self._started.append(component.name)
             except BaseException:
                 self._phase = LifecyclePhase.FAILED
                 await self._stop_started(ignore_errors=True)
@@ -290,9 +298,26 @@ class LifecycleManager:
 
     async def _stop_started(self, *, ignore_errors: bool) -> BaseException | None:
         first_error: BaseException | None = None
-        remaining: list[str] = []
+        retained: set[str] = set()
+
+        def retain_with_dependencies(name: str) -> None:
+            if name in retained:
+                return
+            retained.add(name)
+            for dependency in self._components[name].depends_on:
+                retain_with_dependencies(dependency)
+
         for name in reversed(self._started):
+            if name in retained:
+                continue
             component = self._components[name]
+            if any(not task.done() for task in self._component_tasks.get(name, ())):
+                retain_with_dependencies(name)
+                if not ignore_errors and first_error is None:
+                    first_error = RuntimeError(
+                        f"Lifecycle component '{name}' still has an active stage"
+                    )
+                continue
             if component.stop is None:
                 continue
             try:
@@ -302,11 +327,12 @@ class LifecycleManager:
                     component.stop_timeout,
                     component.grace,
                     owned_tasks=self.owned_tasks,
+                    component_tasks=self._component_tasks.setdefault(name, set()),
                     diagnostics=self.diagnostics,
                 )
             except BaseException as error:
-                remaining.append(name)
+                retain_with_dependencies(name)
                 if not ignore_errors and first_error is None:
                     first_error = error
-        self._started = list(reversed(remaining))
+        self._started = [name for name in self._started if name in retained]
         return first_error

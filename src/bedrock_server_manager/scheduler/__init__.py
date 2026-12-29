@@ -13,9 +13,6 @@ if TYPE_CHECKING:
     from .planner import PlannedTarget as PlannedTarget
     from .runner import DeferredRun as DeferredRun
     from .runner import activation as activation
-    from .runner import candidate as candidate
-    from .runner import next_attempt as next_attempt
-    from .runner import run_schedule as run_schedule
     from .service import Scheduler as Scheduler
     from .targets import BackupDestinationTargetModel as BackupDestinationTargetModel
     from .targets import MarketplaceSourceTargetModel as MarketplaceSourceTargetModel
@@ -40,9 +37,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "PlannedTarget": (".planner", "PlannedTarget"),
     "DeferredRun": (".runner", "DeferredRun"),
     "activation": (".runner", "activation"),
-    "candidate": (".runner", "candidate"),
-    "next_attempt": (".runner", "next_attempt"),
-    "run_schedule": (".runner", "run_schedule"),
     "Scheduler": (".service", "Scheduler"),
     "BackupDestinationTargetModel": (".targets", "BackupDestinationTargetModel"),
     "MarketplaceSourceTargetModel": (".targets", "MarketplaceSourceTargetModel"),
@@ -78,9 +72,6 @@ __all__ = [
     "PlannedTarget",
     "DeferredRun",
     "activation",
-    "candidate",
-    "next_attempt",
-    "run_schedule",
     "Scheduler",
     "BackupDestinationTargetModel",
     "MarketplaceSourceTargetModel",

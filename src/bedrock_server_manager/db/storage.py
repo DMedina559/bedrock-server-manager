@@ -108,7 +108,9 @@ class Storage:
         return self._flush_lock
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncGenerator[AsyncSession, None]:
+    async def transaction(
+        self, *, durable: bool = False
+    ) -> AsyncGenerator[AsyncSession, None]:
         """Observe transactions without making diagnostic writes part of the transaction."""
         diagnostics = self.diagnostics
         started = time.monotonic()
@@ -117,7 +119,10 @@ class Storage:
         stats.attempts += 1
         stats.active += 1
         try:
-            async with self._transaction() as session:
+            transaction = (
+                self._transaction(durable=True) if durable else self._transaction()
+            )
+            async with transaction as session:
                 yield session
         except BaseException as failure:
             error = failure
@@ -138,9 +143,16 @@ class Storage:
                     )
 
     @asynccontextmanager
-    async def _transaction(self) -> AsyncGenerator[AsyncSession, None]:
+    async def _transaction(
+        self, *, durable: bool = False
+    ) -> AsyncGenerator[AsyncSession, None]:
         """Commit once; a rolled-back unit of work must be replayed by its caller."""
-        async with self.db.session_manager() as session:
+        manager = (
+            self.db.session_manager(durable=True)
+            if durable
+            else self.db.session_manager()
+        )
+        async with manager as session:
             try:
                 yield session
                 await session.commit()
@@ -170,6 +182,7 @@ class Storage:
         save: Callable[[AsyncSession, Record], Awaitable[None]],
         publish: Callable[[Record], None],
         before_publish: Callable[[], Awaitable[None]] | None = None,
+        durable: bool = False,
     ) -> Record:
         """Publish a service mutation only after its transaction commits."""
         async with self._write_scope():
@@ -191,7 +204,7 @@ class Storage:
                         name,
                     )
                     record = record.model_copy(update={"custom": checked})
-                async with self.transaction() as session:
+                async with self.transaction(durable=durable) as session:
                     await save(session, record)
                 if before_publish is not None:
                     await before_publish()
@@ -381,8 +394,9 @@ class Storage:
             users = await self.user_repo.get_all_users(session)
 
         # Mutations made while reads were pending must survive a reload.
-        if not state.settings.is_dirty:
-            state.settings = loaded_settings
+        async with state.settings.get_lock("global"):
+            if not state.settings.is_dirty:
+                state.settings = loaded_settings
         loaded_servers = {item.server_name: item for item in servers}
         loaded_plugins = {item.plugin_name: item for item in plugins}
         loaded_users = {item.username: item for item in users}

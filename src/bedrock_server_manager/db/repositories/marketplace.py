@@ -55,6 +55,7 @@ class MarketplaceRepository:
         allow_insecure: bool = False,
         has_credentials: bool = False,
         source_id: str | None = None,
+        credential_revision: str | None = None,
     ) -> MarketplaceSource:
         """Insert and return a new marketplace source row."""
         now = datetime.now(timezone.utc)
@@ -68,6 +69,7 @@ class MarketplaceRepository:
             enabled=enabled,
             allow_insecure=allow_insecure,
             has_credentials=has_credentials,
+            credential_revision=credential_revision,
             created_at=now,
             updated_at=now,
         )
@@ -89,6 +91,7 @@ class MarketplaceRepository:
         allow_insecure: bool | None = None,
         has_credentials: bool | None = None,
         clear_cache: bool = False,
+        credential_revision: str | None = None,
     ) -> MarketplaceSource | None:
         """Update mutable fields on a marketplace source and return the updated row."""
         record = await self.get_source(session, source_id)
@@ -110,6 +113,8 @@ class MarketplaceRepository:
             record.allow_insecure = allow_insecure
         if has_credentials is not None:
             record.has_credentials = has_credentials
+        if credential_revision is not None:
+            record.credential_revision = credential_revision
         if clear_cache:
             record.etag = None
             record.cached_catalog = None

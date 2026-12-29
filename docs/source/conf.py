@@ -33,6 +33,10 @@ extensions = [
     "sphinx_github_changelog",
 ]
 
+# Sphinx 9's dynamic autodoc can encounter import-order-dependent Pydantic
+# schema errors. Keep the class-based reader used by Sphinx 8.
+autodoc_use_legacy_class_based = True
+
 myst_heading_anchors = 3
 
 templates_path = ["../sphinx_build/_templates"]

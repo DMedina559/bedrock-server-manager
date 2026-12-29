@@ -244,6 +244,25 @@ class Database:
         )
         self._tables_created = False
 
+    def _create_sync_migration_engine(self, sync_url: str):
+        """Create a synchronous SQLAlchemy engine configured for migrations."""
+        kwargs: dict[str, Any] = {"hide_parameters": True}
+        if sync_url.startswith("sqlite"):
+            kwargs["connect_args"] = {"timeout": 20.0}
+        sync_engine = create_engine(sync_url, **kwargs)
+        if sync_url.startswith("sqlite"):
+
+            @event.listens_for(sync_engine, "connect")
+            def _configure_sqlite_sync(dbapi_connection: Any, _record: Any) -> None:
+                cursor = dbapi_connection.cursor()
+                try:
+                    cursor.execute("PRAGMA busy_timeout=20000")
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                finally:
+                    cursor.close()
+
+        return sync_engine
+
     def _run_alembic_upgrade(self) -> None:
         """Runs synchronous Alembic migration command."""
 
@@ -254,7 +273,7 @@ class Database:
         alembic_cfg.set_main_option("skip_logging_config", "true")
         alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
-        sync_engine = create_engine(sync_url, hide_parameters=True)
+        sync_engine = self._create_sync_migration_engine(sync_url)
         try:
             with sync_engine.begin() as connection:
                 alembic_cfg.attributes["connection"] = connection
@@ -293,7 +312,7 @@ class Database:
         alembic_cfg.set_main_option("skip_logging_config", "true")
         alembic_cfg.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
-        sync_engine = create_engine(sync_url, hide_parameters=True)
+        sync_engine = self._create_sync_migration_engine(sync_url)
         try:
             with sync_engine.begin() as connection:
                 alembic_cfg.attributes["connection"] = connection
@@ -386,16 +405,43 @@ class Database:
         self._tables_created = True
 
     @asynccontextmanager
-    async def session_manager(self) -> AsyncGenerator[AsyncSession, None]:
+    async def session_manager(
+        self, *, durable: bool = False
+    ) -> AsyncGenerator[AsyncSession, None]:
         """Async context manager for database sessions.
 
+        :param durable: Require SQLite's FULL synchronous policy for this session.
         :Yields: *AsyncSession* -- An async database session."""
         if not self.SessionLocal:
             self.initialize()
         await self._ensure_tables_created()
         assert self.SessionLocal is not None
-        async with self.SessionLocal() as db:
-            yield db
+        assert self.engine is not None
+        if not durable or self.engine.dialect.name != "sqlite":
+            async with self.SessionLocal() as db:
+                yield db
+            return
+
+        # The caller may remove a filesystem recovery journal after commit.
+        # WAL synchronous=NORMAL is not sufficient for that power-loss boundary.
+        async with self.engine.connect() as connection:
+            original = int(
+                (await connection.exec_driver_sql("PRAGMA synchronous")).scalar_one()
+            )
+            try:
+                await connection.exec_driver_sql("PRAGMA synchronous=FULL")
+                await connection.commit()
+                async with self.SessionLocal(bind=connection) as db:
+                    yield db
+            finally:
+                # Restore the pooled connection's original policy after the session closes.
+                try:
+                    await connection.rollback()
+                    await connection.exec_driver_sql(f"PRAGMA synchronous={original}")
+                    await connection.commit()
+                except BaseException:
+                    await connection.invalidate()
+                    raise
 
     def close(self) -> None:
         """Closes the database connection engine synchronously if possible."""
@@ -407,7 +453,13 @@ class Database:
         if engine:
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(engine.dispose())
+                task = loop.create_task(engine.dispose())
+                dispose_tasks: set[asyncio.Task[None]] = getattr(
+                    self, "_dispose_tasks", set()
+                )
+                self._dispose_tasks = dispose_tasks
+                dispose_tasks.add(task)
+                task.add_done_callback(dispose_tasks.discard)
             except RuntimeError:
                 asyncio.run(engine.dispose())
 

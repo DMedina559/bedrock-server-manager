@@ -331,7 +331,8 @@ class MetricsService:
                                 *(
                                     manager.send_to_client(message, client_id)
                                     for client_id in new_clients
-                                )
+                                ),
+                                return_exceptions=True,
                             )
                         self._delivered_metric_clients = set(direct_clients)
                 else:
@@ -344,8 +345,12 @@ class MetricsService:
                     "Application metrics unavailable (%s): %s; retrying.",
                     error,
                 )
-            deadline = asyncio.get_running_loop().time() + self.interval_seconds
-            await asyncio.sleep(self.interval_seconds)
+            try:
+                interval = self.interval_seconds
+            except Exception:
+                interval = 5.0
+            deadline = asyncio.get_running_loop().time() + interval
+            await asyncio.sleep(interval)
 
     def check_health(self) -> bool:
         """Require a live sampler and a recent successful observation."""
@@ -476,7 +481,8 @@ class ResourceMonitor:
                                                     message, client_id
                                                 )
                                                 for client_id in new_clients
-                                            )
+                                            ),
+                                            return_exceptions=True,
                                         )
                                         self._delivered_clients[topic] = set(
                                             direct_clients
@@ -501,7 +507,11 @@ class ResourceMonitor:
                     e,
                 )
 
-            await asyncio.sleep(self.interval_provider())
+            try:
+                interval = self.interval_provider()
+            except Exception:
+                interval = 5.0
+            await asyncio.sleep(interval)
 
     def start(self):
         """Start the background monitoring task."""

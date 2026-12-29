@@ -24,6 +24,7 @@ from bedrock_server_manager import (
     ServerTargetModel,
     scheduled_task,
 )
+from bedrock_server_manager.models import SendCommandRequest
 
 
 class AnnounceOptions(BaseModel):
@@ -45,11 +46,13 @@ class AnnounceOptions(BaseModel):
 
 class MaintenancePlugin(PluginBase):
     version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
     permissions = ["servers:command"]
 
     @scheduled_task(
         "announce",
         target_model=ServerTargetModel,
+        options_model=AnnounceOptions,
         timeout_seconds=120,
         requires_server_lock=False,
     )
@@ -57,7 +60,7 @@ class MaintenancePlugin(PluginBase):
         self,
         *,
         target: str,
-        options: AnnounceOptions,
+        options: dict,
         execution_context: dict,
     ):
         """Broadcast a scheduled announcement to each targeted running server."""
@@ -67,11 +70,16 @@ class MaintenancePlugin(PluginBase):
             execution_context["group_id"],
             execution_context["attempt"],
         )
-        for _ in range(options.repeat_count):
+        validated = AnnounceOptions.model_validate(options)
+        for _ in range(validated.repeat_count):
             await self.api.server.send_command(
-                {"server_name": target, "command": f"say {options.message}"}
+                SendCommandRequest(
+                    server_name=target, command=f"say {validated.message}"
+                )
             )
 ```
+
+The scheduler validates options against `options_model` and passes the resulting JSON-compatible dictionary to the handler. Reconstruct the model in the handler if attribute access is preferred.
 
 ### Target models, fan-out, and handler signatures
 
@@ -82,6 +90,8 @@ class MaintenancePlugin(PluginBase):
 - **Execution modes (`execution_modes`):** Restrict supported modes (default `("parallel", "sequential", "staggered")` for fan-out tasks, or `("parallel",)` for targetless/batch tasks).
 
 ### Register custom target adapters with `@target_adapter`
+
+Target enumeration and resolution have a 30-second deadline. Synchronous plugin adapters run in a worker thread; prefer async adapters for event-loop operations. If a worker cannot be cancelled, its plugin remains owned until the worker exits.
 
 Plugins can expose custom resource pickers to the Web UI and CLI by decorating an enumerator method with `@target_adapter` and referencing it in a `TargetModel` via `resource_ids_field`:
 

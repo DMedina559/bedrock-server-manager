@@ -726,7 +726,10 @@ class SchedulerRepository:
             if sched is not None and is_terminal:
                 st = dict(sched.state)
                 clear_lease(st)
-                st["status"] = group.status
+                if not sched.configuration.get("enabled", True):
+                    st["status"] = "disabled"
+                else:
+                    st["status"] = group.status
                 st["error"] = group.error
                 st["last_group_id"] = group.group_id
                 if st.get("active_group_id") == group.group_id:
@@ -989,7 +992,8 @@ class SchedulerRepository:
                     t.status in ("pending", "deferred", "interrupted") for t in targets
                 )
                 if has_work:
-                    group.status = "pending"
+                    if group.status != "paused":
+                        group.status = "pending"
                     group.finished_at = None
                     _compute_group_rollup(group, targets, now_iso=now_iso)
                     if group.status == "running":

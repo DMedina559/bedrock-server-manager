@@ -64,6 +64,10 @@ class AppContext:
     ):
         """Initialize the AppContext."""
 
+        self._explicit_config_dir: Optional[str] = config_dir
+        self._explicit_data_dir: Optional[str] = data_dir
+        self._explicit_db_url: Optional[str] = db_url
+        self._explicit_log_level: Optional[str] = log_level
         self._config_dir: Optional[str] = config_dir
         self._data_dir: Optional[str] = data_dir
         self._log_dir: Optional[str] = None
@@ -140,6 +144,11 @@ class AppContext:
             raise RuntimeError(
                 "Cannot reload while plugin router work is still running."
             )
+        if (
+            self._plugin_manager is not None
+            and self._plugin_manager.has_pending_plugin_tasks
+        ):
+            raise RuntimeError("Cannot reload while plugin tasks are still running.")
         if self._diagnostics is not None and self._diagnostics.has_pending_providers:
             raise RuntimeError(
                 "Cannot reload while diagnostic providers are still running."
@@ -157,8 +166,12 @@ class AppContext:
                 "_events",
                 "_api",
                 "_diagnostics",
+                "_marketplace",
             ):
                 setattr(self, name, None)
+            from .scheduler.service import Scheduler
+
+            self.scheduler = Scheduler(self)
             self._servers.clear()
             self.stopped_running_servers.clear()
             self._pending_server_restores.clear()
@@ -224,10 +237,10 @@ class AppContext:
         """
         self._pre_app_config_cache = None
         self._needs_setup = None
-        self._config_dir = None
-        self._data_dir = None
-        self._db_url = None
-        self._log_level = None
+        self._config_dir = self._explicit_config_dir
+        self._data_dir = self._explicit_data_dir
+        self._db_url = self._explicit_db_url
+        self._log_level = self._explicit_log_level
         self._log_dir = None
 
         from .logging import apply_logging_config
@@ -509,7 +522,9 @@ class AppContext:
                 {startup},
                 timeout=self.settings.get("lifecycle.shutdown_timeout_seconds", 15.0),
             )
-            if startup.done() and not startup.cancelled():
+            if not startup.done():
+                raise TimeoutError("Application startup did not stop before shutdown.")
+            if not startup.cancelled():
                 startup.exception()
         task = self._shutdown_task
         if (
@@ -656,6 +671,10 @@ class AppContext:
             started is None or "plugins" in started
         ):
             await stop("unload plugins", self._plugin_manager.shutdown)
+            if self._plugin_manager.has_pending_plugin_tasks:
+                self.lifecycle_phase = LifecyclePhase.FAILED
+                errors.append(RuntimeError("Plugin tasks are still draining."))
+                raise ExceptionGroup("Application shutdown failed", errors)
             if self._plugin_manager.has_pending_lifespans:
                 self.lifecycle_phase = LifecyclePhase.FAILED
                 errors.append(

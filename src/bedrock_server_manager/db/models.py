@@ -635,6 +635,7 @@ class MarketplaceSource(Base):
     has_credentials: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    credential_revision: Mapped[str | None] = mapped_column(String(32), nullable=True)
     etag: Mapped[str | None] = mapped_column(String(255), nullable=True)
     cached_catalog: Mapped[list[dict[str, JsonValue]] | None] = mapped_column(
         JSON, nullable=True

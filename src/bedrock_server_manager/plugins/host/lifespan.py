@@ -55,7 +55,11 @@ class RouterLifespan:
         except BaseException:
             self.stop.set()
             try:
-                await self.close()
+                if not self.ready.done():
+                    self.task.cancel()
+                    await asyncio.wait({self.task}, timeout=self.grace)
+                else:
+                    await self.close()
             except BaseException:
                 pass
             if self.ready.done() and not self.ready.cancelled():

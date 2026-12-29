@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
-import hashlib
 import json
 import logging
 import os
 import shutil
 import sqlite3
 import stat
-import tarfile
 import tempfile
+import threading
 import time
 from contextlib import closing
 from datetime import datetime, timezone
@@ -20,7 +18,6 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-from securetar import SecureTarArchive, SecureTarHeader
 from sqlalchemy.engine.url import make_url
 
 from ..config.const import get_installed_version
@@ -31,6 +28,7 @@ from ..credentials import (
     copy_credentials_tree,
     fsync_directory,
     key_id,
+    locked_credential_file,
     private_directory,
     protect,
 )
@@ -43,19 +41,13 @@ from ..db.database import Database
 from ..error import BSMError, ConfigurationError
 from ..foundation.concurrency import run_async
 from .kernel.archive import (
-    ARCHIVE_BUFFER_SIZE,
-    COMPRESSION_LEVELS,
-    MAX_BYTES,
-    MAX_FILES,
-    MAX_METADATA,
-    BoundedTarInfo,
-    _CancellableReader,
-    add_json,
     digest,
     header,
     publish_archive,
     safe_name,
+    write_archive,
 )
+from .kernel.archive import unpack as kernel_unpack
 from .kernel.models import (
     APP_COMPONENTS,
     APP_PREFIXES,
@@ -67,7 +59,6 @@ from .kernel.models import (
     BackupHeader,
 )
 from .kernel.protocols import OfflineChecker, get_default_offline_checker
-from .kernel.space import ensure_free_space
 
 logger = logging.getLogger(__name__)
 
@@ -94,12 +85,16 @@ class ApplicationBackupError(BSMError):
     """Raised when an application backup or restore operation fails."""
 
 
+_CATALOG_LOCK = threading.RLock()
+
+
 class AppBackupCatalog:
     """Manages metadata, drill status, and index of application backup archives."""
 
     def __init__(self, directory: Path):
         self.directory = directory
         self.path = directory / "catalog.json"
+        self._lock_path = directory / ".catalog.lock"
 
     def load(self) -> dict[str, Any]:
         if not self.path.is_file():
@@ -119,10 +114,15 @@ class AppBackupCatalog:
         atomic_json(self.path, data)
 
     def record_backup(self, summary: AppBackupSummary) -> None:
-        data = self.load()
-        archives = data.setdefault("archives", {})
-        archives[summary.backup_id] = summary.model_dump(mode="json")
-        self.save(data)
+        with _CATALOG_LOCK:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with locked_credential_file(
+                self._lock_path, busy_message="Application backup catalog is busy."
+            ):
+                data = self.load()
+                archives = data.setdefault("archives", {})
+                archives[summary.backup_id] = summary.model_dump(mode="json")
+                self.save(data)
 
     def record_drill(
         self,
@@ -131,17 +131,25 @@ class AppBackupCatalog:
         *,
         filename: str | None = None,
     ) -> None:
-        data = self.load()
-        archives = data.setdefault("archives", {})
-        target_key: str | None = backup_id if backup_id in archives else None
-        if target_key is None and filename is not None:
-            for key, entry in archives.items():
-                if isinstance(entry, dict) and entry.get("filename") == filename:
-                    target_key = key
-                    break
-        if target_key is not None:
-            archives[target_key]["drill"] = drill.model_dump(mode="json")
-        self.save(data)
+        with _CATALOG_LOCK:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with locked_credential_file(
+                self._lock_path, busy_message="Application backup catalog is busy."
+            ):
+                data = self.load()
+                archives = data.setdefault("archives", {})
+                target_key: str | None = backup_id if backup_id in archives else None
+                if target_key is None and filename is not None:
+                    for key, entry in archives.items():
+                        if (
+                            isinstance(entry, dict)
+                            and entry.get("filename") == filename
+                        ):
+                            target_key = key
+                            break
+                if target_key is not None:
+                    archives[target_key]["drill"] = drill.model_dump(mode="json")
+                self.save(data)
 
 
 check_bsm_offline: OfflineChecker | None = None
@@ -481,63 +489,22 @@ def create_app_backup(
             warnings=manifest_warnings,
         )
 
-        # Package payload.tar.gz
-        payload_tar = temp_dir / "payload.tar.gz"
-        comp_level = COMPRESSION_LEVELS.get(compression, 6)
-        with (
-            payload_tar.open("wb") as payload_file,
-            gzip.GzipFile(
-                fileobj=payload_file, mode="wb", compresslevel=comp_level, mtime=0
-            ) as gz,
-            tarfile.open(fileobj=gz, mode="w|", bufsize=ARCHIVE_BUFFER_SIZE) as tar,
-        ):
-            add_json(tar, "manifest.json", manifest.model_dump(mode="json"))
-            for d in manifest.directories:
-                tar_info = tarfile.TarInfo(safe_name(d))
-                tar_info.type = tarfile.DIRTYPE
-                tar_info.mode = 0o700
-                tar.addfile(tar_info)
-            for entry in manifest.files:
-                src_file = content_dir / safe_name(entry.path)
-                t_info = tarfile.TarInfo(safe_name(entry.path))
-                t_info.size = entry.size
-                t_info.mode = 0o700 if entry.executable else 0o600
-                with src_file.open("rb", buffering=0) as f_stream:
-                    tar.addfile(t_info, f_stream)
-
-        # Wrap in SecureTarArchive v3 with bsm.json container header
+        # Package and wrap via shared SecureTar v3 kernel
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.is_symlink():
+            raise ApplicationBackupError(
+                f"Refusing to write backup through symbolic link: {output_path}"
+            )
         temp_archive = output_path.parent / f".app-backup.{uuid4().hex}.tmp"
         try:
-            with SecureTarArchive(
+            write_archive(
+                content_dir,
                 temp_archive,
-                "w",
-                password=password,
-                create_version=3,
-                bufsize=ARCHIVE_BUFFER_SIZE,
-            ) as archive:
-                add_json(
-                    archive.tar,
-                    "bsm.json",
-                    BackupHeader(
-                        format="bsmbackup",
-                        container_version=1,
-                        encrypted=password is not None,
-                        key_id=kid,
-                    ).model_dump(),
-                )
-                info = tarfile.TarInfo("payload.tar.gz")
-                info.size = payload_tar.stat().st_size
-                info.mode = 0o600
-                with payload_tar.open("rb", buffering=0) as source:
-                    reader = _CancellableReader(source, buffer_size=ARCHIVE_BUFFER_SIZE)
-                    if password is not None:
-                        archive.import_tar(reader, info)
-                    else:
-                        archive.tar.addfile(info, reader)
-
-            with temp_archive.open("r+b") as archive_fd:
-                os.fsync(archive_fd.fileno())
+                manifest,
+                password,
+                kid,
+                compression=compression,
+            )
             publish_archive(temp_archive, output_path)
         finally:
             temp_archive.unlink(missing_ok=True)
@@ -578,191 +545,20 @@ def unpack_app_archive(
 
     try:
         private_directory(destination)
-        with SecureTarArchive(
-            archive_path, "r", password=password if hdr.encrypted else None
-        ) as archive:
-            archive.tar.tarinfo = BoundedTarInfo
-            members = []
-            for _ in range(3):
-                m = archive.tar.next()
-                if m is None:
-                    break
-                members.append(m)
-
-            if (
-                len(members) != 2
-                or members[1].name != "payload.tar.gz"
-                or not members[1].isfile()
-            ):
-                raise ApplicationBackupError("Invalid outer container inventory.")
-
-            if hdr.encrypted:
-                encrypted_stream = archive.tar.extractfile(members[1])
-                if encrypted_stream is None:
-                    raise ApplicationBackupError("Missing encrypted payload stream.")
-                with encrypted_stream:
-                    encryption_header = SecureTarHeader.from_bytes(encrypted_stream)
-                if encryption_header.version != 3:
-                    raise ApplicationBackupError("Unsupported encryption format.")
-
-            ensure_free_space(destination, members[1].size)
-
-            source = (
-                archive.extract_tar(members[1])
-                if hdr.encrypted
-                else archive.tar.extractfile(members[1])
-            )
-            if source is None:
-                raise ApplicationBackupError("Missing payload stream in archive.")
-
-            packed = destination / f".payload.{uuid4().hex}"
-            dest_resolved = destination.resolve()
-            try:
-                copied_payload = 0
-                with source as decrypted, open(packed, "wb") as output:
-                    while chunk := decrypted.read(ARCHIVE_BUFFER_SIZE):
-                        copied_payload += len(chunk)
-                        if copied_payload > MAX_BYTES:
-                            raise ApplicationBackupError(
-                                "Application backup payload exceeds maximum allowed size."
-                            )
-                        output.write(chunk)
-
-                with tarfile.open(
-                    packed, mode="r:gz", tarinfo=BoundedTarInfo
-                ) as payload_tar:
-                    manifest_member = payload_tar.getmember("manifest.json")
-                    if (
-                        not manifest_member.isfile()
-                        or manifest_member.size > MAX_METADATA
-                    ):
-                        raise ApplicationBackupError(
-                            "Invalid or oversized manifest.json inside application backup."
-                        )
-                    f_stream = payload_tar.extractfile(manifest_member)
-                    if f_stream is None:
-                        raise ApplicationBackupError(
-                            "Missing manifest.json inside application backup."
-                        )
-                    manifest = AppBackupManifest.model_validate_json(f_stream.read())
-
-                    if materialize:
-                        expected_files: dict[str, AppBackupFile] = {}
-                        seen_manifest_folded: set[str] = set()
-                        for entry in manifest.files:
-                            clean_entry = safe_name(entry.path)
-                            folded_entry = clean_entry.casefold()
-                            if folded_entry in seen_manifest_folded:
-                                raise ApplicationBackupError(
-                                    f"Duplicate case-folded path in manifest: {entry.path!r}"
-                                )
-                            seen_manifest_folded.add(folded_entry)
-                            expected_files[clean_entry] = entry
-
-                        expected_dirs = {safe_name(d) for d in manifest.directories}
-                        total_expected_bytes = sum(e.size for e in manifest.files)
-                        if (
-                            len(expected_files) > MAX_FILES
-                            or total_expected_bytes > MAX_BYTES
-                        ):
-                            raise ApplicationBackupError(
-                                "Application backup exceeds extraction limits."
-                            )
-                        ensure_free_space(destination, total_expected_bytes)
-
-                        extracted_files = 0
-                        extracted_bytes = 0
-                        extracted_paths: set[str] = set()
-                        extracted_folded: set[str] = set()
-                        for member in payload_tar.getmembers():
-                            if member.name == "manifest.json":
-                                continue
-                            clean_name = safe_name(member.name)
-                            target_file = (dest_resolved / clean_name).resolve()
-                            if not target_file.is_relative_to(dest_resolved):
-                                raise ApplicationBackupError(
-                                    f"Archive entry escapes destination: {member.name!r}"
-                                )
-                            if member.isdir():
-                                if clean_name not in expected_dirs:
-                                    raise ApplicationBackupError(
-                                        f"Unexpected directory entry in archive: {clean_name!r}"
-                                    )
-                                target_file.mkdir(parents=True, exist_ok=True)
-                                if os.name != "nt":
-                                    target_file.chmod(0o700)
-                            elif member.isreg():
-                                expected_entry = expected_files.get(clean_name)
-                                if expected_entry is None:
-                                    raise ApplicationBackupError(
-                                        f"Unexpected file entry in archive: {clean_name!r}"
-                                    )
-                                folded_name = clean_name.casefold()
-                                if folded_name in extracted_folded:
-                                    raise ApplicationBackupError(
-                                        f"Duplicate case-folded file entry in archive: {clean_name!r}"
-                                    )
-                                extracted_folded.add(folded_name)
-                                if member.size != expected_entry.size:
-                                    raise ApplicationBackupError(
-                                        f"File size mismatch for '{clean_name}': "
-                                        f"expected {expected_entry.size}, got {member.size}."
-                                    )
-                                extracted_files += 1
-                                if extracted_files > MAX_FILES:
-                                    raise ApplicationBackupError(
-                                        "Archive exceeds maximum file count."
-                                    )
-                                target_file.parent.mkdir(parents=True, exist_ok=True)
-                                src = payload_tar.extractfile(member)
-                                if src is None:
-                                    raise ApplicationBackupError(
-                                        f"Unable to extract '{clean_name}'."
-                                    )
-                                hasher = hashlib.sha256()
-                                file_bytes = 0
-                                with src, open(target_file, "wb") as dst:
-                                    while chunk := src.read(ARCHIVE_BUFFER_SIZE):
-                                        file_bytes += len(chunk)
-                                        extracted_bytes += len(chunk)
-                                        if extracted_bytes > MAX_BYTES:
-                                            raise ApplicationBackupError(
-                                                "Archive exceeds maximum uncompressed size."
-                                            )
-                                        hasher.update(chunk)
-                                        dst.write(chunk)
-                                if file_bytes != expected_entry.size:
-                                    raise ApplicationBackupError(
-                                        f"Extracted size mismatch for '{clean_name}'."
-                                    )
-                                if hasher.hexdigest() != expected_entry.sha256:
-                                    raise ApplicationBackupError(
-                                        f"Integrity check failed: checksum mismatch for '{clean_name}'."
-                                    )
-                                if os.name != "nt":
-                                    target_file.chmod(
-                                        0o700 if expected_entry.executable else 0o600
-                                    )
-                                extracted_paths.add(clean_name)
-                            else:
-                                raise ApplicationBackupError(
-                                    f"Unsupported archive member type: {member.name!r}"
-                                )
-
-                        missing_files = set(expected_files) - extracted_paths
-                        if missing_files:
-                            raise ApplicationBackupError(
-                                f"Archive is missing expected manifest files: {sorted(missing_files)[0]!r}"
-                            )
-                return manifest
-            finally:
-                if packed.is_file():
-                    packed.unlink(missing_ok=True)
+        return kernel_unpack(
+            archive_path,
+            destination,
+            password if hdr.encrypted else None,
+            materialize=materialize,
+            manifest_model=AppBackupManifest,
+        )
     except ApplicationBackupError:
         raise
     except Exception as error:
+        cause = error.__cause__
+        detail = f"{error}: {str(cause).lower()}" if cause is not None else str(error)
         raise ApplicationBackupError(
-            f"Failed to unpack application backup: {error}"
+            f"Failed to unpack application backup: {detail}"
         ) from error
 
 
@@ -1033,33 +829,49 @@ def restore_app_backup(
                         f"Refusing to restore database through symbolic link: {target_db_path}"
                     )
 
-        # 1. Restore Config
-        if "config" in restore_components:
-            src_cfg = temp_dir / APP_PREFIXES["config"]
-            if src_cfg.is_dir():
-                dst_cfg = Path(config_dir)
-                dst_cfg.mkdir(parents=True, exist_ok=True)
-                for item in src_cfg.iterdir():
-                    if item.name in excluded_from_cfg:
-                        continue
-                    dst_item = dst_cfg / item.name
-                    if item.is_dir():
-                        shutil.copytree(item, dst_item, dirs_exist_ok=True)
-                    else:
-                        shutil.copy2(item, dst_item)
+        token = uuid4().hex
+        swaps: list[tuple[Path, Path | None]] = []
 
-        # 2. Restore Credentials
-        if "credentials" in restore_components:
-            src_creds = temp_dir / APP_PREFIXES["credentials"]
-            if src_creds.is_dir():
-                dst_creds = Path(config_dir) / "credentials"
-                private_directory(dst_creds)
-                for root, dirs, files in os.walk(src_creds, followlinks=False):
+        def _remove_path(path: Path) -> None:
+            if path.is_symlink() or path.is_file():
+                path.unlink(missing_ok=True)
+            elif path.is_dir():
+                shutil.rmtree(path)
+
+        def _swap_in(staged: Path, target: Path) -> None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            backup: Path | None = None
+            if target.exists() or target.is_symlink():
+                backup = target.parent / f".{target.name}.{token}.bak"
+                os.replace(target, backup)
+            try:
+                os.replace(staged, target)
+            except BaseException:
+                if backup is not None and (backup.exists() or backup.is_symlink()):
+                    os.replace(backup, target)
+                raise
+            fsync_directory(target.parent)
+            swaps.append((target, backup))
+
+        def _retire_stale(target: Path) -> None:
+            if not (target.exists() or target.is_symlink()):
+                return
+            backup = target.parent / f".{target.name}.{token}.bak"
+            os.replace(target, backup)
+            fsync_directory(target.parent)
+            swaps.append((target, backup))
+
+        def _stage_tree_copy(
+            src: Path, dst_parent: Path, name: str, *, private: bool = False
+        ) -> Path:
+            dst_parent.mkdir(parents=True, exist_ok=True)
+            staged = dst_parent / f".{name}.{token}.new"
+            if private:
+                private_directory(staged)
+                for root, dirs, files in os.walk(src, followlinks=False):
                     root_path = Path(root)
-                    rel_root = root_path.relative_to(src_creds)
-                    target_dir = (
-                        dst_creds if rel_root == Path(".") else dst_creds / rel_root
-                    )
+                    rel_root = root_path.relative_to(src)
+                    target_dir = staged if rel_root == Path(".") else staged / rel_root
                     private_directory(target_dir)
                     for dirname in dirs:
                         private_directory(target_dir / dirname)
@@ -1067,111 +879,203 @@ def restore_app_backup(
                         src_file = root_path / filename
                         if src_file.is_file():
                             atomic_bytes(target_dir / filename, src_file.read_bytes())
+            else:
+                shutil.copytree(src, staged)
+            return staged
 
-        # 3. Restore Plugins (user-installed plugin modules -> data_dir/plugins)
-        if "plugins" in restore_components:
-            src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
-            if src_plugins.is_dir():
-                dst_plugins = Path(data_dir) / "plugins"
-                dst_plugins.mkdir(parents=True, exist_ok=True)
-                for item in src_plugins.iterdir():
-                    dst_item = dst_plugins / item.name
-                    if item.is_dir():
-                        shutil.copytree(item, dst_item, dirs_exist_ok=True)
-                    else:
-                        shutil.copy2(item, dst_item)
-
-        # 4. Restore Plugin Data & Themes (runtime plugin data -> config_dir/plugins, themes -> data_dir/themes)
-        if "data" in restore_components:
-            src_plugin_data = temp_dir / APP_PREFIXES["plugins"]
-            if src_plugin_data.is_dir():
-                dst_plugin_data = Path(config_dir) / "plugins"
-                dst_plugin_data.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(src_plugin_data, dst_plugin_data, dirs_exist_ok=True)
-
-            src_themes = temp_dir / APP_PREFIXES["data"] / "themes"
-            if src_themes.is_dir():
-                dst_themes = Path(data_dir) / "themes"
-                dst_themes.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(src_themes, dst_themes, dirs_exist_ok=True)
-
-        # 5. Restore Database
-        if "database" in restore_components and database_instance is not None:
-            src_db_dir = temp_dir / APP_PREFIXES["database"]
-            if src_db_dir.is_dir():
-                raw_sqlite = src_db_dir / "database.sqlite3"
-                json_dump = src_db_dir / "db_data.json"
-
-                if raw_sqlite.is_file() and target_db_path is not None:
-                    target_db_path.parent.mkdir(parents=True, exist_ok=True)
-                    staged_db = (
-                        target_db_path.parent
-                        / f".{target_db_path.name}.{uuid4().hex}.restore"
+        def _rollback_swaps() -> None:
+            for target, backup in reversed(swaps):
+                try:
+                    _remove_path(target)
+                    if backup is not None and (backup.exists() or backup.is_symlink()):
+                        os.replace(backup, target)
+                        fsync_directory(target.parent)
+                except Exception:
+                    logger.error(
+                        "Failed to roll back restored target %s (backup: %s)",
+                        target,
+                        backup,
+                        exc_info=True,
                     )
-                    rollback_db: Path | None = None
-                    if target_db_path.is_file():
-                        rb_fd_num, rb_path_str = tempfile.mkstemp(
-                            prefix=f".{target_db_path.name}.",
-                            suffix=".pre-restore.sqlite3",
-                            dir=target_db_path.parent,
-                        )
-                        os.close(rb_fd_num)
-                        rollback_db = Path(rb_path_str)
-                        protect(rollback_db)
-                        _backup_sqlite_file(target_db_path, rollback_db)
-                        with rollback_db.open("r+b") as rb_init_fd:
-                            os.fsync(rb_init_fd.fileno())
-                        fsync_directory(target_db_path.parent)
-                    preserve_rollback = False
+
+        try:
+            # 1. Restore Config (clean replacement for non-excluded entries)
+            if "config" in restore_components:
+                src_cfg = temp_dir / APP_PREFIXES["config"]
+                if src_cfg.is_dir():
+                    dst_cfg = Path(config_dir)
+                    dst_cfg.mkdir(parents=True, exist_ok=True)
+                    src_names = {
+                        item.name
+                        for item in src_cfg.iterdir()
+                        if item.name not in excluded_from_cfg
+                    }
+                    for existing in list(dst_cfg.iterdir()):
+                        if (
+                            existing.name in excluded_from_cfg
+                            or existing.name in src_names
+                            or existing.name.endswith(f".{token}.bak")
+                            or existing.name.endswith(f".{token}.new")
+                        ):
+                            continue
+                        _retire_stale(existing)
+                    for item in src_cfg.iterdir():
+                        if item.name in excluded_from_cfg:
+                            continue
+                        dst_item = dst_cfg / item.name
+                        if item.is_dir():
+                            staged = _stage_tree_copy(item, dst_cfg, item.name)
+                        else:
+                            staged = dst_cfg / f".{item.name}.{token}.new"
+                            shutil.copy2(item, staged)
+                        try:
+                            _swap_in(staged, dst_item)
+                        except BaseException:
+                            _remove_path(staged)
+                            raise
+
+            # 2. Restore Credentials (clean replacement)
+            if "credentials" in restore_components:
+                src_creds = temp_dir / APP_PREFIXES["credentials"]
+                if src_creds.is_dir():
+                    dst_creds = Path(config_dir) / "credentials"
+                    staged_creds = _stage_tree_copy(
+                        src_creds, Path(config_dir), "credentials", private=True
+                    )
                     try:
-                        shutil.copy2(raw_sqlite, staged_db)
-                        with staged_db.open("r+b") as staged_fd:
-                            os.fsync(staged_fd.fileno())
-                        for sidecar in ("-wal", "-shm", "-journal"):
-                            sidecar_path = Path(f"{target_db_path}{sidecar}")
-                            sidecar_path.unlink(missing_ok=True)
-                        os.replace(staged_db, target_db_path)
-                        fsync_directory(target_db_path.parent)
-                    except Exception as replace_exc:
-                        if rollback_db is not None and rollback_db.is_file():
-                            rollback_stage = (
-                                target_db_path.parent
-                                / f".{target_db_path.name}.{uuid4().hex}.rollback"
-                            )
-                            try:
-                                shutil.copy2(rollback_db, rollback_stage)
-                                with rollback_stage.open("r+b") as rb_fd:
-                                    os.fsync(rb_fd.fileno())
-                                os.replace(rollback_stage, target_db_path)
-                                fsync_directory(target_db_path.parent)
-                            except Exception as rollback_exc:
-                                preserve_rollback = True
-                                logger.error(
-                                    "Failed to restore pre-restore SQLite snapshot for %s; "
-                                    "recoverable pre-restore snapshot preserved at %s",
-                                    target_db_path,
-                                    rollback_db,
-                                    exc_info=rollback_exc,
-                                )
-                                raise ApplicationBackupError(
-                                    f"Database restore failed ({replace_exc}) and automatic rollback also failed ({rollback_exc}). "
-                                    f"Pre-restore SQLite snapshot preserved at: {rollback_db}"
-                                ) from replace_exc
-                            finally:
-                                rollback_stage.unlink(missing_ok=True)
+                        _swap_in(staged_creds, dst_creds)
+                    except BaseException:
+                        _remove_path(staged_creds)
                         raise
-                    finally:
-                        staged_db.unlink(missing_ok=True)
-                        if rollback_db is not None and not preserve_rollback:
-                            rollback_db.unlink(missing_ok=True)
-                elif json_dump.is_file():
-                    database_instance.initialize()
+
+            # 3. Restore Plugins (user-installed plugin modules -> data_dir/plugins)
+            if "plugins" in restore_components:
+                src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
+                if src_plugins.is_dir():
+                    dst_plugins = Path(data_dir) / "plugins"
+                    staged_plugins = _stage_tree_copy(
+                        src_plugins, Path(data_dir), "plugins"
+                    )
                     try:
-                        content = json_dump.read_text(encoding="utf-8")
-                        backup_data = json.loads(content)
-                        run_async(restore_database(database_instance, backup_data))
-                    finally:
-                        database_instance.close()
+                        _swap_in(staged_plugins, dst_plugins)
+                    except BaseException:
+                        _remove_path(staged_plugins)
+                        raise
+
+            # 4. Restore Plugin Data & Themes (clean replacement)
+            if "data" in restore_components:
+                src_plugin_data = temp_dir / APP_PREFIXES["plugins"]
+                if src_plugin_data.is_dir():
+                    dst_plugin_data = Path(config_dir) / "plugins"
+                    staged_plugin_data = _stage_tree_copy(
+                        src_plugin_data, Path(config_dir), "plugins"
+                    )
+                    try:
+                        _swap_in(staged_plugin_data, dst_plugin_data)
+                    except BaseException:
+                        _remove_path(staged_plugin_data)
+                        raise
+
+                src_themes = temp_dir / APP_PREFIXES["data"] / "themes"
+                if src_themes.is_dir():
+                    dst_themes = Path(data_dir) / "themes"
+                    staged_themes = _stage_tree_copy(
+                        src_themes, Path(data_dir), "themes"
+                    )
+                    try:
+                        _swap_in(staged_themes, dst_themes)
+                    except BaseException:
+                        _remove_path(staged_themes)
+                        raise
+
+            # 5. Restore Database
+            if "database" in restore_components and database_instance is not None:
+                src_db_dir = temp_dir / APP_PREFIXES["database"]
+                if src_db_dir.is_dir():
+                    raw_sqlite = src_db_dir / "database.sqlite3"
+                    json_dump = src_db_dir / "db_data.json"
+
+                    if raw_sqlite.is_file() and target_db_path is not None:
+                        target_db_path.parent.mkdir(parents=True, exist_ok=True)
+                        staged_db = (
+                            target_db_path.parent
+                            / f".{target_db_path.name}.{token}.restore"
+                        )
+                        rollback_db: Path | None = None
+                        if target_db_path.is_file():
+                            rb_fd_num, rb_path_str = tempfile.mkstemp(
+                                prefix=f".{target_db_path.name}.",
+                                suffix=".pre-restore.sqlite3",
+                                dir=target_db_path.parent,
+                            )
+                            os.close(rb_fd_num)
+                            rollback_db = Path(rb_path_str)
+                            protect(rollback_db)
+                            _backup_sqlite_file(target_db_path, rollback_db)
+                            with rollback_db.open("r+b") as rb_init_fd:
+                                os.fsync(rb_init_fd.fileno())
+                            fsync_directory(target_db_path.parent)
+                        preserve_rollback = False
+                        try:
+                            shutil.copy2(raw_sqlite, staged_db)
+                            with staged_db.open("r+b") as staged_fd:
+                                os.fsync(staged_fd.fileno())
+                            os.replace(staged_db, target_db_path)
+                            for sidecar in ("-wal", "-shm", "-journal"):
+                                sidecar_path = Path(f"{target_db_path}{sidecar}")
+                                sidecar_path.unlink(missing_ok=True)
+                            fsync_directory(target_db_path.parent)
+                        except Exception as replace_exc:
+                            if rollback_db is not None and rollback_db.is_file():
+                                rollback_stage = (
+                                    target_db_path.parent
+                                    / f".{target_db_path.name}.{token}.rollback"
+                                )
+                                try:
+                                    shutil.copy2(rollback_db, rollback_stage)
+                                    with rollback_stage.open("r+b") as rb_fd:
+                                        os.fsync(rb_fd.fileno())
+                                    os.replace(rollback_stage, target_db_path)
+                                    for sidecar in ("-wal", "-shm", "-journal"):
+                                        Path(f"{target_db_path}{sidecar}").unlink(
+                                            missing_ok=True
+                                        )
+                                    fsync_directory(target_db_path.parent)
+                                except Exception as rollback_exc:
+                                    preserve_rollback = True
+                                    logger.error(
+                                        "Failed to restore pre-restore SQLite snapshot for %s; "
+                                        "recoverable pre-restore snapshot preserved at %s",
+                                        target_db_path,
+                                        rollback_db,
+                                        exc_info=rollback_exc,
+                                    )
+                                    raise ApplicationBackupError(
+                                        f"Database restore failed ({replace_exc}) and automatic rollback also failed ({rollback_exc}). "
+                                        f"Pre-restore SQLite snapshot preserved at: {rollback_db}"
+                                    ) from replace_exc
+                                finally:
+                                    rollback_stage.unlink(missing_ok=True)
+                            raise
+                        finally:
+                            staged_db.unlink(missing_ok=True)
+                            if rollback_db is not None and not preserve_rollback:
+                                rollback_db.unlink(missing_ok=True)
+                    elif json_dump.is_file():
+                        database_instance.initialize()
+                        try:
+                            content = json_dump.read_text(encoding="utf-8")
+                            backup_data = json.loads(content)
+                            run_async(restore_database(database_instance, backup_data))
+                        finally:
+                            database_instance.close()
+        except BaseException:
+            _rollback_swaps()
+            raise
+        else:
+            for _, backup in swaps:
+                if backup is not None:
+                    _remove_path(backup)
 
     return manifest
 

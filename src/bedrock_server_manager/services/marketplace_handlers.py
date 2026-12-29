@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..error import OperationConflictError
 from ..foundation.concurrency import run_in_thread
+from ..marketplace.protocols import ArtifactHandlerProtocol, MarketplaceHostProtocol
 from ..plugins.host.installer import (
     install_uploaded_plugin,
     validate_plugin_identifier,
@@ -18,6 +19,9 @@ from ..web.themes import (
     validate_theme_stem,
 )
 
+if TYPE_CHECKING:
+    from ..plugins.host.plugin_manager import PluginManager
+
 
 class BSMThemeArtifactHandler:
     """Install and list custom CSS themes for BSM's marketplace."""
@@ -28,7 +32,7 @@ class BSMThemeArtifactHandler:
     async def install(
         self,
         *,
-        host: Any,
+        host: MarketplaceHostProtocol,
         artifact_path: Path,
         filename: str,
         overwrite: bool,
@@ -52,7 +56,7 @@ class BSMThemeArtifactHandler:
         except FileExistsError as error:
             raise OperationConflictError(str(error)) from error
 
-    async def list_installed(self, host: Any) -> Any:
+    async def list_installed(self, host: MarketplaceHostProtocol) -> Any:
         themes_dir_raw = host.settings.get("paths.themes")
         return await run_in_thread(list_installed_custom_themes, themes_dir_raw)
 
@@ -66,7 +70,7 @@ class BSMPluginArtifactHandler:
     async def install(
         self,
         *,
-        host: Any,
+        host: MarketplaceHostProtocol,
         artifact_path: Path,
         filename: str,
         overwrite: bool,
@@ -75,7 +79,7 @@ class BSMPluginArtifactHandler:
         try:
             with artifact_path.open("rb") as fh:
                 return await install_uploaded_plugin(
-                    host.plugin_manager,
+                    cast("PluginManager", host.plugin_manager),
                     fh,
                     filename,
                     overwrite=overwrite,
@@ -84,11 +88,11 @@ class BSMPluginArtifactHandler:
         except FileExistsError as error:
             raise OperationConflictError(str(error)) from error
 
-    async def list_installed(self, host: Any) -> Any:
+    async def list_installed(self, host: MarketplaceHostProtocol) -> Any:
         return host.plugin_manager.plugin_config
 
 
-def default_bsm_artifact_handlers() -> dict[str, Any]:
+def default_bsm_artifact_handlers() -> dict[str, ArtifactHandlerProtocol]:
     """Return BSM's default marketplace artifact handler map."""
     return {
         "plugin": BSMPluginArtifactHandler(),

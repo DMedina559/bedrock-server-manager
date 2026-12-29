@@ -118,11 +118,11 @@ async def main(plugin_dirs: list[Path]) -> None:
 
 ## Standalone Scheduler
 
-`scheduler/` can run its complete background worker loop outside BSM by injecting `target_resolver`, `target_enumerator`, `readiness_check`, `lock_provider`, `contention_check`, `runtime_observer`, and a `ScheduleRepositoryProtocol` implementation. See `tests/isolation/test_scheduler_extraction.py` for a full end-to-end runnable example.
+`scheduler/` can run its complete background worker loop outside BSM by injecting `target_resolver`, `target_enumerator`, `readiness_check`, `lock_provider`, `contention_check`, `runtime_observer`, and a `ScheduleRepositoryProtocol` implementation. Use `TaskRegistry.register()` for standalone tasks. Hosts that expose named APIs can supply an `api_task_binder` when constructing a registry; BSM installs its own contract and capability adapter when registering built-in tasks. See `tests/isolation/test_scheduler_extraction.py` for a full end-to-end runnable example.
 
 ## Marketplace with Custom Artifact Handlers
 
-`marketplace/` supports registering arbitrary artifact kinds via `MarketplaceService.register_handler(kind, handler)`, normalizing custom catalog sections through `extract_manifest_items(...)` / `parse_catalog_manifest(...)`, and dispatching installs through `install_artifact(...)` and `install_from_source(...)`. See `tests/isolation/test_marketplace_extraction.py` for a full standalone example.
+`marketplace/` supports registering arbitrary artifact kinds via `MarketplaceService.register_handler(kind, handler)`, normalizing custom catalog sections through `extract_manifest_items(...)` / `parse_catalog_manifest(...)`, and dispatching installs through `install_artifact(...)` and `install_from_source(...)`. The default credential store uses a private write-ahead journal and database revision marker to recover interrupted source creation, token changes, or deletion before marketplace sources are used. SQLite credential transactions use FULL synchronous mode without changing the normal connection policy. Injected credential stores retain in-process compensation and are responsible for their own durable persistence. Application backups containing credentials must be treated as sensitive, including any pending recovery journals. See `tests/isolation/test_marketplace_extraction.py` for a full standalone example.
 
 ## Encrypted Backup Archive Kernel
 

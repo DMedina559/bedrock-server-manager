@@ -419,6 +419,8 @@ def _filter_and_paginate_entries(
 def _read_bounded_log_text(
     path: str | Path, max_scan_bytes: int
 ) -> tuple[str, str, bool]:
+    if max_scan_bytes <= 0:
+        raise ValueError("max_scan_bytes must be a positive integer.")
     with open(path, "rb") as file:
         stat = os.fstat(file.fileno())
         identity = compute_file_id(path, stat)
@@ -426,7 +428,7 @@ def _read_bounded_log_text(
         if truncated:
             file.seek(stat.st_size - max_scan_bytes)
             file.readline()
-        raw_bytes = file.read()
+        raw_bytes = file.read(max_scan_bytes)
     return raw_bytes.decode("utf-8", errors="replace"), identity, truncated
 
 

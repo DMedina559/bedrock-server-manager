@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -313,6 +314,16 @@ RULES: tuple[BoundaryRule, ...] = (
         ),
     ),
     BoundaryRule(
+        module=f"{PACKAGE_NAME}.scheduler.tasks",
+        layer="engine",
+        forbid_prefixes=(
+            f"{PACKAGE_NAME}.api",
+            f"{PACKAGE_NAME}.plugins",
+            f"{PACKAGE_NAME}.web",
+            f"{PACKAGE_NAME}.services",
+        ),
+    ),
+    BoundaryRule(
         module=f"{PACKAGE_NAME}.scheduler.runner",
         layer="engine",
         forbid_prefixes=(
@@ -330,6 +341,7 @@ RULES: tuple[BoundaryRule, ...] = (
         module=f"{PACKAGE_NAME}.marketplace.protocols",
         layer="leaf",
         allowed_prefixes=(),
+        allow_type_checking_prefixes=(f"{PACKAGE_NAME}.db.models",),
     ),
     BoundaryRule(
         module=f"{PACKAGE_NAME}.marketplace",
@@ -747,9 +759,23 @@ def extract_internal_imports(
     source_module: str,
     is_package_init: bool,
 ) -> list[ImportRef]:
-    """Parse Python source and return all internal bedrock_server_manager imports."""
+    """Return internal imports, including literal dynamic import calls.
+
+    Computed module names remain the responsibility of extraction tests.
+    """
     tree = ast.parse(source, filename=str(source_file))
     refs: list[ImportRef] = []
+    importlib_names = {"importlib"}
+    import_module_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "importlib":
+                    importlib_names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    import_module_names.add(alias.asname or alias.name)
 
     def visit(node: ast.AST, in_tc: bool) -> None:
         if isinstance(node, ast.If):
@@ -823,6 +849,66 @@ def extract_internal_imports(
                             )
                         )
             return
+
+        if isinstance(node, ast.Call) and node.args:
+            func = node.func
+            is_import_module = (
+                isinstance(func, ast.Name) and func.id in import_module_names
+            ) or (
+                isinstance(func, ast.Attribute)
+                and func.attr == "import_module"
+                and isinstance(func.value, ast.Name)
+                and func.value.id in importlib_names
+            )
+            is_builtin = isinstance(func, ast.Name) and func.id == "__import__"
+            first = node.args[0]
+            if (is_import_module or is_builtin) and isinstance(first, ast.Constant):
+                dynamic_target = first.value
+                if isinstance(dynamic_target, str):
+                    if is_import_module and dynamic_target.startswith("."):
+                        package_arg = (
+                            node.args[1]
+                            if len(node.args) > 1
+                            else next(
+                                (
+                                    kw.value
+                                    for kw in node.keywords
+                                    if kw.arg == "package"
+                                ),
+                                None,
+                            )
+                        )
+                        package = None
+                        if isinstance(package_arg, ast.Constant) and isinstance(
+                            package_arg.value, str
+                        ):
+                            package = package_arg.value
+                        elif isinstance(package_arg, ast.Name):
+                            if package_arg.id == "__package__":
+                                package = (
+                                    source_module
+                                    if is_package_init
+                                    else source_module.rpartition(".")[0]
+                                )
+                            elif package_arg.id == "__name__":
+                                package = source_module
+                        if package:
+                            try:
+                                dynamic_target = importlib.util.resolve_name(
+                                    dynamic_target, package
+                                )
+                            except ImportError:
+                                dynamic_target = ""
+                    if _matches_prefix(dynamic_target, PACKAGE_NAME):
+                        refs.append(
+                            ImportRef(
+                                source_file=source_file,
+                                source_module=source_module,
+                                target_module=dynamic_target,
+                                lineno=node.lineno,
+                                in_type_checking=in_tc,
+                            )
+                        )
 
         for subnode in ast.iter_child_nodes(node):
             visit(subnode, in_tc)

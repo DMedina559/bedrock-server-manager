@@ -435,10 +435,16 @@ async def test_startup_crash_recovery_resumes_pending_and_reconciles_running(
             },
         ],
         status="running",
+        task_name="test:recover",
     )
 
     interrupted = await service.repository.recover()
+    # Simulate an edited live configuration; reconciliation must still use
+    # the task identity persisted with the group.
+    config, _ = (await service.configurations())["crash-job"]
+    await service.repository.save("crash-job", {**config, "task": "test:other"})
     await service._reconcile_recovered_targets(interrupted)
+    await service.repository.save("crash-job", config)
     await service.tick_once()
     await _drain(service)
 
@@ -1121,6 +1127,10 @@ async def test_execution_group_pause_resume_and_cancel_controls(
     assert pause_resp.status_code == 200
     assert pause_resp.json()["status"] == "paused"
 
+    # Startup recovery must not resume an explicitly paused group.
+    await service.repository.recover()
+    assert (await service.get_group(gid)).status == "paused"
+
     # Tick while paused does not dispatch anything
     await service.tick_once()
     await _drain(service)
@@ -1411,3 +1421,122 @@ async def test_backup_and_restore_preserves_partially_completed_execution_group(
         "servers:br-1": "completed",
         "servers:br-2": "failed",
     }
+
+
+async def test_composite_availability_requires_a_complete_execution_unit(app_context):
+    await _register_servers(app_context, "avail-a", "avail-b", "avail-c")
+    service = app_context.scheduler
+
+    async def noop(*, target, options):
+        pass
+
+    service.tasks.register(
+        "test:composite_availability",
+        noop,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+    )
+    service.targets.register(
+        "players",
+        lambda: [
+            TargetOption(id="p1", label="p1"),
+            TargetOption(id="p2", label="p2"),
+        ],
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="availability",
+            configuration=ScheduledTask(
+                task="test:composite_availability",
+                targets={
+                    "servers": ["avail-a", "avail-b", "avail-c"],
+                    "players": ["p1", "p2"],
+                },
+            ),
+        )
+    )
+    service.targets.register("players", lambda: [])
+    result = await service.snapshot()
+    entry = next(
+        item for item in result.schedules if item.schedule_id == "availability"
+    )
+    assert not entry.available
+    assert set(entry.missing_targets) == {"players:p1", "players:p2"}
+
+
+async def test_sequential_failure_respects_delay_when_continuing(app_context):
+    await _register_servers(app_context, "delay-a", "delay-b")
+    service = app_context.scheduler
+
+    async def handler(*, target: str, options: dict):
+        if target == "delay-a":
+            raise RuntimeError("terminal failure")
+
+    service.tasks.register(
+        "test:delay_failure",
+        handler,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    await service.save(
+        SaveScheduleRequest(
+            schedule_id="delay-failure",
+            configuration=ScheduledTask(
+                task="test:delay_failure",
+                targets={"servers": ["delay-a", "delay-b"]},
+                execution=ExecutionPolicy(
+                    mode="sequential", delay_seconds=60, continue_on_failure=True
+                ),
+            ),
+        )
+    )
+    await service.control(
+        ControlScheduleRequest(schedule_id="delay-failure", action="run_now")
+    )
+    await service.tick_once()
+    await _drain(service)
+    group = (await service.list_groups("delay-failure")).groups[0]
+    detail = await service.get_group(group.group_id)
+    first, second = detail.targets
+    assert first.status == "failed"
+    assert second.status == "pending"
+    assert second.not_before is not None
+    assert datetime.fromisoformat(second.not_before) >= (
+        datetime.fromisoformat(first.finished_at) + timedelta(seconds=60)
+    )
+
+
+async def test_adapter_timeout_retains_worker_ownership(app_context, monkeypatch):
+    import threading
+
+    from bedrock_server_manager.scheduler import targets as targets_module
+
+    registry = app_context.scheduler.targets
+    manager = app_context.plugin_manager
+    owner = "plugin:slow_target"
+    app_context.events.activate_owner(owner)
+    release = threading.Event()
+    started = threading.Event()
+
+    def enumerate_slow():
+        started.set()
+        release.wait()
+        return [TargetOption(id="one", label="one")]
+
+    monkeypatch.setattr(targets_module, "_ADAPTER_TIMEOUT_SECONDS", 0.1)
+    registry.register(
+        "resources",
+        enumerate_slow,
+        owner=owner,
+        generation=app_context.events.owner_generation(owner),
+    )
+    try:
+        with pytest.raises(TimeoutError):
+            await registry.enumerate("slow_target:resources")
+        assert started.is_set()
+        tasks = list(manager.plugin_tasks["slow_target"])
+        assert len(tasks) == 1 and not tasks[0].done()
+    finally:
+        release.set()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert not manager.plugin_tasks["slow_target"]

@@ -328,6 +328,7 @@ def test_baseline_4_0_to_head_and_base_round_trip(tmp_path):
     config.set_main_option("skip_logging_config", "true")
     script = ScriptDirectory.from_config(config)
     assert script.get_bases() == ["e4d63b721a90"]
+    assert script.get_current_head() == "h94d823f5ab1"
 
     engine = create_engine(f"sqlite:///{tmp_path / 'baseline-roundtrip.db'}")
     try:
@@ -335,6 +336,14 @@ def test_baseline_4_0_to_head_and_base_round_trip(tmp_path):
             config.attributes["connection"] = connection
             command.upgrade(config, "head")
             insp = inspect(connection)
+
+            marker = next(
+                column
+                for column in insp.get_columns("marketplace_sources")
+                if column["name"] == "credential_revision"
+            )
+            assert marker["nullable"]
+            assert marker["type"].length == 32
 
             ban_fks = insp.get_foreign_keys("server_bans")
             assert any(
@@ -363,6 +372,53 @@ def test_baseline_4_0_to_head_and_base_round_trip(tmp_path):
 
             command.upgrade(config, "head")
             assert "users" in inspect(connection).get_table_names()
+    finally:
+        engine.dispose()
+
+
+def test_h94d823f5ab1_preserves_existing_marketplace_sources(tmp_path):
+    """An existing source table gains the nullable marker without losing records."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+
+    import bedrock_server_manager.db.database as database_module
+    from bedrock_server_manager.db.models import Base
+
+    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    config.set_main_option("skip_logging_config", "true")
+    engine = create_engine(f"sqlite:///{tmp_path / 'marketplace-upgrade.db'}")
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "g83c712e49a0")
+
+            Base.metadata.tables["marketplace_sources"].create(connection)
+            connection.execute(
+                text("ALTER TABLE marketplace_sources DROP COLUMN credential_revision")
+            )
+            connection.execute(text("""
+                INSERT INTO marketplace_sources
+                    (id, name, source_type, mode, location, enabled, allow_insecure,
+                     has_credentials, created_at, updated_at)
+                VALUES ('existing', 'Existing', 'github', 'catalog', 'example/repo',
+                        1, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """))
+
+            command.upgrade(config, "head")
+            record = connection.execute(text("""
+                SELECT name, has_credentials, credential_revision
+                FROM marketplace_sources WHERE id = 'existing'
+            """)).one()
+            assert tuple(record) == ("Existing", 1, None)
+            assert (
+                connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                ).scalar_one()
+                == "h94d823f5ab1"
+            )
     finally:
         engine.dispose()
 

@@ -1,5 +1,6 @@
 """Validated archive extraction and rollback for content replacement."""
 
+import asyncio
 import errno
 import logging
 import os
@@ -43,6 +44,34 @@ class FileSizeLimitError(FileOperationError):
     """Raised when a streamed upload exceeds its configured byte limit."""
 
 
+def _fsync_dir(directory: Path) -> None:
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+async def _await_shielded(coro) -> None:
+    task = asyncio.ensure_future(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    try:
+        task.result()
+    finally:
+        if cancelled:
+            raise asyncio.CancelledError
+
+
 def resolve_contained_path(
     base: str | Path,
     child: str,
@@ -55,12 +84,18 @@ def resolve_contained_path(
         raise UserInputError("Path component cannot be empty.")
     if any(ord(c) < 32 or ord(c) == 127 for c in child):
         raise UserInputError("Path contains invalid control characters.")
+    if Path(child).is_absolute():
+        raise UserInputError(f"Absolute path is not allowed: {child!r}")
     if single_segment and ("/" in child or "\\" in child or child in (".", "..")):
         raise UserInputError(f"Invalid path name: {child!r}")
     base_resolved = Path(base).resolve()
     candidate = base_resolved / child
-    if reject_symlink and candidate.is_symlink():
-        raise UserInputError(f"Symlink paths are not allowed: {child!r}")
+    if reject_symlink:
+        probe = base_resolved
+        for part in Path(child).parts:
+            probe = probe / part
+            if probe.is_symlink():
+                raise UserInputError(f"Symlink paths are not allowed: {child!r}")
     resolved = candidate.resolve()
     if resolved == base_resolved or not resolved.is_relative_to(base_resolved):
         raise UserInputError(f"Path escapes allowed directory: {child!r}")
@@ -125,6 +160,7 @@ def atomic_stream_file(
                         f"Destination file already exists: {target.name!r}"
                     ) from exc
                 os.replace(temporary, target)
+        _fsync_dir(target.parent)
         return total_written
     finally:
         temporary.unlink(missing_ok=True)
@@ -296,16 +332,19 @@ class FileTransaction:
     def watch(self, target: Path) -> None:
         if any(path == target for path, _ in self.saved):
             return
-        backup = self.journal / str(len(self.saved)) if target.exists() else None
+        present = target.exists() or target.is_symlink()
+        backup = self.journal / str(len(self.saved)) if present else None
         if backup is not None:
-            if target.is_dir():
-                shutil.copytree(target, backup)
+            if target.is_symlink():
+                os.symlink(os.readlink(target), backup)
+            elif target.is_dir():
+                shutil.copytree(target, backup, symlinks=True)
             else:
                 shutil.copy2(target, backup)
         self.saved.append((target, backup))
 
     def retire(self, target: Path) -> None:
-        if not target.exists():
+        if not (target.exists() or target.is_symlink()):
             return
         backup = self.journal / str(len(self.saved))
         os.replace(target, backup)
@@ -313,23 +352,31 @@ class FileTransaction:
 
     def replace(self, source: Path, target: Path) -> None:
         self.mkdir(target.parent)
-        if target.exists():
+        if target.exists() or target.is_symlink():
             self.retire(target)
         else:
             self.saved.append((target, None))
         os.replace(source, target)
 
     def rollback(self) -> None:
+        errors: list[Exception] = []
         for target, backup in reversed(self.saved):
-            if not target.is_symlink() and target.is_dir():
-                shutil.rmtree(target)
-            elif target.exists() or target.is_symlink():
-                target.unlink()
-            if backup is not None:
-                os.replace(backup, target)
+            try:
+                if not target.is_symlink() and target.is_dir():
+                    shutil.rmtree(target)
+                elif target.exists() or target.is_symlink():
+                    target.unlink()
+                if backup is not None:
+                    os.replace(backup, target)
+            except Exception as error:
+                errors.append(error)
         for directory in reversed(self.created_dirs):
             with suppress(OSError):
                 directory.rmdir()
+        if errors:
+            if len(errors) == 1:
+                raise errors[0]
+            raise ExceptionGroup("FileTransaction rollback failed", errors)
 
 
 @asynccontextmanager
@@ -344,7 +391,8 @@ async def file_transaction(parent: str | Path) -> AsyncIterator[FileTransaction]
         await run_in_thread(create)
     except BaseException:
         if journal is not None:
-            await run_in_thread(shutil.rmtree, journal)
+            with suppress(BaseException):
+                await _await_shielded(run_in_thread(shutil.rmtree, journal))
         raise
     assert journal is not None
     transaction = FileTransaction(journal)
@@ -352,7 +400,7 @@ async def file_transaction(parent: str | Path) -> AsyncIterator[FileTransaction]
         yield transaction
     except BaseException as original:
         try:
-            await run_in_thread(transaction.rollback)
+            await _await_shielded(run_in_thread(transaction.rollback))
         except BaseException as rollback_error:
             original.add_note(
                 f"Rollback also failed ({type(rollback_error).__name__}); recovery journal: {journal}"
@@ -362,14 +410,14 @@ async def file_transaction(parent: str | Path) -> AsyncIterator[FileTransaction]
             )
             raise original
         try:
-            await run_in_thread(shutil.rmtree, journal)
+            await _await_shielded(run_in_thread(shutil.rmtree, journal))
         except BaseException as cleanup_error:
             original.add_note(
                 f"Rollback cleanup also failed: {type(cleanup_error).__name__}"
             )
         raise
     else:
-        await run_in_thread(shutil.rmtree, journal)
+        await _await_shielded(run_in_thread(shutil.rmtree, journal))
 
 
 _ZIP_SMALL_FILE_LIMIT = 4 * 1024 * 1024
@@ -410,19 +458,10 @@ def atomic_world_archive(
 
     _walk(source_root, "")
 
+    destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix="bsm-export-", dir=destination.parent
     ) as staging:
-        if cancellation_event is None and (workers <= 1 or len(small_files) <= 1):
-            archive_file = shutil.make_archive(
-                base_name=str(Path(staging) / "world"),
-                format="zip",
-                root_dir=source,
-                base_dir=".",
-            )
-            os.replace(archive_file, destination)
-            return
-
         archive_path = Path(staging) / "world.zip"
         with zipfile.ZipFile(
             archive_path, "w", compression=zipfile.ZIP_DEFLATED
@@ -467,10 +506,10 @@ def atomic_world_archive(
                             )
                             for future in done:
                                 rel, data, st = future.result()
-                                info = ZipInfo(
-                                    rel,
-                                    date_time=time.localtime(st.st_mtime)[:6],
-                                )
+                                dt = time.localtime(st.st_mtime)[:6]
+                                if dt[0] < 1980:
+                                    dt = (1980, 1, 1, 0, 0, 0)
+                                info = ZipInfo(rel, date_time=dt)
                                 info.compress_type = zipfile.ZIP_DEFLATED
                                 info.external_attr = (st.st_mode & 0xFFFF) << 16
                                 archive.writestr(info, data)
@@ -488,7 +527,10 @@ def atomic_world_archive(
                 check_cancellation(cancellation_event)
                 archive.write(path, arcname=rel)
 
+        with archive_path.open("r+b") as handle:
+            os.fsync(handle.fileno())
         os.replace(archive_path, destination)
+        _fsync_dir(destination.parent)
 
 
 atomic_directory_archive = atomic_world_archive

@@ -102,7 +102,7 @@ class BackupCredentials:
         self.config_dir = Path(config_dir)
         self.directory = self.config_dir / CREDENTIALS_DIR_NAME
         self.path = self.directory / "backup.key"
-        self._cached_stat: tuple[int, int] | None = None
+        self._cached_stat: tuple[int, int, int] | None = None
         self._cached_store: KeyStore | None = None
 
     def _validate_structure(self, store: KeyStore) -> KeyStore:
@@ -129,7 +129,7 @@ class BackupCredentials:
                         for item in current.keys
                     ):
                         st = self.path.stat()
-                        self._cached_stat = (st.st_mtime_ns, st.st_size)
+                        self._cached_stat = (st.st_ino, st.st_mtime_ns, st.st_size)
                         self._cached_store = current
                         return current
                 except Exception:
@@ -166,7 +166,7 @@ class BackupCredentials:
             return KeyStore()
         protect(self.path)
         st = self.path.stat()
-        stat_key = (st.st_mtime_ns, st.st_size)
+        stat_key = (st.st_ino, st.st_mtime_ns, st.st_size)
         if self._cached_stat == stat_key and self._cached_store is not None:
             return self._cached_store.model_copy(deep=True)
         try:
@@ -186,7 +186,7 @@ class BackupCredentials:
     def _save(self, store: KeyStore) -> None:
         atomic_bytes(self.path, _serialize_keyring(store))
         st = self.path.stat()
-        self._cached_stat = (st.st_mtime_ns, st.st_size)
+        self._cached_stat = (st.st_ino, st.st_mtime_ns, st.st_size)
         self._cached_store = store.model_copy(deep=True)
 
     def rotate(self) -> KeyRecord:

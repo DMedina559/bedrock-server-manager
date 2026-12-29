@@ -120,23 +120,37 @@ class MfaCredentials:
             "enrolled_accounts_count": enrolled_count,
         }
 
+    @property
+    def lock_path(self) -> Path:
+        return self.directory / ".mfa.key.lock"
+
     def _stage_next_key_sync(self, new_key: bytes) -> None:
         with _LOCK:
             private_directory(self.directory)
-            atomic_bytes(self.next_path, new_key + b"\n")
+            with locked_credential_file(self.lock_path):
+                atomic_bytes(self.next_path, new_key + b"\n")
 
     def _promote_next_key_sync(self) -> datetime:
         with _LOCK:
-            if not self.next_path.exists():
-                raise ConfigurationError("Staged MFA key is missing during promotion.")
-            os.replace(self.next_path, self.path)
-            protect(self.path)
-            fsync_directory(self.directory)
-            return datetime.fromtimestamp(self.path.stat().st_mtime, tz=timezone.utc)
+            private_directory(self.directory)
+            with locked_credential_file(self.lock_path):
+                if not self.next_path.exists():
+                    raise ConfigurationError(
+                        "Staged MFA key is missing during promotion."
+                    )
+                os.replace(self.next_path, self.path)
+                protect(self.path)
+                fsync_directory(self.directory)
+                return datetime.fromtimestamp(
+                    self.path.stat().st_mtime, tz=timezone.utc
+                )
 
     def _cleanup_next_key_sync(self) -> None:
         with _LOCK:
-            self.next_path.unlink(missing_ok=True)
+            private_directory(self.directory)
+            with locked_credential_file(self.lock_path):
+                self.next_path.unlink(missing_ok=True)
+                fsync_directory(self.directory)
 
     def async_lock(self) -> asyncio.Lock:
         """Return the per-event-loop lock coordinating MFA encryption and rotation."""
@@ -169,7 +183,7 @@ class MfaCredentials:
         )
 
         should_promote = False
-        async with self.context.storage.transaction() as session:
+        async with self.context.storage.transaction(durable=True) as session:
             rows = list(
                 (
                     await session.scalars(
@@ -249,39 +263,43 @@ class MfaCredentials:
             new_key = new_key_str.encode("ascii")
             new_fernet = Fernet(new_key)
 
-            async with self.context.storage.transaction() as session:
-                rows = list(
-                    (
-                        await session.scalars(
-                            select(AccountSecurity).where(
-                                or_(
-                                    AccountSecurity.totp_secret.is_not(None),
-                                    AccountSecurity.pending_secret.is_not(None),
+            staged = False
+            reencrypted = 0
+            try:
+                async with self.context.storage.transaction(durable=True) as session:
+                    rows = list(
+                        (
+                            await session.scalars(
+                                select(AccountSecurity).where(
+                                    or_(
+                                        AccountSecurity.totp_secret.is_not(None),
+                                        AccountSecurity.pending_secret.is_not(None),
+                                    )
                                 )
                             )
-                        )
-                    ).all()
-                )
+                        ).all()
+                    )
 
-                key_exists = await run_in_thread(self.path.exists)
-                if not key_exists:
-                    if rows:
-                        raise ConfigurationError(
-                            "Cannot rotate MFA key because credentials/mfa.key is missing while accounts have encrypted TOTP secrets."
-                        )
+                    key_exists = await run_in_thread(self.path.exists)
+                    if not key_exists:
+                        if rows:
+                            raise ConfigurationError(
+                                "Cannot rotate MFA key because credentials/mfa.key is missing while accounts have encrypted TOTP secrets."
+                            )
+                        await run_in_thread(self._stage_next_key_sync, new_key)
+                        staged = True
+                        updated_at = await run_in_thread(self._promote_next_key_sync)
+                        staged = False
+                        return {
+                            "configured": True,
+                            "updated_at": updated_at,
+                            "fingerprint": key_fingerprint(new_key),
+                            "reencrypted_accounts": 0,
+                        }
+
+                    old_cipher = await run_in_thread(lambda: self.cipher(create=False))
                     await run_in_thread(self._stage_next_key_sync, new_key)
-                    updated_at = await run_in_thread(self._promote_next_key_sync)
-                    return {
-                        "configured": True,
-                        "updated_at": updated_at,
-                        "fingerprint": key_fingerprint(new_key),
-                        "reencrypted_accounts": 0,
-                    }
-
-                old_cipher = await run_in_thread(lambda: self.cipher(create=False))
-                await run_in_thread(self._stage_next_key_sync, new_key)
-                try:
-                    reencrypted = 0
+                    staged = True
                     for row in rows:
                         if row.totp_secret is not None:
                             plaintext = old_cipher.decrypt(
@@ -299,14 +317,16 @@ class MfaCredentials:
                             )
                         row.version += 1
                         reencrypted += 1
-                except InvalidToken as error:
+            except InvalidToken as error:
+                if staged:
                     await run_in_thread(self._cleanup_next_key_sync)
-                    raise ConfigurationError(
-                        "Cannot rotate MFA key because stored TOTP secrets do not match credentials/mfa.key."
-                    ) from error
-                except BaseException:
+                raise ConfigurationError(
+                    "Cannot rotate MFA key because stored TOTP secrets do not match credentials/mfa.key."
+                ) from error
+            except BaseException:
+                if staged:
                     await run_in_thread(self._cleanup_next_key_sync)
-                    raise
+                raise
 
             updated_at = await run_in_thread(self._promote_next_key_sync)
             return {

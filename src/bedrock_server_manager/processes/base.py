@@ -285,7 +285,12 @@ async def delete_path_robustly(path_to_delete: str, item_description: str) -> bo
     if not isinstance(item_description, str) or not item_description:
         raise MissingArgumentError("item_description cannot be empty.")
 
-    if not await aiofiles.ospath.exists(path_to_delete):
+    def _is_link_or_exists() -> tuple[bool, bool]:
+        is_link = os.path.islink(path_to_delete)
+        return is_link, is_link or os.path.exists(path_to_delete)
+
+    is_link, exists = await run_in_thread(_is_link_or_exists)
+    if not exists:
         logger.debug(
             "%s at '%s' not found, skipping.",
             item_description.capitalize(),
@@ -293,14 +298,18 @@ async def delete_path_robustly(path_to_delete: str, item_description: str) -> bo
         )
         return True
 
-    if await aiofiles.ospath.isfile(path_to_delete):
+    if is_link or await aiofiles.ospath.isfile(path_to_delete):
         logger.debug(
             "Preparing to delete %s file: %s", item_description, path_to_delete
         )
-        try:
-            if not os.access(path_to_delete, os.W_OK):
+
+        def _remove_file() -> None:
+            if not is_link and not os.access(path_to_delete, os.W_OK):
                 os.chmod(path_to_delete, stat.S_IWRITE | stat.S_IWUSR)
-            await run_in_thread(os.remove, path_to_delete)
+            os.unlink(path_to_delete)
+
+        try:
+            await run_in_thread(_remove_file)
             logger.debug(
                 "Successfully deleted %s file: %s", item_description, path_to_delete
             )
@@ -366,7 +375,7 @@ class ProcessResourceMonitor:
             try:
                 if not proc.is_running():
                     dead_pids.append(pid)
-            except psutil.NoSuchProcess:
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
                 dead_pids.append(pid)
         for pid in dead_pids:
             del self._processes[pid]

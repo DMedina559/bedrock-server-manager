@@ -267,6 +267,7 @@ class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
     load/unload transitions, preserves plugin ownership across interrupted or
     failed unloads for safe retry, invalidates plugin-scoped bytecode caches on
     unload, and rolls back partially activated plugins on startup failure.
+    Synchronous hooks run in worker threads; use async hooks for event-loop work.
     """
 
     def __init__(
@@ -287,6 +288,7 @@ class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
             lambda name: logging.getLogger(f"plugin.{name}")
         )
         self._hook_timeout = hook_timeout
+        self._hook_tasks: dict[str, asyncio.Task[None]] = {}
         self.plugins: dict[str, GenericPluginBase[HostAPI]] = {}
         self._load_order: list[str] = []
         self._states: dict[str, PluginLifecycleState] = {}
@@ -325,13 +327,55 @@ class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
             name for name, state in self._states.items() if state == "pending_cleanup"
         )
 
-    async def _invoke_hook(self, hook: Callable[[], object]) -> None:
-        result = hook()
-        if inspect.isawaitable(result):
-            if self._hook_timeout is not None:
-                await asyncio.wait_for(result, timeout=self._hook_timeout)
-            else:
+    def _check_pending_hook(self, name: str) -> None:
+        pending = self._hook_tasks.get(name)
+        if pending is not None:
+            if not pending.done():
+                raise RuntimeError(
+                    f"Plugin '{name}' still has an active lifecycle hook"
+                )
+            self._hook_tasks.pop(name, None)
+
+    async def _invoke_hook(self, name: str, hook: Callable[[], object]) -> None:
+        self._check_pending_hook(name)
+        is_async = inspect.iscoroutinefunction(hook)
+
+        async def invoke() -> None:
+            result = hook() if is_async else await asyncio.to_thread(hook)
+            if inspect.isawaitable(result):
                 await result
+
+        task = asyncio.create_task(invoke(), name=f"plugin-hook:{name}")
+        self._hook_tasks[name] = task
+
+        def consume(done: asyncio.Task[None]) -> None:
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(consume)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=self._hook_timeout)
+            if not done:
+                raise TimeoutError(f"Plugin '{name}' lifecycle hook timed out")
+            task.result()
+        except BaseException:
+            # A synchronous hook cannot be forcibly stopped. Retain ownership
+            # until its thread returns; asynchronous hooks can be cancelled.
+            if is_async and not task.done():
+                task.cancel()
+                grace = (
+                    min(self._hook_timeout, 2.0)
+                    if self._hook_timeout is not None
+                    else 2.0
+                )
+                try:
+                    await asyncio.wait({task}, timeout=grace)
+                except BaseException:
+                    pass
+            raise
+        finally:
+            if task.done():
+                self._hook_tasks.pop(name, None)
 
     async def load_all(self, directories: Iterable[Path]) -> list[str]:
         """Discover, order, instantiate, and load all plugins in ``directories``.
@@ -363,7 +407,7 @@ class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
                     self._states[name] = "loading"
                     on_load = getattr(instance, "on_load", None)
                     if callable(on_load):
-                        await self._invoke_hook(on_load)
+                        await self._invoke_hook(name, on_load)
                     self._states[name] = "loaded"
                     loaded.append(name)
             except BaseException:
@@ -387,24 +431,22 @@ class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
         for name in list(reversed(self._load_order)):
             instance = self.plugins.get(name)
             self._states[name] = "unloading"
-            if instance is not None:
-                on_unload = getattr(instance, "on_unload", None)
-                if callable(on_unload):
-                    try:
-                        await self._invoke_hook(on_unload)
-                    except asyncio.CancelledError:
-                        # Preserve ownership so a retry can finish cleanup.
-                        self._states[name] = "pending_cleanup"
-                        raise
-                    except Exception as error:
-                        self._states[name] = "pending_cleanup"
-                        logger.warning(
-                            "Plugin '%s' on_unload failed", name, exc_info=True
-                        )
-                        if raise_on_error and first_error is None:
-                            first_error = error
-                        # Stop teardown so dependencies remain loaded for retry.
-                        break
+            try:
+                self._check_pending_hook(name)
+                if instance is not None:
+                    on_unload = getattr(instance, "on_unload", None)
+                    if callable(on_unload):
+                        await self._invoke_hook(name, on_unload)
+            except asyncio.CancelledError:
+                self._states[name] = "pending_cleanup"
+                raise
+            except Exception as error:
+                self._states[name] = "pending_cleanup"
+                logger.warning("Plugin '%s' on_unload failed", name, exc_info=True)
+                if raise_on_error and first_error is None:
+                    first_error = error
+                # Stop teardown so dependencies remain loaded for retry.
+                break
             # Cleanup succeeded: release ownership and purge modules + bytecode.
             self.plugins.pop(name, None)
             if name in self._load_order:

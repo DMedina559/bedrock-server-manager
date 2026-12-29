@@ -714,3 +714,46 @@ class UndeclaredPlugin(PluginBase):
             kind="plugin",
             force=True,
         )
+
+
+def test_validate_plugin_version_enforces_pep440():
+    from bedrock_server_manager.plugins.sdk.version import validate_plugin_version
+
+    assert validate_plugin_version("1.0.0") == "1.0.0"
+    assert validate_plugin_version(" 2.1.0rc1 ") == "2.1.0rc1"
+    assert validate_plugin_version("1.0") == "1.0"
+
+    for bad in (None, 123, "", "   ", "N/A", "not-a-version", "1.0.0-invalid-xyz"):
+        with pytest.raises(ValueError):
+            validate_plugin_version(bad)
+
+
+@pytest.mark.asyncio
+async def test_plugin_upload_and_discovery_reject_invalid_pep440_version(app_context):
+    import io
+
+    from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.plugins.host.installer import install_uploaded_plugin
+
+    bad_source = (
+        "from bedrock_server_manager import PluginBase\n"
+        "class BadVersionPlugin(PluginBase):\n"
+        '    version = "not-a-version"\n'
+        '    plugin_api_version = ">=1.0,<2.0"\n'
+    )
+    with pytest.raises(UserInputError, match="PEP 440"):
+        await install_uploaded_plugin(
+            app_context.plugin_manager,
+            io.BytesIO(bad_source.encode("utf-8")),
+            "bad_version_plugin.py",
+        )
+
+    plugin_path = app_context.plugin_manager.user_plugin_dir / "bad_version_plugin.py"
+    plugin_path.parent.mkdir(parents=True, exist_ok=True)
+    plugin_path.write_text(bad_source, encoding="utf-8")
+    await app_context.plugin_manager._synchronize_config_with_disk()
+    assert "bad_version_plugin" in app_context.plugin_manager._discovery_failed_plugins
+    assert (
+        await app_context.plugin_manager.load_plugin_by_name("bad_version_plugin")
+        is False
+    )

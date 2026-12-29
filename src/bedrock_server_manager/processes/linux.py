@@ -39,6 +39,13 @@ def get_systemd_service_file_path(service_name_full: str, system: bool = False) 
         raise MissingArgumentError(
             "Full service name cannot be empty and must be a string."
         )
+    if (
+        "/" in service_name_full
+        or "\\" in service_name_full
+        or ".." in service_name_full
+        or "\x00" in service_name_full
+    ):
+        raise ValueError(f"Invalid systemd service name: {service_name_full!r}")
 
     name_to_use = (
         service_name_full
@@ -230,6 +237,13 @@ def enable_systemd_service(  # noqa: C901
         raise MissingArgumentError(
             "Full service name cannot be empty and must be a string."
         )
+    if (
+        "/" in service_name_full
+        or "\\" in service_name_full
+        or ".." in service_name_full
+        or "\x00" in service_name_full
+    ):
+        raise ValueError(f"Invalid systemd service name: {service_name_full!r}")
 
     name_to_use = (
         service_name_full
@@ -311,6 +325,13 @@ def disable_systemd_service(  # noqa: C901
         raise MissingArgumentError(
             "Full service name cannot be empty and must be a string."
         )
+    if (
+        "/" in service_name_full
+        or "\\" in service_name_full
+        or ".." in service_name_full
+        or "\x00" in service_name_full
+    ):
+        raise ValueError(f"Invalid systemd service name: {service_name_full!r}")
 
     name_to_use = (
         service_name_full

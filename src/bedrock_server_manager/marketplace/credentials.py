@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..credentials.storage import (
     CREDENTIALS_DIR_NAME,
     atomic_json,
+    fsync_directory,
     private_directory,
 )
 from ..error import ConfigurationError, UserInputError
@@ -89,4 +91,94 @@ def delete_source_token(config_dir: str | Path, source_id: str) -> bool:
     if not path.exists():
         return False
     path.unlink(missing_ok=True)
+    fsync_directory(path.parent)
     return True
+
+
+@dataclass(frozen=True)
+class CredentialMutation:
+    """Private write-ahead record linking filesystem state to a database revision."""
+
+    previous_exists: bool
+    previous_revision: str | None
+    previous_token: str | None = field(repr=False)
+    next_exists: bool
+    next_revision: str | None
+    next_token: str | None = field(repr=False)
+
+
+def _journal_path(config_dir: str, source_id: str, *, create: bool = False) -> Path:
+    token_path = _source_token_path(config_dir, source_id, create_dir=create)
+    path = token_path.with_suffix(".journal")
+    if path.is_symlink():
+        raise ConfigurationError(
+            "Marketplace credential journal must not be a symlink."
+        )
+    return path
+
+
+def write_credential_journal(
+    config_dir: str, source_id: str, mutation: CredentialMutation
+) -> None:
+    """Persist intent before modifying the token file."""
+    path = _journal_path(config_dir, source_id, create=True)
+    if path.exists():
+        raise ConfigurationError(
+            "A marketplace credential transaction requires recovery."
+        )
+    # Persist newly created parent directories as well as the journal itself.
+    fsync_directory(path.parent.parent)
+    fsync_directory(path.parent.parent.parent)
+    atomic_json(path, asdict(mutation))
+
+
+def read_credential_journals(config_dir: str) -> dict[str, CredentialMutation]:
+    """Read incomplete transactions without exposing token values in errors."""
+    directory = _source_credentials_dir(config_dir)
+    result = {}
+    for path in directory.glob("*.journal"):
+        source_id = path.stem
+        try:
+            checked = _journal_path(config_dir, source_id)
+            payload = json.loads(checked.read_text(encoding="utf-8"))
+            mutation = CredentialMutation(**payload)
+            for exists, revision, token in (
+                (
+                    mutation.previous_exists,
+                    mutation.previous_revision,
+                    mutation.previous_token,
+                ),
+                (mutation.next_exists, mutation.next_revision, mutation.next_token),
+            ):
+                if (
+                    type(exists) is not bool
+                    or (
+                        revision is not None
+                        and (
+                            not isinstance(revision, str)
+                            or not re.fullmatch(r"[a-f0-9]{32}", revision)
+                        )
+                    )
+                    or (
+                        token is not None
+                        and (not isinstance(token, str) or not token.strip())
+                    )
+                    or (not exists and (revision is not None or token is not None))
+                ):
+                    raise ValueError
+            if mutation.next_exists and mutation.next_revision is None:
+                raise ValueError
+            result[source_id] = mutation
+        except (OSError, ValueError, TypeError, UserInputError):
+            raise ConfigurationError(
+                "Invalid marketplace credential transaction journal."
+            ) from None
+    return result
+
+
+def remove_credential_journal(config_dir: str, source_id: str) -> None:
+    """Remove a completed transaction only after token and metadata are durable."""
+    path = _journal_path(config_dir, source_id)
+    if path.exists():
+        path.unlink()
+        fsync_directory(path.parent)

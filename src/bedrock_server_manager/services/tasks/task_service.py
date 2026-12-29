@@ -339,8 +339,19 @@ class TaskManager:
             pass
         # No running event loop (e.g., teardown): finalize in-memory state synchronously
         self.futures.pop(task_id, None)
-        if task_id in self._tasks and self._tasks[task_id].status == "running":
-            status = "cancelled" if future.cancelled() else "completed"
+        if task_id in self._tasks and self._tasks[task_id].status in {
+            "queued",
+            "running",
+            "cancelling",
+        }:
+            if future.cancelled():
+                status = "cancelled"
+            else:
+                try:
+                    exc = future.exception()
+                except Exception:
+                    exc = None
+                status = "error" if exc is not None else "completed"
             self._tasks[task_id] = self._tasks[task_id].model_copy(
                 update={"status": status, **revision_clock.capture()}
             )
@@ -370,6 +381,13 @@ class TaskManager:
         )
         if access_capture is not None:
             captured = await access_capture(kwargs)
+        if self._shutdown_started:
+            raise RuntimeError(
+                "Cannot start new tasks after shutdown has been initiated."
+            )
+        if _plugin_owner in self._blocked_plugins:
+            raise RuntimeError("Cannot submit work for an unloading plugin.")
+        self._event_loop = asyncio.get_running_loop()
         candidate = TaskRecord(
             status="queued",
             message="Task is queued.",
@@ -657,8 +675,8 @@ class TaskManager:
         """Close admission before producers and running operations are drained."""
         self._shutdown_started = True
 
-    async def shutdown(self):
-        """Waits for all background tasks to complete asynchronously."""
+    async def shutdown(self, timeout: float | None = None, grace: float = 2.0):
+        """Wait for background tasks to finish, cancelling any that exceed ``timeout``."""
         self.begin_shutdown()
         logger.debug(
             "Task manager shutting down. Waiting for running tasks to complete."
@@ -666,7 +684,26 @@ class TaskManager:
 
         tasks = list(self.futures.values())
         if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                if timeout is None:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                else:
+                    _, pending = await asyncio.wait(tasks, timeout=timeout)
+                    if pending:
+                        for task in pending:
+                            task.cancel()
+                        _, still_pending = await asyncio.wait(pending, timeout=grace)
+                        if still_pending:
+                            raise TimeoutError(
+                                "Task manager tasks did not drain during shutdown."
+                            )
+            except asyncio.CancelledError:
+                pending_tasks = {task for task in tasks if not task.done()}
+                for task in pending_tasks:
+                    task.cancel()
+                if pending_tasks:
+                    await asyncio.wait(pending_tasks, timeout=grace)
+                raise
 
         await asyncio.sleep(0)
         while self._background_tasks:

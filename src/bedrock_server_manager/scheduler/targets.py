@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import re
@@ -13,9 +14,11 @@ from typing import Any, Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from ..error import UserInputError
+from ..foundation.concurrency import run_in_thread
 
 logger = logging.getLogger(__name__)
 
+_ADAPTER_TIMEOUT_SECONDS = 30.0
 _RESOURCE_TYPE_RE = re.compile(r"^[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)?$")
 
 
@@ -184,7 +187,7 @@ class TargetAdapter:
 
     async def enumerate(self, context: Any) -> list[TargetOption]:
         """Enumerate available resource options for this adapter."""
-        raw = _invoke_adapter_callable(self.enumerate_fn, context)
+        raw = await self._invoke(self.enumerate_fn, context)
         if inspect.isawaitable(raw):
             raw = await raw
         if raw is None:
@@ -194,7 +197,7 @@ class TargetAdapter:
     async def resolve(self, context: Any, target_id: str) -> Any:
         """Resolve a single target identifier to its runtime object or option."""
         if self.resolve_fn is not None:
-            result = _invoke_adapter_callable(self.resolve_fn, context, target_id)
+            result = await self._invoke(self.resolve_fn, context, target_id)
             if inspect.isawaitable(result):
                 result = await result
             return result
@@ -205,6 +208,11 @@ class TargetAdapter:
         raise LookupError(
             f"Target '{target_id}' was not found for resource '{self.resource_type}'"
         )
+
+    async def _invoke(self, func: Callable[..., Any], *args: Any) -> Any:
+        if self.owner.startswith("plugin:") and not inspect.iscoroutinefunction(func):
+            return await run_in_thread(_invoke_adapter_callable, func, *args)
+        return _invoke_adapter_callable(func, *args)
 
 
 def _invoke_adapter_callable(
@@ -344,14 +352,70 @@ class TargetAdapterRegistry:
         adapter = self.get(resource_type)
         if adapter is None:
             raise UserInputError(f"Unknown target resource type '{resource_type}'")
-        return await adapter.enumerate(self.context)
+        return cast(
+            list[TargetOption],
+            await self._run_owned(adapter, adapter.enumerate, self.context),
+        )
 
     async def resolve(self, resource_type: str, target_id: str) -> Any:
         """Resolve ``target_id`` via the registered adapter for ``resource_type``."""
         adapter = self.get(resource_type)
         if adapter is None:
             raise LookupError(f"Target adapter '{resource_type}' is unavailable")
-        return await adapter.resolve(self.context, target_id)
+        return await self._run_owned(adapter, adapter.resolve, self.context, target_id)
+
+    async def _run_owned(
+        self, adapter: TargetAdapter, call: Callable[..., Any], *args: Any
+    ) -> Any:
+        manager = getattr(self.context, "_plugin_manager", None)
+        plugin_name = adapter.owner.removeprefix("plugin:")
+        if (
+            manager is not None
+            and adapter.owner.startswith("plugin:")
+            and not manager.accepts_owned_work(plugin_name)
+        ):
+            raise RuntimeError("Target adapter owner is unloading")
+        tasks = (
+            manager.plugin_tasks.setdefault(plugin_name, [])
+            if manager is not None and adapter.owner.startswith("plugin:")
+            else []
+        )
+        task = asyncio.create_task(
+            call(*args), name=f"target-adapter:{adapter.resource_type}"
+        )
+        tasks.append(task)
+
+        def done(future: asyncio.Task[Any]) -> None:
+            if future in tasks:
+                tasks.remove(future)
+            if not future.cancelled():
+                future.exception()
+
+        task.add_done_callback(done)
+        try:
+            completed, _ = await asyncio.wait({task}, timeout=_ADAPTER_TIMEOUT_SECONDS)
+            if not completed:
+                raise TimeoutError(
+                    f"Target adapter '{adapter.resource_type}' timed out"
+                )
+            result = task.result()
+            if self.get(adapter.resource_type) is not adapter:
+                raise RuntimeError("Target adapter is no longer active")
+            if (
+                manager is not None
+                and adapter.owner.startswith("plugin:")
+                and not manager.accepts_owned_work(plugin_name)
+            ):
+                raise RuntimeError("Target adapter owner is unloading")
+            return result
+        except BaseException:
+            if not task.done():
+                task.cancel()
+                try:
+                    await asyncio.wait({task}, timeout=2.0)
+                except BaseException:
+                    pass
+            raise
 
 
 def register_builtin_target_adapters(
@@ -387,7 +451,7 @@ def register_builtin_target_adapters(
             if server_enumerator is not None
             else set(context.state.servers.servers)
         )
-        if known and target_id not in known:
+        if target_id not in known:
             raise LookupError(f"Server '{target_id}' not found")
         return context.get_server(target_id, require_installation=False)
 
@@ -492,7 +556,7 @@ def register_builtin_target_adapters(
                 TargetOption(
                     id=src_id,
                     label=str(src.get("name") or src_id),
-                    description=src.get("url"),
+                    description=src.get("location") or src.get("url"),
                     metadata={"enabled": bool(src.get("enabled", True))},
                 )
             )

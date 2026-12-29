@@ -110,3 +110,30 @@ from .. import web
         "bedrock_server_manager.api",
         "bedrock_server_manager.web",
     }
+
+
+def test_literal_dynamic_imports_respect_architecture_boundaries() -> None:
+    source = """
+import importlib as il
+from importlib import import_module as load
+il.import_module("bedrock_server_manager.web.main")
+load("..api", __package__)
+__import__("bedrock_server_manager.context")
+load(dynamic_name)
+"""
+    rule = arch.BoundaryRule(
+        module="bedrock_server_manager.marketplace.catalog",
+        layer="engine",
+        forbid_prefixes=arch.HOST_LAYERS,
+    )
+    refs = arch.extract_internal_imports(
+        source,
+        source_file=arch.PACKAGE_ROOT / "marketplace" / "catalog.py",
+        source_module="bedrock_server_manager.marketplace.catalog",
+        is_package_init=False,
+    )
+    assert {v.ref.target_module for v in arch.check_refs_against_rule(refs, rule)} == {
+        "bedrock_server_manager.web.main",
+        "bedrock_server_manager.api",
+        "bedrock_server_manager.context",
+    }

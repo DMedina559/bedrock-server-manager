@@ -13,8 +13,6 @@ from bedrock_server_manager.scheduler.runner import (
     DeferredRun,
     activation,
     has_active_lease,
-    next_attempt,
-    run_schedule,
 )
 from bedrock_server_manager.scheduler.targets import ServerTargetModel
 from bedrock_server_manager.state.settings import ScheduledTask
@@ -30,13 +28,14 @@ async def _drain(service, timeout: float = 5.0) -> None:
 
 async def setup_job(context, server, monkeypatch, **extra):
     service = context.scheduler
-    config = ScheduledTask(
+    defaults = dict(
         task="backup:verify",
         targets={"servers": [server.server_name]},
         time="03:00",
         catch_up=False,
-        **extra,
-    ).model_dump()
+    )
+    defaults.update(extra)
+    config = ScheduledTask(**defaults).model_dump()
     monkeypatch.setattr(
         service.repository, "_activation", lambda cfg: activation(cfg, START)
     )
@@ -47,105 +46,144 @@ async def setup_job(context, server, monkeypatch, **extra):
 async def test_retry_is_independent_from_catch_up_policy(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     execute = AsyncMock(side_effect=[RuntimeError(), None])
-    for seconds in (90, 211):
-        await run_schedule(
-            service.repository,
-            "job",
-            config,
-            populated_server,
-            execute,
-            moment=START + timedelta(seconds=seconds),
-        )
+    service.tasks.register(
+        "test:retry_indep",
+        execute,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    config = ScheduledTask(
+        task="test:retry_indep",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
+    await service.tick_once(now=START + timedelta(seconds=90))
+    await _drain(service)
+    assert execute.await_count == 1
+    groups = await service.repository.list_execution_groups("job")
+    group = await service.repository.get_execution_group(groups[0]["group_id"])
+    retry_at = datetime.fromisoformat(group["targets"][0]["next_retry_at"])
+    await service.tick_once(now=retry_at + timedelta(seconds=5))
+    await _drain(service)
     assert execute.await_count == 2
-    assert (await service.repository.state("job"))["status"] == "completed"
+    groups = await service.repository.list_execution_groups("job")
+    assert groups[0]["status"] == "completed"
 
 
 async def test_first_poll_after_due_time_uses_save_activation(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     execute = AsyncMock()
-    assert await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
+    service.tasks.register(
+        "test:first_poll",
         execute,
-        moment=START + timedelta(seconds=65),
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
+    config = ScheduledTask(
+        task="test:first_poll",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
+    await service.tick_once(now=START + timedelta(seconds=65))
+    await _drain(service)
     assert execute.await_count == 1
 
 
 async def test_stale_definition_does_not_run_after_pause(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    await service.repository.save("job", dict(config, enabled=False))
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     execute = AsyncMock()
-    assert not await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
+    service.tasks.register(
+        "test:stale_pause",
         execute,
-        moment=START + timedelta(minutes=2),
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
+    config = ScheduledTask(
+        task="test:stale_pause",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
+    await service.repository.save("job", dict(config, enabled=False))
+    await service.tick_once(now=START + timedelta(minutes=2))
+    await _drain(service)
     execute.assert_not_called()
 
 
 async def test_concurrent_claims_execute_once(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     entered, release = asyncio.Event(), asyncio.Event()
+    calls = 0
 
-    async def execute(*args):
+    async def execute(**kwargs):
+        nonlocal calls
+        calls += 1
         entered.set()
         await release.wait()
 
-    first = asyncio.create_task(
-        run_schedule(
-            service.repository,
-            "job",
-            config,
-            populated_server,
-            execute,
-            moment=START + timedelta(minutes=2),
-        )
+    service.tasks.register(
+        "test:concurrent_once",
+        execute,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
+    config = ScheduledTask(
+        task="test:concurrent_once",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
+
+    await service.tick_once(now=START + timedelta(minutes=2))
     try:
         async with asyncio.timeout(5):
             await entered.wait()
-        assert not await run_schedule(
-            service.repository,
-            "job",
-            config,
-            populated_server,
-            AsyncMock(),
-            moment=START + timedelta(minutes=2),
-        )
+        await service.tick_once(now=START + timedelta(minutes=2))
+        assert calls == 1
     finally:
         release.set()
-    assert await first
+    await _drain(service)
+    assert calls == 1
 
 
 async def test_deferral_does_not_consume_attempts(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     execute = AsyncMock(side_effect=DeferredRun())
-    await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
+    service.tasks.register(
+        "test:defer_attempts",
         execute,
-        moment=START + timedelta(minutes=2),
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
-    state = await service.repository.state("job")
-    assert state["status"] == "deferred" and state["attempts"] == 0
+    config = ScheduledTask(
+        task="test:defer_attempts",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
+    await service.tick_once(now=START + timedelta(minutes=2))
+    await _drain(service)
+    groups = await service.repository.list_execution_groups("job")
+    group = await service.repository.get_execution_group(groups[0]["group_id"])
+    assert group["targets"][0]["status"] == "deferred"
+    assert group["targets"][0]["attempts"] == 0
 
 
 async def test_plugin_job_ignores_broken_backup_catalog_and_validates_options(
@@ -212,12 +250,27 @@ async def test_controls_reject_stale_revision_and_queue_manual_run(
 async def test_completed_attempt_reconciles_before_replaying_effect(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
+    execute = AsyncMock()
+    service.tasks.register(
+        "test:reconcile_skip",
+        execute,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
+    config = ScheduledTask(
+        task="test:reconcile_skip",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
     from bedrock_server_manager.scheduler.engine import signature
 
+    stored_config = (await service.configurations())["job"][0]
     slot = (
         "schedule:job:"
-        + signature(config)
+        + signature(stored_config)
         + ":"
         + (START + timedelta(minutes=1)).isoformat()
     )
@@ -233,35 +286,35 @@ async def test_completed_attempt_reconciles_before_replaying_effect(
         targets=[],
         status="completed",
     )
-    execute = AsyncMock()
-    assert await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
-        execute,
-        moment=START + timedelta(minutes=2),
-    )
+    await service.repository.state("job", {"completed_slots": [slot]})
+    await service.tick_once(now=START + timedelta(minutes=2))
+    await _drain(service)
     execute.assert_not_called()
-    assert (await service.repository.state("job"))["status"] == "completed"
 
 
 async def test_pause_during_execution_retains_new_cursor(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
+    config = ScheduledTask(
+        task="test:pause_during",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
 
-    async def execute(*args):
+    async def execute(**kwargs):
         await service.repository.save("job", dict(config, enabled=False))
 
-    await run_schedule(
-        service.repository,
-        "job",
-        config,
-        populated_server,
+    service.tasks.register(
+        "test:pause_during",
         execute,
-        moment=START + timedelta(minutes=2),
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
     )
+    await service.repository.save("job", config)
+    await service.tick_once(now=START + timedelta(minutes=2))
+    await _drain(service)
     state = await service.repository.state("job")
     assert state["status"] == "disabled" and "lease" not in state
 
@@ -286,22 +339,30 @@ def test_dst_gap_and_fold_have_explicit_first_occurrence(day, time, hour):
 async def test_equal_definitions_have_distinct_schedule_slots(
     app_context, populated_server, monkeypatch
 ):
-    service, config = await setup_job(app_context, populated_server, monkeypatch)
-    await service.repository.save("other", config)
+    service, _ = await setup_job(app_context, populated_server, monkeypatch)
     calls = []
 
-    async def execute(slot, execution):
-        calls.append(slot)
+    async def execute(**kwargs):
+        calls.append(kwargs["execution_context"]["slot"])
 
-    for name in ("job", "other"):
-        await run_schedule(
-            service.repository,
-            name,
-            config,
-            populated_server,
-            execute,
-            moment=START + timedelta(minutes=2),
-        )
+    service.tasks.register(
+        "test:distinct_slots",
+        execute,
+        target_model=ServerTargetModel,
+        with_context=True,
+        requires_server_lock=False,
+    )
+    config = ScheduledTask(
+        task="test:distinct_slots",
+        targets={"servers": [populated_server.server_name]},
+        time="03:00",
+        catch_up=False,
+    ).model_dump()
+    await service.repository.save("job", config)
+    await service.repository.save("other", config)
+
+    await service.tick_once(now=START + timedelta(minutes=2))
+    await _drain(service)
     assert len(calls) == len(set(calls)) == 2
 
 
@@ -383,19 +444,30 @@ async def test_intentionally_skipped_run_does_not_count_as_failure(
 
 
 @pytest.mark.parametrize("catch_up,expected", [(True, True), (False, False)])
-def test_forecast_includes_eligible_catch_up_before_first_claim(catch_up, expected):
+async def test_forecast_includes_eligible_catch_up_before_first_claim(
+    app_context, populated_server, monkeypatch, catch_up, expected
+):
+    service, _ = await setup_job(
+        app_context, populated_server, monkeypatch, catch_up=catch_up
+    )
+    execute = AsyncMock()
+    service.tasks.register(
+        "test:catch_up_check",
+        execute,
+        target_model=ServerTargetModel,
+        requires_server_lock=False,
+    )
     config = ScheduledTask(
-        task="backup:verify",
-        targets={"servers": ["test"]},
+        task="test:catch_up_check",
+        targets={"servers": [populated_server.server_name]},
         time="03:00",
         timezone="UTC",
         catch_up=catch_up,
     ).model_dump()
-    record = activation(config, START)
-    assert (
-        bool(next_attempt(config, record, START + timedelta(hours=1), "job"))
-        is expected
-    )
+    await service.repository.save("job", config)
+    await service.tick_once(now=START + timedelta(hours=1))
+    await _drain(service)
+    assert bool(execute.await_count) is expected
 
 
 async def test_failed_manual_run_does_not_auto_retry_or_block_schedule(

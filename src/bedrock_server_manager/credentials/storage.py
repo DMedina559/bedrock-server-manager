@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import tempfile
 import time
 from contextlib import contextmanager
@@ -125,9 +124,6 @@ def locked_credential_file(
     )
     with os.fdopen(fd, "r+b") as stream:
         protect(lock_path)
-        if os.name == "nt" and lock_path.stat().st_size == 0:
-            stream.write(b"0")
-            stream.flush()
         started = time.monotonic()
         while True:
             try:
@@ -135,6 +131,9 @@ def locked_credential_file(
                     platform_lock: Any = import_module("msvcrt")
                     stream.seek(0)
                     platform_lock.locking(fd, platform_lock.LK_NBLCK, 1)
+                    if lock_path.stat().st_size == 0:
+                        stream.write(b"0")
+                        stream.flush()
                 else:
                     platform_lock = import_module("fcntl")
                     platform_lock.flock(
@@ -189,8 +188,7 @@ def copy_credentials_tree(src: Path, dst: Path) -> list[tuple[Path, str]]:
             if src_file.is_symlink() or not src_file.is_file():
                 continue
             dst_file = target_dir / filename
-            shutil.copy2(src_file, dst_file)
-            protect(dst_file)
+            atomic_bytes(dst_file, src_file.read_bytes())
             rel_file = str(rel_root / filename).replace("\\", "/")
             copied.append((dst_file, rel_file))
 
