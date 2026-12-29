@@ -363,6 +363,15 @@ class GenericPluginHost(GenericPluginLoader, Generic[HostAPI]):
             # until its thread returns; asynchronous hooks can be cancelled.
             if is_async and not task.done():
                 task.cancel()
+                grace = (
+                    min(self._hook_timeout, 2.0)
+                    if self._hook_timeout is not None
+                    else 2.0
+                )
+                try:
+                    await asyncio.wait({task}, timeout=grace)
+                except BaseException:
+                    pass
             raise
         finally:
             if task.done():

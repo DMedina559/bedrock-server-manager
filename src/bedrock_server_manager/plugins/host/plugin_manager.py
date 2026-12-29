@@ -427,12 +427,31 @@ class PluginManager:
         self._check_lifecycle_task()
         self._shutdown_started = True
         async with self._lifecycle_lock:
+            current_loop = asyncio.get_running_loop()
             tasks = [task for group in self.plugin_tasks.values() for task in group]
             for task in tasks:
                 task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-            self.plugin_tasks.clear()
+            active_tasks = {
+                task
+                for task in tasks
+                if not task.done() and task.get_loop() is current_loop
+            }
+            pending: set[asyncio.Task[Any]] = set()
+            if active_tasks:
+                timeout = float(
+                    self.settings.get("lifecycle.plugin_timeout_seconds", 10.0)
+                )
+                _, pending = await asyncio.wait(active_tasks, timeout=timeout)
+            for key in list(self.plugin_tasks):
+                remaining = [task for task in self.plugin_tasks[key] if not task.done()]
+                if remaining:
+                    self.plugin_tasks[key] = remaining
+                else:
+                    self.plugin_tasks.pop(key, None)
+            if pending:
+                raise TimeoutError(
+                    "Plugin background tasks did not drain during quiesce."
+                )
 
     def accepts_owned_work(self, plugin_name: str) -> bool:
         """Reject new scheduler work while the owning plugin is stopping."""
@@ -1278,9 +1297,16 @@ class PluginManager:
 
                 except BaseException as e:
                     if instance is not None:
-                        await self.unload_plugin_by_name(plugin_name)
+                        try:
+                            await self.unload_plugin_by_name(plugin_name)
+                        except Exception:
+                            logger.exception(
+                                "Rollback unload failed for plugin '%s'.",
+                                plugin_name,
+                            )
                     else:
                         self.events.remove_owner(f"plugin:{plugin_name}")
+                        self._loader.purge_plugin_modules(plugin_name)
                     if plugin_name in self.plugin_config:
                         self._set_runtime_status(
                             plugin_name, "ERROR", error_message=str(e)
@@ -1316,11 +1342,6 @@ class PluginManager:
                     await self.unload_plugin_by_name(plugin_key)
                 except Exception as error:
                     errors.append(error)
-                    if any(
-                        not task.done()
-                        for task in self.plugin_tasks.get(plugin_key, [])
-                    ):
-                        raise ExceptionGroup("Plugin cleanup failed", errors)
 
             # Cancel any remaining background tasks across all plugin keys
             for plugin_key, tasks in list(self.plugin_tasks.items()):
@@ -2006,25 +2027,32 @@ class PluginManager:
     async def unload_plugin_by_name(self, plugin_name: str) -> bool:
         """Measure owned drain work and retain failures without changing propagation."""
         started = time.monotonic()
-        self._unloading.add(plugin_name)
-        observation = self._plugin_observations.setdefault(plugin_name, {})
+        target = self.get_plugin(plugin_name)
+        canonical_key = (
+            getattr(getattr(target, "api", None), "_plugin_name", None)
+            or getattr(target, "name", None)
+            or plugin_name
+        )
+        unloading_keys = {plugin_name, canonical_key}
+        self._unloading.update(unloading_keys)
+        observation = self._plugin_observations.setdefault(canonical_key, {})
         try:
             result = await self._unload_plugin_by_name(plugin_name)
-            if not result and self.get_plugin_status(plugin_name) == "ERROR":
+            if not result and self.get_plugin_status(canonical_key) == "ERROR":
                 observation["drain_failures"] = observation.get("drain_failures", 0) + 1
                 if self.diagnostic_failure is not None:
-                    self.diagnostic_failure(plugin_name, "drain", None)
+                    self.diagnostic_failure(canonical_key, "drain", None)
             return result
         except BaseException as error:
             observation["drain_failures"] = observation.get("drain_failures", 0) + 1
             if self.diagnostic_failure is not None:
-                self.diagnostic_failure(plugin_name, "drain", error)
+                self.diagnostic_failure(canonical_key, "drain", error)
             raise
         finally:
             observation["last_drain_duration_ms"] = max(
                 0, (time.monotonic() - started) * 1000
             )
-            self._unloading.discard(plugin_name)
+            self._unloading.difference_update(unloading_keys)
 
     async def _unload_plugin_by_name(self, plugin_name: str) -> bool:
         """Unloads a single plugin by name, stopping its tasks and unregistering its listeners."""
@@ -2226,6 +2254,13 @@ class PluginManager:
                 )
 
             if not self._register_settings_models(plugin_name, p_class):
+                self._loader.purge_plugin_modules(plugin_name)
+                if plugin_name in self.plugin_config:
+                    self._set_runtime_status(
+                        plugin_name,
+                        "ERROR",
+                        error_message="Failed to register plugin settings models.",
+                    )
                 return False
             self._discovered_classes[plugin_name] = p_class
             await self._reconcile_plugin_settings(target_plugin=plugin_name)

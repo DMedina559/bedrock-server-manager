@@ -369,8 +369,9 @@ async def install_uploaded_plugin(
     user_dir.mkdir(parents=True, exist_ok=True)
 
     staging_root = Path(tempfile.mkdtemp(prefix="bsm-plugin-stage-", dir=user_dir))
-    backup_root = Path(tempfile.mkdtemp(prefix="bsm-plugin-backup-", dir=user_dir))
+    backup_root: Path | None = None
     try:
+        backup_root = Path(tempfile.mkdtemp(prefix="bsm-plugin-backup-", dir=user_dir))
         raw_upload = staging_root / f"upload{ext}"
         await run_in_thread(_stream_to_temp, source_file, raw_upload, max_bytes)
 
@@ -423,7 +424,12 @@ async def install_uploaded_plugin(
             was_loaded = plugin_manager.get_plugin(plugin_name) is not None
 
             if was_loaded:
-                await plugin_manager.unload_plugin_by_name(plugin_name)
+                unloaded = await plugin_manager.unload_plugin_by_name(plugin_name)
+                if not unloaded or plugin_manager.get_plugin(plugin_name) is not None:
+                    raise UserInputError(
+                        f"Cannot replace plugin '{plugin_name}' while it is still loaded or draining."
+                    )
+            plugin_manager._loader.purge_plugin_modules(plugin_name)
             _clear_plugin_modules(plugin_name)
 
             backed_up: list[tuple[Path, Path]] = []
@@ -458,6 +464,7 @@ async def install_uploaded_plugin(
                 for backup_dest, original in backed_up:
                     if backup_dest.exists():
                         shutil.move(str(backup_dest), str(original))
+                plugin_manager._loader.purge_plugin_modules(plugin_name)
                 _clear_plugin_modules(plugin_name)
                 try:
                     plugin_manager._runtime_records.pop(plugin_name, None)
@@ -499,7 +506,8 @@ async def install_uploaded_plugin(
         )
     finally:
         shutil.rmtree(staging_root, ignore_errors=True)
-        shutil.rmtree(backup_root, ignore_errors=True)
+        if backup_root is not None:
+            shutil.rmtree(backup_root, ignore_errors=True)
 
 
 async def delete_user_plugin(
@@ -562,7 +570,12 @@ async def delete_user_plugin(
             else existing_cfg
         )
         if plugin_manager.get_plugin(validated_name) is not None:
-            await plugin_manager.unload_plugin_by_name(validated_name)
+            unloaded = await plugin_manager.unload_plugin_by_name(validated_name)
+            if not unloaded or plugin_manager.get_plugin(validated_name) is not None:
+                raise UserInputError(
+                    f"Cannot delete plugin '{validated_name}' while it is still loaded or draining."
+                )
+        plugin_manager._loader.purge_plugin_modules(validated_name)
         _clear_plugin_modules(validated_name)
 
         def _remove_entries() -> None:
