@@ -42,7 +42,7 @@ _NOISY_DEPENDENCY_LOGGERS = (
 
 # Protect common credential representations in URLs, messages, and tracebacks.
 _CREDENTIAL = re.compile(
-    r"(?i)(\b(?:access_token|refresh_token|trusted_device_token|bsm_trusted_device_[a-f0-9]{32}|token|password|secret|jwt_secret_key|authorization|api_key|otp|recovery_key|recovery_codes|provisioning_uri|qr_svg)"
+    r"(?i)((?<![/\w.-])(?:access_token|refresh_token|trusted_device_token|bsm_trusted_device_[a-f0-9]{32}|token|password|secret|jwt_secret_key|authorization|api_key|otp|recovery_key|recovery_codes|provisioning_uri|qr_svg)"
     r"['\"]?\s*[:=]\s*)(?:\[[^\]]*\]|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s&,'\"}]+)"
 )
 _OPAQUE_CREDENTIAL = re.compile(r"\bbsm_(?:td|it)_[a-fA-F0-9]{32}\.[A-Za-z0-9_-]+")
