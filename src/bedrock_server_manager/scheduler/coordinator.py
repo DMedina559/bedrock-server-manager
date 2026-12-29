@@ -482,7 +482,11 @@ class ExecutionGroupCoordinator:
             finally:
                 finished = datetime.now(timezone.utc)
                 if (
-                    outcome == "completed"
+                    (
+                        outcome == "completed"
+                        or (outcome == "failed" and next_retry_at is None)
+                    )
+                    and not skip_remaining
                     and group.get("execution_mode") == "sequential"
                     and int(group.get("delay_seconds", 0) or 0) > 0
                 ):

@@ -1305,6 +1305,11 @@ class PluginManager:
                     await self.unload_plugin_by_name(plugin_key)
                 except Exception as error:
                     errors.append(error)
+                    if any(
+                        not task.done()
+                        for task in self.plugin_tasks.get(plugin_key, [])
+                    ):
+                        raise ExceptionGroup("Plugin cleanup failed", errors)
 
             # Cancel any remaining background tasks across all plugin keys
             for plugin_key, tasks in list(self.plugin_tasks.items()):
@@ -2036,24 +2041,22 @@ class PluginManager:
             if asyncio.current_task() in self.plugin_tasks.get(plugin_key, []):
                 raise RuntimeError("A plugin task cannot unload its own plugin.")
             self.diagnostic_cleanup(plugin_key)
-            tasks_to_await = []
-            if plugin_key in self.plugin_tasks:
-                for task in self.plugin_tasks.pop(plugin_key, []):
-                    task.cancel()
-                    tasks_to_await.append(task)
-
-            if tasks_to_await:
-                try:
-                    current_loop = asyncio.get_running_loop()
-                    active_tasks = [
-                        t
-                        for t in tasks_to_await
-                        if not t.done() and t.get_loop() is current_loop
-                    ]
-                    if active_tasks:
-                        await asyncio.gather(*active_tasks, return_exceptions=True)
-                except RuntimeError:
-                    pass
+            tasks_to_await = self.plugin_tasks.get(plugin_key, [])
+            for task in tasks_to_await:
+                task.cancel()
+            current_loop = asyncio.get_running_loop()
+            active_tasks = {
+                task
+                for task in tasks_to_await
+                if not task.done() and task.get_loop() is current_loop
+            }
+            if active_tasks:
+                timeout = self.settings.get("lifecycle.plugin_timeout_seconds", 10.0)
+                _, pending = await asyncio.wait(active_tasks, timeout=timeout)
+                if pending:
+                    # Preserve the plugin and its modules until its tasks have exited.
+                    raise TimeoutError(f"Plugin '{plugin_key}' tasks did not drain")
+            self.plugin_tasks.pop(plugin_key, None)
 
             task_manager = self.task_manager_provider()
             if task_manager is not None:

@@ -989,7 +989,8 @@ class SchedulerRepository:
                     t.status in ("pending", "deferred", "interrupted") for t in targets
                 )
                 if has_work:
-                    group.status = "pending"
+                    if group.status != "paused":
+                        group.status = "pending"
                     group.finished_at = None
                     _compute_group_rollup(group, targets, now_iso=now_iso)
                     if group.status == "running":
