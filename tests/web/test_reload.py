@@ -49,6 +49,7 @@ def test_resolve_reload_watch_config_defaults_to_package_dir(tmp_path):
     )
 
     assert dirs == [str(web_reload.default_reload_dir())]
+    assert web_reload.default_reload_dir().name == "bedrock_server_manager"
     assert includes is None
     assert "*.db" in excludes
     assert "*.log" in excludes

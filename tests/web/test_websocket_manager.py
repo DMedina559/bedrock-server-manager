@@ -259,3 +259,35 @@ async def test_broadcast_to_topic_can_exclude_wildcard_subscribers(socket_user):
     )
     direct_ws.send_text.assert_awaited_once()
     wildcard_ws.send_text.assert_not_awaited()
+
+
+async def test_websocket_manager_enforces_connection_and_topic_caps(
+    socket_user, monkeypatch
+):
+    monkeypatch.setattr(ConnectionManager, "MAX_ACTIVE_CONNECTIONS", 2)
+    monkeypatch.setattr(ConnectionManager, "MAX_TOPICS_PER_CLIENT", 2)
+    manager = ConnectionManager()
+    ws1, ws2, ws3 = AsyncMock(), AsyncMock(), AsyncMock()
+    c1 = await manager.connect(ws1, socket_user)
+    await manager.connect(ws2, socket_user)
+    with pytest.raises(RuntimeError, match="Maximum concurrent WebSocket connections"):
+        await manager.connect(ws3, socket_user)
+
+    # Duplicate subscribe is idempotent and does not consume extra cap slots.
+    await manager.subscribe(c1, "topic-a")
+    await manager.subscribe(c1, "topic-a")
+    await manager.subscribe(c1, "topic-b")
+    with pytest.raises(ValueError, match="Maximum topic subscriptions"):
+        await manager.subscribe(c1, "topic-c")
+
+
+async def test_send_failure_attempts_close_1011(socket_user):
+    import asyncio
+
+    manager = ConnectionManager()
+    ws = AsyncMock()
+    ws.send_text.side_effect = asyncio.TimeoutError("send timed out")
+    client_id = await manager.connect(ws, socket_user)
+    await manager.send_to_client({"type": "ping"}, client_id)
+    assert client_id not in manager.active_connections
+    ws.close.assert_awaited_once_with(code=1011, reason="send_timeout")

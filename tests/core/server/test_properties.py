@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from bedrock_server_manager.error import AppFileNotFoundError
+from bedrock_server_manager.error import AppFileNotFoundError, UserInputError
 
 
 async def test_server_properties_operations(real_bedrock_server):
@@ -24,6 +24,14 @@ async def test_server_properties_operations(real_bedrock_server):
         lines = f.readlines()
         assert "key1=updated_value\n" in lines
         assert "key3=value3\n" in lines
+
+    # Reject Unicode line separators, control chars, and delimiter injection
+    for bad_value in ("a\x85b", "a\u2028b", "a\u2029b", "a\x7fb", "a\nb"):
+        with pytest.raises(UserInputError):
+            await server.properties.set_server_property("server-name", bad_value)
+    for bad_key in ("bad=key", "bad#key", "bad\x85key", "bad\x7fkey"):
+        with pytest.raises(UserInputError):
+            await server.properties.set_server_property(bad_key, "safe")
 
     os.remove(server.paths.server_properties_path)
     with pytest.raises(AppFileNotFoundError):
