@@ -243,8 +243,12 @@ def validate_property_value(
     elif property_name in ("server-ip", "server-public-ip"):
         cleaned = value.strip()
         if cleaned:
+            bracketed = cleaned.startswith("[") and cleaned.endswith("]")
+            candidate = cleaned[1:-1] if bracketed else cleaned
             try:
-                ipaddress.ip_address(cleaned)
+                parsed_ip = ipaddress.ip_address(candidate)
+                if bracketed and parsed_ip.version != 6:
+                    raise ValueError("Bracketed notation is only valid for IPv6.")
             except ValueError:
                 return ValidatePropertyValueResponse.model_validate(
                     {
@@ -318,6 +322,8 @@ def validate_property_value(
         "diagnostics-capture-max-file-size",
         "sentry-rate-limit-window",
         "sentry-max-events-per-window",
+        "server-performance-warning-threshold-ms",
+        "server-performance-warning-cooldown-minutes",
     ):
         try:
             num_val = int(value)
@@ -344,6 +350,7 @@ def validate_property_value(
                 "script-watchdog-memory-limit",
                 "sentry-rate-limit-window",
                 "sentry-max-events-per-window",
+                "server-performance-warning-cooldown-minutes",
                 "max-threads",
             ):
                 if num_val < 0:
