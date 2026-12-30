@@ -155,22 +155,38 @@ async def test_downloader_extract_server_files_fresh_and_update(
     assert (server_dir / "server.properties").exists()
     assert (server_dir / "behavior_packs").is_dir()
 
-    # Update preserves custom properties
+    # Update preserves custom properties and admin config/keys/system packs
     existing_props = server_dir / "server.properties"
     existing_props.write_text(
         "server-name=My Custom Server\nold-prop=false\n# some custom comment\nlegacy-prop=123"
     )
+    custom_packet_cfg = server_dir / "packetlimitconfig.json"
+    custom_packet_cfg.write_text('{"limitGroups": [], "custom": true}')
+    keys_dir = server_dir / "keys"
+    keys_dir.mkdir(exist_ok=True)
+    custom_identity_key = keys_dir / "server_identity_key.pem"
+    custom_identity_key.write_text("CUSTOM-PEM-CONTENT")
+    sys_bp_dir = server_dir / "system_behavior_packs" / "my_sys_bp"
+    sys_bp_dir.mkdir(parents=True, exist_ok=True)
+    (sys_bp_dir / "manifest.json").write_text('{"header": {"name": "sys-bp"}}')
+    sys_rp_dir = server_dir / "system_resource_packs" / "my_sys_rp"
+    sys_rp_dir.mkdir(parents=True, exist_ok=True)
+    (sys_rp_dir / "manifest.json").write_text('{"header": {"name": "sys-rp"}}')
 
     new_zip_path = tmp_path / "modified_server.zip"
     with zipfile.ZipFile(zip_path, "r") as z_in:
         with zipfile.ZipFile(new_zip_path, "w") as z_out:
             for item in z_in.infolist():
-                if item.filename != "server.properties":
+                if item.filename not in ("server.properties", "packetlimitconfig.json"):
                     z_out.writestr(item, z_in.read(item.filename))
             z_out.writestr(
                 "server.properties",
                 "# Server Name Comment\nserver-name=Dedicated Server\nnew-prop=true\nold-prop=true",
             )
+            z_out.writestr("packetlimitconfig.json", '{"limitGroups": ["default"]}')
+            z_out.writestr("keys/server_identity_key.pem", "OVERWRITTEN-PEM")
+            z_out.writestr("system_behavior_packs/my_sys_bp/manifest.json", "{}")
+            z_out.writestr("system_resource_packs/my_sys_rp/manifest.json", "{}")
 
     downloader.zip_file_path = str(new_zip_path)
     await downloader.extract_server_files(is_update=True)
@@ -181,6 +197,14 @@ async def test_downloader_extract_server_files_fresh_and_update(
     assert "old-prop=false" in content
     assert "# Legacy or custom properties" in content
     assert "legacy-prop=123" in content
+    assert custom_packet_cfg.read_text() == '{"limitGroups": [], "custom": true}'
+    assert custom_identity_key.read_text() == "CUSTOM-PEM-CONTENT"
+    assert (
+        sys_bp_dir / "manifest.json"
+    ).read_text() == '{"header": {"name": "sys-bp"}}'
+    assert (
+        sys_rp_dir / "manifest.json"
+    ).read_text() == '{"header": {"name": "sys-rp"}}'
 
 
 async def test_cancel_install_rolls_back_files_before_returning(
