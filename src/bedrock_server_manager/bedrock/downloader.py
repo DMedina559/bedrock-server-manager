@@ -200,6 +200,10 @@ class BedrockDownloader:
         "allowlist.json",
         "permissions.json",
         "server.properties",
+        "packetlimitconfig.json",
+        "keys/",
+        "system_behavior_packs/",
+        "system_resource_packs/",
     }
 
     server_zip_path: str | None
