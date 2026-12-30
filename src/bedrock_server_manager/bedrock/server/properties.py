@@ -1,9 +1,10 @@
 """Bedrock properties component."""
 
+import ipaddress
 import logging
 import math
 import re
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 import aiofiles.ospath
 
@@ -23,6 +24,62 @@ if TYPE_CHECKING:
     from ..server_instance import BedrockServer
 
 logger = logging.getLogger(__name__)
+
+_MAX_TICKING_AREA_INT = 2147483647
+
+
+def _parse_udp_port_spec(spec: str) -> Tuple[int, int]:
+    """Parse a single port (``19489``) or inclusive range (``19400-19500``)."""
+    parts = spec.split("-")
+    if len(parts) == 1:
+        if not parts[0].isdigit():
+            raise ValueError("Port must be an integer between 1 and 65535.")
+        port = int(parts[0])
+        if not 1 <= port <= 65535:
+            raise ValueError("Port must be between 1 and 65535.")
+        return port, port
+    if len(parts) == 2:
+        if not (parts[0].isdigit() and parts[1].isdigit()):
+            raise ValueError(
+                "Port range endpoints must be integers between 1 and 65535."
+            )
+        start, end = int(parts[0]), int(parts[1])
+        if not (1 <= start <= 65535 and 1 <= end <= 65535):
+            raise ValueError("Port range endpoints must be between 1 and 65535.")
+        if start > end:
+            raise ValueError("Port range start must be less than or equal to end.")
+        return start, end
+    raise ValueError("Expected a port number or start-end range.")
+
+
+def _validate_server_udp_ports(value: str) -> Optional[str]:
+    """Return an error message if ``server-udp-ports`` is invalid, else ``None``."""
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if ":" in cleaned:
+        sides = cleaned.split(":")
+        if len(sides) != 2 or not sides[0] or not sides[1]:
+            return (
+                "server-udp-ports: Use '<port>', '<start>-<end>', '<public>:<local>', "
+                "or '<pub_start>-<pub_end>:<loc_start>-<loc_end>'."
+            )
+        try:
+            pub_start, pub_end = _parse_udp_port_spec(sides[0])
+            loc_start, loc_end = _parse_udp_port_spec(sides[1])
+        except ValueError as exc:
+            return f"server-udp-ports: {exc}"
+        if (pub_end - pub_start) != (loc_end - loc_start):
+            return (
+                "server-udp-ports: Public and local port ranges must contain "
+                "the same number of ports."
+            )
+        return None
+    try:
+        _parse_udp_port_spec(cleaned)
+    except ValueError as exc:
+        return f"server-udp-ports: {exc}"
+    return None
 
 
 def validate_property_value(
@@ -73,6 +130,7 @@ def validate_property_value(
         "allow-cheats",
         "online-mode",
         "allow-list",
+        "enable-packet-rate-limiter",
         "enable-lan-visibility",
         "texturepack-required",
         "content-log-file-enabled",
@@ -80,6 +138,7 @@ def validate_property_value(
         "server-authoritative-movement-strict",
         "server-authoritative-dismount-strict",
         "server-authoritative-entity-interactions-strict",
+        "server-authoritative-block-breaking",
         "disable-player-interaction",
         "client-side-chunk-generation-enabled",
         "block-network-ids-are-hashes",
@@ -169,6 +228,66 @@ def validate_property_value(
                     "message": f"{property_name}: Must be 'None', 'Dropped', or 'Disabled'.",
                 }
             )
+    elif property_name in (
+        "server-authoritative-entity-attack-request-validation",
+        "server-authoritative-entity-attack-range-validation",
+    ):
+        if value.lower() not in ("disabled", "observe", "enforce"):
+            return ValidatePropertyValueResponse.model_validate(
+                {
+                    "status": "success",
+                    "valid": False,
+                    "message": f"{property_name}: Must be 'disabled', 'observe', or 'enforce'.",
+                }
+            )
+    elif property_name in ("server-ip", "server-public-ip"):
+        cleaned = value.strip()
+        if cleaned:
+            try:
+                ipaddress.ip_address(cleaned)
+            except ValueError:
+                return ValidatePropertyValueResponse.model_validate(
+                    {
+                        "status": "success",
+                        "valid": False,
+                        "message": f"{property_name}: Must be a valid IPv4 or IPv6 address, or empty.",
+                    }
+                )
+    elif property_name == "server-udp-ports":
+        udp_err = _validate_server_udp_ports(value)
+        if udp_err is not None:
+            return ValidatePropertyValueResponse.model_validate(
+                {
+                    "status": "success",
+                    "valid": False,
+                    "message": udp_err,
+                }
+            )
+    elif property_name in (
+        "persistent-ticking-area-max-count",
+        "persistent-ticking-area-max-chunks",
+        "transient-ticking-area-max-chunks",
+    ):
+        if value.strip().lower() != "unlimited":
+            try:
+                num_val = int(value)
+                if not 1 <= num_val <= _MAX_TICKING_AREA_INT:
+                    raise ValueError(
+                        f"Must be an integer between 1 and {_MAX_TICKING_AREA_INT}, or 'unlimited'."
+                    )
+            except (ValueError, TypeError) as e:
+                msg = (
+                    str(e)
+                    if str(e).startswith("Must")
+                    else f"Must be an integer between 1 and {_MAX_TICKING_AREA_INT}, or 'unlimited'."
+                )
+                return ValidatePropertyValueResponse.model_validate(
+                    {
+                        "status": "success",
+                        "valid": False,
+                        "message": f"{property_name}: {msg}",
+                    }
+                )
     elif property_name == "script-debugger-auto-attach":
         if value.lower() not in ("disabled", "connect", "listen"):
             return ValidatePropertyValueResponse.model_validate(
@@ -253,14 +372,23 @@ def validate_property_value(
         "player-position-acceptance-threshold",
         "player-movement-action-direction-threshold",
         "server-authoritative-block-breaking-pick-range-scalar",
+        "server-authoritative-entity-attack-range-tolerance",
     ):
         try:
             float_val = float(value)
             if not math.isfinite(float_val):
                 raise ValueError("Must be a finite number.")
             if property_name == "player-movement-action-direction-threshold":
-                if not 0.0 <= float_val <= 1.0:
-                    raise ValueError("Must be in range [0, 1].")
+                if not -1.0 <= float_val <= 1.0:
+                    raise ValueError("Must be in range [-1.0, 1.0].")
+            elif (
+                property_name == "server-authoritative-block-breaking-pick-range-scalar"
+            ):
+                if float_val <= 1.0:
+                    raise ValueError("Must be a float greater than 1.0.")
+            elif property_name == "server-authoritative-entity-attack-range-tolerance":
+                if float_val < 0.0:
+                    raise ValueError("Must be a non-negative finite number.")
         except (ValueError, TypeError) as e:
             msg = str(e) if str(e).startswith("Must") else "Must be a number."
             return ValidatePropertyValueResponse.model_validate(
