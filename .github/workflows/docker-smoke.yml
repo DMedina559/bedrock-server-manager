@@ -49,6 +49,14 @@ jobs:
           trap 'sudo rm -rf "${tmpdir:-}" "${legacy_dir:-}" "${outside_dir:-}" 2>/dev/null || true' EXIT
 
           # 1. Default non-root execution (1000:1000, HOME=/home/bsm, setpriv & libcurl4 present)
+          #    and expected exposed ports (BSM web + Bedrock NetherNet TCP signaling & UDP gameplay)
+          exposed_ports=$(docker image inspect --format '{{json .Config.ExposedPorts}}' bsm:smoke)
+          python3 -c '
+          import json, sys
+          ports = set(json.loads(sys.argv[1]).keys())
+          expected = {"11325/tcp", "19132/tcp", "19132/udp"}
+          assert ports == expected, f"Unexpected exposed ports: {sorted(ports)} != {sorted(expected)}"
+          ' "$exposed_ports"
           out=$(docker run --rm bsm:smoke sh -c 'command -v setpriv >/dev/null && ldconfig -p | grep -q libcurl && echo "$(id -u):$(id -g):$HOME"')
           test "$out" = "1000:1000:/home/bsm"
 
