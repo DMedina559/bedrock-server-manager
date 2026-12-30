@@ -11,23 +11,38 @@ from ...context import AppContext
 from ...models.credentials import (
     DeletePluginCredentialsRequest,
     DeletePluginCredentialsResponse,
+    DeleteServerIdentityCredentialRequest,
+    DeleteServerIdentityCredentialResponse,
+    ExportServerIdentityCredentialRequest,
     GeneratePluginCredentialsRequest,
     GeneratePluginCredentialsResponse,
+    GenerateServerIdentityCredentialRequest,
+    GenerateServerIdentityCredentialResponse,
     GetPluginCredentialsRequest,
     GetPluginCredentialsResponse,
+    GetServerIdentityCredentialRequest,
+    GetServerIdentityCredentialResponse,
     HostCredentialKind,
+    ImportServerIdentityCredentialRequest,
+    ImportServerIdentityCredentialResponse,
     ListHostCredentialsRequest,
     ListHostCredentialsResponse,
     ListPluginCredentialsRequest,
     ListPluginCredentialsResponse,
+    ListServerIdentityCredentialsRequest,
+    ListServerIdentityCredentialsResponse,
     PluginCredentialsGeneratePayload,
     PluginCredentialsUpdatePayload,
     RotateHostCredentialRequest,
     RotateHostCredentialResponse,
+    SaveServerIdentityCredentialRequest,
+    SaveServerIdentityCredentialResponse,
+    ServerIdentityGeneratePayload,
+    ServerIdentityImportPayload,
     UpdatePluginCredentialsRequest,
     UpdatePluginCredentialsResponse,
 )
-from ..deps import get_app_context
+from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions, require_recent_session
 from ..schemas import UserResponse
 from ..security.access_metadata import describe_access
@@ -248,4 +263,196 @@ async def post_generate_plugin_credentials(
             force=payload.force,
         ),
         app_context=app_context,
+    )
+
+
+@router.get(
+    "/credentials/servers",
+    operation_id="list_server_identity_credentials",
+    response_model=ListServerIdentityCredentialsResponse,
+)
+async def get_all_server_identity_credentials(
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> ListServerIdentityCredentialsResponse:
+    """List non-secret ``server_identity_key.pem`` status across all servers."""
+    logger.debug(
+        "Server identity credentials list requested by '%s'.", current_user.username
+    )
+    return await credentials_api.list_server_identity_credentials(
+        ListServerIdentityCredentialsRequest(), app_context=app_context
+    )
+
+
+@router.get(
+    "/credentials/servers/{server_name}",
+    operation_id="get_server_identity_credential",
+    response_model=GetServerIdentityCredentialResponse,
+)
+async def get_server_identity_credential(
+    server_name: str = Depends(validate_server_exists),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetServerIdentityCredentialResponse:
+    """Return non-secret ``server_identity_key.pem`` status for one server."""
+    logger.debug(
+        "Server identity status for '%s' requested by '%s'.",
+        server_name,
+        current_user.username,
+    )
+    return await credentials_api.get_server_identity_credential(
+        GetServerIdentityCredentialRequest(server_name=server_name),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/credentials/servers/{server_name}/generate",
+    operation_id="generate_server_identity_credential",
+    response_model=GenerateServerIdentityCredentialResponse,
+)
+async def post_generate_server_identity_credential(
+    payload: ServerIdentityGeneratePayload,
+    server_name: str = Depends(validate_server_exists),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GenerateServerIdentityCredentialResponse:
+    """Generate or rotate a server's unencrypted P-384 ``server_identity_key.pem``."""
+    logger.info(
+        "User '%s' generated server identity key for '%s' (overwrite=%s).",
+        current_user.username,
+        server_name,
+        payload.overwrite,
+    )
+    return await credentials_api.generate_server_identity_credential(
+        GenerateServerIdentityCredentialRequest(
+            server_name=server_name,
+            overwrite=payload.overwrite,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/credentials/servers/{server_name}/save",
+    operation_id="save_server_identity_credential",
+    response_model=SaveServerIdentityCredentialResponse,
+)
+async def post_save_server_identity_credential(
+    server_name: str = Depends(validate_server_exists),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> SaveServerIdentityCredentialResponse:
+    """Persist a running server's generated identity key via BDS ``serveridentity save``."""
+    logger.info(
+        "User '%s' saved server identity key for '%s'.",
+        current_user.username,
+        server_name,
+    )
+    return await credentials_api.save_server_identity_credential(
+        SaveServerIdentityCredentialRequest(server_name=server_name),
+        app_context=app_context,
+    )
+
+
+@router.put(
+    "/credentials/servers/{server_name}",
+    operation_id="import_server_identity_credential",
+    response_model=ImportServerIdentityCredentialResponse,
+)
+async def put_import_server_identity_credential(
+    payload: ServerIdentityImportPayload,
+    server_name: str = Depends(validate_server_exists),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> ImportServerIdentityCredentialResponse:
+    """Validate and install an unencrypted P-384 PEM identity key for a server."""
+    logger.info(
+        "User '%s' imported server identity key for '%s'.",
+        current_user.username,
+        server_name,
+    )
+    return await credentials_api.import_server_identity_credential(
+        ImportServerIdentityCredentialRequest(
+            server_name=server_name,
+            pem=payload.pem,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.delete(
+    "/credentials/servers/{server_name}",
+    operation_id="delete_server_identity_credential",
+    response_model=DeleteServerIdentityCredentialResponse,
+)
+async def delete_server_identity_credential(
+    server_name: str = Depends(validate_server_exists),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_DELETE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> DeleteServerIdentityCredentialResponse:
+    """Delete a server's saved ``keys/server_identity_key.pem`` file."""
+    logger.info(
+        "User '%s' deleted server identity key for '%s'.",
+        current_user.username,
+        server_name,
+    )
+    return await credentials_api.delete_server_identity_credential(
+        DeleteServerIdentityCredentialRequest(server_name=server_name),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/credentials/servers/{server_name}/export",
+    operation_id="export_server_identity_credential",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/x-pem-file": {"schema": {"type": "string"}}}}
+    },
+)
+@describe_access(
+    "permission",
+    additional_checks=["recent-interactive-verification"],
+)
+async def get_export_server_identity_credential(
+    request: Request,
+    server_name: str = Depends(validate_server_exists),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> Response:
+    """Export a server's ``server_identity_key.pem`` with step-up verification."""
+    await require_recent_session(request, current_user, app_context)
+    logger.info(
+        "User '%s' exported server identity key for '%s'.",
+        current_user.username,
+        server_name,
+    )
+    exported = await credentials_api.export_server_identity_credential(
+        ExportServerIdentityCredentialRequest(server_name=server_name),
+        app_context=app_context,
+    )
+    return Response(
+        exported.pem,
+        media_type="application/x-pem-file",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": (
+                f'attachment; filename="{server_name}-server_identity_key.pem"'
+            ),
+        },
     )
