@@ -11,9 +11,9 @@ services:
   bsm:
     image: dmedina559/bedrock-server-manager:stable
     ports:
-      - "11325:11325"
+      - "11325:11325/tcp"
+      - "19132:19132/tcp"
       - "19132:19132/udp"
-      - "19133:19133/udp"
     environment:
       BSM_CONFIG_DIR: /config
       BSM_DATA_DIR: /data
@@ -29,7 +29,17 @@ volumes:
   bsm_data:
 ```
 
-Start with `docker compose up -d` and inspect `docker compose logs bsm`. Open the host's port 11325 to reach BSM. The HTTP port is separate from Minecraft's UDP game ports; publish the configured game ports for each server. Review firewall exposure before using this example on a public host.
+Start with `docker compose up -d` and inspect `docker compose logs bsm`. Open the host's port 11325 to reach BSM. The BSM web port (`11325/tcp`) is separate from Minecraft Bedrock's NetherNet ports; publish both the TCP signaling port (`server-port`) and UDP gameplay port(s) (`server-udp-ports`) for each server. Review firewall exposure before using this example on a public host.
+
+## Networking and NetherNet ports
+
+Modern Bedrock Dedicated Server uses WebRTC-based NetherNet transport:
+
+- **TCP signaling (`server-port`, default `19132/tcp`)**: Dual-stack (IPv4 + IPv6) HTTP/TCP listener used for the initial client handshake. Both `19132:19132/tcp` and `19132:19132/udp` must be published (legacy IPv6 port `19133/udp` is no longer required).
+- **UDP gameplay (`server-udp-ports`, defaults to `server-port`)**: Carries gameplay traffic once negotiated. Leaving `server-udp-ports` unset (or set to a single port) uses single shared UDP port mode, which is recommended for Docker bridge networking. Avoid publishing wide UDP port ranges (for example `19400-19500`) in bridge mode because Docker's userland proxy scales poorly with large ranges.
+- **Bridge NAT (`server-public-ip` and `public:local` mappings)**: In Docker's default bridge network, containers only see an internal bridge address (such as `172.x.x.x`). Set `server-public-ip` in `server.properties` to the host's LAN or public IP so clients receive a reachable WebRTC UDP candidate. If the published host UDP port differs from the container port (for example `- "29132:19132/udp"`), also set `server-udp-ports=29132:19132`.
+- **Host networking (Linux) and LAN discovery**: Using `network_mode: host` on Linux avoids bridge NAT altogether (only set `server-public-ip` when behind an external router/NAT), makes wide UDP port ranges practical, and allows LAN discovery on UDP port `7551` when `enable-lan-visibility=true`.
+- **Multiple Bedrock servers**: Each server sharing the container or host needs non-conflicting `server-port` (TCP) and `server-udp-ports` (UDP) values, even if `server-ip` differs.
 
 | Variable | Default | Purpose |
 |---|---|---|

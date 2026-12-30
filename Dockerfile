@@ -46,10 +46,10 @@ ENV PORT=11325
 ENV PUID=1000
 ENV PGID=1000
 
-# Expose ports
-EXPOSE 11325
+# Expose ports (BSM Web UI/API + default Bedrock NetherNet TCP signaling & UDP gameplay)
+EXPOSE 11325/tcp
+EXPOSE 19132/tcp
 EXPOSE 19132/udp
-EXPOSE 19133/udp
 
 # Copy entrypoint script
 COPY docker-entrypoint.sh /docker-entrypoint.sh
