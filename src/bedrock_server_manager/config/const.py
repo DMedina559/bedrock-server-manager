@@ -38,6 +38,7 @@ API_COMMAND_BLACKLIST: list[str] = [
     "stop",  # Prevents stopping the server via general command send; use dedicated stop functions.
     "save",  # Save commands are usually managed internally or via backup systems.
     "allowlist off",  # Modifying allowlist should be through dedicated features.
+    "serveridentity",  # Server identity PEM keys must be managed via the dedicated credentials API.
 ]
 """
 A list of command strings (or prefixes) that are blocked from being sent

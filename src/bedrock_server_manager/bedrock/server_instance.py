@@ -10,6 +10,7 @@ from .data import PlayerRecord, SummaryRecord
 from .server.addons import ServerAddons
 from .server.allowlist import ServerAllowlist
 from .server.configuration import ServerConfiguration
+from .server.identity import ServerIdentity
 from .server.installation import ServerInstallation
 from .server.permissions import ServerPermissions
 from .server.player import ServerPlayers
@@ -59,6 +60,7 @@ class BedrockServer(ServerResources):
         self.addons = ServerAddons(self)
         self.allowlist = ServerAllowlist(self)
         self.permissions = ServerPermissions(self)
+        self.identity = ServerIdentity(self)
         self.backups = UnifiedServerBackups(self)
 
     async def is_installed(self) -> bool:

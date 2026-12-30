@@ -72,6 +72,16 @@ class ServerPaths:
         return os.path.join(self.server_dir, "permissions.json")
 
     @property
+    def server_keys_dir(self) -> str:
+        """str: The absolute path to this server's ``keys`` directory."""
+        return os.path.join(self.server_dir, "keys")
+
+    @property
+    def server_identity_key_path(self) -> str:
+        """str: The absolute path to this server's ``keys/server_identity_key.pem`` file."""
+        return os.path.join(self.server_keys_dir, "server_identity_key.pem")
+
+    @property
     def server_config_dir(self) -> str:
         """str: The absolute path to this server instance's dedicated runtime/configuration subdirectory.
         This is ``<app_config_dir>/runtime/servers/<server_name>/``, and is intended
