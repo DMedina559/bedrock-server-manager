@@ -56,7 +56,7 @@ _ACTIVE_LOG_NAMES = frozenset({"latest.log", "bedrock_server_manager.log"})
 _TERMINAL_GROUP_STATUSES = ("succeeded", "failed", "cancelled", "skipped", "partial")
 
 
-def invalidate_storage_cache(server_name: str | None = None) -> None:
+def _invalidate_storage_cache(server_name: str | None = None) -> None:
     """Clear cached storage calculations globally or for a single server."""
     if server_name is None:
         _STORAGE_CACHE.invalidate(None)
@@ -765,7 +765,7 @@ async def maintain_database_storage(
     total_rows = sum(rows_affected.values())
 
     if not request.dry_run:
-        invalidate_storage_cache()
+        _invalidate_storage_cache()
 
     return DatabaseMaintenanceResponse(
         dry_run=request.dry_run,
@@ -858,7 +858,7 @@ async def prune_storage_logs(
                     reclaimed += size
                 except OSError:
                     continue
-            invalidate_storage_cache()
+            _invalidate_storage_cache()
         else:
             reclaimed = total_bytes
 
@@ -912,7 +912,7 @@ async def purge_plugin_data(
         ):
             return PurgePluginDataResponse(
                 dry_run=request.dry_run,
-                plugin_name=name,
+                name=name,
                 is_orphaned=is_orphaned,
                 files_count=0,
                 reclaimed_bytes=0,
@@ -922,10 +922,10 @@ async def purge_plugin_data(
         size_bytes = dir_size_bytes(target_dir)
         if not request.dry_run:
             shutil.rmtree(target_dir)
-            invalidate_storage_cache()
+            _invalidate_storage_cache()
         return PurgePluginDataResponse(
             dry_run=request.dry_run,
-            plugin_name=name,
+            name=name,
             is_orphaned=is_orphaned,
             files_count=files_count,
             reclaimed_bytes=size_bytes,
@@ -942,7 +942,6 @@ async def purge_plugin_data(
 __all__ = [
     "get_application_storage",
     "get_server_storage",
-    "invalidate_storage_cache",
     "maintain_database_storage",
     "prune_storage_logs",
     "purge_plugin_data",

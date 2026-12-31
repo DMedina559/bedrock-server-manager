@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from bedrock_server_manager.api.storage import (
+    _invalidate_storage_cache,
     get_application_storage,
     get_server_storage,
-    invalidate_storage_cache,
 )
 from bedrock_server_manager.filesystem.storage import (
     dir_size_bytes,
@@ -54,7 +54,7 @@ def test_disk_usage_for_paths_deduplicates_same_volume(tmp_path: Path) -> None:
 async def test_server_and_application_storage_breakdown_and_cache(
     app_context, real_bedrock_server
 ) -> None:
-    invalidate_storage_cache()
+    _invalidate_storage_cache()
     name = real_bedrock_server.server_name
     server_dir = Path(real_bedrock_server.paths.server_dir)
     world_name = await real_bedrock_server.get_world_name()

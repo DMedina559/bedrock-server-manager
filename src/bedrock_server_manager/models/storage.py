@@ -197,7 +197,7 @@ class PurgePluginDataResponse(SuccessResponse):
     """Result of previewing or purging a plugin's data directory."""
 
     dry_run: bool
-    plugin_name: str
+    name: str
     is_orphaned: bool
     files_count: int = Field(default=0, ge=0)
     reclaimed_bytes: int = Field(default=0, ge=0)
