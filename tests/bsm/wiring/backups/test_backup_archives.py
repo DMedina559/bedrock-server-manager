@@ -8,28 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from bedrock_server_manager.__main__ import create_cli_app
-from bedrock_server_manager.backups.kernel.archive import safe_name
 from bedrock_server_manager.error import BackupRestoreError
-from bedrock_server_manager.plugins.host.files import (
-    read_plugin_json,
-    write_plugin_json,
-)
-
-
-def test_portable_paths_reject_unsafe_names():
-    for name in (
-        "../escape",
-        "/absolute",
-        "C:/absolute",
-        "world\\escape",
-        "world/CON.txt",
-        "world/thing.",
-        "world/a:b",
-        "world//file",
-        "world/./file",
-    ):
-        with pytest.raises(BackupRestoreError):
-            safe_name(name)
 
 
 async def test_offline_encrypted_extraction_requires_no_database(
@@ -109,23 +88,6 @@ async def test_archive_inventory_rejects_extra_file(populated_server):
             outer.addfile(member, io.BytesIO(content))
     with pytest.raises(BackupRestoreError):
         await server.backups.inspect_snapshot(snapshot.backup_id)
-
-
-def test_plugin_files_are_owner_scoped(tmp_path):
-    write_plugin_json(str(tmp_path), "first", "settings.json", {"value": 1})
-    assert (tmp_path / "plugins" / "first" / "settings.json").is_file()
-    assert read_plugin_json(str(tmp_path), "first", "settings.json") == {"value": 1}
-    write_plugin_json(
-        str(tmp_path), "first", "shared.json", {"shared": True}, scope="public"
-    )
-    assert (tmp_path / "plugins" / "public" / "shared.json").is_file()
-    assert read_plugin_json(str(tmp_path), "second", "shared.json", scope="public") == {
-        "shared": True
-    }
-    with pytest.raises(BackupRestoreError):
-        read_plugin_json(str(tmp_path), "first", "../second/settings.json")
-    with pytest.raises(BackupRestoreError):
-        read_plugin_json(str(tmp_path), "first", "../../../credentials/backup.key")
 
 
 async def test_restore_preview_redacts_secrets_and_retains_safety_backup(

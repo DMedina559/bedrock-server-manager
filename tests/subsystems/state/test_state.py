@@ -1,3 +1,6 @@
+from bedrock_server_manager.state.models import ServerRuntimeInfo
+from bedrock_server_manager.state.settings import BackupSettings
+
 """Unit tests for AppState and its sub-states."""
 
 import os
@@ -187,3 +190,41 @@ def test_maintenance_guard_nested_conflict_and_cleanup():
         with guard.hold():
             raise RuntimeError("boom")
     guard.check()
+
+
+@pytest.mark.parametrize("values", [{"pid": 1}, {"players_online": 1}])
+def test_runtime_rejects_inconsistent_snapshots(values):
+    with pytest.raises(ValidationError):
+        ServerRuntimeInfo.model_validate(values)
+
+
+async def test_settings_from_dict_unflattens_and_deep_merges():
+    """Test SettingsState.from_dict correctly deep merges flat and section settings."""
+    from bedrock_server_manager.state.settings import SettingsState
+
+    data_flat_first = {
+        "web.jwt_secret_key": "secret_123",
+        "web": {"host": "127.0.0.1", "port": 11325, "token_expires_weeks": 4},
+    }
+    s1 = SettingsState.from_dict(data_flat_first)
+    assert s1.get("web.jwt_secret_key") == "secret_123"
+    assert s1.get("web.port") == 11325
+
+    data_section_first = {
+        "web": {"host": "127.0.0.1", "port": 11325, "token_expires_weeks": 4},
+        "web.jwt_secret_key": "secret_123",
+    }
+    s2 = SettingsState.from_dict(data_section_first)
+    assert s2.get("web.jwt_secret_key") == "secret_123"
+    assert s2.get("web.port") == 11325
+
+
+def test_verification_is_opt_in():
+    settings = BackupSettings()
+    assert not settings.verify_after_create
+    assert settings.verification_interval_hours == 0
+    assert settings.recovery_drill_interval_hours == 0
+    assert (
+        BackupSettings(verification_interval_hours=168).verification_interval_hours
+        == 168
+    )

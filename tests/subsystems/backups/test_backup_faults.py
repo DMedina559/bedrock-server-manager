@@ -12,7 +12,7 @@ from bsm_test_utils.faults import (
     create_corrupt_tar,
 )
 
-from bedrock_server_manager.backups.kernel.archive import header, unpack
+from bedrock_server_manager.backups.kernel.archive import header, safe_name, unpack
 from bedrock_server_manager.error import BackupRestoreError
 
 
@@ -52,3 +52,19 @@ def test_backup_kernel_handles_enospc_cleanly(tmp_path: Path) -> None:
 
     assert exc_info.value.errno == errno.ENOSPC
     assert not target.exists()
+
+
+def test_portable_paths_reject_unsafe_names():
+    for name in (
+        "../escape",
+        "/absolute",
+        "C:/absolute",
+        "world\\escape",
+        "world/CON.txt",
+        "world/thing.",
+        "world/a:b",
+        "world//file",
+        "world/./file",
+    ):
+        with pytest.raises(BackupRestoreError):
+            safe_name(name)

@@ -114,3 +114,48 @@ def test_permission_tracker_cross_platform_readonly_teardown(
     permission_tracker.restore_all()
     protected.write_bytes(b"restored")
     assert protected.read_bytes() == b"restored"
+
+
+def test_atomic_stream_file_overwrite_flag_and_symlinks(tmp_path):
+    import io
+    import os
+
+    from bedrock_server_manager.error import UserInputError
+    from bedrock_server_manager.filesystem.operations import atomic_stream_file
+
+    target = tmp_path / "archive.zip"
+    written = atomic_stream_file(io.BytesIO(b"first"), target, overwrite=False)
+    assert written == 5
+    assert target.read_bytes() == b"first"
+
+    with pytest.raises(FileExistsError):
+        atomic_stream_file(io.BytesIO(b"second"), target, overwrite=False)
+    assert target.read_bytes() == b"first"
+
+    written = atomic_stream_file(io.BytesIO(b"replaced"), target, overwrite=True)
+    assert written == 8
+    assert target.read_bytes() == b"replaced"
+
+    if os.name == "posix":
+        outside = tmp_path / "outside.zip"
+        outside.write_bytes(b"secret")
+        link = tmp_path / "linked.zip"
+        link.symlink_to(outside)
+        with pytest.raises(UserInputError):
+            atomic_stream_file(io.BytesIO(b"data"), link, overwrite=True)
+        assert outside.read_bytes() == b"secret"
+
+
+def test_extract_archive_enforces_actual_decompressed_byte_limit(tmp_path, monkeypatch):
+    from bedrock_server_manager.filesystem import operations as core_files
+
+    archive_path = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("big.txt", b"A" * 4096)
+
+    out_dir = tmp_path / "out"
+    # Simulate a crafted archive whose central-directory headers pass validate_archive.
+    monkeypatch.setattr(core_files, "validate_archive", lambda *a, **kw: None)
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        with pytest.raises(zipfile.BadZipFile, match="extracted size exceeds limit"):
+            core_files.extract_archive(zf, out_dir, max_total_bytes=1024)

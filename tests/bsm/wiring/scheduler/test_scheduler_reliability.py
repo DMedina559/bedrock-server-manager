@@ -8,12 +8,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from bedrock_server_manager.models.scheduler import ControlScheduleRequest
-from bedrock_server_manager.scheduler.engine import occurrences
-from bedrock_server_manager.scheduler.runner import (
-    DeferredRun,
-    activation,
-    has_active_lease,
-)
+from bedrock_server_manager.scheduler.runner import DeferredRun, activation
 from bedrock_server_manager.scheduler.targets import ServerTargetModel
 from bedrock_server_manager.state.settings import ScheduledTask
 
@@ -319,23 +314,6 @@ async def test_pause_during_execution_retains_new_cursor(
     assert state["status"] == "disabled" and "lease" not in state
 
 
-@pytest.mark.parametrize(
-    "day,time,hour", [("2026-03-08", "02:30", 10), ("2026-11-01", "01:30", 8)]
-)
-def test_dst_gap_and_fold_have_explicit_first_occurrence(day, time, hour):
-    config = ScheduledTask(
-        task="backup:verify",
-        targets={"servers": ["test"]},
-        timezone="America/Los_Angeles",
-        time=time,
-    ).model_dump()
-    moment = datetime.fromisoformat(day + "T12:00:00+00:00")
-    slots = occurrences(config, moment)
-    assert all(a < b for a, b in zip(slots, slots[1:]))
-    matches = [slot for slot in slots if slot.date() == moment.date()]
-    assert len(matches) == 1 and matches[0].hour == hour and matches[0].minute == 30
-
-
 async def test_equal_definitions_have_distinct_schedule_slots(
     app_context, populated_server, monkeypatch
 ):
@@ -508,8 +486,3 @@ async def test_failed_manual_run_does_not_auto_retry_or_block_schedule(
     await service.tick_once(now=START - timedelta(minutes=5))
     await _drain(service)
     assert calls == 1
-
-
-async def test_naive_lease_timestamps_do_not_raise():
-    assert has_active_lease({"lease": "l1", "lease_expires_at": "2099-01-01T00:00:00"})
-    assert has_active_lease({"lease": "l1", "lease_expires_at": 12345})

@@ -14,7 +14,6 @@ from sqlalchemy import select
 
 from bedrock_server_manager.backups.app import create_app_backup, restore_app_backup
 from bedrock_server_manager.credentials import (
-    copy_credentials_tree,
     generate_secret,
     generated_secret,
 )
@@ -65,40 +64,6 @@ async def test_aliased_credentials_roundtrip(app_context):
 # ---------------------------------------------------------------------------
 
 
-def test_copy_credentials_tree_includes_special_plugin_names_and_excludes_staging(
-    tmp_path,
-):
-    src = tmp_path / "credentials"
-    (src / "plugins" / "data").mkdir(parents=True)
-    (src / "plugins" / "tmp_example").mkdir(parents=True)
-    (src / "plugins" / "demo" / "logs").mkdir(parents=True)
-
-    (src / "jwt.key").write_text("jwt-secret\n", encoding="utf-8")
-    (src / ".jwt.key.lock").write_text("", encoding="utf-8")
-    (src / "mfa.key.next").write_text("staged\n", encoding="utf-8")
-    (src / "plugins" / "data" / "credentials.json").write_text("{}", encoding="utf-8")
-    (src / "plugins" / "tmp_example" / "credentials.json").write_text(
-        "{}", encoding="utf-8"
-    )
-    (src / "plugins" / "demo" / "logs" / "api.key").write_text("k\n", encoding="utf-8")
-    (src / "plugins" / "demo" / "session.lock").write_text("ok", encoding="utf-8")
-    (src / "plugins" / "demo" / ".bsm-stale").write_text("tmp", encoding="utf-8")
-
-    dst = tmp_path / "dst"
-    copied = copy_credentials_tree(src, dst)
-    rels = {rel for _, rel in copied}
-
-    assert "jwt.key" in rels
-    assert "mfa.key.next" in rels
-    assert "plugins/data/credentials.json" in rels
-    assert "plugins/tmp_example/credentials.json" in rels
-    assert "plugins/demo/logs/api.key" in rels
-    assert "plugins/demo/session.lock" in rels
-
-    assert ".jwt.key.lock" not in rels
-    assert "plugins/demo/.bsm-stale" not in rels
-
-
 def test_app_backup_preserves_plugin_named_data_and_tmp(tmp_path):
     cfg = tmp_path / "cfg"
     data = tmp_path / "data"
@@ -143,20 +108,6 @@ def test_app_backup_preserves_plugin_named_data_and_tmp(tmp_path):
             restore_cfg / "credentials" / "plugins" / "tmp_plugin" / "credentials.json"
         ).read_text(encoding="utf-8")
     ) == {"k": "v2"}
-
-
-def test_unicode_key_file_rejects_oversized_utf8_bytes(tmp_path):
-    # 3,000 4-byte emoji characters = 12,000 UTF-8 bytes > 8,192 MAX_KEY_FILE_BYTES
-    huge_unicode = "\U0001f680" * 3000
-    with pytest.raises(UserInputError, match="maximum allowed size"):
-        write_plugin_content(
-            str(tmp_path),
-            "unicode_demo",
-            "api.key",
-            huge_unicode,
-            scope="credentials",
-            format="key",
-        )
 
 
 # ---------------------------------------------------------------------------

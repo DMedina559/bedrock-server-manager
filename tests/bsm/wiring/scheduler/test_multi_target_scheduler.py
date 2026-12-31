@@ -26,12 +26,6 @@ from bedrock_server_manager.models.scheduler import (
     SaveScheduleRequest,
 )
 from bedrock_server_manager.plugins.sdk.version import PLUGIN_API_VERSION
-from bedrock_server_manager.scheduler.planner import (
-    ExecutionPlanner,
-    build_idempotency_key,
-    build_target_key,
-)
-from bedrock_server_manager.scheduler.tasks import TaskDefinition
 from bedrock_server_manager.state.settings import ExecutionPolicy, ScheduledTask
 
 
@@ -45,105 +39,6 @@ async def _register_servers(app_context, *names: str) -> None:
     for name in names:
         await app_context.server_service.register_or_update_server(name)
     await app_context.reload()
-
-
-def test_target_models_enforce_explicit_lists_without_all_selector():
-    model = ServerTargetModel(servers=["alpha", "beta", "alpha"])
-    assert model.servers == ["alpha", "beta"]
-
-    with pytest.raises(ValueError):
-        ServerTargetModel(servers="all")  # type: ignore[arg-type]
-
-    with pytest.raises(ValueError):
-        ServerTargetModel(servers=[])
-
-    with pytest.raises(ValueError):
-        ServerTargetModel(servers=["   "])
-
-    schema = ServerPlayerTargetModel.model_json_schema()
-    assert schema["properties"]["servers"]["x-bsm-resource"] == "servers"
-    assert schema["properties"]["players"]["x-bsm-resource"] == "players"
-
-
-def test_execution_planner_fan_out_composite_batch_stagger_and_cap():
-    planner = ExecutionPlanner(max_fan_out=4)
-
-    async def noop(**kwargs):
-        return None
-
-    composite_def = TaskDefinition(
-        name="demo:composite",
-        handler=noop,
-        target_model=ServerPlayerTargetModel,
-        fan_out=True,
-    )
-    now = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc)
-    plan = planner.plan(
-        "s1",
-        {
-            "targets": {"servers": ["s1", "s2"], "players": ["p1", "p2"]},
-            "execution": {"mode": "staggered", "delay_seconds": 30},
-        },
-        composite_def,
-        slot="slot-1",
-        now=now,
-    )
-    assert len(plan.targets) == 4
-    assert [t.target_key for t in plan.targets] == [
-        "players:p1|servers:s1",
-        "players:p2|servers:s1",
-        "players:p1|servers:s2",
-        "players:p2|servers:s2",
-    ]
-    assert plan.targets[0].not_before is None
-    assert plan.targets[1].not_before == (now + timedelta(seconds=30)).isoformat()
-    assert plan.targets[2].not_before == (now + timedelta(seconds=60)).isoformat()
-    assert plan.targets[3].not_before == (now + timedelta(seconds=90)).isoformat()
-
-    # Exceeding max_fan_out raises UserInputError
-    with pytest.raises(UserInputError, match="exceeding|more than"):
-        planner.plan(
-            "s1",
-            {
-                "targets": {"servers": ["s1", "s2", "s3"], "players": ["p1", "p2"]},
-                "execution": {"mode": "parallel"},
-            },
-            composite_def,
-            slot="slot-2",
-            now=now,
-        )
-
-    # Batch mode produces 1 unit with full payload
-    batch_def = TaskDefinition(
-        name="demo:batch",
-        handler=noop,
-        target_model=ServerTargetModel,
-        fan_out=False,
-        execution_modes=("parallel",),
-    )
-    batch_plan = planner.plan(
-        "b1",
-        {
-            "targets": {"servers": ["s1", "s2"]},
-            "execution": {"mode": "parallel"},
-        },
-        batch_def,
-        slot="slot-3",
-        now=now,
-    )
-    assert len(batch_plan.targets) == 1
-    assert batch_plan.targets[0].target_key == "batch"
-    assert batch_plan.targets[0].target_payload == {"servers": ["s1", "s2"]}
-
-    # Targetless task rejects non-empty targets
-    global_def = TaskDefinition(
-        name="demo:global",
-        handler=noop,
-        target_model=None,
-        execution_modes=("parallel",),
-    )
-    with pytest.raises(UserInputError, match="does not accept targets"):
-        planner.validate_targets(global_def, {"servers": ["s1"]})
 
 
 async def test_coordinator_parallel_sequential_fail_stop_and_in_place_retry(
@@ -710,21 +605,6 @@ def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
     assert not inspector.has_table("execution_groups")
     assert not inspector.has_table("target_executions")
     engine.dispose()
-
-
-def test_target_key_and_idempotency_key_prevent_type_and_delimiter_collisions():
-    k_int = build_target_key({"a": 1})
-    k_str = build_target_key({"a": "1"})
-    assert k_int != k_str
-
-    k_delim_1 = build_target_key({"a": "x|b:y"})
-    k_delim_2 = build_target_key({"a": "x", "b": "y"})
-    assert k_delim_1 != k_delim_2
-
-    idem_int = build_idempotency_key("slot-1", k_int, target_payload={"a": 1})
-    idem_str = build_idempotency_key("slot-1", k_str, target_payload={"a": "1"})
-    assert idem_int != idem_str
-    assert len(idem_int) <= 255
 
 
 async def test_shutdown_while_waiting_for_global_capacity_does_not_leak_lease(

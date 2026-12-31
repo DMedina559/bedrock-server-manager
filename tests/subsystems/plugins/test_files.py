@@ -302,3 +302,17 @@ def test_credentials_isolation_key_validation_symlinks_and_purge(tmp_path):
         delete_plugin_file(cfg, "beta", "linked.key", scope="credentials")
     with pytest.raises(UserInputError, match="symbolic links"):
         purge_plugin_credentials(cfg, "beta")
+
+
+def test_unicode_key_file_rejects_oversized_utf8_bytes(tmp_path):
+    # 3,000 4-byte emoji characters = 12,000 UTF-8 bytes > 8,192 MAX_KEY_FILE_BYTES
+    huge_unicode = "\U0001f680" * 3000
+    with pytest.raises(UserInputError, match="maximum allowed size"):
+        write_plugin_content(
+            str(tmp_path),
+            "unicode_demo",
+            "api.key",
+            huge_unicode,
+            scope="credentials",
+            format="key",
+        )
