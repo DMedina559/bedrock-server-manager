@@ -102,9 +102,11 @@ async def test_integration_token_bans_permissions_and_isolation(
         assert cross_res.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
+async def test_invalid_ban_does_not_write_database(
+    admin_auth_client, real_bedrock_server
+):
+    base = f"/api/v1/server/{real_bedrock_server.server_name}/bans"
+    for payload in (
         {"players": [{"name": "BadPlayer", "xuid": ""}]},
         {"players": []},
         {
@@ -113,12 +115,7 @@ async def test_integration_token_bans_permissions_and_isolation(
                 {"name": "P2", "xuid": "123"},
             ]
         },
-    ],
-)
-async def test_invalid_ban_does_not_write_database(
-    admin_auth_client, real_bedrock_server, payload
-):
-    base = f"/api/v1/server/{real_bedrock_server.server_name}/bans"
-    response = await admin_auth_client.post(base + "/add", json=payload)
-    assert response.status_code == 422
-    assert not (await admin_auth_client.get(base + "/get")).json()["bans"]
+    ):
+        response = await admin_auth_client.post(base + "/add", json=payload)
+        assert response.status_code == 422
+        assert not (await admin_auth_client.get(base + "/get")).json()["bans"]

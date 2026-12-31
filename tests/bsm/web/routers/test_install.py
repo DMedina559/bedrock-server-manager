@@ -255,9 +255,9 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
     assert missing_delete.status_code == 404
 
 
-@pytest.mark.parametrize(
-    ("filename", "payload"),
-    [
+async def test_custom_zip_upload_rejects_invalid_inputs(admin_auth_client, app_context):
+    custom_dir = Path(app_context.settings.get("paths.downloads")) / "custom"
+    cases = (
         ("evil.exe", b"not-allowed"),
         (
             "bad$name.zip",
@@ -281,29 +281,15 @@ async def test_custom_zip_upload_list_install_and_delete_lifecycle(
                 }
             ),
         ),
-    ],
-    ids=[
-        "bad_ext",
-        "bad_chars",
-        "hidden_name",
-        "reserved_name",
-        "not_a_zip",
-        "missing_exe",
-        "missing_props",
-        "nested_exe",
-    ],
-)
-async def test_custom_zip_upload_rejects_invalid_inputs(
-    admin_auth_client, app_context, filename, payload
-):
-    response = await admin_auth_client.post(
-        "/api/v1/downloads/custom/upload",
-        files={"file": (filename, payload, "application/zip")},
     )
-    assert response.status_code == 400, response.text
-    custom_dir = Path(app_context.settings.get("paths.downloads")) / "custom"
-    if custom_dir.exists():
-        assert not list(custom_dir.glob("bsm-upload-*"))
+    for filename, payload in cases:
+        response = await admin_auth_client.post(
+            "/api/v1/downloads/custom/upload",
+            files={"file": (filename, payload, "application/zip")},
+        )
+        assert response.status_code == 400, f"{filename}: {response.text}"
+        if custom_dir.exists():
+            assert not list(custom_dir.glob("bsm-upload-*"))
 
 
 async def test_custom_zip_rejects_wrong_os_executable(admin_auth_client):

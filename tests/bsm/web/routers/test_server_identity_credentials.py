@@ -78,28 +78,23 @@ def test_parse_identity_pem_validation():
         parse_identity_pem(b"not a pem key")
 
 
-@pytest.mark.parametrize(
-    "cmd",
-    [
+async def test_send_command_blocks_serveridentity(app_context, real_bedrock_server):
+    """Ensure general send_command blocks all serveridentity subcommands."""
+    for cmd in (
         "serveridentity",
         "serveridentity status",
         "serveridentity save",
         "serveridentity delete",
         "/SERVERIDENTITY delete",
-    ],
-)
-async def test_send_command_blocks_serveridentity(
-    app_context, real_bedrock_server, cmd
-):
-    """Ensure general send_command blocks all serveridentity subcommands."""
-    with pytest.raises(BlockedCommandError):
-        await send_command(
-            SendCommandRequest(
-                server_name=real_bedrock_server.server_name,
-                command=cmd,
-            ),
-            app_context=app_context,
-        )
+    ):
+        with pytest.raises(BlockedCommandError):
+            await send_command(
+                SendCommandRequest(
+                    server_name=real_bedrock_server.server_name,
+                    command=cmd,
+                ),
+                app_context=app_context,
+            )
 
 
 async def test_server_identity_credentials_http_lifecycle(

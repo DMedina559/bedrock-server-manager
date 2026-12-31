@@ -39,16 +39,15 @@ async def test_invalid_property_update_preserves_disk(
     assert path.read_bytes() == original
 
 
-@pytest.mark.parametrize("authenticated,expected", [(False, 401), (True, 403)])
 async def test_property_changes_require_admin(
-    unauth_client, auth_client, real_bedrock_server, authenticated, expected
+    unauth_client, auth_client, real_bedrock_server
 ):
-    client = auth_client if authenticated else unauth_client
-    response = await client.post(
-        f"/api/v1/server/{real_bedrock_server.server_name}/properties/set",
-        json={"properties": {"server-name": "Denied"}},
-    )
-    assert response.status_code == expected
+    for client, expected in ((unauth_client, 401), (auth_client, 403)):
+        response = await client.post(
+            f"/api/v1/server/{real_bedrock_server.server_name}/properties/set",
+            json={"properties": {"server-name": "Denied"}},
+        )
+        assert response.status_code == expected
 
 
 async def test_missing_properties_returns_not_found(
@@ -77,12 +76,11 @@ async def test_raw_properties_get_preserves_document_and_is_read_only(
     assert path.read_text() == document
 
 
-@pytest.mark.parametrize("authenticated,expected", [(False, 401), (True, 403)])
 async def test_raw_properties_reuses_properties_access_policy(
-    unauth_client, auth_client, real_bedrock_server, authenticated, expected
+    unauth_client, auth_client, real_bedrock_server
 ):
-    client = auth_client if authenticated else unauth_client
-    response = await client.get(
-        f"/api/v1/server/{real_bedrock_server.server_name}/properties/raw"
-    )
-    assert response.status_code == expected
+    for client, expected in ((unauth_client, 401), (auth_client, 403)):
+        response = await client.get(
+            f"/api/v1/server/{real_bedrock_server.server_name}/properties/raw"
+        )
+        assert response.status_code == expected

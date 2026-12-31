@@ -71,11 +71,11 @@ def test_logs_cli_list_and_view(runner, app_context, real_bedrock_server, monkey
     assert "server line 2" in srv_res.output
 
 
-def test_logs_cli_validation_and_edge_cases(runner, app_context, real_bedrock_server):
+def test_logs_cli_validation_and_edge_cases(runner, app_context):
     # Mutual exclusion: --app and --server cannot both be specified
     both = runner.invoke(
         logs,
-        ["--app", "--server", real_bedrock_server.server_name],
+        ["--app", "--server", "test_server"],
         obj={"app_context": app_context},
     )
     assert both.exit_code != 0
