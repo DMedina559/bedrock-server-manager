@@ -1,8 +1,6 @@
 import shutil
 from pathlib import Path
 
-import pytest
-
 
 async def test_http_world_import_export_and_reset(
     admin_auth_client,
@@ -37,22 +35,19 @@ async def test_http_world_import_export_and_reset(
     assert not world.exists()
 
 
-@pytest.mark.parametrize(
-    ("filename", "expected_status"),
-    [
+async def test_world_import_rejects_unsafe_or_missing_content(
+    admin_auth_client, real_bedrock_server
+):
+    for filename, expected_status in (
         ("../outside.mcworld", 400),
         ("/outside.mcworld", 400),
         ("missing.mcworld", 404),
-    ],
-)
-async def test_world_import_rejects_unsafe_or_missing_content(
-    admin_auth_client, real_bedrock_server, filename, expected_status
-):
-    response = await admin_auth_client.post(
-        f"/api/v1/server/{real_bedrock_server.server_name}/world/install",
-        json={"filename": filename},
-    )
-    assert response.status_code == expected_status
+    ):
+        response = await admin_auth_client.post(
+            f"/api/v1/server/{real_bedrock_server.server_name}/world/install",
+            json={"filename": filename},
+        )
+        assert response.status_code == expected_status
 
 
 async def test_world_changes_require_admin(auth_client, real_bedrock_server):

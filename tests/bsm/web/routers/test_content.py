@@ -52,25 +52,20 @@ async def test_content_upload_download_delete_lifecycle(admin_auth_client, app_c
     ).status_code == 404
 
 
-@pytest.mark.parametrize(
-    ("filename", "payload"),
-    [
+async def test_content_upload_rejects_invalid_inputs(admin_auth_client):
+    cases = (
         ("evil.exe", b"not-allowed"),
         ("bad$name.mcworld", _zip_bytes({"a": b"1"})),
         (".hidden.mcpack", _zip_bytes({"manifest.json": b"{}"})),
         ("foo..bar.mcpack", _zip_bytes({"manifest.json": b"{}"})),
         ("corrupt.mcpack", b"not-a-zip-file"),
-    ],
-    ids=["bad_ext", "bad_chars", "leading_dot", "double_dot", "corrupt_zip"],
-)
-async def test_content_upload_rejects_invalid_inputs(
-    admin_auth_client, filename, payload
-):
-    resp = await admin_auth_client.post(
-        "/api/v1/content/upload",
-        files={"file": (filename, payload, "application/octet-stream")},
     )
-    assert resp.status_code == 400
+    for filename, payload in cases:
+        resp = await admin_auth_client.post(
+            "/api/v1/content/upload",
+            files={"file": (filename, payload, "application/octet-stream")},
+        )
+        assert resp.status_code == 400, f"{filename}: {resp.text}"
 
 
 async def test_content_upload_accepts_common_mcpack_punctuation(admin_auth_client):

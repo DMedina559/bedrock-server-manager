@@ -34,9 +34,12 @@ jobs:
           - id: bsm-core-api
             label: BSM Core & API
             args: tests/bsm/bedrock tests/bsm/api tests/bsm/wiring
-          - id: bsm-web-auth
-            label: BSM Web & Auth
-            args: tests/bsm/web
+          - id: bsm-web-core
+            label: BSM Web Core & Auth
+            args: tests/bsm/web --ignore=tests/bsm/web/routers
+          - id: bsm-web-routers
+            label: BSM Web Routers
+            args: tests/bsm/web/routers
           - id: bsm-cli-process
             label: BSM CLI & Process
             args: tests/bsm/cli

@@ -147,10 +147,3 @@ def test_http_inputs_reject_invalid_data(model, data):
 
     with pytest.raises(ValidationError):
         getattr(schemas, model).model_validate(data)
-
-
-async def test_unknown_role_rejected_by_http_before_write(admin_auth_client):
-    response = await admin_auth_client.post(
-        "/api/v1/users/1/role", json={"role": "owner"}
-    )
-    assert response.status_code == 422

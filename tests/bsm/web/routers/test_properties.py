@@ -1,7 +1,5 @@
 from pathlib import Path
 
-import pytest
-
 
 async def test_properties_round_trip_persists_user_values(
     admin_auth_client, real_bedrock_server
@@ -25,18 +23,18 @@ async def test_properties_round_trip_persists_user_values(
     )
 
 
-@pytest.mark.parametrize("value", ["0", "65536", "invalid"])
 async def test_invalid_property_update_preserves_disk(
-    admin_auth_client, real_bedrock_server, value
+    admin_auth_client, real_bedrock_server
 ):
     path = Path(real_bedrock_server.paths.server_dir) / "server.properties"
     original = path.read_bytes()
-    response = await admin_auth_client.post(
-        f"/api/v1/server/{real_bedrock_server.server_name}/properties/set",
-        json={"properties": {"server-port": value}},
-    )
-    assert response.status_code == 400
-    assert path.read_bytes() == original
+    for value in ("0", "65536", "invalid"):
+        response = await admin_auth_client.post(
+            f"/api/v1/server/{real_bedrock_server.server_name}/properties/set",
+            json={"properties": {"server-port": value}},
+        )
+        assert response.status_code == 400
+        assert path.read_bytes() == original
 
 
 async def test_property_changes_require_admin(
