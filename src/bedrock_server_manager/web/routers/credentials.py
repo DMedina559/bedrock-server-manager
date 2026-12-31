@@ -292,10 +292,10 @@ async def get_all_server_identity_credentials(
     response_model=GetServerIdentityCredentialResponse,
 )
 async def get_server_identity_credential(
-    server_name: str = Depends(validate_server_exists),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_READ]
     ),
+    server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> GetServerIdentityCredentialResponse:
     """Return non-secret ``server_identity_key.pem`` status for one server."""
@@ -317,10 +317,10 @@ async def get_server_identity_credential(
 )
 async def post_generate_server_identity_credential(
     payload: ServerIdentityGeneratePayload,
-    server_name: str = Depends(validate_server_exists),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
     ),
+    server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> GenerateServerIdentityCredentialResponse:
     """Generate or rotate a server's unencrypted P-384 ``server_identity_key.pem``."""
@@ -345,10 +345,10 @@ async def post_generate_server_identity_credential(
     response_model=SaveServerIdentityCredentialResponse,
 )
 async def post_save_server_identity_credential(
-    server_name: str = Depends(validate_server_exists),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
     ),
+    server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> SaveServerIdentityCredentialResponse:
     """Persist a running server's generated identity key via BDS ``serveridentity save``."""
@@ -370,10 +370,10 @@ async def post_save_server_identity_credential(
 )
 async def put_import_server_identity_credential(
     payload: ServerIdentityImportPayload,
-    server_name: str = Depends(validate_server_exists),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
     ),
+    server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> ImportServerIdentityCredentialResponse:
     """Validate and install an unencrypted P-384 PEM identity key for a server."""
@@ -397,10 +397,10 @@ async def put_import_server_identity_credential(
     response_model=DeleteServerIdentityCredentialResponse,
 )
 async def delete_server_identity_credential(
-    server_name: str = Depends(validate_server_exists),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_DELETE]
     ),
+    server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> DeleteServerIdentityCredentialResponse:
     """Delete a server's saved ``keys/server_identity_key.pem`` file."""
@@ -429,10 +429,10 @@ async def delete_server_identity_credential(
 )
 async def get_export_server_identity_credential(
     request: Request,
-    server_name: str = Depends(validate_server_exists),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.CREDENTIALS_MANAGE]
     ),
+    server_name: str = Depends(validate_server_exists),
     app_context: AppContext = Depends(get_app_context),
 ) -> Response:
     """Export a server's ``server_identity_key.pem`` with step-up verification."""
