@@ -17,6 +17,7 @@ Generated from registered contracts. Use typed requests and await asynchronous o
 - [Scheduler APIs](api/scheduler.md)
 - [Server APIs](api/server.md)
 - [Settings APIs](api/settings.md)
+- [Storage APIs](api/storage.md)
 - [System APIs](api/system.md)
 - [Websocket APIs](api/websocket.md)
 - [World APIs](api/world.md)
@@ -41,6 +42,7 @@ api/properties.md
 api/scheduler.md
 api/server.md
 api/settings.md
+api/storage.md
 api/system.md
 api/websocket.md
 api/world.md

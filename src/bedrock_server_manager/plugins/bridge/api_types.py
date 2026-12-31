@@ -21,6 +21,8 @@ from bedrock_server_manager.models import (
     ControlScheduleRequest,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
+    DatabaseMaintenanceRequest,
+    DatabaseMaintenanceResponse,
     DeletePlayerCustomValueRequest,
     DeletePlayerCustomValueResponse,
     DeletePluginCredentialsRequest,
@@ -60,6 +62,8 @@ from bedrock_server_manager.models import (
     GetApplicationHealthResponse,
     GetApplicationMetricsRequest,
     GetApplicationMetricsResponse,
+    GetApplicationStorageRequest,
+    GetApplicationStorageResponse,
     GetBedrockProcessInfoRequest,
     GetBedrockProcessInfoResponse,
     GetDiagnosticActivityRequest,
@@ -107,6 +111,8 @@ from bedrock_server_manager.models import (
     GetServerRunningStatusResponse,
     GetServerSettingRequest,
     GetServerSettingResponse,
+    GetServerStorageRequest,
+    GetServerStorageResponse,
     GetServerSummaryRequest,
     GetServerSummaryResponse,
     GetSystemAndAppInfoRequest,
@@ -153,10 +159,14 @@ from bedrock_server_manager.models import (
     PrepareBackupCopyResponse,
     PruneDownloadCacheRequest,
     PruneDownloadCacheResponse,
+    PruneLogsRequest,
+    PruneLogsResponse,
     PruneOldBackupsRequest,
     PruneOldBackupsResponse,
     PublishWsEventRequest,
     PublishWsEventResponse,
+    PurgePluginDataRequest,
+    PurgePluginDataResponse,
     RecoveryReportResponse,
     ReloadGlobalSettingsRequest,
     ReloadGlobalSettingsResponse,
@@ -750,6 +760,28 @@ class SettingsAPI(Protocol):
     ) -> SetGlobalSettingResponse: ...
 
 
+class StorageAPI(Protocol):
+    async def get_application_storage(
+        self, request: GetApplicationStorageRequest | Mapping[str, object]
+    ) -> GetApplicationStorageResponse: ...
+
+    async def get_server_storage(
+        self, request: GetServerStorageRequest | Mapping[str, object]
+    ) -> GetServerStorageResponse: ...
+
+    async def maintain_database_storage(
+        self, request: DatabaseMaintenanceRequest | Mapping[str, object]
+    ) -> DatabaseMaintenanceResponse: ...
+
+    async def prune_storage_logs(
+        self, request: PruneLogsRequest | Mapping[str, object]
+    ) -> PruneLogsResponse: ...
+
+    async def purge_plugin_data(
+        self, request: PurgePluginDataRequest | Mapping[str, object]
+    ) -> PurgePluginDataResponse: ...
+
+
 class SystemAPI(Protocol):
     async def get_application_health(
         self, request: GetApplicationHealthRequest | Mapping[str, object]
@@ -1043,6 +1075,13 @@ API_METHODS: dict[str, dict[str, str]] = {
         "reload_global_settings": "reload_global_settings",
         "set_custom_global_setting": "set_custom_global_setting",
         "set_global_setting": "set_global_setting",
+    },
+    "storage": {
+        "get_application_storage": "get_application_storage",
+        "get_server_storage": "get_server_storage",
+        "maintain_database_storage": "maintain_database_storage",
+        "prune_storage_logs": "prune_storage_logs",
+        "purge_plugin_data": "purge_plugin_data",
     },
     "system": {
         "get_application_health": "get_application_health",

@@ -2,12 +2,15 @@
 """Provide API functions for interacting with the application's plugin system."""
 
 import logging
+from pathlib import Path
 
 from pydantic import ValidationError
 
 from ..context import AppContext
 from ..error import BSMError, UserInputError
 from ..events import trigger_event
+from ..filesystem.storage import dir_size_bytes
+from ..foundation.concurrency import run_in_thread
 from ..models.plugins import (
     EventDispatchSummary,
     GetPluginSettingRequest,
@@ -86,6 +89,33 @@ async def get_plugin_statuses(
                 )
             ),
         }
+
+    plugins_dir = Path(str(app_context.settings.get("paths.plugins") or ""))
+    plugin_data_root = (
+        Path(str(app_context.config_dir)) / "plugins"
+        if app_context.config_dir
+        else None
+    )
+
+    def _populate_plugin_sizes() -> None:
+        for plugin_name, info in statuses.items():
+            code_size = 0
+            if info.get("source") == "user" and str(plugins_dir):
+                pkg_dir = plugins_dir / plugin_name
+                mod_file = plugins_dir / f"{plugin_name}.py"
+                if pkg_dir.is_dir():
+                    code_size = dir_size_bytes(pkg_dir)
+                elif mod_file.is_file():
+                    code_size = dir_size_bytes(mod_file)
+            data_size = (
+                dir_size_bytes(plugin_data_root / plugin_name)
+                if plugin_data_root is not None
+                else 0
+            )
+            info["code_size_bytes"] = code_size
+            info["data_size_bytes"] = data_size
+
+    await run_in_thread(_populate_plugin_sizes)
     logger.debug("Retrieved data for %s plugins.", len(statuses))
     return GetPluginStatusesResponse.model_validate(
         {"status": "success", "plugins": statuses.copy()}

@@ -69,6 +69,7 @@ ALLOWED_API_MODULES = {
     "properties",
     "server",
     "settings",
+    "storage",
     "system",
     "websocket",
     "world",

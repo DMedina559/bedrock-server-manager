@@ -14,6 +14,7 @@ from .common import (
     ServerName,
     SuccessResponse,
 )
+from .storage import ContentFileInfo
 
 
 class Subpack(APIResponse):
@@ -31,6 +32,7 @@ class InstalledAddon(APIResponse):
     subpacks: list[Subpack] = Field(default_factory=list)
     icon: str | None = None
     active_subpack: str | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
 
 
 class InstalledAddons(APIResponse):
@@ -151,6 +153,7 @@ class ListAvailableAddonsRequest(APIRequest):
 
 class ListAvailableAddonsResponse(SuccessResponse):
     files: list[str]
+    items: list[ContentFileInfo] = Field(default_factory=list)
 
 
 class ImportAddonRequest(APIRequest):

@@ -39,6 +39,8 @@ class PluginInfo(APIResponse):
     ] = "unknown"
     api_compatibility_message: str | None = None
     error_message: str | None = None
+    code_size_bytes: int | None = Field(default=None, ge=0)
+    data_size_bytes: int | None = Field(default=None, ge=0)
 
 
 class PluginUploadResponse(SuccessResponse):

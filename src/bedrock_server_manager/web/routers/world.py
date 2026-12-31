@@ -12,8 +12,11 @@ from ...context import AppContext
 from ...error import (
     AppFileNotFoundError,
 )
+from ...filesystem.storage import list_file_sizes
+from ...foundation.concurrency import run_in_thread
 from ...logging import log_operation_error
 from ...models import (
+    ContentFileInfo,
     ExportWorldRequest,
     FileNamePayload,
     ImportWorldRequest,
@@ -54,8 +57,13 @@ async def get_worlds_list(
     )
     full_paths = api_result.files
     basenames = [os.path.basename(p) for p in full_paths]
+    file_sizes = await run_in_thread(list_file_sizes, full_paths)
+    items = [
+        ContentFileInfo(filename=name, size_bytes=size, modified_at=mtime)
+        for name, size, mtime in file_sizes
+    ]
     return ListAvailableWorldsResponse(
-        status="success", files=basenames, message=api_result.message
+        status="success", files=basenames, items=items, message=api_result.message
     )
 
 

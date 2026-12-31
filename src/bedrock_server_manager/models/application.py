@@ -10,6 +10,7 @@ from .common import (
     StateRevision,
     SuccessResponse,
 )
+from .storage import ContentFileInfo
 
 
 class ListAvailableWorldsRequest(APIRequest):
@@ -18,6 +19,7 @@ class ListAvailableWorldsRequest(APIRequest):
 
 class ListAvailableWorldsResponse(SuccessResponse):
     files: list[str]
+    items: list[ContentFileInfo] = Field(default_factory=list)
 
 
 class GetAllServersDataRequest(APIRequest):
