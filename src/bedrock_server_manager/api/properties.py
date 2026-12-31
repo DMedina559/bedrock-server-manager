@@ -3,10 +3,16 @@ import aiofiles
 from ..context import AppContext
 from ..events import trigger_event
 from ..models.properties import (
+    GetPacketLimitConfigRequest,
+    GetPacketLimitConfigResponse,
     GetPropertiesRequest,
     GetPropertiesResponse,
     GetRawPropertiesRequest,
     GetRawPropertiesResponse,
+    ReloadPacketLimitConfigRequest,
+    ReloadPacketLimitConfigResponse,
+    SetPacketLimitConfigRequest,
+    SetPacketLimitConfigResponse,
     SetPropertiesRequest,
     SetPropertiesResponse,
     ValidatePropertyValueRequest,
@@ -92,4 +98,63 @@ async def set_properties(
         server_name=server_name,
         status="success",
         message="Server properties updated successfully.",
+    )
+
+
+@api_method("get_packet_limit_config", required_scope=PluginScope.PROPERTIES_READ)
+async def get_packet_limit_config(
+    request: GetPacketLimitConfigRequest, *, app_context: AppContext
+) -> GetPacketLimitConfigResponse:
+    """Return the parsed and raw ``packetlimitconfig.json`` for a server."""
+    server = app_context.get_server(request.server_name)
+    exists, config, raw_content = await server.properties.get_packet_limit_config()
+    return GetPacketLimitConfigResponse(
+        status="success",
+        server_name=request.server_name,
+        exists=exists,
+        config=config,
+        raw_content=raw_content,
+    )
+
+
+@api_method("set_packet_limit_config", required_scope=PluginScope.PROPERTIES_MANAGE)
+@trigger_event(
+    before="before_packet_limit_config_change",
+    after="after_packet_limit_config_change",
+    identity_keys=("server_name",),
+)
+async def set_packet_limit_config(
+    request: SetPacketLimitConfigRequest, *, app_context: AppContext
+) -> SetPacketLimitConfigResponse:
+    """Validate and update ``packetlimitconfig.json`` for a server."""
+    server = app_context.get_server(request.server_name)
+    async with server.operation_lock:
+        saved = await server.properties.set_packet_limit_config(request.config)
+    return SetPacketLimitConfigResponse(
+        server_name=request.server_name,
+        status="success",
+        message="Packet rate limit configuration updated successfully.",
+        config=saved,
+    )
+
+
+@api_method("reload_packet_limit_config", required_scope=PluginScope.PROPERTIES_MANAGE)
+async def reload_packet_limit_config(
+    request: ReloadPacketLimitConfigRequest, *, app_context: AppContext
+) -> ReloadPacketLimitConfigResponse:
+    """Trigger ``reloadpacketlimitconfig`` on a running Bedrock server."""
+    server = app_context.get_server(request.server_name)
+    if not await server.is_running():
+        return ReloadPacketLimitConfigResponse(
+            server_name=request.server_name,
+            status="success",
+            reloaded=False,
+            message="Server is not running; packet rate limit config will apply on next start.",
+        )
+    await server.send_command("reloadpacketlimitconfig")
+    return ReloadPacketLimitConfigResponse(
+        server_name=request.server_name,
+        status="success",
+        reloaded=True,
+        message="Reloaded packet rate limit configuration on running server.",
     )

@@ -278,6 +278,29 @@ async def some_function(self, request, server_name, stop_if_running, result, **k
 ---
 
 
+## `after_packet_limit_config_change`
+**Description:** Triggered after 'set_packet_limit_config'. Validate and update ``packetlimitconfig.json`` for a server.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("after_packet_limit_config_change")
+async def some_function(self, request, server_name, config, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `SetPacketLimitConfigRequest` |
+| `server_name` | `str` |
+| `config` | `PacketLimitConfig` |
+| `result` | `SetPacketLimitConfigResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_permission_change`
 **Description:** Triggered after 'set_permissions'. Set permission levels for a batch of players on a given server.
 - **Cancellable:** No
@@ -1293,6 +1316,29 @@ async def some_function(self, request, server_name, stop_if_running, event, **kw
 | `request` | `DeleteServerDataRequest` |
 | `server_name` | `str` |
 | `stop_if_running` | `bool` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_packet_limit_config_change`
+**Description:** Triggered before 'set_packet_limit_config'. Validate and update ``packetlimitconfig.json`` for a server.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("before_packet_limit_config_change")
+async def some_function(self, request, server_name, config, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `SetPacketLimitConfigRequest` |
+| `server_name` | `str` |
+| `config` | `PacketLimitConfig` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 

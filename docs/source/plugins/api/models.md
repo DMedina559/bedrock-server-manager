@@ -1545,6 +1545,36 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## BucketPacketLimitParams
+
+```json
+{
+  "description": "Parameters for Bedrock's ``BucketPacketLimitAlgorithm``.",
+  "properties": {
+    "drainRatePerSec": {
+      "description": "Bucket drain rate per second in [0.0, 10000.0].",
+      "maximum": 10000.0,
+      "minimum": 0.0,
+      "title": "Drainratepersec",
+      "type": "number"
+    },
+    "maxBucketSize": {
+      "description": "Maximum bucket size in [1, 10000].",
+      "maximum": 10000,
+      "minimum": 1,
+      "title": "Maxbucketsize",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "drainRatePerSec",
+    "maxBucketSize"
+  ],
+  "title": "BucketPacketLimitParams",
+  "type": "object"
+}
+```
+
 ## CleanupResult
 
 ```json
@@ -5911,6 +5941,88 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetPacketLimitConfigRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for reading ``packetlimitconfig.json``.",
+  "properties": {
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name"
+  ],
+  "title": "GetPacketLimitConfigRequest",
+  "type": "object"
+}
+```
+
+## GetPacketLimitConfigResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model containing parsed and raw ``packetlimitconfig.json``.",
+  "properties": {
+    "config": {
+      "$ref": "#/$defs/PacketLimitConfig"
+    },
+    "exists": {
+      "title": "Exists",
+      "type": "boolean"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "raw_content": {
+      "default": "",
+      "title": "Raw Content",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name",
+    "exists",
+    "config"
+  ],
+  "title": "GetPacketLimitConfigResponse",
+  "type": "object"
+}
+```
+
 ## GetPermissionsRequest
 
 ```json
@@ -8920,6 +9032,88 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## PacketLimitAlgorithm
+
+```json
+{
+  "description": "Algorithm entry in ``packetlimitconfig.json``.",
+  "properties": {
+    "name": {
+      "const": "BucketPacketLimitAlgorithm",
+      "default": "BucketPacketLimitAlgorithm",
+      "title": "Name",
+      "type": "string"
+    },
+    "params": {
+      "$ref": "#/$defs/BucketPacketLimitParams"
+    }
+  },
+  "required": [
+    "params"
+  ],
+  "title": "PacketLimitAlgorithm",
+  "type": "object"
+}
+```
+
+## PacketLimitConfig
+
+```json
+{
+  "description": "Structured representation of Bedrock's ``packetlimitconfig.json``.",
+  "properties": {
+    "defaultAlgorithm": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PacketLimitAlgorithm"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "limitGroups": {
+      "items": {
+        "$ref": "#/$defs/PacketLimitGroup"
+      },
+      "title": "Limitgroups",
+      "type": "array"
+    }
+  },
+  "title": "PacketLimitConfig",
+  "type": "object"
+}
+```
+
+## PacketLimitGroup
+
+```json
+{
+  "description": "Rate limit group targeting one or more Minecraft packet IDs.",
+  "properties": {
+    "algorithm": {
+      "$ref": "#/$defs/PacketLimitAlgorithm"
+    },
+    "minecraftPacketIds": {
+      "description": "List of non-negative Minecraft packet IDs.",
+      "items": {
+        "type": "integer"
+      },
+      "minItems": 1,
+      "title": "Minecraftpacketids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "minecraftPacketIds",
+    "algorithm"
+  ],
+  "title": "PacketLimitGroup",
+  "type": "object"
+}
+```
+
 ## PersistenceDiagnostics
 
 ```json
@@ -11128,6 +11322,76 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## ReloadPacketLimitConfigRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for hot-reloading ``packetlimitconfig.json`` on a running server.",
+  "properties": {
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name"
+  ],
+  "title": "ReloadPacketLimitConfigRequest",
+  "type": "object"
+}
+```
+
+## ReloadPacketLimitConfigResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model returned after triggering ``reloadpacketlimitconfig``.",
+  "properties": {
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "reloaded": {
+      "default": false,
+      "title": "Reloaded",
+      "type": "boolean"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "skipped",
+        "partial"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "server_name"
+  ],
+  "title": "ReloadPacketLimitConfigResponse",
+  "type": "object"
+}
+```
+
 ## RemoveFromAllowlistRequest
 
 ```json
@@ -13299,6 +13563,79 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "message"
   ],
   "title": "SetCustomGlobalSettingResponse",
+  "type": "object"
+}
+```
+
+## SetPacketLimitConfigRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for updating ``packetlimitconfig.json``.",
+  "properties": {
+    "config": {
+      "$ref": "#/$defs/PacketLimitConfig"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name",
+    "config"
+  ],
+  "title": "SetPacketLimitConfigRequest",
+  "type": "object"
+}
+```
+
+## SetPacketLimitConfigResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model returned after updating ``packetlimitconfig.json``.",
+  "properties": {
+    "config": {
+      "$ref": "#/$defs/PacketLimitConfig"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "skipped",
+        "partial"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "server_name",
+    "config"
+  ],
+  "title": "SetPacketLimitConfigResponse",
   "type": "object"
 }
 ```

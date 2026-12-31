@@ -100,3 +100,19 @@ class AutoReloadPlugin(PluginBase):
                 "Permission operation for '%s' applied no changes, skipping reload.",
                 server_name,
             )
+
+    @app_event("after_packet_limit_config_change")
+    async def send_packet_limit_reload_command(self, **kwargs: Any):
+        """Triggers ``reloadpacketlimitconfig`` after ``packetlimitconfig.json`` changes."""
+        server_name = str(kwargs.get("server_name"))
+        result = kwargs.get("result")
+        self.logger.debug(
+            "Handling after_packet_limit_config_change for '%s'.", server_name
+        )
+
+        if getattr(result, "status", None) == "success":
+            await self._send_reload_command(
+                server_name,
+                "reloadpacketlimitconfig",
+                "packet limit config",
+            )

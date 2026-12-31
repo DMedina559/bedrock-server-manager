@@ -62,6 +62,11 @@ class ServerPaths:
         return os.path.join(self.server_dir, "server.properties")
 
     @property
+    def packet_limit_config_path(self) -> str:
+        """str: The absolute path to this server's ``packetlimitconfig.json`` file."""
+        return os.path.join(self.server_dir, "packetlimitconfig.json")
+
+    @property
     def allowlist_json_path(self) -> str:
         """str: The absolute path to this server's ``allowlist.json`` file."""
         return os.path.join(self.server_dir, "allowlist.json")
