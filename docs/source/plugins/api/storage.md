@@ -12,7 +12,7 @@ await self.api.storage.get_application_storage(request: GetApplicationStorageReq
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Return cached async storage totals across servers, backups, content, downloads, and host disks.
+- **Description:** Return cached async storage totals across servers, backups, content, downloads, plugins, DB, logs, and host disks.
 
 - **Required Permission:** `servers:read`
 

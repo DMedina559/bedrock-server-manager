@@ -2054,6 +2054,86 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## DatabaseStorageInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Database storage footprint and table row counts.",
+  "properties": {
+    "db_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Db Bytes",
+      "type": "integer"
+    },
+    "dialect": {
+      "default": "sqlite",
+      "title": "Dialect",
+      "type": "string"
+    },
+    "is_sqlite": {
+      "default": true,
+      "title": "Is Sqlite",
+      "type": "boolean"
+    },
+    "shm_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Shm Bytes",
+      "type": "integer"
+    },
+    "tables": {
+      "items": {
+        "$ref": "#/$defs/DatabaseTableStats"
+      },
+      "title": "Tables",
+      "type": "array"
+    },
+    "total_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+    },
+    "wal_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Wal Bytes",
+      "type": "integer"
+    }
+  },
+  "title": "DatabaseStorageInfo",
+  "type": "object"
+}
+```
+
+## DatabaseTableStats
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Row count for a single database table.",
+  "properties": {
+    "row_count": {
+      "minimum": 0,
+      "title": "Row Count",
+      "type": "integer"
+    },
+    "table_name": {
+      "title": "Table Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "table_name",
+    "row_count"
+  ],
+  "title": "DatabaseTableStats",
+  "type": "object"
+}
+```
+
 ## DeletePlayerCustomValueRequest
 
 ```json
@@ -5266,8 +5346,14 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
-  "description": "Response containing BSM storage usage totals, per-server summaries, and host disk space.",
+  "description": "Response containing BSM storage totals, per-server/plugin/DB breakdowns, and host disk space.",
   "properties": {
+    "app_logs_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "App Logs Bytes",
+      "type": "integer"
+    },
     "backups_total_bytes": {
       "minimum": 0,
       "title": "Backups Total Bytes",
@@ -5298,6 +5384,9 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Content Worlds Bytes",
       "type": "integer"
     },
+    "database": {
+      "$ref": "#/$defs/DatabaseStorageInfo"
+    },
     "disks": {
       "items": {
         "$ref": "#/$defs/DiskUsageInfo"
@@ -5308,6 +5397,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "downloads_bytes": {
       "minimum": 0,
       "title": "Downloads Bytes",
+      "type": "integer"
+    },
+    "downloads_cache_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Downloads Cache Bytes",
       "type": "integer"
     },
     "downloads_custom_bytes": {
@@ -5339,6 +5434,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Plugin Data Bytes",
       "type": "integer"
     },
+    "plugins": {
+      "items": {
+        "$ref": "#/$defs/PluginStorageInfo"
+      },
+      "title": "Plugins",
+      "type": "array"
+    },
     "plugins_bytes": {
       "default": 0,
       "minimum": 0,
@@ -5362,6 +5464,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": "success",
       "title": "Status",
       "type": "string"
+    },
+    "themes_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Themes Bytes",
+      "type": "integer"
     }
   },
   "required": [
@@ -10377,6 +10485,64 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "enabled"
   ],
   "title": "PluginInfo",
+  "type": "object"
+}
+```
+
+## PluginStorageInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Per-plugin code and data storage breakdown (including orphaned data directories).",
+  "properties": {
+    "code_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Code Bytes",
+      "type": "integer"
+    },
+    "data_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Data Bytes",
+      "type": "integer"
+    },
+    "installed": {
+      "default": true,
+      "title": "Installed",
+      "type": "boolean"
+    },
+    "is_orphaned": {
+      "default": false,
+      "title": "Is Orphaned",
+      "type": "boolean"
+    },
+    "plugin_name": {
+      "title": "Plugin Name",
+      "type": "string"
+    },
+    "source": {
+      "default": "user",
+      "enum": [
+        "builtin",
+        "user",
+        "orphaned"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "total_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "plugin_name"
+  ],
+  "title": "PluginStorageInfo",
   "type": "object"
 }
 ```

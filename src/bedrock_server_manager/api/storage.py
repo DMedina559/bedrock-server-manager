@@ -1,20 +1,47 @@
-"""API functions for cached async server and application storage breakdowns."""
+"""API functions for cached async storage breakdowns and maintenance operations."""
 
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+import re
+import shutil
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
+
+from sqlalchemy import delete, func, or_, select, text
 
 from ..context import AppContext
+from ..db.models import (
+    AuditLog,
+    AuthSecurityEvent,
+    DiagnosticHistoryRow,
+    ExecutionGroup,
+    LoginSession,
+    Player,
+    PlayerSession,
+    Server,
+    TargetExecution,
+)
+from ..error import UserInputError
 from ..filesystem.storage import StorageTTLCache, dir_size_bytes, disk_usage_for_paths
 from ..foundation.concurrency import run_in_thread
 from ..models.storage import (
+    DatabaseMaintenanceRequest,
+    DatabaseMaintenanceResponse,
+    DatabaseStorageInfo,
+    DatabaseTableStats,
     DiskUsageInfo,
     GetApplicationStorageRequest,
     GetApplicationStorageResponse,
     GetServerStorageRequest,
     GetServerStorageResponse,
+    PluginStorageInfo,
+    PruneLogsRequest,
+    PruneLogsResponse,
+    PurgePluginDataRequest,
+    PurgePluginDataResponse,
     ServerStorageBreakdown,
     ServerStorageSummary,
     WorldStorageInfo,
@@ -23,6 +50,10 @@ from ..plugins.bridge.api_bridge import api_method
 from ..plugins.sdk.scopes import PluginScope
 
 _STORAGE_CACHE = StorageTTLCache(ttl_seconds=60.0)
+_RESERVED_PLUGIN_DIRS = frozenset({"public", "shared", "private", "credentials"})
+_SAFE_PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_ACTIVE_LOG_NAMES = frozenset({"latest.log", "bedrock_server_manager.log"})
+_TERMINAL_GROUP_STATUSES = ("succeeded", "failed", "cancelled", "skipped", "partial")
 
 
 def invalidate_storage_cache(server_name: str | None = None) -> None:
@@ -32,6 +63,78 @@ def invalidate_storage_cache(server_name: str | None = None) -> None:
         return
     _STORAGE_CACHE.invalidate(f"server:{server_name}")
     _STORAGE_CACHE.invalidate("app")
+
+
+def _file_size_or_zero(path: Path) -> int:
+    try:
+        if path.is_file() and not path.is_symlink():
+            return max(0, int(path.stat(follow_symlinks=False).st_size))
+    except OSError:
+        pass
+    return 0
+
+
+def _sqlite_db_path(app_context: AppContext) -> Path | None:
+    db = getattr(app_context, "db", None)
+    engine = getattr(db, "engine", None)
+    if engine is None or engine.dialect.name != "sqlite":
+        return None
+    db_file = getattr(engine.url, "database", None)
+    if not db_file or db_file == ":memory:":
+        return None
+    return Path(db_file)
+
+
+def _sqlite_file_sizes(db_path: Path | None) -> tuple[int, int, int]:
+    if db_path is None:
+        return (0, 0, 0)
+    db_bytes = _file_size_or_zero(db_path)
+    wal_bytes = _file_size_or_zero(Path(f"{db_path}-wal"))
+    shm_bytes = _file_size_or_zero(Path(f"{db_path}-shm"))
+    return (db_bytes, wal_bytes, shm_bytes)
+
+
+async def _collect_database_storage(app_context: AppContext) -> DatabaseStorageInfo:
+    db = getattr(app_context, "db", None)
+    engine = getattr(db, "engine", None)
+    dialect = str(engine.dialect.name) if engine is not None else "unknown"
+    is_sqlite = dialect == "sqlite"
+    db_path = _sqlite_db_path(app_context)
+    db_bytes, wal_bytes, shm_bytes = await run_in_thread(_sqlite_file_sizes, db_path)
+
+    tables: list[DatabaseTableStats] = []
+    if db is not None:
+        try:
+            async with db.session_manager() as session:
+                for label, model in (
+                    ("audit_logs", AuditLog),
+                    ("diagnostic_history", DiagnosticHistoryRow),
+                    ("execution_groups", ExecutionGroup),
+                    ("target_executions", TargetExecution),
+                    ("login_sessions", LoginSession),
+                    ("auth_security_events", AuthSecurityEvent),
+                    ("player_sessions", PlayerSession),
+                    ("players", Player),
+                    ("servers", Server),
+                ):
+                    count = (
+                        await session.scalar(select(func.count()).select_from(model))
+                    ) or 0
+                    tables.append(
+                        DatabaseTableStats(table_name=label, row_count=int(count))
+                    )
+        except Exception:
+            tables = []
+
+    return DatabaseStorageInfo(
+        dialect=dialect,
+        is_sqlite=is_sqlite,
+        db_bytes=db_bytes,
+        wal_bytes=wal_bytes,
+        shm_bytes=shm_bytes,
+        total_bytes=db_bytes + wal_bytes + shm_bytes,
+        tables=tables,
+    )
 
 
 def _compute_server_storage(
@@ -150,6 +253,65 @@ def _count_files(path: Path) -> int:
     return count
 
 
+def _collect_plugin_storage(
+    *,
+    installed_origins: dict[str, str],
+    plugins_dir: Path,
+    plugin_data_dir: Path,
+) -> list[PluginStorageInfo]:
+    names: set[str] = set(installed_origins.keys())
+    if plugin_data_dir.is_dir() and not plugin_data_dir.is_symlink():
+        try:
+            with os.scandir(plugin_data_dir) as entries:
+                for entry in entries:
+                    if (
+                        not entry.is_symlink()
+                        and entry.is_dir(follow_symlinks=False)
+                        and entry.name not in _RESERVED_PLUGIN_DIRS
+                    ):
+                        names.add(entry.name)
+        except OSError:
+            pass
+
+    items: list[PluginStorageInfo] = []
+    for name in names:
+        installed = name in installed_origins
+        raw_source = installed_origins.get(name, "orphaned")
+        source: Literal["builtin", "user", "orphaned"] = (
+            "builtin"
+            if raw_source == "builtin"
+            else "user" if raw_source == "user" else "orphaned"
+        )
+        code_bytes = 0
+        if source == "user" and str(plugins_dir):
+            pkg_dir = plugins_dir / name
+            mod_file = plugins_dir / f"{name}.py"
+            if pkg_dir.is_dir():
+                code_bytes = dir_size_bytes(pkg_dir)
+            elif mod_file.is_file():
+                code_bytes = dir_size_bytes(mod_file)
+        data_bytes = (
+            dir_size_bytes(plugin_data_dir / name) if str(plugin_data_dir) else 0
+        )
+        total = code_bytes + data_bytes
+        if not installed and data_bytes == 0:
+            continue
+        items.append(
+            PluginStorageInfo(
+                plugin_name=name,
+                installed=installed,
+                is_orphaned=not installed,
+                source=source,
+                code_bytes=code_bytes,
+                data_bytes=data_bytes,
+                total_bytes=total,
+            )
+        )
+
+    items.sort(key=lambda item: (-item.total_bytes, item.plugin_name.lower()))
+    return items
+
+
 @api_method("get_server_storage", required_scope=PluginScope.SERVERS_READ)
 async def get_server_storage(
     request: GetServerStorageRequest, *, app_context: AppContext
@@ -189,16 +351,23 @@ async def get_server_storage(
 async def get_application_storage(
     request: GetApplicationStorageRequest, *, app_context: AppContext
 ) -> GetApplicationStorageResponse:
-    """Return cached async storage totals across servers, backups, content, downloads, and host disks."""
+    """Return cached async storage totals across servers, backups, content, downloads, plugins, DB, logs, and host disks."""
     servers_dir = Path(str(app_context.settings.get("paths.servers") or ""))
     backups_dir = Path(str(app_context.settings.get("paths.backups") or ""))
     content_dir = Path(str(app_context.settings.get("paths.content") or ""))
     downloads_dir = Path(str(app_context.settings.get("paths.downloads") or ""))
     plugins_dir = Path(str(app_context.settings.get("paths.plugins") or ""))
-    plugin_data_dir = (
-        Path(str(app_context.config_dir)) / "plugins"
-        if app_context.config_dir
-        else Path("")
+    config_dir = Path(str(app_context.config_dir or ""))
+    plugin_data_dir = config_dir / "plugins" if str(config_dir) else Path("")
+    app_logs_dir = (
+        Path(str(app_context.settings.get("paths.logs") or ""))
+        if app_context.settings.get("paths.logs")
+        else (config_dir / "logs" if str(config_dir) else Path(""))
+    )
+    themes_dir = (
+        Path(str(app_context.settings.get("paths.themes") or ""))
+        if app_context.settings.get("paths.themes")
+        else (config_dir / "themes" if str(config_dir) else Path(""))
     )
 
     server_entries: list[tuple[str, Path, Path, str | None]] = []
@@ -235,9 +404,18 @@ async def get_application_storage(
             except Exception:
                 continue
 
+    installed_origins: dict[str, str] = {}
+    pm = getattr(app_context, "plugin_manager", None)
+    if pm is not None:
+        for p_name in getattr(pm, "plugin_config", {}).keys():
+            origin = pm.get_plugin_origin(p_name)
+            installed_origins[p_name] = str(origin.get("source", "user"))
+
+    database_info = await _collect_database_storage(app_context)
+
     cache_key = (
         f"app:{servers_dir}:{backups_dir}:{content_dir}:{downloads_dir}:"
-        f"{plugins_dir}:{plugin_data_dir}"
+        f"{plugins_dir}:{plugin_data_dir}:{app_logs_dir}"
     )
 
     def _compute() -> GetApplicationStorageResponse:
@@ -263,17 +441,29 @@ async def get_application_storage(
                     backups_count=detail.backups_count,
                 )
             )
+        server_summaries.sort(
+            key=lambda item: (-item.total_bytes, item.server_name.lower())
+        )
 
         backups_total = dir_size_bytes(backups_dir)
         content_worlds = dir_size_bytes(content_dir / "worlds")
         content_addons = dir_size_bytes(content_dir / "addons")
         downloads_total = dir_size_bytes(downloads_dir)
         downloads_custom = dir_size_bytes(downloads_dir / "custom")
+        downloads_cache = max(0, downloads_total - downloads_custom)
         downloads_files_count = _count_files(downloads_dir)
         plugins_total = dir_size_bytes(plugins_dir) if str(plugins_dir) else 0
         plugin_data_total = (
             dir_size_bytes(plugin_data_dir) if str(plugin_data_dir) else 0
         )
+        app_logs_total = dir_size_bytes(app_logs_dir) if str(app_logs_dir) else 0
+        themes_total = dir_size_bytes(themes_dir) if str(themes_dir) else 0
+        plugin_items = _collect_plugin_storage(
+            installed_origins=installed_origins,
+            plugins_dir=plugins_dir,
+            plugin_data_dir=plugin_data_dir,
+        )
+
         bsm_total = (
             servers_total
             + backups_total
@@ -282,6 +472,9 @@ async def get_application_storage(
             + downloads_total
             + plugins_total
             + plugin_data_total
+            + app_logs_total
+            + themes_total
+            + database_info.total_bytes
         )
 
         labeled: list[tuple[str, Path]] = []
@@ -306,13 +499,18 @@ async def get_application_storage(
             content_worlds_bytes=content_worlds,
             content_addons_bytes=content_addons,
             downloads_bytes=downloads_total,
+            downloads_cache_bytes=downloads_cache,
             downloads_custom_bytes=downloads_custom,
             downloads_files_count=downloads_files_count,
             plugins_bytes=plugins_total,
             plugin_data_bytes=plugin_data_total,
+            app_logs_bytes=app_logs_total,
+            themes_bytes=themes_total,
+            database=database_info,
             bsm_total_bytes=bsm_total,
             disks=disks,
             servers=server_summaries,
+            plugins=plugin_items,
             computed_at=datetime.now(timezone.utc),
             cached=False,
         )
@@ -329,8 +527,340 @@ async def get_application_storage(
     return result
 
 
+@api_method("maintain_database_storage", expose_to_plugins=False)
+async def maintain_database_storage(
+    request: DatabaseMaintenanceRequest, *, app_context: AppContext
+) -> DatabaseMaintenanceResponse:
+    """Preview or purge old database history rows and compact SQLite storage."""
+    if not (
+        request.purge_audit_logs
+        or request.purge_diagnostic_history
+        or request.purge_scheduler_history
+        or request.purge_expired_sessions
+        or request.purge_auth_events
+        or request.vacuum
+    ):
+        raise UserInputError(
+            "Select at least one database maintenance or purge operation."
+        )
+
+    db = app_context.db
+    db_path = _sqlite_db_path(app_context)
+    before_total = sum(await run_in_thread(_sqlite_file_sizes, db_path))
+
+    now_dt = datetime.now(timezone.utc)
+    cutoff_dt = now_dt - timedelta(days=request.older_than_days)
+    cutoff_ts = cutoff_dt.timestamp()
+    cutoff_unix = int(cutoff_ts)
+    now_unix = int(now_dt.timestamp())
+    cutoff_iso = cutoff_dt.isoformat()
+
+    rows_affected: dict[str, int] = {}
+
+    async with db.session_manager() as session:
+        if request.purge_audit_logs:
+            cond = AuditLog.timestamp < cutoff_dt
+            count = int(
+                (
+                    await session.scalar(
+                        select(func.count()).select_from(AuditLog).where(cond)
+                    )
+                )
+                or 0
+            )
+            rows_affected["audit_logs"] = count
+            if not request.dry_run and count > 0:
+                await session.execute(delete(AuditLog).where(cond))
+
+        if request.purge_diagnostic_history:
+            cond = DiagnosticHistoryRow.timestamp < cutoff_ts
+            count = int(
+                (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(DiagnosticHistoryRow)
+                        .where(cond)
+                    )
+                )
+                or 0
+            )
+            rows_affected["diagnostic_history"] = count
+            if not request.dry_run and count > 0:
+                await session.execute(delete(DiagnosticHistoryRow).where(cond))
+
+        if request.purge_scheduler_history:
+            group_cond = (
+                ExecutionGroup.finished_at.is_not(None)
+                & (ExecutionGroup.finished_at < cutoff_iso)
+                & ExecutionGroup.status.in_(_TERMINAL_GROUP_STATUSES)
+            )
+            group_ids = list(
+                (
+                    await session.scalars(
+                        select(ExecutionGroup.group_id).where(group_cond)
+                    )
+                ).all()
+            )
+            target_count = (
+                int(
+                    (
+                        await session.scalar(
+                            select(func.count())
+                            .select_from(TargetExecution)
+                            .where(TargetExecution.group_id.in_(group_ids))
+                        )
+                    )
+                    or 0
+                )
+                if group_ids
+                else 0
+            )
+            rows_affected["execution_groups"] = len(group_ids)
+            rows_affected["target_executions"] = target_count
+            if not request.dry_run and group_ids:
+                await session.execute(
+                    delete(TargetExecution).where(
+                        TargetExecution.group_id.in_(group_ids)
+                    )
+                )
+                await session.execute(
+                    delete(ExecutionGroup).where(ExecutionGroup.group_id.in_(group_ids))
+                )
+
+        if request.purge_expired_sessions:
+            sess_cond = or_(
+                LoginSession.expires_at < now_unix,
+                LoginSession.revoked_at < cutoff_unix,
+            )
+            count = int(
+                (
+                    await session.scalar(
+                        select(func.count()).select_from(LoginSession).where(sess_cond)
+                    )
+                )
+                or 0
+            )
+            rows_affected["login_sessions"] = count
+            if not request.dry_run and count > 0:
+                await session.execute(delete(LoginSession).where(sess_cond))
+
+        if request.purge_auth_events:
+            auth_cond = AuthSecurityEvent.timestamp < cutoff_unix
+            count = int(
+                (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(AuthSecurityEvent)
+                        .where(auth_cond)
+                    )
+                )
+                or 0
+            )
+            rows_affected["auth_security_events"] = count
+            if not request.dry_run and count > 0:
+                await session.execute(delete(AuthSecurityEvent).where(auth_cond))
+
+        if not request.dry_run:
+            await session.commit()
+
+    vacuumed = False
+    engine = db.engine
+    if (
+        request.vacuum
+        and not request.dry_run
+        and db_path is not None
+        and engine is not None
+    ):
+        async with engine.connect() as conn:
+            autocommit_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await autocommit_conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+            await autocommit_conn.execute(text("VACUUM"))
+        vacuumed = True
+
+    after_total = sum(await run_in_thread(_sqlite_file_sizes, db_path))
+    reclaimed = max(0, before_total - after_total) if not request.dry_run else 0
+    total_rows = sum(rows_affected.values())
+
+    if not request.dry_run:
+        invalidate_storage_cache()
+
+    return DatabaseMaintenanceResponse(
+        dry_run=request.dry_run,
+        rows_affected=rows_affected,
+        total_rows_affected=total_rows,
+        size_before_bytes=before_total,
+        size_after_bytes=after_total,
+        reclaimed_bytes=reclaimed,
+        vacuumed=vacuumed,
+        message=(
+            f"Dry-run: {total_rows} row(s) eligible for purge."
+            if request.dry_run
+            else f"Database maintenance complete: purged {total_rows} row(s)."
+        ),
+    )
+
+
+@api_method("prune_storage_logs", expose_to_plugins=False)
+async def prune_storage_logs(
+    request: PruneLogsRequest, *, app_context: AppContext
+) -> PruneLogsResponse:
+    """Preview or delete rotated application and server log files older than ``older_than_days``."""
+    if not request.include_app_logs and not request.include_server_logs:
+        raise UserInputError("Select application logs, server logs, or both.")
+
+    config_dir = Path(str(app_context.config_dir or ""))
+    app_logs_dir = (
+        Path(str(app_context.settings.get("paths.logs") or ""))
+        if app_context.settings.get("paths.logs")
+        else (config_dir / "logs" if str(config_dir) else Path(""))
+    )
+    servers_dir = Path(str(app_context.settings.get("paths.servers") or ""))
+
+    def _run() -> PruneLogsResponse:
+        cutoff_epoch = time.time() - (request.older_than_days * 86400)
+        candidates: list[tuple[Path, int]] = []
+
+        def _scan_log_dir(directory: Path) -> None:
+            if not str(directory) or not directory.is_dir() or directory.is_symlink():
+                return
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink() or not entry.is_file(
+                                follow_symlinks=False
+                            ):
+                                continue
+                            lower = entry.name.lower()
+                            if lower in _ACTIVE_LOG_NAMES:
+                                continue
+                            if not (
+                                lower.endswith((".log", ".gz", ".txt"))
+                                or ".log." in lower
+                            ):
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                            if st.st_mtime <= cutoff_epoch:
+                                candidates.append(
+                                    (Path(entry.path), max(0, int(st.st_size)))
+                                )
+                        except OSError:
+                            continue
+            except OSError:
+                return
+
+        if request.include_app_logs:
+            _scan_log_dir(app_logs_dir)
+        if request.include_server_logs and str(servers_dir) and servers_dir.is_dir():
+            try:
+                with os.scandir(servers_dir) as entries:
+                    for entry in entries:
+                        if not entry.is_symlink() and entry.is_dir(
+                            follow_symlinks=False
+                        ):
+                            _scan_log_dir(Path(entry.path) / "logs")
+            except OSError:
+                pass
+
+        total_bytes = sum(size for _, size in candidates)
+        sample_files = [path.name for path, _ in candidates[:50]]
+        deleted = 0
+        reclaimed = 0
+
+        if not request.dry_run:
+            for path, size in candidates:
+                try:
+                    path.unlink()
+                    deleted += 1
+                    reclaimed += size
+                except OSError:
+                    continue
+            invalidate_storage_cache()
+        else:
+            reclaimed = total_bytes
+
+        return PruneLogsResponse(
+            dry_run=request.dry_run,
+            files_matched=len(candidates),
+            files_deleted=deleted,
+            reclaimed_bytes=reclaimed,
+            sample_files=sample_files,
+            message=(
+                f"Dry-run: {len(candidates)} old log file(s) eligible."
+                if request.dry_run
+                else f"Deleted {deleted} old log file(s)."
+            ),
+        )
+
+    return await run_in_thread(_run)
+
+
+@api_method("purge_plugin_data", expose_to_plugins=False)
+async def purge_plugin_data(
+    request: PurgePluginDataRequest, *, app_context: AppContext
+) -> PurgePluginDataResponse:
+    """Preview or delete a plugin's data directory under ``<config_dir>/plugins/<name>``."""
+    name = request.name.strip()
+    if (
+        not name
+        or name in _RESERVED_PLUGIN_DIRS
+        or ".." in name
+        or _SAFE_PLUGIN_NAME_RE.fullmatch(name) is None
+    ):
+        raise UserInputError("Invalid plugin name.")
+
+    config_dir = Path(str(app_context.config_dir or ""))
+    plugin_data_root = (config_dir / "plugins").resolve()
+    target_dir = (plugin_data_root / name).resolve()
+    try:
+        target_dir.relative_to(plugin_data_root)
+    except ValueError as err:
+        raise UserInputError("Invalid plugin data path.") from err
+
+    pm = getattr(app_context, "plugin_manager", None)
+    installed_names = set(getattr(pm, "plugin_config", {}).keys()) if pm else set()
+    is_orphaned = name not in installed_names
+
+    def _run() -> PurgePluginDataResponse:
+        if (
+            not target_dir.exists()
+            or target_dir.is_symlink()
+            or not target_dir.is_dir()
+        ):
+            return PurgePluginDataResponse(
+                dry_run=request.dry_run,
+                plugin_name=name,
+                is_orphaned=is_orphaned,
+                files_count=0,
+                reclaimed_bytes=0,
+                message=f"No data directory found for plugin '{name}'.",
+            )
+        files_count = _count_files(target_dir)
+        size_bytes = dir_size_bytes(target_dir)
+        if not request.dry_run:
+            shutil.rmtree(target_dir)
+            invalidate_storage_cache()
+        return PurgePluginDataResponse(
+            dry_run=request.dry_run,
+            plugin_name=name,
+            is_orphaned=is_orphaned,
+            files_count=files_count,
+            reclaimed_bytes=size_bytes,
+            message=(
+                f"Dry-run: plugin '{name}' data directory uses {size_bytes} bytes across {files_count} file(s)."
+                if request.dry_run
+                else f"Purged data directory for plugin '{name}'."
+            ),
+        )
+
+    return await run_in_thread(_run)
+
+
 __all__ = [
     "get_application_storage",
     "get_server_storage",
     "invalidate_storage_cache",
+    "maintain_database_storage",
+    "prune_storage_logs",
+    "purge_plugin_data",
 ]

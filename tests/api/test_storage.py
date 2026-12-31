@@ -127,5 +127,102 @@ async def test_server_and_application_storage_breakdown_and_cache(
     assert app_storage.downloads_files_count >= 1
     assert app_storage.plugins_bytes >= 600
     assert app_storage.plugin_data_bytes >= 900
+    assert app_storage.database.dialect == "sqlite"
+    assert len(app_storage.database.tables) >= 1
+    assert any(
+        p.plugin_name == "sample_plugin" and p.is_orphaned and p.data_bytes >= 900
+        for p in app_storage.plugins
+    )
     assert len(app_storage.disks) >= 1
     assert any(s.server_name == name for s in app_storage.servers)
+
+
+@pytest.mark.asyncio
+async def test_storage_maintenance_dry_run_and_execute(
+    app_context, real_bedrock_server
+) -> None:
+    import os
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from bedrock_server_manager.api.storage import (
+        maintain_database_storage,
+        prune_storage_logs,
+        purge_plugin_data,
+    )
+    from bedrock_server_manager.db.models import AuditLog
+    from bedrock_server_manager.models import (
+        DatabaseMaintenanceRequest,
+        PruneLogsRequest,
+        PurgePluginDataRequest,
+    )
+
+    # 1. Database maintenance dry-run & execute
+    old_ts = datetime.now(timezone.utc) - timedelta(days=90)
+    async with app_context.db.session_manager() as session:
+        session.add(AuditLog(action="old_test_action", timestamp=old_ts))
+        await session.commit()
+
+    db_preview = await maintain_database_storage(
+        DatabaseMaintenanceRequest(
+            dry_run=True, older_than_days=30, purge_audit_logs=True, vacuum=True
+        ),
+        app_context=app_context,
+    )
+    assert db_preview.dry_run is True
+    assert db_preview.rows_affected["audit_logs"] >= 1
+    assert db_preview.vacuumed is False
+
+    db_exec = await maintain_database_storage(
+        DatabaseMaintenanceRequest(
+            dry_run=False, older_than_days=30, purge_audit_logs=True, vacuum=True
+        ),
+        app_context=app_context,
+    )
+    assert db_exec.dry_run is False
+    assert db_exec.rows_affected["audit_logs"] >= 1
+
+    # 2. Log pruning dry-run & execute (active latest.log must be preserved)
+    server_logs = Path(real_bedrock_server.paths.server_dir) / "logs"
+    server_logs.mkdir(parents=True, exist_ok=True)
+    active_log = server_logs / "latest.log"
+    old_log = server_logs / "server.log.1"
+    active_log.write_bytes(b"a" * 100)
+    old_log.write_bytes(b"o" * 500)
+    old_mtime = time.time() - (60 * 86400)
+    os.utime(active_log, (old_mtime, old_mtime))
+    os.utime(old_log, (old_mtime, old_mtime))
+
+    log_preview = await prune_storage_logs(
+        PruneLogsRequest(dry_run=True, older_than_days=30), app_context=app_context
+    )
+    assert log_preview.files_matched >= 1
+    assert log_preview.files_deleted == 0
+    assert old_log.exists()
+
+    log_exec = await prune_storage_logs(
+        PruneLogsRequest(dry_run=False, older_than_days=30), app_context=app_context
+    )
+    assert log_exec.files_deleted >= 1
+    assert not old_log.exists()
+    assert active_log.exists()
+
+    # 3. Orphaned plugin data purge dry-run & execute
+    orphan_dir = Path(app_context.config_dir) / "plugins" / "orphan_mod"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    (orphan_dir / "cache.bin").write_bytes(b"c" * 777)
+
+    plug_preview = await purge_plugin_data(
+        PurgePluginDataRequest(name="orphan_mod", dry_run=True),
+        app_context=app_context,
+    )
+    assert plug_preview.is_orphaned is True
+    assert plug_preview.reclaimed_bytes == 777
+    assert orphan_dir.exists()
+
+    plug_exec = await purge_plugin_data(
+        PurgePluginDataRequest(name="orphan_mod", dry_run=False),
+        app_context=app_context,
+    )
+    assert plug_exec.reclaimed_bytes == 777
+    assert not orphan_dir.exists()
