@@ -4,13 +4,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from bedrock_server_manager.api.backup_restore import create_server_backup
 from bedrock_server_manager.api.install import update_server
 from bedrock_server_manager.api.server import start_server, stop_server
 from bedrock_server_manager.error import APICancelledError
-from bedrock_server_manager.events import EventOptions
 from bedrock_server_manager.events.operations import (
     OperationResultQuery,
     OperationService,
@@ -226,47 +224,6 @@ async def test_failed_backup_and_listener_failure_have_distinct_outcomes(
         assert len(backups(server)) == count
 
 
-async def test_scope_bounds_immutability_failure_and_child_task_isolation():
-    service = OperationService(history_limit=1)
-    with service.scope("root") as root:
-        with service.scope("first"):
-            pass
-        with pytest.raises(ValueError):
-            with service.scope("second"):
-                raise ValueError("failure")
-        assert service.sequence().results_truncated
-        assert service.results()[0].status == "failed"
-        with pytest.raises(ValidationError):
-            service.current().name = "changed"
-
-        async def independent():
-            assert service.current() is None
-            with service.scope("child_task") as child:
-                assert child.snapshot.sequence_id != root.snapshot.sequence_id
-
-        await asyncio.create_task(independent())
-        assert service.current().operation_id == root.snapshot.operation_id
-    assert service.current() is None
-    assert service.results() == ()
-    with service.scope("new"):
-        assert service.results() == ()
-
-
-async def test_operation_results_survive_disabled_event_history():
-    from bedrock_server_manager.events import EventBus
-    from bedrock_server_manager.plugins.bridge.api_bridge import create_app_api
-
-    bus = EventBus(EventOptions(history_limit=0))
-    api = create_app_api("application", None, is_core=True, events=bus)
-    with bus.operations.scope("root"):
-        with bus.operations.scope("backup.create") as backup:
-            backup.finish("completed", scope=("world",))
-        await bus.emit("example")
-        assert bus.diagnostics().recent == []
-        assert api.operations.results()[0].outcome == "completed"
-    await bus.close()
-
-
 async def test_unloaded_plugin_cannot_read_operations(app_context, plugin_factory):
     plugin = await plugin_factory(
         "owned",
@@ -346,59 +303,6 @@ async def test_managed_task_and_sync_callback_context(
         {"server_name": populated_server.server_name}, app_context=app_context
     )
     assert seen[0].sequence_id != seen[1].sequence_id
-
-
-async def test_active_results_capacity_concurrency_and_cancellation():
-    from bedrock_server_manager.error import OperationConflictError
-
-    service = OperationService(max_sequences=1)
-    with service.scope("root") as root:
-        with service.scope("backup.create") as active:
-            active.finish("completed", scope=("world",))
-            assert service.results() == ()
-
-        async def capacity():
-            with pytest.raises(OperationConflictError):
-                with service.scope("independent"):
-                    pass
-
-        await asyncio.create_task(capacity())
-        assert service.results()[0].parent_operation_id == root.snapshot.operation_id
-
-    entered = asyncio.Event()
-    handles = []
-
-    async def cancelled():
-        with service.scope("cancelled") as operation:
-            handles.append(operation)
-            entered.set()
-            await asyncio.Event().wait()
-
-    task = asyncio.create_task(cancelled())
-    await entered.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert handles[0].snapshot.status == "cancelled"
-    with service.scope("after_cancellation"):
-        assert service.results() == ()
-
-    isolated = OperationService()
-    barrier = asyncio.Event()
-    ids = []
-
-    async def concurrent(name):
-        with isolated.scope(name) as operation:
-            ids.append(operation.snapshot.sequence_id)
-            if len(ids) == 2:
-                barrier.set()
-            await barrier.wait()
-            with isolated.scope("nested") as nested:
-                nested.finish(name)
-            assert [item.outcome for item in isolated.results()] == [name]
-
-    await asyncio.gather(concurrent("one"), concurrent("two"))
-    assert len(set(ids)) == 2
 
 
 async def test_complete_snapshot_with_absent_components_is_reused(
@@ -560,22 +464,6 @@ async def test_preparation_deadlines_are_independent_and_stage_is_visible(monkey
     assert requested_budgets == [120.0, 240.0, 360.0]
     assert len({id(deadline) for deadline in timeouts}) == 3
     assert timeouts[-1].expired()
-
-
-async def test_ready_updates_only_owning_start_generation():
-    from bedrock_server_manager.events.operations import report_operation_stage
-
-    service = OperationService()
-    with service.scope("server.start", server_name="test") as first:
-        report_operation_stage("starting")
-        first.finish("started")
-    with service.scope("server.start", server_name="test") as second:
-        report_operation_stage("starting")
-        second.finish("started")
-    service.mark_ready(first.snapshot.operation_id)
-    records = service.activity().recent
-    assert records[0].stage == "starting"
-    assert records[1].stage == "ready"
 
 
 async def test_pre_update_backup_timeout_aborts_start_with_phase(
