@@ -9,6 +9,7 @@ import subprocess
 import time
 from collections import deque
 from io import BufferedWriter
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Union
 
 import aiofiles
@@ -31,8 +32,12 @@ from ...processes import base as system_base
 from ...processes import process as system_process
 from ..data import ProcessRecord
 from .network import (
+    UdpPortRange,
+    check_sibling_udp_port_conflicts,
     claim_nethernet_port,
+    claim_nethernet_udp_ports,
     resolve_nethernet_tcp_port,
+    resolve_nethernet_udp_ports,
     wait_for_tcp_port_bindable,
 )
 from .runtime import OwnedBDSRun, validate_command
@@ -275,7 +280,7 @@ class ServerProcess:
                 )
             started_process = None
             try:
-                nethernet_port, nethernet_timeout = (
+                nethernet_port, nethernet_udp_range, nethernet_timeout = (
                     await self._resolve_nethernet_port_wait()
                 )
                 port_claim = (
@@ -287,7 +292,23 @@ class ServerProcess:
                     if nethernet_port is not None
                     else contextlib.nullcontext()
                 )
-                with port_claim:
+                udp_claim = (
+                    claim_nethernet_udp_ports(
+                        self.server._runtime_state,
+                        nethernet_udp_range,
+                        self.server.server_name,
+                    )
+                    if nethernet_udp_range is not None
+                    else contextlib.nullcontext()
+                )
+                with port_claim, udp_claim:
+                    if nethernet_udp_range is not None:
+                        sibling_udp = await self._running_sibling_udp_ranges()
+                        check_sibling_udp_port_conflicts(
+                            self.server.server_name,
+                            nethernet_udp_range,
+                            sibling_udp,
+                        )
                     if nethernet_port is not None and nethernet_timeout > 0:
                         await self._wait_for_nethernet_port(
                             nethernet_port, nethernet_timeout
@@ -407,20 +428,59 @@ class ServerProcess:
                     f"Failed to start server '{self.server.server_name}': {e}"
                 ) from e
 
-    async def _resolve_nethernet_port_wait(self) -> tuple[int | None, float]:
-        """Resolve the NetherNet TCP signaling port and wait timeout if applicable."""
+    async def _resolve_nethernet_port_wait(
+        self,
+    ) -> tuple[int | None, UdpPortRange | None, float]:
+        """Resolve NetherNet TCP signaling port, UDP gameplay range, and wait timeout."""
         timeout = float(
             self.server.settings.get(
                 "lifecycle.nethernet_port_wait_timeout_seconds", 65.0
             )
         )
-        if timeout <= 0:
-            return None, 0.0
         try:
             properties = await self.server.properties.get_server_properties()
         except AppFileNotFoundError:
-            return None, timeout
-        return resolve_nethernet_tcp_port(properties), timeout
+            return None, None, max(timeout, 0.0)
+        udp_range = resolve_nethernet_udp_ports(properties)
+        if timeout <= 0:
+            return None, udp_range, 0.0
+        return resolve_nethernet_tcp_port(properties), udp_range, timeout
+
+    async def _running_sibling_udp_ranges(self) -> dict[str, UdpPortRange]:
+        """Return resolved local UDP port ranges for other running BSM servers."""
+        base_dir = self.server.settings.get("paths.servers")
+        if not base_dir:
+            return {}
+        sibling_names = [
+            name
+            for name, info in self.server._runtime_state.servers.items()
+            if name != self.server.server_name and info.running
+        ]
+        if not sibling_names:
+            return {}
+        from ...foundation.io import load_lines
+
+        ranges: dict[str, UdpPortRange] = {}
+        for name in sibling_names:
+            props_path = str(Path(base_dir) / name / "server.properties")
+            if not await aiofiles.ospath.isfile(props_path):
+                continue
+            try:
+                lines = await load_lines(props_path)
+            except OSError:
+                continue
+            props: dict[str, str] = {}
+            for line_content in lines:
+                line = line_content.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip():
+                    props[k.strip()] = v.strip()
+            resolved = resolve_nethernet_udp_ports(props)
+            if resolved is not None:
+                ranges[name] = resolved
+        return ranges
 
     def _other_bsm_server_pids(self) -> dict[int, str]:
         return {

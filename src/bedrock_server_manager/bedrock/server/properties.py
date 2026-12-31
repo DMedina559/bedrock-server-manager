@@ -4,7 +4,7 @@ import ipaddress
 import logging
 import math
 import re
-from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import aiofiles.ospath
 
@@ -19,6 +19,7 @@ from ...models.properties import (
     ValidatePropertyValueRequest,
     ValidatePropertyValueResponse,
 )
+from .network import parse_server_udp_ports
 
 if TYPE_CHECKING:
     from ..server_instance import BedrockServer
@@ -28,55 +29,13 @@ logger = logging.getLogger(__name__)
 _MAX_TICKING_AREA_INT = 2147483647
 
 
-def _parse_udp_port_spec(spec: str) -> Tuple[int, int]:
-    """Parse a single port (``19489``) or inclusive range (``19400-19500``)."""
-    parts = spec.split("-")
-    if len(parts) == 1:
-        if not parts[0].isdigit():
-            raise ValueError("Port must be an integer between 1 and 65535.")
-        port = int(parts[0])
-        if not 1 <= port <= 65535:
-            raise ValueError("Port must be between 1 and 65535.")
-        return port, port
-    if len(parts) == 2:
-        if not (parts[0].isdigit() and parts[1].isdigit()):
-            raise ValueError(
-                "Port range endpoints must be integers between 1 and 65535."
-            )
-        start, end = int(parts[0]), int(parts[1])
-        if not (1 <= start <= 65535 and 1 <= end <= 65535):
-            raise ValueError("Port range endpoints must be between 1 and 65535.")
-        if start > end:
-            raise ValueError("Port range start must be less than or equal to end.")
-        return start, end
-    raise ValueError("Expected a port number or start-end range.")
-
-
 def _validate_server_udp_ports(value: str) -> Optional[str]:
     """Return an error message if ``server-udp-ports`` is invalid, else ``None``."""
     cleaned = value.strip()
     if not cleaned:
         return None
-    if ":" in cleaned:
-        sides = cleaned.split(":")
-        if len(sides) != 2 or not sides[0] or not sides[1]:
-            return (
-                "server-udp-ports: Use '<port>', '<start>-<end>', '<public>:<local>', "
-                "or '<pub_start>-<pub_end>:<loc_start>-<loc_end>'."
-            )
-        try:
-            pub_start, pub_end = _parse_udp_port_spec(sides[0])
-            loc_start, loc_end = _parse_udp_port_spec(sides[1])
-        except ValueError as exc:
-            return f"server-udp-ports: {exc}"
-        if (pub_end - pub_start) != (loc_end - loc_start):
-            return (
-                "server-udp-ports: Public and local port ranges must contain "
-                "the same number of ports."
-            )
-        return None
     try:
-        _parse_udp_port_spec(cleaned)
+        parse_server_udp_ports(cleaned)
     except ValueError as exc:
         return f"server-udp-ports: {exc}"
     return None
