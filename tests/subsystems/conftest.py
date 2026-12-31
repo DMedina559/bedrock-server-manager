@@ -17,6 +17,7 @@ import pytest_asyncio
 from bsm_test_utils.database import isolated_database_url
 from bsm_test_utils.fixtures import (  # noqa: F401
     fake_clock,
+    mock_http_server,
     permission_tracker,
     synthetic_app_paths,
     synthetic_worker_host,

@@ -261,9 +261,13 @@ async def test_resource_monitor_real_and_edge_cases():
     assert monitor.get_stats(mock_proc) is None
 
 
-async def test_windows_permission_failures_propagate(real_bedrock_server, monkeypatch):
+async def test_windows_permission_failures_propagate(tmp_path, monkeypatch):
     from bedrock_server_manager.error import PermissionsError
     from bedrock_server_manager.processes import base
+
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    (server_dir / "server.properties").write_text("level-name=test", encoding="utf-8")
 
     def failed(*args, **kwargs):
         raise PermissionError("write permission refused")
@@ -272,6 +276,4 @@ async def test_windows_permission_failures_propagate(real_bedrock_server, monkey
         fault.setattr(base.platform, "system", lambda: "Windows")
         fault.setattr(base.os, "chmod", failed)
         with pytest.raises(PermissionsError):
-            await base.set_server_folder_permissions(
-                real_bedrock_server.paths.server_dir
-            )
+            await base.set_server_folder_permissions(str(server_dir))

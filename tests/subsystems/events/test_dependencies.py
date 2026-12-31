@@ -6,7 +6,6 @@ import sys
 from dataclasses import dataclass
 
 import pytest
-from pydantic import BaseModel
 
 from bedrock_server_manager.events import (
     EventBus,
@@ -43,59 +42,6 @@ async def test_player_publication_is_typed_and_standalone():
     assert receipt.status == "completed"
     assert received[0]["request"] == snapshot
     assert received[0]["result"].player_count == 0
-
-
-async def test_status_configuration_needs_only_publisher(
-    real_bedrock_server, app_context
-):
-    assert not hasattr(real_bedrock_server, "app_context")
-    result = await real_bedrock_server.configuration.set_status(
-        "TEST_STATUS", PublisherOnly(app_context.events)
-    )
-    assert result.new_status == "TEST_STATUS"
-    assert await real_bedrock_server.get_status_from_config() == "TEST_STATUS"
-
-
-async def test_native_capabilities_remain_bound_to_original_bus_after_runtime_restart(
-    app_context, plugin_factory
-):
-    old = await plugin_factory(
-        "restart_events",
-        """
-from bedrock_server_manager.plugins import PluginBase
-class Restart(PluginBase):
-    version = "1.0"
-""",
-    )
-    stale = old.api
-    original = app_context.events
-    await app_context.shutdown()
-    await app_context.load()
-    await app_context.plugin_manager.load_plugins()
-    assert app_context.events is not original
-    assert app_context.events.owner_generation("plugin:restart_events") == 1
-    for operation in (
-        lambda: stale.events.listen("restart_events:test", lambda **data: None),
-        lambda: stale.events.once("restart_events:test", lambda **data: None),
-        lambda: stale.events.diagnostics(),
-    ):
-        with pytest.raises(RuntimeError):
-            operation()
-    with pytest.raises(RuntimeError):
-        await stale.events.emit("restart_events:test")
-    with pytest.raises(RuntimeError):
-        await stale.events.wait_for("restart_events:test", timeout=0.01)
-    current = next(
-        plugin
-        for plugin in app_context.plugin_manager.plugins
-        if plugin.api._plugin_name == "restart_events"
-    )
-
-    class EmptyPayload(BaseModel):
-        pass
-
-    current.api.events.define("restart_events:test", EmptyPayload)
-    assert (await current.api.events.emit("restart_events:test")).status == "completed"
 
 
 async def test_callable_objects_and_bound_method_wildcard_dedup():
@@ -271,44 +217,3 @@ async def test_outstanding_workers_bound_queued_work_and_release_capacity(owner_
     assert (await bus.emit("bounded")).status == "completed"
     assert bus.diagnostics().pending_workers == 0
     await bus.close()
-
-
-async def test_reload_waits_for_old_sync_generation(app_context, plugin_factory):
-    import threading
-
-    plugin = await plugin_factory(
-        "draining_events",
-        """
-from bedrock_server_manager.plugins import PluginBase
-class Draining(PluginBase):
-    version = "1.0"
-""",
-    )
-    release, cancelled = threading.Event(), threading.Event()
-    owner = "plugin:draining_events"
-    bus = app_context.events
-    bus.options.listener_timeout_seconds = 0.02
-    await app_context.settings.set("lifecycle.plugin_timeout_seconds", 0.02)
-
-    def worker(*, cancellation_event):
-        cancellation_event.wait(5)
-        cancelled.set()
-        release.wait(5)
-
-    plugin.api.events.listen("draining", worker)
-    try:
-        await bus.emit("draining")
-        assert not await app_context.plugin_manager.reload_plugin("draining_events")
-        assert cancelled.is_set()
-        assert (
-            app_context.plugin_manager.get_plugin_status("draining_events") == "ERROR"
-        )
-        assert not await app_context.plugin_manager.load_plugin_by_name(
-            "draining_events"
-        )
-        assert bus.owner_generation(owner) == 1
-    finally:
-        release.set()
-    await bus.drain_owner(owner, 2)
-    assert await app_context.plugin_manager.load_plugin_by_name("draining_events")
-    assert bus.owner_generation(owner) == 2

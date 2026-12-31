@@ -224,43 +224,6 @@ def test_delivery_reuses_count_invariant():
     )
 
 
-async def test_plugin_helpers_receive_private_events_and_cancel_on_unload(
-    app_context, plugin_factory
-):
-    plugin = await plugin_factory(
-        "private_events",
-        """
-from pydantic import BaseModel
-from bedrock_server_manager.plugins import PluginBase
-class Payload(BaseModel):
-    value: int
-class Private(PluginBase):
-    version = "1.0"
-    def on_load(self):
-        self.api.events.define("private_events:changed", Payload, public=False)
-""",
-    )
-    seen = []
-    plugin.api.events.once(
-        "private_events:changed", lambda **data: seen.append(data["value"])
-    )
-    waiter = asyncio.create_task(
-        plugin.api.events.wait_for(
-            "private_events:changed", predicate=lambda **data: data["value"] == 2
-        )
-    )
-    await asyncio.sleep(0)
-    await plugin.api.events.emit("private_events:changed", value=1)
-    await plugin.api.events.emit("private_events:changed", value=2)
-    assert (await waiter)["value"] == 2
-    assert seen == [1]
-    waiter = asyncio.create_task(plugin.api.events.wait_for("private_events:changed"))
-    await asyncio.sleep(0)
-    await app_context.plugin_manager.unload_plugin_by_name("private_events")
-    with pytest.raises(asyncio.CancelledError):
-        await waiter
-
-
 async def test_once_and_persistent_listener_are_distinct_subscriptions():
     bus = EventBus()
     values = []

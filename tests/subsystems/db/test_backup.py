@@ -10,10 +10,10 @@ from bedrock_server_manager.db.backup import (
 from bedrock_server_manager.db.models import Server, User
 
 
-async def test_backup_and_restore_database(app_context, tmp_path):
+async def test_backup_and_restore_database(db, tmp_path):
     """Test backup_database creates a valid json copy and restore_database restores it accurately."""
     # Prepare initial data
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         user = User(username="db_test_user", hashed_password="pw", role="admin")
         server = Server(server_name="db_test_server", installed_version="1.0.0")
         session.add(user)
@@ -23,18 +23,16 @@ async def test_backup_and_restore_database(app_context, tmp_path):
     backup_file = tmp_path / "test_backup.json"
 
     # Run backup
-    await backup_database(app_context.db, str(backup_file))
+    await backup_database(db, str(backup_file))
     assert backup_file.exists()
 
     # Check metadata
     metadata = json.loads(backup_file.read_text()).get("_metadata", {})
     assert isinstance(metadata, dict)
-    assert metadata.get("alembic_version") == await get_current_db_revision(
-        app_context.db.engine
-    )
+    assert metadata.get("alembic_version") == await get_current_db_revision(db.engine)
 
     # Delete data
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         await session.execute(delete(User))
         await session.execute(delete(Server))
         await session.commit()
@@ -52,10 +50,10 @@ async def test_backup_and_restore_database(app_context, tmp_path):
     with open(backup_file, "r") as f:
         backup_data = json.load(f)
 
-    await restore_database(app_context.db, backup_data)
+    await restore_database(db, backup_data)
 
     # Verify restore
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         u_count = (
             await session.execute(select(func.count()).select_from(User))
         ).scalar()
@@ -70,7 +68,7 @@ async def test_backup_and_restore_database(app_context, tmp_path):
         assert restored_user.username == "db_test_user"
 
 
-async def test_restore_database_missing_models(app_context):
+async def test_restore_database_missing_models(db):
     """Test restore_database ignores missing or unknown models from the payload mapping."""
     backup_data = {
         "User": [
@@ -79,9 +77,9 @@ async def test_restore_database_missing_models(app_context):
         "NonExistentModel": [{"foo": "bar"}],
     }
 
-    await restore_database(app_context.db, backup_data)
+    await restore_database(db, backup_data)
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         res = await session.execute(select(User))
         users = res.scalars().all()
         assert len(users) == 1
@@ -137,7 +135,7 @@ async def test_backup_database_does_not_auto_migrate_older_schema(tmp_path):
         await db.shutdown()
 
 
-async def test_restore_database_ignores_dropped_columns(app_context):
+async def test_restore_database_ignores_dropped_columns(db):
     """restore_database should ignore columns removed in newer schemas (e.g. users.last_seen)."""
     backup_data = {
         "User": [
@@ -150,9 +148,9 @@ async def test_restore_database_ignores_dropped_columns(app_context):
         ],
     }
 
-    await restore_database(app_context.db, backup_data)
+    await restore_database(db, backup_data)
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         user = (
             await session.execute(
                 select(User).where(User.username == "legacy_backup_user")
@@ -161,7 +159,7 @@ async def test_restore_database_ignores_dropped_columns(app_context):
         assert user.role == "admin"
 
 
-async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(app_context):
+async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(db):
     """Restoring a 4.0 JSON backup hashes legacy plaintext tokens and deduplicates bans."""
     import hashlib
 
@@ -193,9 +191,9 @@ async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(app_contex
         ],
     }
 
-    await restore_database(app_context.db, backup_data)
+    await restore_database(db, backup_data)
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         tokens = (await session.execute(select(RegistrationToken))).scalars().all()
         assert len(tokens) == 1
         assert tokens[0].token_digest == expected_digest
@@ -208,12 +206,12 @@ async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(app_contex
 
 
 async def test_restore_database_rejects_oversized_passkey_without_wiping_db(
-    app_context,
+    db,
 ):
     """Oversized passkey credential_id in a backup must fail before wiping existing data."""
     import pytest
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         session.add(
             User(username="existing_keeper", hashed_password="pw", role="admin")
         )
@@ -236,9 +234,9 @@ async def test_restore_database_rejects_oversized_passkey_without_wiping_db(
     }
 
     with pytest.raises(ValueError, match="exceeding 768 characters"):
-        await restore_database(app_context.db, bad_backup)
+        await restore_database(db, bad_backup)
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         keeper = (
             await session.execute(
                 select(User).where(User.username == "existing_keeper")
@@ -247,14 +245,14 @@ async def test_restore_database_rejects_oversized_passkey_without_wiping_db(
         assert keeper is not None
 
 
-async def test_backup_and_restore_preserves_datetime_and_fk_rows(app_context, tmp_path):
+async def test_backup_and_restore_preserves_datetime_and_fk_rows(db, tmp_path):
     """Backup and restore preserve DateTime columns and parent/child FK rows (User -> AuditLog)."""
     from datetime import datetime, timezone
 
     from bedrock_server_manager.db.models import AuditLog
 
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         user = User(username="audit_owner", hashed_password="pw", role="admin")
         session.add(user)
         await session.flush()
@@ -262,18 +260,18 @@ async def test_backup_and_restore_preserves_datetime_and_fk_rows(app_context, tm
         await session.commit()
 
     backup_file = tmp_path / "datetime_backup.json"
-    await backup_database(app_context.db, str(backup_file))
+    await backup_database(db, str(backup_file))
     raw = json.loads(backup_file.read_text(encoding="utf-8"))
     assert len(raw["AuditLog"]) == 1
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         await session.execute(delete(AuditLog))
         await session.execute(delete(User))
         await session.commit()
 
-    await restore_database(app_context.db, raw)
+    await restore_database(db, raw)
 
-    async with app_context.db.session_manager() as session:
+    async with db.session_manager() as session:
         restored = (await session.execute(select(AuditLog))).scalars().first()
         assert restored is not None
         assert restored.action == "TEST_BACKUP"

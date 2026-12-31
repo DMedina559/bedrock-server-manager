@@ -84,7 +84,19 @@ async def test_storage_server_persistence(db, tmp_path):
     assert loaded_srv.custom == {"motd": "Welcome!"}
 
 
-async def test_storage_plugin_and_user_persistence(db, test_admin_user, tmp_path):
+async def test_storage_plugin_and_user_persistence(db, tmp_path):
+    from bedrock_server_manager.db.models import User as UserModel
+
+    async with db.session_manager() as session:
+        session.add(
+            UserModel(
+                username="adminuser",
+                hashed_password="x",
+                role="admin",
+            )
+        )
+        await session.commit()
+
     storage = Storage(db=db, data_dir=str(tmp_path / "test_storage_plugin_user"))
     state = AppState()
     await storage.load_state(state)

@@ -1,6 +1,8 @@
 import pytest
 
+from bedrock_server_manager.api.settings import get_all_global_settings
 from bedrock_server_manager.db.storage import Storage
+from bedrock_server_manager.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.services.auth.user_service import UserService
 from bedrock_server_manager.services.plugin_service import PluginService
 from bedrock_server_manager.services.server_service import ServerService
@@ -112,3 +114,11 @@ async def test_partial_updates_preserve_existing_fields(state, storage):
     assert state.users.get("owner").role == "admin"
     assert state.users.get("owner").theme == "dark"
     assert state.users.get("owner").full_name == "Owner"
+
+
+async def test_plugin_updates_appear_in_bulk_settings(app_context):
+    await app_context.plugin_service.set_setting("example", "value", 42)
+    result = await get_all_global_settings(
+        GetAllGlobalSettingsRequest(), app_context=app_context
+    )
+    assert result.settings["plugin_settings"]["example"]["value"] == 42
