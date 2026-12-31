@@ -146,6 +146,32 @@ class MetricsService:
                 setattr(self, attribute, counters)
             except (psutil.Error, OSError):
                 setattr(self, attribute, None)
+        try:
+            import shutil
+            from pathlib import Path
+
+            from ..filesystem.storage import existing_anchor
+
+            raw_target = (
+                self.context.settings.get("paths.servers")
+                or self.context.settings.config_dir
+                or "."
+            )
+            anchor = existing_anchor(Path(str(raw_target)))
+            if anchor is not None:
+                usage = shutil.disk_usage(anchor)
+                total = max(0, int(usage.total))
+                free = max(0, int(usage.free))
+                used = max(0, int(usage.used))
+                values["disk_free_bytes"] = free
+                values["disk_total_bytes"] = total
+                values["disk_used_percent"] = (
+                    round(min(100.0, max(0.0, (used / total) * 100.0)), 1)
+                    if total > 0
+                    else 0.0
+                )
+        except OSError:
+            pass
         self._time = now
         return values
 

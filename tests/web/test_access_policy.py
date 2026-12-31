@@ -171,6 +171,8 @@ ROLE_BASELINE = {
     "get_task_status": ["user", "moderator", "admin"],
     "list_tasks": ["user", "moderator", "admin"],
     "get_application_metrics": ["user", "moderator", "admin"],
+    "get_application_storage": ["user", "moderator", "admin"],
+    "get_server_storage": ["user", "moderator", "admin"],
     "generate_registration_token": ["admin"],
     "list_audit_logs": ["admin"],
     "list_schedules": ["admin"],

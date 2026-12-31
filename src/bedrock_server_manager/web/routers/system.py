@@ -2,8 +2,9 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, Request, Security
+from fastapi import APIRouter, Depends, Query, Request, Security
 
+from ...api import storage as storage_api
 from ...api import system as system_api
 from ...context import AppContext
 from ...models import (
@@ -11,11 +12,15 @@ from ...models import (
     GetApplicationHealthResponse,
     GetApplicationMetricsRequest,
     GetApplicationMetricsResponse,
+    GetApplicationStorageRequest,
+    GetApplicationStorageResponse,
+    GetServerStorageRequest,
+    GetServerStorageResponse,
     GetSystemAndAppInfoRequest,
     GetSystemAndAppInfoResponse,
 )
 from ...services.lifecycle import LifecyclePhase
-from ..deps import get_app_context
+from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions
 from ..hosting.runtime import WebRuntime
 from ..schemas import UserResponse
@@ -62,6 +67,50 @@ async def get_application_metrics(
     """Authenticated application and host performance observations."""
     return await system_api.get_application_metrics(
         GetApplicationMetricsRequest(), app_context=app_context
+    )
+
+
+@router.get(
+    "/storage",
+    operation_id="get_application_storage",
+    tags=["Application"],
+    response_model=GetApplicationStorageResponse,
+)
+async def get_application_storage(
+    refresh: bool = Query(
+        default=False, description="Bypass storage cache and rescan disk."
+    ),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SERVERS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetApplicationStorageResponse:
+    """Return cached async storage breakdown across servers, backups, content, downloads, and host disks."""
+    return await storage_api.get_application_storage(
+        GetApplicationStorageRequest(refresh=refresh), app_context=app_context
+    )
+
+
+@router.get(
+    "/server/{server_name}/storage",
+    operation_id="get_server_storage",
+    tags=["Server Management"],
+    response_model=GetServerStorageResponse,
+)
+async def get_server_storage(
+    refresh: bool = Query(
+        default=False, description="Bypass storage cache and rescan disk."
+    ),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SERVERS_READ]
+    ),
+    server_name: str = Depends(validate_server_exists),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetServerStorageResponse:
+    """Return cached async storage breakdown for one server, its worlds, addons, logs, and backups."""
+    return await storage_api.get_server_storage(
+        GetServerStorageRequest(server_name=server_name, refresh=refresh),
+        app_context=app_context,
     )
 
 

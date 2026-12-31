@@ -1841,6 +1841,45 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## ContentFileInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Metadata for a content library archive file.",
+  "properties": {
+    "filename": {
+      "title": "Filename",
+      "type": "string"
+    },
+    "modified_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Modified At"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "filename",
+    "size_bytes"
+  ],
+  "title": "ContentFileInfo",
+  "type": "object"
+}
+```
+
 ## CreateSnapshotRequest
 
 ```json
@@ -3131,6 +3170,51 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "DisableAddonResponse",
+  "type": "object"
+}
+```
+
+## DiskUsageInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Host filesystem free and total capacity for a storage volume.",
+  "properties": {
+    "free_bytes": {
+      "minimum": 0,
+      "title": "Free Bytes",
+      "type": "integer"
+    },
+    "label": {
+      "title": "Label",
+      "type": "string"
+    },
+    "total_bytes": {
+      "minimum": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+    },
+    "used_bytes": {
+      "minimum": 0,
+      "title": "Used Bytes",
+      "type": "integer"
+    },
+    "used_percent": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Used Percent",
+      "type": "number"
+    }
+  },
+  "required": [
+    "label",
+    "total_bytes",
+    "used_bytes",
+    "free_bytes",
+    "used_percent"
+  ],
+  "title": "DiskUsageInfo",
   "type": "object"
 }
 ```
@@ -5159,6 +5243,130 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetApplicationStorageRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request application-wide storage breakdown and host disk space.",
+  "properties": {
+    "refresh": {
+      "default": false,
+      "title": "Refresh",
+      "type": "boolean"
+    }
+  },
+  "title": "GetApplicationStorageRequest",
+  "type": "object"
+}
+```
+
+## GetApplicationStorageResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response containing BSM storage usage totals, per-server summaries, and host disk space.",
+  "properties": {
+    "backups_total_bytes": {
+      "minimum": 0,
+      "title": "Backups Total Bytes",
+      "type": "integer"
+    },
+    "bsm_total_bytes": {
+      "minimum": 0,
+      "title": "Bsm Total Bytes",
+      "type": "integer"
+    },
+    "cached": {
+      "default": false,
+      "title": "Cached",
+      "type": "boolean"
+    },
+    "computed_at": {
+      "format": "date-time",
+      "title": "Computed At",
+      "type": "string"
+    },
+    "content_addons_bytes": {
+      "minimum": 0,
+      "title": "Content Addons Bytes",
+      "type": "integer"
+    },
+    "content_worlds_bytes": {
+      "minimum": 0,
+      "title": "Content Worlds Bytes",
+      "type": "integer"
+    },
+    "disks": {
+      "items": {
+        "$ref": "#/$defs/DiskUsageInfo"
+      },
+      "title": "Disks",
+      "type": "array"
+    },
+    "downloads_bytes": {
+      "minimum": 0,
+      "title": "Downloads Bytes",
+      "type": "integer"
+    },
+    "downloads_custom_bytes": {
+      "minimum": 0,
+      "title": "Downloads Custom Bytes",
+      "type": "integer"
+    },
+    "downloads_files_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Downloads Files Count",
+      "type": "integer"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "servers": {
+      "items": {
+        "$ref": "#/$defs/ServerStorageSummary"
+      },
+      "title": "Servers",
+      "type": "array"
+    },
+    "servers_total_bytes": {
+      "minimum": 0,
+      "title": "Servers Total Bytes",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "servers_total_bytes",
+    "backups_total_bytes",
+    "content_worlds_bytes",
+    "content_addons_bytes",
+    "downloads_bytes",
+    "downloads_custom_bytes",
+    "bsm_total_bytes",
+    "computed_at"
+  ],
+  "title": "GetApplicationStorageResponse",
+  "type": "object"
+}
+```
+
 ## GetBedrockProcessInfoRequest
 
 ```json
@@ -6880,6 +7088,73 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetServerStorageRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request storage breakdown for a single server.",
+  "properties": {
+    "refresh": {
+      "default": false,
+      "title": "Refresh",
+      "type": "boolean"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name"
+  ],
+  "title": "GetServerStorageRequest",
+  "type": "object"
+}
+```
+
+## GetServerStorageResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response containing a server's detailed storage breakdown.",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "storage": {
+      "$ref": "#/$defs/ServerStorageBreakdown"
+    }
+  },
+  "required": [
+    "storage"
+  ],
+  "title": "GetServerStorageResponse",
+  "type": "object"
+}
+```
+
 ## GetServerSummaryRequest
 
 ```json
@@ -7575,6 +7850,19 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Path"
     },
+    "size_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Size Bytes"
+    },
     "status": {
       "enum": [
         "ACTIVE",
@@ -7827,6 +8115,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Files",
       "type": "array"
     },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/ContentFileInfo"
+      },
+      "title": "Items",
+      "type": "array"
+    },
     "message": {
       "anyOf": [
         {
@@ -7876,6 +8171,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
         "type": "string"
       },
       "title": "Files",
+      "type": "array"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/ContentFileInfo"
+      },
+      "title": "Items",
       "type": "array"
     },
     "message": {
@@ -8644,6 +8946,19 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Background Task Count",
       "type": "integer"
     },
+    "disk_free_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Disk Free Bytes"
+    },
     "disk_read_kib_s": {
       "anyOf": [
         {
@@ -8656,6 +8971,33 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Disk Read Kib S"
+    },
+    "disk_total_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Disk Total Bytes"
+    },
+    "disk_used_percent": {
+      "anyOf": [
+        {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Disk Used Percent"
     },
     "disk_write_kib_s": {
       "anyOf": [
@@ -13426,6 +13768,172 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## ServerStorageBreakdown
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Detailed disk usage breakdown for one managed server.",
+  "properties": {
+    "active_world_bytes": {
+      "minimum": 0,
+      "title": "Active World Bytes",
+      "type": "integer"
+    },
+    "active_world_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Active World Name"
+    },
+    "addons_bytes": {
+      "minimum": 0,
+      "title": "Addons Bytes",
+      "type": "integer"
+    },
+    "backups_bytes": {
+      "minimum": 0,
+      "title": "Backups Bytes",
+      "type": "integer"
+    },
+    "backups_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Backups Count",
+      "type": "integer"
+    },
+    "cached": {
+      "default": false,
+      "title": "Cached",
+      "type": "boolean"
+    },
+    "computed_at": {
+      "format": "date-time",
+      "title": "Computed At",
+      "type": "string"
+    },
+    "logs_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Logs Bytes",
+      "type": "integer"
+    },
+    "other_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Other Bytes",
+      "type": "integer"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    },
+    "total_bytes": {
+      "minimum": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+    },
+    "worlds": {
+      "items": {
+        "$ref": "#/$defs/WorldStorageInfo"
+      },
+      "title": "Worlds",
+      "type": "array"
+    },
+    "worlds_total_bytes": {
+      "minimum": 0,
+      "title": "Worlds Total Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "server_name",
+    "total_bytes",
+    "active_world_bytes",
+    "worlds_total_bytes",
+    "addons_bytes",
+    "backups_bytes",
+    "computed_at"
+  ],
+  "title": "ServerStorageBreakdown",
+  "type": "object"
+}
+```
+
+## ServerStorageSummary
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Summary of disk usage for one managed server.",
+  "properties": {
+    "active_world_bytes": {
+      "minimum": 0,
+      "title": "Active World Bytes",
+      "type": "integer"
+    },
+    "active_world_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Active World Name"
+    },
+    "addons_bytes": {
+      "minimum": 0,
+      "title": "Addons Bytes",
+      "type": "integer"
+    },
+    "backups_bytes": {
+      "minimum": 0,
+      "title": "Backups Bytes",
+      "type": "integer"
+    },
+    "backups_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Backups Count",
+      "type": "integer"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    },
+    "total_bytes": {
+      "minimum": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+    },
+    "worlds_total_bytes": {
+      "minimum": 0,
+      "title": "Worlds Total Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "server_name",
+    "total_bytes",
+    "active_world_bytes",
+    "worlds_total_bytes",
+    "addons_bytes",
+    "backups_bytes"
+  ],
+  "title": "ServerStorageSummary",
+  "type": "object"
+}
+```
+
 ## ServerSummary
 
 ```json
@@ -15627,6 +16135,55 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "line"
   ],
   "title": "WaitForServerLogResponse",
+  "type": "object"
+}
+```
+
+## WorldStorageInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Disk usage breakdown for a single world folder inside a server.",
+  "properties": {
+    "behavior_packs_bytes": {
+      "minimum": 0,
+      "title": "Behavior Packs Bytes",
+      "type": "integer"
+    },
+    "db_size_bytes": {
+      "minimum": 0,
+      "title": "Db Size Bytes",
+      "type": "integer"
+    },
+    "is_active": {
+      "default": false,
+      "title": "Is Active",
+      "type": "boolean"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "resource_packs_bytes": {
+      "minimum": 0,
+      "title": "Resource Packs Bytes",
+      "type": "integer"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "name",
+    "size_bytes",
+    "db_size_bytes",
+    "behavior_packs_bytes",
+    "resource_packs_bytes"
+  ],
+  "title": "WorldStorageInfo",
   "type": "object"
 }
 ```

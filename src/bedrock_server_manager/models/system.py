@@ -49,6 +49,9 @@ class MetricsSample(StateRevision):
     net_rx_kib_s: float | None = Field(default=None, ge=0)
     disk_read_kib_s: float | None = Field(default=None, ge=0)
     disk_write_kib_s: float | None = Field(default=None, ge=0)
+    disk_free_bytes: int | None = Field(default=None, ge=0)
+    disk_total_bytes: int | None = Field(default=None, ge=0)
+    disk_used_percent: float | None = Field(default=None, ge=0, le=100)
     servers: list[ServerMetrics] = Field(default_factory=list)
 
 
