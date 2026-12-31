@@ -746,10 +746,14 @@ def test_h94d823f5ab1_preserves_canonical_passkey_unique_index_when_exposed_as_u
 
 
 def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
+    from pathlib import Path
+
+    import bedrock_server_manager.db.database as database_module
+
     db_file = tmp_path / "migration_test.db"
     db_url = f"sqlite:///{db_file}"
-    cfg = Config("src/bedrock_server_manager/db/alembic.ini")
-    cfg.set_main_option("script_location", "src/bedrock_server_manager/db/migrations")
+    cfg = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    cfg.set_main_option("skip_logging_config", "true")
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     # Upgrade to the 4.1 revision immediately preceding the consolidated 4.2 migration
@@ -855,13 +859,15 @@ def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
 
 def test_alembic_migration_preserves_completed_slot_identity(tmp_path):
     import json
+    from pathlib import Path
 
+    import bedrock_server_manager.db.database as database_module
     from bedrock_server_manager.scheduler.engine import signature
 
     db_file = tmp_path / "slot_migration.db"
     db_url = f"sqlite:///{db_file}"
-    cfg = Config("src/bedrock_server_manager/db/alembic.ini")
-    cfg.set_main_option("script_location", "src/bedrock_server_manager/db/migrations")
+    cfg = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    cfg.set_main_option("skip_logging_config", "true")
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     command.upgrade(cfg, "g83c712e49a0")
