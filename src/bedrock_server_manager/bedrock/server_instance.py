@@ -169,6 +169,7 @@ class BedrockServer(ServerResources):
             if self.state is not None
             else None
         )
+        unmanaged = runtime.running and not runtime.process_owned
         return SummaryRecord(
             name=self.server_name,
             status=status,
@@ -180,4 +181,7 @@ class BedrockServer(ServerResources):
                 for player in runtime.players
             ],
             last_player_activity_at=last_player_activity_at,
+            process_owned=runtime.process_owned,
+            command_available=runtime.command_available,
+            unmanaged=unmanaged,
         )

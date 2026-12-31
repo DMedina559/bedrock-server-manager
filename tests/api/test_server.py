@@ -177,6 +177,9 @@ async def test_process_status_is_separate_from_summary(
     )
     assert "generation" not in summary.summary.model_dump()
     assert "output_available" not in summary.summary.model_dump()
+    assert summary.summary.process_owned is True
+    assert summary.summary.command_available is True
+    assert summary.summary.unmanaged is False
     await real_bedrock_server.stop()
     stopped = await get_server_process(
         GetServerProcessRequest(server_name=name), app_context=app_context
@@ -184,3 +187,46 @@ async def test_process_status_is_separate_from_summary(
     assert not stopped.process.running
     assert not stopped.process.command_available
     assert stopped.process.exit.code is not None
+    stopped_summary = await get_server_summary(
+        GetServerSummaryRequest(server_name=name), app_context=app_context
+    )
+    assert stopped_summary.summary.process_owned is False
+    assert stopped_summary.summary.command_available is False
+    assert stopped_summary.summary.unmanaged is False
+
+
+async def test_summary_flags_unmanaged_running_process(
+    app_context, real_bedrock_server
+):
+    from bedrock_server_manager.api.server import get_server_summary
+    from bedrock_server_manager.models import GetServerSummaryRequest
+
+    name = real_bedrock_server.server_name
+    real_bedrock_server._runtime_state.update_server_runtime(
+        name,
+        running=True,
+        pid=999999,
+        recovered_untracked=True,
+        process_owned=False,
+        command_available=False,
+        players_available=False,
+        phase="RUNNING",
+    )
+    orig_get_status = real_bedrock_server.get_status
+
+    async def _fake_status(*args, **kwargs):
+        return "RUNNING"
+
+    real_bedrock_server.get_status = _fake_status
+    try:
+        summary = await get_server_summary(
+            GetServerSummaryRequest(server_name=name), app_context=app_context
+        )
+    finally:
+        real_bedrock_server.get_status = orig_get_status
+
+    assert summary.summary.status == "RUNNING"
+    assert summary.summary.process_owned is False
+    assert summary.summary.command_available is False
+    assert summary.summary.unmanaged is True
+    assert summary.summary.players_available is False
