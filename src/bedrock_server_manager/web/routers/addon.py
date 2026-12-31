@@ -13,11 +13,14 @@ from fastapi.responses import FileResponse
 from ...api import addon as addon_api
 from ...context import AppContext
 from ...error import AppFileNotFoundError
+from ...filesystem.storage import list_file_sizes
+from ...foundation.concurrency import run_in_thread
 from ...models import (
     AddonBatchActionPayload,
     AddonInstallPayload,
     AddonReorderPayload,
     AddonSubpackPayload,
+    ContentFileInfo,
     DisableAddonRequest,
     EnableAddonRequest,
     ImportAddonRequest,
@@ -61,7 +64,12 @@ async def get_addons(
     )
 
     basenames = [os.path.basename(f) for f in api_result.files]
-    return ListAvailableAddonsResponse(files=basenames)
+    file_sizes = await run_in_thread(list_file_sizes, api_result.files)
+    items = [
+        ContentFileInfo(filename=name, size_bytes=size, modified_at=mtime)
+        for name, size, mtime in file_sizes
+    ]
+    return ListAvailableAddonsResponse(files=basenames, items=items)
 
 
 @router.get(

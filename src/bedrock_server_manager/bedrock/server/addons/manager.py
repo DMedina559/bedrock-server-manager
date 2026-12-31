@@ -437,6 +437,16 @@ class ServerAddons(_AddonArchiveMixin, _AddonRegistryMixin):
         resource_pack_results = await self._compare_physical_and_activated(
             physical_rps, activated_rps_list
         )
+        from pathlib import Path
+
+        from ....filesystem.storage import dir_size_bytes
+
+        def _populate_pack_sizes(packs: List[Dict[str, Any]]) -> None:
+            for pack in packs:
+                raw_path = pack.get("path")
+                if isinstance(raw_path, str) and raw_path:
+                    pack["size_bytes"] = dir_size_bytes(Path(raw_path))
+
         for pack in behavior_pack_results:
             if "path" in pack:
                 icon_path = os.path.join(pack["path"], "pack_icon.png")
@@ -447,6 +457,9 @@ class ServerAddons(_AddonArchiveMixin, _AddonRegistryMixin):
                 icon_path = os.path.join(pack["path"], "pack_icon.png")
                 if await aiofiles.ospath.exists(icon_path):
                     pack["icon"] = icon_path
+        await run_in_thread(
+            _populate_pack_sizes, [*behavior_pack_results, *resource_pack_results]
+        )
         return {
             "behavior_packs": behavior_pack_results,
             "resource_packs": resource_pack_results,
