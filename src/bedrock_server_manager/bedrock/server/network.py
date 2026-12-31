@@ -26,6 +26,126 @@ NETHERNET_PORT_POLL_INTERVAL_SECONDS = 0.25
 ACTIVE_LISTENER_GRACE_SECONDS = 2.0
 
 _RUNTIME_PORT_CLAIMS: dict[int, dict[int, str]] = {}
+_RUNTIME_UDP_CLAIMS: dict[int, dict[str, "UdpPortRange"]] = {}
+
+
+@dataclass(frozen=True)
+class UdpPortRange:
+    """Parsed local and public UDP port range for NetherNet WebRTC gameplay."""
+
+    local_start: int
+    local_end: int
+    public_start: int
+    public_end: int
+
+    def overlap_local(self, other: "UdpPortRange") -> tuple[int, int] | None:
+        """Return the inclusive overlapping local port range, or ``None``."""
+        start = max(self.local_start, other.local_start)
+        end = min(self.local_end, other.local_end)
+        if start <= end:
+            return start, end
+        return None
+
+    def format_local(self) -> str:
+        """Format the local port or inclusive range for display."""
+        if self.local_start == self.local_end:
+            return str(self.local_start)
+        return f"{self.local_start}-{self.local_end}"
+
+
+def _format_port_span(start: int, end: int) -> str:
+    return str(start) if start == end else f"{start}-{end}"
+
+
+def _parse_port_span(spec: str) -> tuple[int, int]:
+    parts = spec.split("-")
+    if len(parts) == 1:
+        if not parts[0].isdigit():
+            raise ValueError("Port must be an integer between 1 and 65535.")
+        port = int(parts[0])
+        if not 1 <= port <= 65535:
+            raise ValueError("Port must be between 1 and 65535.")
+        return port, port
+    if len(parts) == 2:
+        if not (parts[0].isdigit() and parts[1].isdigit()):
+            raise ValueError(
+                "Port range endpoints must be integers between 1 and 65535."
+            )
+        start, end = int(parts[0]), int(parts[1])
+        if not (1 <= start <= 65535 and 1 <= end <= 65535):
+            raise ValueError("Port range endpoints must be between 1 and 65535.")
+        if start > end:
+            raise ValueError("Port range start must be less than or equal to end.")
+        return start, end
+    raise ValueError("Expected a port number or start-end range.")
+
+
+def parse_server_udp_ports(raw_value: str) -> UdpPortRange:
+    """Parse a non-empty ``server-udp-ports`` value into a :class:`UdpPortRange`.
+
+    Supports single shared ports (``19489``), inclusive ranges (``19400-19500``),
+    and ``public:local`` mappings (``29489:19489`` or ``21200-21300:19400-19500``).
+
+    :param raw_value: Non-empty ``server-udp-ports`` property value.
+    :returns: Parsed :class:`UdpPortRange`.
+    :raises ValueError: If syntax, port bounds, or mapped range lengths are invalid.
+    """
+    cleaned = raw_value.strip()
+    if not cleaned:
+        raise ValueError("UDP port configuration cannot be empty.")
+    if ":" in cleaned:
+        sides = cleaned.split(":")
+        if len(sides) != 2 or not sides[0] or not sides[1]:
+            raise ValueError(
+                "Use '<port>', '<start>-<end>', '<public>:<local>', "
+                "or '<pub_start>-<pub_end>:<loc_start>-<loc_end>'."
+            )
+        pub_start, pub_end = _parse_port_span(sides[0])
+        loc_start, loc_end = _parse_port_span(sides[1])
+        if (pub_end - pub_start) != (loc_end - loc_start):
+            raise ValueError(
+                "Public and local port ranges must contain the same number of ports."
+            )
+        return UdpPortRange(
+            local_start=loc_start,
+            local_end=loc_end,
+            public_start=pub_start,
+            public_end=pub_end,
+        )
+    start, end = _parse_port_span(cleaned)
+    return UdpPortRange(
+        local_start=start,
+        local_end=end,
+        public_start=start,
+        public_end=end,
+    )
+
+
+def resolve_nethernet_udp_ports(properties: Mapping[str, str]) -> UdpPortRange | None:
+    """Return the configured NetherNet local/public UDP port range, or ``None``.
+
+    Returns ``None`` when ``transport`` is explicitly ``raknet`` or when the
+    configured ports cannot be parsed. When ``server-udp-ports`` is omitted or
+    empty, defaults to a single shared UDP port matching ``server-port``.
+    """
+    transport = properties.get("transport", "").strip().lower()
+    if transport == "raknet":
+        return None
+    raw_udp = properties.get("server-udp-ports", "").strip()
+    if not raw_udp:
+        tcp_port = resolve_nethernet_tcp_port(properties)
+        if tcp_port is None:
+            return None
+        return UdpPortRange(
+            local_start=tcp_port,
+            local_end=tcp_port,
+            public_start=tcp_port,
+            public_end=tcp_port,
+        )
+    try:
+        return parse_server_udp_ports(raw_udp)
+    except ValueError:
+        return None
 
 
 def _claims_for_runtime(runtime_state: Any) -> dict[int, str]:
@@ -36,6 +156,63 @@ def _claims_for_runtime(runtime_state: Any) -> dict[int, str]:
         _RUNTIME_PORT_CLAIMS[key] = claims
         weakref.finalize(runtime_state, _RUNTIME_PORT_CLAIMS.pop, key, None)
     return claims
+
+
+def _udp_claims_for_runtime(runtime_state: Any) -> dict[str, UdpPortRange]:
+    key = id(runtime_state)
+    claims = _RUNTIME_UDP_CLAIMS.get(key)
+    if claims is None:
+        claims = {}
+        _RUNTIME_UDP_CLAIMS[key] = claims
+        weakref.finalize(runtime_state, _RUNTIME_UDP_CLAIMS.pop, key, None)
+    return claims
+
+
+def check_sibling_udp_port_conflicts(
+    server_name: str,
+    udp_range: UdpPortRange,
+    sibling_udp_ranges: Mapping[str, UdpPortRange],
+) -> None:
+    """Raise :class:`ServerStartError` if ``udp_range`` overlaps a running sibling server.
+
+    Servers sharing a host require non-conflicting local UDP ports even when
+    their ``server-ip`` values differ.
+    """
+    for other_name, other_range in sibling_udp_ranges.items():
+        if other_name == server_name:
+            continue
+        overlap = udp_range.overlap_local(other_range)
+        if overlap is not None:
+            span = _format_port_span(*overlap)
+            raise ServerStartError(
+                f"NetherNet UDP port(s) {span} conflict with running server "
+                f"'{other_name}' (local UDP range {other_range.format_local()}). "
+                "Servers sharing a host must use nonconflicting server-udp-ports."
+            )
+
+
+@contextlib.contextmanager
+def claim_nethernet_udp_ports(
+    runtime_state: Any, udp_range: UdpPortRange, server_name: str
+) -> Iterator[None]:
+    """Claim local UDP ports in-process during startup to prevent sibling races."""
+    claims = _udp_claims_for_runtime(runtime_state)
+    for other_name, other_range in claims.items():
+        if other_name == server_name:
+            continue
+        overlap = udp_range.overlap_local(other_range)
+        if overlap is not None:
+            span = _format_port_span(*overlap)
+            raise ServerStartError(
+                f"NetherNet UDP port(s) {span} are already being started by "
+                f"server '{other_name}' (local UDP range {other_range.format_local()})."
+            )
+    claims[server_name] = udp_range
+    try:
+        yield
+    finally:
+        if claims.get(server_name) == udp_range:
+            del claims[server_name]
 
 
 _ADDR_IN_USE_ERRNOS: frozenset[int] = frozenset(
