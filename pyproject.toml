@@ -63,7 +63,7 @@ Changelog = "https://bedrock-server-manager.readthedocs.io/en/latest/changelog.h
 [project.optional-dependencies]
 
 dev = [
-    "bsm-test-utils >=1.1.0b1,<1.2",
+    "bsm-test-utils >=1.1.0b2,<1.2",
     "pytest >=8.4.0,<9.3",
     "pytest-cov >=6.0.0,<8.0",
     "pytest-asyncio >=1.1.0,<1.6",
