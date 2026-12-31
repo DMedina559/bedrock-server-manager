@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import time
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pyotp
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
+from jose import jwt
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 
@@ -17,10 +21,12 @@ from bedrock_server_manager.credentials import (
     generate_secret,
     generated_secret,
 )
+from bedrock_server_manager.credentials import jwt as jwt_credentials
 from bedrock_server_manager.db.models import AccountSecurity, LoginSession
-from bedrock_server_manager.error import UserInputError
+from bedrock_server_manager.error import ConfigurationError, UserInputError
 from bedrock_server_manager.plugins.host.files import write_plugin_content
 from bedrock_server_manager.plugins.host.installer import delete_user_plugin
+from bedrock_server_manager.web.security.auth import get_jwt_secret_key
 
 
 async def test_aliased_credentials_roundtrip(app_context):
@@ -85,6 +91,7 @@ def test_app_backup_preserves_plugin_named_data_and_tmp(tmp_path):
         output_path=archive_path,
         components={"credentials"},
         encrypt=False,
+        offline_checker=lambda *_: (True, None),
     )
 
     restore_cfg = tmp_path / "restore_cfg"
@@ -97,6 +104,7 @@ def test_app_backup_preserves_plugin_named_data_and_tmp(tmp_path):
         str(restore_data),
         f"sqlite:///{tmp_path / 'restore.db'}",
         components={"credentials"},
+        offline_checker=lambda *_: (True, None),
     )
     assert json.loads(
         (
@@ -714,3 +722,162 @@ async def test_jwt_rotation_still_disconnects_websockets_on_db_failure(
     # Session-backed socket c1 was disconnected; integration-token socket c2 was untouched
     assert disconnected == ["c1"]
     app_context._connection_manager = None
+
+
+def key_path(context):
+    return Path(context.config_dir) / "credentials" / "jwt.key"
+
+
+async def legacy_key(context, value):
+    await context.storage.commit_settings(
+        context.state,
+        lambda candidate: candidate.set("web.jwt_secret_key", value),
+    )
+
+
+async def test_migration_preserves_old_jwt_and_removes_database_secret(
+    app_context, test_user, unauth_client
+):
+    secret = "synthetic-pre-migration-signing-key"
+    await legacy_key(app_context, secret)
+    session, _ = await app_context.session_service.create(
+        test_user.access_id, int(time.time()) + 3600
+    )
+    token = jwt.encode(
+        {
+            "sub": test_user.username,
+            "aid": test_user.access_id,
+            "sid": session,
+            "exp": int(time.time()) + 3600,
+        },
+        secret,
+        algorithm="HS256",
+    )
+    assert await get_jwt_secret_key(app_context.settings) == secret
+    assert (
+        await unauth_client.get(
+            "/api/v1/account", headers={"Authorization": "Bearer " + token}
+        )
+    ).status_code == 200
+    async with app_context.storage.transaction() as db:
+        raw = await app_context.storage.settings_repo.get_all_settings(db)
+    assert "jwt_secret_key" not in raw["web"]
+    assert "web.jwt_secret_key" not in raw
+    assert raw["web"]["jwt_key_initialized"] is True
+    assert secret not in json.dumps(raw)
+    app_context.settings._jwt_signing_credential = None
+    await app_context.settings.reload()
+    assert await get_jwt_secret_key(app_context.settings) == secret
+    if os.name != "nt":
+        assert key_path(app_context).stat().st_mode & 0o777 == 0o600
+        assert key_path(app_context).parent.stat().st_mode & 0o777 == 0o700
+
+
+async def test_failed_credential_write_leaves_legacy_value_retryable(
+    app_context, monkeypatch
+):
+    secret = "synthetic-legacy-retry-key"
+    await legacy_key(app_context, secret)
+    write = jwt_credentials.atomic_bytes
+
+    def fail(*args):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(jwt_credentials, "atomic_bytes", fail)
+    with pytest.raises(ConfigurationError):
+        await get_jwt_secret_key(app_context.settings)
+    assert app_context.settings.get("web.jwt_secret_key") == secret
+    monkeypatch.setattr(jwt_credentials, "atomic_bytes", write)
+    assert await get_jwt_secret_key(app_context.settings) == secret
+
+
+async def test_failed_db_commit_reuses_durable_file(app_context, monkeypatch):
+    secret = "synthetic-legacy-commit-key"
+    await legacy_key(app_context, secret)
+    commit = app_context.storage.commit_settings
+    monkeypatch.setattr(
+        app_context.storage,
+        "commit_settings",
+        AsyncMock(side_effect=RuntimeError("commit failed")),
+    )
+    with pytest.raises(RuntimeError):
+        await get_jwt_secret_key(app_context.settings)
+    assert app_context.settings.get("web.jwt_secret_key") == secret
+    assert key_path(app_context).exists()
+    monkeypatch.setattr(app_context.storage, "commit_settings", commit)
+    assert await get_jwt_secret_key(app_context.settings) == secret
+
+
+async def test_existing_credential_never_silently_rotates(app_context, monkeypatch):
+    await get_jwt_secret_key(app_context.settings)
+    path = key_path(app_context)
+    valid_bytes = path.read_bytes()
+
+    # 1. protection error
+    app_context.settings._jwt_signing_credential = None
+    with monkeypatch.context() as fault:
+        fault.setattr(
+            jwt_credentials,
+            "protect",
+            lambda *args, **kwargs: (_ for _ in ()).throw(PermissionError("denied")),
+        )
+        with pytest.raises(ConfigurationError):
+            await get_jwt_secret_key(app_context.settings)
+
+    # 2. corrupt file
+    app_context.settings._jwt_signing_credential = None
+    path.write_text("{invalid")
+    with pytest.raises(ConfigurationError):
+        await get_jwt_secret_key(app_context.settings)
+
+    # 3. missing file
+    app_context.settings._jwt_signing_credential = None
+    path.unlink()
+    with pytest.raises(ConfigurationError):
+        await get_jwt_secret_key(app_context.settings)
+    assert not path.exists()
+
+    # 4. conflict with legacy key
+    path.write_bytes(valid_bytes)
+    app_context.settings._jwt_signing_credential = None
+    await legacy_key(app_context, "synthetic-mismatching-key")
+    with pytest.raises(ConfigurationError):
+        await get_jwt_secret_key(app_context.settings)
+
+
+async def test_concurrent_first_use_has_one_persisted_key(app_context):
+    values = await asyncio.gather(
+        *(get_jwt_secret_key(app_context.settings) for _ in range(8))
+    )
+    assert len(set(values)) == 1
+    assert key_path(app_context).read_text().strip() == values[0]
+
+
+async def test_mfa_key_protects_new_and_existing_paths(app_context, monkeypatch):
+    from bedrock_server_manager.credentials import mfa as mfa_mod
+    from bedrock_server_manager.credentials import storage as cred_storage
+
+    actual = cred_storage.protect
+    calls = []
+
+    def protect(path, *, directory=False):
+        calls.append((path.name, directory))
+        actual(path, directory=directory)
+
+    monkeypatch.setattr(cred_storage, "protect", protect)
+    monkeypatch.setattr(mfa_mod, "protect", protect)
+    cipher = app_context.session_service._cipher(create=True)
+    path = Path(app_context.config_dir) / "credentials" / "mfa.key"
+    original = path.read_bytes()
+    if os.name != "nt":
+        path.chmod(0o644)
+        path.parent.chmod(0o755)
+    assert (
+        app_context.session_service._cipher().decrypt(cipher.encrypt(b"secret"))
+        == b"secret"
+    )
+    assert path.read_bytes() == original
+    assert ("mfa.key", False) in calls and ("credentials", True) in calls
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.parent.stat().st_mode & 0o777 == 0o700

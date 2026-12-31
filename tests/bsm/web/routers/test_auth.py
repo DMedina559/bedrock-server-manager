@@ -119,3 +119,16 @@ async def test_account_authentication_storage_outage_is_not_invalid_token(
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "unavailable"
     assert "private database diagnostic" not in response.text
+
+
+async def test_bearer_login_and_failures_are_not_cacheable(unauth_client, test_user):
+    for password, status in (("testpassword", 200), ("incorrect", 401)):
+        response = await unauth_client.post(
+            "/api/v1/auth/token",
+            data={"username": test_user.username, "password": password},
+        )
+        assert response.status_code == status, response.text
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["Pragma"] == "no-cache"
+    response = await unauth_client.get("/api/v1/setup/status")
+    assert response.headers["Cache-Control"] == "no-store"

@@ -9,6 +9,7 @@ import struct
 import time
 import uuid
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.hazmat.primitives import hashes
@@ -683,3 +684,33 @@ async def test_old_password_only_session_cannot_inherit_enrolled_factor(
     response = await auth_client.get("/api/v1/account")
     assert response.status_code == 401
     assert response.headers["X-BSM-Session-Invalid"] == "1"
+
+
+async def test_backup_recovery_secret_requires_recent_interactive_auth(
+    admin_auth_client, app_context, monkeypatch
+):
+    account = (await admin_auth_client.get("/api/v1/account")).json()
+    async with app_context.storage.transaction() as session:
+        await session.execute(
+            update(LoginSession)
+            .where(LoginSession.id == account["session_id"])
+            .values(verified_at=0)
+        )
+    export = AsyncMock(return_value="private-key")
+    monkeypatch.setattr(app_context.credentials, "backup_emergency_kit", export)
+    response = await admin_auth_client.get(
+        "/api/v1/credentials/host/backup/example/emergency-kit"
+    )
+    assert response.status_code == 403
+    assert response.headers["X-BSM-Recent-Auth"] == "required"
+    export.assert_not_awaited()
+
+    # Plugin credential mutations also require recent interactive verification
+    for method, path, body in (
+        ("PUT", "/api/v1/credentials/plugins/demo", {"credentials": {"k": "v"}}),
+        ("DELETE", "/api/v1/credentials/plugins/demo", None),
+        ("POST", "/api/v1/credentials/plugins/demo/generate", {"force": False}),
+    ):
+        resp = await admin_auth_client.request(method, path, json=body)
+        assert resp.status_code == 403, (method, path, resp.text)
+        assert resp.headers["X-BSM-Recent-Auth"] == "required"

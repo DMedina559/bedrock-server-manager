@@ -1,8 +1,13 @@
 import asyncio
 import datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
+
+import bcrypt
+from sqlalchemy import select
 
 from bedrock_server_manager.db.models import User
+from bedrock_server_manager.web.schemas import UserResponse
 from bedrock_server_manager.web.security.auth import (
     authenticate_user,
     create_access_token,
@@ -185,3 +190,115 @@ async def test_inactive_user_rejected_with_valid_password(
         data={"username": test_user.username, "password": "testpassword"},
     )
     assert res.status_code == 401
+
+
+async def test_cookie_mutations_fail_closed_when_authenticated_proof_is_missing(
+    auth_client, monkeypatch
+):
+    from bedrock_server_manager.web.middleware import auth
+
+    async def identity(request):
+        request.state.credential_source = "cookie"
+        return UserResponse(id=1, username="testuser", role="user", is_active=True)
+
+    monkeypatch.setattr(auth, "get_current_user_optional", identity)
+    response = await auth_client.post(
+        "/api/v1/account/theme", json={"theme": "default"}
+    )
+    assert response.status_code == 403
+    assert "CSRF" in response.text
+
+
+async def test_invalid_cookie_clears_only_cookie_authentication(auth_client):
+    cookie = {"Cookie": "access_token_cookie=invalid-token"}
+    response = await auth_client.get("/api/v1/account", headers=cookie)
+    assert response.status_code == 401
+    assert response.headers["X-BSM-Session-Invalid"] == "1"
+    assert 'access_token_cookie=""' in response.headers["set-cookie"]
+    assert "Max-Age=0" in response.headers["set-cookie"]
+    assert "HttpOnly" in response.headers["set-cookie"]
+    bearer = await auth_client.get(
+        "/api/v1/account", headers={**cookie, "Authorization": "Bearer invalid-token"}
+    )
+    assert bearer.status_code == 401
+    assert "set-cookie" not in bearer.headers
+
+
+async def test_legacy_bcrypt_login_upgrades_hash_without_revoking_existing_sessions(
+    auth_client, app_context
+):
+    async with app_context.storage.transaction() as session:
+        user = await session.scalar(select(User).where(User.username == "testuser"))
+        user.hashed_password = bcrypt.hashpw(
+            b"testpassword", bcrypt.gensalt(rounds=4)
+        ).decode()
+        revision = user.auth_revision
+    login = await auth_client.post(
+        "/api/v1/auth/token", data={"username": "testuser", "password": "testpassword"}
+    )
+    assert login.status_code == 200, login.text
+    async with app_context.storage.transaction() as session:
+        user = await session.scalar(select(User).where(User.username == "testuser"))
+        assert user.hashed_password.startswith("$argon2id$")
+        assert user.auth_revision == revision
+    assert (await auth_client.get("/api/v1/account")).status_code == 200
+
+
+async def test_unknown_accounts_do_not_skip_password_verification(
+    app_context, test_user, monkeypatch
+):
+    verify = AsyncMock(return_value=False)
+    monkeypatch.setattr(
+        "bedrock_server_manager.web.security.auth.verify_password_async", verify
+    )
+    assert (
+        await authenticate_user(app_context, "unknown-account", "any password") is None
+    )
+    verify.assert_awaited_once()
+    assert verify.call_args.args[1].startswith("$argon2id$")
+
+
+async def test_new_password_policy_keeps_legacy_login_and_accepts_long_passphrases(
+    auth_client,
+):
+    assert (
+        await auth_client.post(
+            "/api/v1/auth/token",
+            data={"username": "testuser", "password": "testpassword"},
+        )
+    ).status_code == 200
+    for weak in [
+        "tiny-pw",
+        "PaSsWoRd",
+        "12345678",
+        "passwordpassword",
+        "aaaaaaaaaaaaaaaa",
+    ]:
+        rejected = await auth_client.post(
+            "/api/v1/account/change-password",
+            json={"current_password": "testpassword", "new_password": weak},
+        )
+        assert rejected.status_code == 422
+        assert weak not in rejected.text
+    changed = await auth_client.post(
+        "/api/v1/account/change-password",
+        json={"current_password": "testpassword", "new_password": "Otter42!"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert (
+        await auth_client.post(
+            "/api/v1/auth/token", data={"username": "testuser", "password": "Otter42!"}
+        )
+    ).status_code == 200
+    long_password = "a long memorable Unicode passphrase 🦊 " * 4
+    changed = await auth_client.post(
+        "/api/v1/account/change-password",
+        json={"current_password": "Otter42!", "new_password": long_password},
+    )
+    assert changed.status_code == 200, changed.text
+    assert (
+        await auth_client.post(
+            "/api/v1/auth/token",
+            data={"username": "testuser", "password": long_password},
+        )
+    ).status_code == 200

@@ -1,5 +1,7 @@
 """Unit tests for web static caching, AuthBodyLimit middleware, and WebRuntime state machine."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from bedrock_server_manager.error import (
@@ -169,3 +171,23 @@ def test_web_runtime_state_machine_edges():
     assert not rt2.authenticate_readiness("wrong")
     rt2.finish(failed=False)
     assert rt2.snapshot().phase == LifecyclePhase.STOPPED
+
+
+@pytest.mark.parametrize(
+    "path, bypass",
+    [
+        ("/themes/test.css", True),
+        ("/themes", True),
+        ("/themes-private", False),
+        ("/assets-private", False),
+    ],
+)
+async def test_theme_bypass_uses_path_boundaries(
+    unauth_client, test_admin_user, monkeypatch, path, bypass
+):
+    from bedrock_server_manager.web.middleware import auth
+
+    lookup = AsyncMock(return_value=None)
+    monkeypatch.setattr(auth, "get_current_user_optional", lookup)
+    await unauth_client.get(path)
+    assert lookup.await_count == (0 if bypass else 1)

@@ -447,3 +447,24 @@ async def test_custom_zip_routes_enforce_permissions(
             f"/api/v1/downloads/custom/{archive_name}", headers=delete_headers
         )
     ).status_code == 200
+
+
+async def test_prune_downloads_route_and_auth(
+    admin_auth_client, auth_client, unauth_client, app_context, tmp_path
+):
+    downloads_dir = tmp_path / "downloads"
+    stable_dir = downloads_dir / "stable"
+    stable_dir.mkdir(parents=True)
+    await app_context.settings.set("paths.downloads", str(downloads_dir))
+
+    payload = {"directory": "stable", "keep": 2}
+    assert (
+        await unauth_client.put("/api/v1/downloads/prune", json=payload)
+    ).status_code == 401
+    assert (
+        await auth_client.put("/api/v1/downloads/prune", json=payload)
+    ).status_code == 403
+
+    res = await admin_auth_client.put("/api/v1/downloads/prune", json=payload)
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] in {"success", "skipped"}

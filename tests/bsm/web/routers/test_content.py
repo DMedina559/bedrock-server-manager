@@ -3,6 +3,7 @@
 import io
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock
 from zipfile import ZipFile
 
 import pytest
@@ -186,3 +187,72 @@ async def test_core_content_upload_download_and_delete(admin_auth_client, app_co
     assert (
         await admin_auth_client.get("/api/v1/content/worlds/my_world.mcworld/download")
     ).status_code == 404
+
+
+async def test_content_read_inventory_is_safe_and_does_not_grant_mutations(
+    admin_auth_client, real_bedrock_server, monkeypatch
+):
+    from bedrock_server_manager.models.addon import (
+        InstalledAddon,
+        InstalledAddons,
+        ListInstalledAddonsResponse,
+    )
+    from bedrock_server_manager.web.routers import addon
+
+    private_path = "/synthetic/private/pack"
+    monkeypatch.setattr(
+        addon.addon_api,
+        "list_installed_addons",
+        AsyncMock(
+            return_value=ListInstalledAddonsResponse(
+                addons=InstalledAddons(
+                    behavior_packs=[
+                        InstalledAddon(
+                            name="Pack",
+                            uuid="pack-id",
+                            version=[1, 0, 0],
+                            status="ACTIVE",
+                            path=private_path,
+                            icon=private_path + "/pack_icon.png",
+                        )
+                    ]
+                )
+            )
+        ),
+    )
+    issued = await admin_auth_client.post(
+        "/api/v1/account/tokens",
+        json={"name": "Inventory", "permissions": ["addons:read"]},
+    )
+    assert issued.status_code == 201, issued.text
+    headers = {"Authorization": "Bearer " + issued.json()["token"]}
+    prefix = f"/api/v1/server/{real_bedrock_server.server_name}"
+    response = await admin_auth_client.get(prefix + "/addons", headers=headers)
+    assert response.status_code == 200, response.text
+    pack = response.json()["addons"]["behavior_packs"][0]
+    assert pack["path"] is None and pack["icon"] == "pack_icon.png"
+    assert private_path not in response.text
+    assert (
+        await admin_auth_client.post(
+            prefix + "/addon/enable",
+            headers=headers,
+            json={"addons": [{"pack_uuid": "pack-id", "pack_type": "behavior"}]},
+        )
+    ).status_code == 403
+
+
+async def test_core_content_routes_enforce_permissions(auth_client, admin_auth_client):
+    assert (
+        await auth_client.get("/api/v1/content/worlds/sample.mcworld/download")
+    ).status_code == 403
+    issued = await admin_auth_client.post(
+        "/api/v1/account/tokens",
+        json={"name": "Content files", "permissions": ["content:read"]},
+    )
+    headers = {"Authorization": "Bearer " + issued.json()["token"]}
+    # content:read cannot upload or delete content
+    response = await admin_auth_client.delete(
+        "/api/v1/content/worlds/sample.mcworld",
+        headers=headers,
+    )
+    assert response.status_code == 403, response.text

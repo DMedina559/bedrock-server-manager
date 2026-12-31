@@ -1,6 +1,11 @@
-import pytest
-from pydantic import ValidationError
+import hashlib
+import json
+from importlib.resources import files
 
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from bedrock_server_manager.models.common import NewPassword
 from bedrock_server_manager.web.schemas.addon import (
     AddonActionItem,
     AddonBatchActionPayload,
@@ -147,3 +152,21 @@ def test_http_inputs_reject_invalid_data(model, data):
 
     with pytest.raises(ValidationError):
         getattr(schemas, model).model_validate(data)
+
+
+def test_packaged_password_list_has_provenance_and_preserves_eight_character_policy():
+    directory = files("bedrock_server_manager").joinpath("data")
+    data = directory.joinpath("common-passwords.txt").read_bytes()
+    metadata = json.loads(
+        directory.joinpath("common-passwords-source.json").read_text()
+    )
+    assert hashlib.sha256(data).hexdigest() == metadata["sha256"]
+    assert len(data.splitlines()) == metadata["entries"] >= 1000
+    assert "MIT License" in directory.joinpath("common-passwords.LICENSE").read_text()
+    assert (
+        TypeAdapter(NewPassword).validate_python("Otter42!").get_secret_value()
+        == "Otter42!"
+    )
+    for password in ["short42", "PaSsWoRd", "12345678", "iloveyou"]:
+        with pytest.raises(ValidationError):
+            TypeAdapter(NewPassword).validate_python(password)
