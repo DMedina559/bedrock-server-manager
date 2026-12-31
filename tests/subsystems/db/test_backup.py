@@ -186,8 +186,8 @@ async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(db):
             },
         ],
         "RegistrationToken": [
-            {"id": 1, "token": raw_token, "role": "user", "expires": 9999999999},
-            {"id": 2, "token": None, "role": "user", "expires": 9999999999},
+            {"id": 1, "token": raw_token, "role": "user", "expires": 2000000000},
+            {"id": 2, "token": None, "role": "user", "expires": 2000000000},
         ],
     }
 
