@@ -2,7 +2,7 @@
 
 Bedrock Server Manager's backend subsystems are designed so that each domain engine can be reused or vendored into an unrelated Python application without installing `bedrock-server-manager` or constructing `AppContext`.
 
-Every example below mirrors the automated drag-and-drop extraction suite in `tests/isolation/`, which runs in CI on Linux and Windows without installing BSM.
+Every example below mirrors the automated drag-and-drop extraction suite in `tests/subsystems/isolation/`, which runs in CI on Linux and Windows without installing BSM.
 
 ## Verification commands
 
@@ -11,7 +11,7 @@ Every example below mirrors the automated drag-and-drop extraction suite in `tes
 python scripts/check_architecture.py
 
 # Run all 16 drag-and-drop extraction tests without BSM fixtures
-pytest tests/isolation --confcutdir=tests/isolation -v
+pytest tests/subsystems/isolation --confcutdir=tests/subsystems/isolation -v
 ```
 
 ## Events & Operations

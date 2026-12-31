@@ -22,7 +22,7 @@ BSM is organized as a vendorizable modular monolith with enforced one-way depend
 2. **Core foundations & engines**: Subsystem core modules (`events/`, `state/`, `db/`, `processes/`, `marketplace/`, `scheduler/`, `diagnostics/`, `plugins/sdk/`, `plugins/host/generic_host.py`, `backups/kernel/`) depend only on leaf primitives, lower foundations, and small `protocols.py` host interfaces.
 3. **BSM domain & application composition**: Minecraft Bedrock domain (`bedrock/`), BSM adapters (`events/builtin/`, `backups/server/`, `plugins/host/`, `plugins/bridge/`, `services/auth/`, `services/tasks/`, `services/marketplace_handlers.py`, `web/security/`, `web/hosting/`, `web/realtime/`, `web/themes.py`), ORM repositories, route handlers, and `AppContext` compose reusable subsystems into BSM.
 
-Run `python scripts/check_architecture.py` to verify declared layer boundaries locally and in CI, and `pytest tests/isolation --confcutdir=tests/isolation -v` to run the drag-and-drop subsystem extraction suite. See [subsystems.md](subsystems.md) for runnable standalone usage recipes.
+Run `python scripts/check_architecture.py` to verify declared layer boundaries locally and in CI, and `pytest tests/subsystems/isolation --confcutdir=tests/subsystems/isolation -v` to run the drag-and-drop subsystem extraction suite. See [subsystems.md](subsystems.md) for runnable standalone usage recipes.
 
 ### Reusable Subsystems & Minimal Dependencies
 

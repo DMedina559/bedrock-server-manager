@@ -14,7 +14,7 @@ The bounded journal is best effort and separate from domain commits. Queue overf
 
 Record stable codes, durations, correlation and instance IDs; keep payloads, credentials, exception messages and tracebacks out of reports. New observations need an explicit freshness policy, bounded schema and failure behavior.
 
-Test provider isolation, timeout/drain behavior, replacement generations, stale readings, health evidence, redaction, pagination, retention and restart persistence. Comparison tests should cover instance changes and counter resets. Use `tests/diagnostics` and `tests/services/test_health.py`.
+Test provider isolation, timeout/drain behavior, replacement generations, stale readings, health evidence, redaction, pagination, retention and restart persistence. Comparison tests should cover instance changes and counter resets. Use `tests/subsystems/diagnostics`, `tests/bsm/wiring/diagnostics`, and `tests/bsm/web/routers/test_health.py`.
 
 See [diagnostics reference](reference/diagnostics/index.rst). HTTP snapshot endpoints remain the primary query transport; WebSocket clients with `diagnostics:read` can also subscribe directly to `diagnostics` (`diagnostic_update`) and `diagnostics:summary` (`diagnostic_summary`) for full snapshot/summary pushes (no incremental delta stream is implemented).
 

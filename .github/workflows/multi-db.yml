@@ -25,6 +25,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
+  sqlite:
+    name: Multi-DB (SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+
+      - name: Run DB, state, and diagnostics subsystem suites against SQLite
+        run: >
+          python -m pytest
+          tests/subsystems/db/test_models.py
+          tests/subsystems/db/test_repositories.py
+          tests/subsystems/db/test_backup.py
+          tests/subsystems/db/test_storage.py
+          tests/subsystems/db/test_db_concurrency_faults.py
+          tests/subsystems/state/test_state.py
+          tests/subsystems/state/test_state_validation.py
+          tests/subsystems/diagnostics/test_diagnostics_core.py
+          --confcutdir=tests/subsystems -v
+
   postgresql:
     name: Multi-DB (PostgreSQL 17)
     runs-on: ubuntu-latest
