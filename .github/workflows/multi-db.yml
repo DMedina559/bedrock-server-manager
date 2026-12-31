@@ -59,6 +59,8 @@ jobs:
           tests/subsystems/state/test_state.py
           tests/subsystems/state/test_state_validation.py
           tests/subsystems/diagnostics/test_diagnostics_core.py
+          tests/subsystems/scheduler/test_scheduler_reliability.py
+          tests/subsystems/scheduler/test_multi_target_scheduler.py
           --confcutdir=tests/subsystems -v
 
   postgresql:
@@ -111,6 +113,8 @@ jobs:
           tests/subsystems/state/test_state.py
           tests/subsystems/state/test_state_validation.py
           tests/subsystems/diagnostics/test_diagnostics_core.py
+          tests/subsystems/scheduler/test_scheduler_reliability.py
+          tests/subsystems/scheduler/test_multi_target_scheduler.py
           --confcutdir=tests/subsystems -v
 
   mariadb:
@@ -162,4 +166,6 @@ jobs:
           tests/subsystems/state/test_state.py
           tests/subsystems/state/test_state_validation.py
           tests/subsystems/diagnostics/test_diagnostics_core.py
+          tests/subsystems/scheduler/test_scheduler_reliability.py
+          tests/subsystems/scheduler/test_multi_target_scheduler.py
           --confcutdir=tests/subsystems -v
