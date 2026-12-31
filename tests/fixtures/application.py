@@ -52,6 +52,12 @@ def isolated_bcm_config(monkeypatch, tmp_path):
     data_dir = tmp_path / "test_data"
     data_dir.mkdir()
     config_dir = tmp_path / "test_config"
+    xdg_dir = tmp_path / "xdg_config"
+    xdg_dir.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
+    monkeypatch.setattr(
+        bcm_config, "user_config_dir", lambda *_args, **_kwargs: str(config_dir)
+    )
     bcm_config.set_custom_config_dir(str(config_dir))
     bcm_config.set_custom_data_dir(str(data_dir))
 
@@ -84,25 +90,22 @@ def migrated_database(tmp_path_factory):
     path = tmp_path_factory.mktemp("database-schema") / "empty.db"
     database = Database(f"sqlite:///{path}")
     database._run_alembic_upgrade()
-    return path
-
-
-@pytest.fixture(scope="session")
-def schema_revision(migrated_database):
-    with closing(sqlite3.connect(migrated_database)) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         row = conn.execute("SELECT version_num FROM alembic_version").fetchone()
-        return str(row[0]) if row else None
+        revision = str(row[0]) if row else None
+    return path, revision
 
 
 @pytest_asyncio.fixture
-async def db(isolated_bcm_config, tmp_path, migrated_database, schema_revision):
+async def db(isolated_bcm_config, tmp_path, migrated_database):
     """Give each test its own migrated database, engine and event-loop resources."""
+    template_path, revision = migrated_database
     path = tmp_path / "test_data" / "test.db"
     path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(migrated_database, path)
+    shutil.copyfile(template_path, path)
     database = Database(f"sqlite+aiosqlite:///{path}")
     database.initialize()
-    database.schema_revision = schema_revision
+    database.schema_revision = revision
     database._tables_created = True
     try:
         yield database

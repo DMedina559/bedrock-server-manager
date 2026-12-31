@@ -258,7 +258,6 @@ def test_create_app_consumes_reload_launch_state_and_sanitizes_debug_errors(
         assert shutdown_file.exists()
 
 
-@pytest.mark.asyncio
 async def test_reload_worker_skips_server_teardown_on_file_save_but_stops_on_shutdown(
     tmp_path,
 ):
@@ -300,7 +299,6 @@ async def test_reload_worker_skips_server_teardown_on_file_save_but_stops_on_shu
     assert stopped_stop is True
 
 
-@pytest.mark.asyncio
 async def test_live_reload_supervisor_reloads_on_file_change_and_stops_cleanly(
     tmp_path,
 ):

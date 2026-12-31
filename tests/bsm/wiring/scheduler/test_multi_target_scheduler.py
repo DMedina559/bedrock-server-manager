@@ -727,7 +727,6 @@ def test_target_key_and_idempotency_key_prevent_type_and_delimiter_collisions():
     assert len(idem_int) <= 255
 
 
-@pytest.mark.asyncio
 async def test_shutdown_while_waiting_for_global_capacity_does_not_leak_lease(
     app_context,
 ):
@@ -780,7 +779,6 @@ async def test_shutdown_while_waiting_for_global_capacity_does_not_leak_lease(
     assert by_key["servers:cap-2"] == "pending"
 
 
-@pytest.mark.asyncio
 async def test_sequential_execution_waits_for_retrying_target_before_advancing(
     app_context,
 ):
@@ -858,7 +856,6 @@ async def test_sequential_execution_waits_for_retrying_target_before_advancing(
     assert delay is not None and delay > 10.0
 
 
-@pytest.mark.asyncio
 async def test_immutable_group_snapshots_and_active_group_target_edit_guard(
     app_context,
 ):
@@ -947,7 +944,6 @@ async def test_immutable_group_snapshots_and_active_group_target_edit_guard(
     assert all(entry["tag"] == "v1" for entry in observed_options)
 
 
-@pytest.mark.asyncio
 async def test_batch_mode_uses_persisted_target_payload_on_retry(app_context):
     await _register_servers(app_context, "b-1", "b-2")
     service = app_context.scheduler
@@ -1007,7 +1003,6 @@ async def test_batch_mode_uses_persisted_target_payload_on_retry(app_context):
     ]
 
 
-@pytest.mark.asyncio
 async def test_transient_target_resolver_error_is_retriable(app_context):
     service = app_context.scheduler
     attempts = {"count": 0}
@@ -1081,7 +1076,6 @@ async def test_transient_target_resolver_error_is_retriable(app_context):
     assert detail.targets[0].next_retry_at is not None
 
 
-@pytest.mark.asyncio
 async def test_execution_group_pause_resume_and_cancel_controls(
     app_context, admin_auth_client
 ):
@@ -1178,7 +1172,6 @@ async def test_execution_group_pause_resume_and_cancel_controls(
     }
 
 
-@pytest.mark.asyncio
 async def test_legacy_plugin_scheduled_task_infers_server_target_model(app_context):
     await _register_servers(app_context, "legacy-srv")
     service = app_context.scheduler
@@ -1303,7 +1296,6 @@ def test_alembic_migration_preserves_completed_slot_identity(tmp_path):
     engine.dispose()
 
 
-@pytest.mark.asyncio
 async def test_cancellation_during_claim_transaction_releases_lease(app_context):
     await _register_servers(app_context, "claim-s1")
     service = app_context.scheduler
@@ -1357,7 +1349,6 @@ async def test_cancellation_during_claim_transaction_releases_lease(app_context)
     assert detail.targets[0].status == "interrupted"
 
 
-@pytest.mark.asyncio
 async def test_backup_and_restore_preserves_partially_completed_execution_group(
     app_context, tmp_path
 ):

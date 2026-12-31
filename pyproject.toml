@@ -70,7 +70,7 @@ dev = [
     "types-aiofiles >=24.1.0,<25.2",
     "black >=25.1.0,<26.13",
     "flake8 >=7.3.0,<7.6",
-    "isort >=5.13.0,<9.1",
+    "isort >=5.13.0,<10.1",
     "mypy >=1.10.0,<2.6",
     "pre-commit >=4.6.0,<4.8",
 ]
@@ -129,6 +129,7 @@ bedrock-server-manager = "bedrock_server_manager.__main__:main"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
@@ -144,11 +145,9 @@ source = ["src/bedrock_server_manager"]
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",
-    "if self.debug:",
-    "if settings.DEBUG",
     "raise AssertionError",
     "raise NotImplementedError",
-    "if 0:",
+    "if TYPE_CHECKING:",
     "if __name__ == .__main__.:",
     "class .*\\bProtocol\\):",
     "@(abc\\.)?abstractmethod",

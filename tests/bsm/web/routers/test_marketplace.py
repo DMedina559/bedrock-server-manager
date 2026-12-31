@@ -735,7 +735,6 @@ async def test_theme_marketplace_install_upgrade_and_delete(
     assert market_after_del.json()["plugins"][0]["installed"] is False
 
 
-@pytest.mark.asyncio
 async def test_create_source_validates_before_saving_and_extracts_theme_palette(
     admin_auth_client, tmp_path
 ):

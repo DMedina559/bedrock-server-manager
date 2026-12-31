@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from bedrock_server_manager.plugins.default.auto_reload_config import AutoReloadPlugin
 
 
@@ -183,7 +181,6 @@ async def test_packet_limit_config_http_lifecycle(
     assert sent_commands == ["reloadpacketlimitconfig"]
 
 
-@pytest.mark.asyncio
 async def test_auto_reload_plugin_triggers_reloadpacketlimitconfig(monkeypatch):
     """AutoReloadPlugin sends reloadpacketlimitconfig on after_packet_limit_config_change."""
     plugin = AutoReloadPlugin.__new__(AutoReloadPlugin)

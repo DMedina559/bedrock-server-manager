@@ -24,7 +24,6 @@ from bedrock_server_manager.plugins.host.files import write_plugin_content
 from bedrock_server_manager.plugins.host.installer import delete_user_plugin
 
 
-@pytest.mark.asyncio
 async def test_aliased_credentials_roundtrip(app_context):
     class AliasedCreds(BaseModel):
         token: SecretStr = Field(alias="apiToken")
@@ -165,7 +164,6 @@ def test_unicode_key_file_rejects_oversized_utf8_bytes(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 async def test_jwt_rotation_revokes_sessions_and_invalidates_old_tokens(
     app_context, admin_auth_client
 ):
@@ -194,7 +192,6 @@ async def test_jwt_rotation_revokes_sessions_and_invalidates_old_tokens(
         assert active == []
 
 
-@pytest.mark.asyncio
 async def test_mfa_rotation_reencrypts_db_totp_secrets_and_recovers(app_context):
     # Enroll an account so mfa.key is created and totp_secret + pending_secret exist
     cipher_before = app_context.credentials.mfa.cipher(create=True)
@@ -261,7 +258,6 @@ async def test_mfa_rotation_reencrypts_db_totp_secrets_and_recovers(app_context)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 async def test_plugin_auto_init_events_reserved_file_and_context_identity(app_context):
     user_plugins_dir = Path(app_context.data_dir) / "plugins"
     user_plugins_dir.mkdir(parents=True, exist_ok=True)
@@ -347,7 +343,6 @@ class AutoCredDemo(PluginBase):
     assert "my-valid-key" not in serialized_events
 
 
-@pytest.mark.asyncio
 async def test_delete_plugin_preflights_symlinked_credentials_before_removing_files(
     app_context, tmp_path
 ):
@@ -394,7 +389,6 @@ class SymlinkCredPlugin(PluginBase):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 async def test_mfa_rotation_interrupted_after_commit_recovers_on_retry(
     app_context, monkeypatch
 ):
@@ -445,7 +439,6 @@ async def test_mfa_rotation_interrupted_after_commit_recovers_on_retry(
         )
 
 
-@pytest.mark.asyncio
 async def test_mfa_rotation_interrupted_before_commit_cleans_stale_next_key(
     app_context,
 ):
@@ -483,7 +476,6 @@ async def test_mfa_rotation_interrupted_before_commit_cleans_stale_next_key(
         )
 
 
-@pytest.mark.asyncio
 async def test_concurrent_mfa_enrollment_and_rotation_stay_consistent(app_context):
     """S02: Concurrent enrollment and MFA key rotation never leave pending_secret unreadable."""
     import asyncio
@@ -503,7 +495,6 @@ async def test_concurrent_mfa_enrollment_and_rotation_stay_consistent(app_contex
         assert decrypted == enrollment_result["secret"]
 
 
-@pytest.mark.asyncio
 async def test_generated_credentials_fail_validation_before_persisting(app_context):
     """S03: Generated secret violating field constraints must never overwrite a valid credential."""
 
@@ -529,7 +520,6 @@ async def test_generated_credentials_fail_validation_before_persisting(app_conte
     assert loaded.token.get_secret_value() == valid_token
 
 
-@pytest.mark.asyncio
 async def test_secret_collections_and_nested_and_choice_aliases_roundtrip(app_context):
     """S04 & S05: set[SecretStr], nested aliases, and AliasChoices round-trip losslessly."""
     from pydantic import AliasChoices
@@ -568,7 +558,6 @@ async def test_secret_collections_and_nested_and_choice_aliases_roundtrip(app_co
     assert status["fields"]["primaryKey"]["configured"] is True
 
 
-@pytest.mark.asyncio
 async def test_jwt_rotation_aligns_in_memory_key_even_if_db_commit_fails(
     app_context, monkeypatch
 ):
@@ -588,7 +577,6 @@ async def test_jwt_rotation_aligns_in_memory_key_even_if_db_commit_fails(
     assert app_context.settings._jwt_signing_credential == on_disk
 
 
-@pytest.mark.asyncio
 async def test_credential_event_is_registered_and_overview_is_fault_isolated(
     admin_auth_client, app_context
 ):
@@ -635,7 +623,6 @@ async def test_credential_event_is_registered_and_overview_is_fault_isolated(
     assert host_data["backup"]["error"] is not None
 
 
-@pytest.mark.asyncio
 async def test_installer_rejects_secret_bytes_credentials_model_at_upload(
     admin_auth_client,
 ):
@@ -659,7 +646,6 @@ class BadUploadPlugin(PluginBase):
     assert "SecretBytes" in resp.text
 
 
-@pytest.mark.asyncio
 async def test_mfa_mixed_key_recovery_preserves_keys_on_db_commit_failure(
     app_context, monkeypatch
 ):
@@ -741,7 +727,6 @@ async def test_mfa_mixed_key_recovery_preserves_keys_on_db_commit_failure(
     assert not app_context.credentials.mfa.next_path.exists()
 
 
-@pytest.mark.asyncio
 async def test_jwt_rotation_still_disconnects_websockets_on_db_failure(
     app_context, monkeypatch
 ):

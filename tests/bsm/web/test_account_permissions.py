@@ -18,7 +18,6 @@ async def _login(client, username: str, password: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.asyncio
 async def test_account_permissions_crud_preview_and_enforcement(
     admin_auth_client, unauth_client, app_context
 ):
@@ -93,7 +92,6 @@ async def test_account_permissions_crud_preview_and_enforcement(
     assert Permission.SERVERS_LIFECYCLE not in reset_res.json()["effective_permissions"]
 
 
-@pytest.mark.asyncio
 async def test_self_edit_and_unknown_permissions_rejected(
     admin_auth_client, test_admin_user, test_user
 ):
@@ -112,7 +110,6 @@ async def test_self_edit_and_unknown_permissions_rejected(
     assert bad_res.status_code == 422
 
 
-@pytest.mark.asyncio
 async def test_last_admin_lockout_guard_and_role_change_reset(
     admin_auth_client, app_context
 ):
@@ -159,7 +156,6 @@ async def test_last_admin_lockout_guard_and_role_change_reset(
     assert perm_res.json()["mode"] == "role"
 
 
-@pytest.mark.asyncio
 async def test_server_access_preview_uses_custom_account_permissions(
     admin_auth_client, test_user, app_context
 ):
@@ -204,7 +200,6 @@ async def test_server_access_preview_uses_custom_account_permissions(
     assert data["unavailable_permissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_invitation_with_custom_permissions_applied_on_register(
     admin_auth_client, unauth_client
 ):
@@ -237,7 +232,6 @@ async def test_invitation_with_custom_permissions_applied_on_register(
     assert Permission.SERVERS_LIFECYCLE not in data["permissions"]
 
 
-@pytest.mark.asyncio
 async def test_delegation_ceiling_prevents_granting_unheld_permissions(
     admin_auth_client, unauth_client, test_user, app_context
 ):
@@ -293,7 +287,6 @@ async def test_delegation_ceiling_prevents_granting_unheld_permissions(
     assert escalate_invite.status_code == 403
 
 
-@pytest.mark.asyncio
 async def test_custom_privileged_permissions_require_mfa_when_enforced(
     admin_auth_client, unauth_client, test_user, app_context
 ):
@@ -320,7 +313,6 @@ async def test_custom_privileged_permissions_require_mfa_when_enforced(
         await app_context.settings.set("security.require_admin_mfa", False)
 
 
-@pytest.mark.asyncio
 async def test_role_mode_delegation_ceiling_and_credential_cap(
     admin_auth_client, unauth_client, test_user, app_context
 ):
