@@ -194,6 +194,12 @@ async def get_application_storage(
     backups_dir = Path(str(app_context.settings.get("paths.backups") or ""))
     content_dir = Path(str(app_context.settings.get("paths.content") or ""))
     downloads_dir = Path(str(app_context.settings.get("paths.downloads") or ""))
+    plugins_dir = Path(str(app_context.settings.get("paths.plugins") or ""))
+    plugin_data_dir = (
+        Path(str(app_context.config_dir)) / "plugins"
+        if app_context.config_dir
+        else Path("")
+    )
 
     server_entries: list[tuple[str, Path, Path, str | None]] = []
     if servers_dir.is_dir():
@@ -229,7 +235,10 @@ async def get_application_storage(
             except Exception:
                 continue
 
-    cache_key = f"app:{servers_dir}:{backups_dir}:{content_dir}:{downloads_dir}"
+    cache_key = (
+        f"app:{servers_dir}:{backups_dir}:{content_dir}:{downloads_dir}:"
+        f"{plugins_dir}:{plugin_data_dir}"
+    )
 
     def _compute() -> GetApplicationStorageResponse:
         server_summaries: list[ServerStorageSummary] = []
@@ -261,12 +270,18 @@ async def get_application_storage(
         downloads_total = dir_size_bytes(downloads_dir)
         downloads_custom = dir_size_bytes(downloads_dir / "custom")
         downloads_files_count = _count_files(downloads_dir)
+        plugins_total = dir_size_bytes(plugins_dir) if str(plugins_dir) else 0
+        plugin_data_total = (
+            dir_size_bytes(plugin_data_dir) if str(plugin_data_dir) else 0
+        )
         bsm_total = (
             servers_total
             + backups_total
             + content_worlds
             + content_addons
             + downloads_total
+            + plugins_total
+            + plugin_data_total
         )
 
         labeled: list[tuple[str, Path]] = []
@@ -278,6 +293,8 @@ async def get_application_storage(
             labeled.append(("content", content_dir))
         if str(downloads_dir):
             labeled.append(("downloads", downloads_dir))
+        if str(plugins_dir):
+            labeled.append(("plugins", plugins_dir))
 
         disks = [
             DiskUsageInfo.model_validate(item) for item in disk_usage_for_paths(labeled)
@@ -291,6 +308,8 @@ async def get_application_storage(
             downloads_bytes=downloads_total,
             downloads_custom_bytes=downloads_custom,
             downloads_files_count=downloads_files_count,
+            plugins_bytes=plugins_total,
+            plugin_data_bytes=plugin_data_total,
             bsm_total_bytes=bsm_total,
             disks=disks,
             servers=server_summaries,

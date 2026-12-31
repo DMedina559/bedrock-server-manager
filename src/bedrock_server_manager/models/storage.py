@@ -88,6 +88,8 @@ class GetApplicationStorageResponse(SuccessResponse):
     downloads_bytes: int = Field(ge=0)
     downloads_custom_bytes: int = Field(ge=0)
     downloads_files_count: int = Field(default=0, ge=0)
+    plugins_bytes: int = Field(default=0, ge=0)
+    plugin_data_bytes: int = Field(default=0, ge=0)
     bsm_total_bytes: int = Field(ge=0)
     disks: list[DiskUsageInfo] = Field(default_factory=list)
     servers: list[ServerStorageSummary] = Field(default_factory=list)

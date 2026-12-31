@@ -5333,6 +5333,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Message"
     },
+    "plugin_data_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Plugin Data Bytes",
+      "type": "integer"
+    },
+    "plugins_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Plugins Bytes",
+      "type": "integer"
+    },
     "servers": {
       "items": {
         "$ref": "#/$defs/ServerStorageSummary"
@@ -10192,6 +10204,32 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": "",
       "title": "Author",
       "type": "string"
+    },
+    "code_size_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Code Size Bytes"
+    },
+    "data_size_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Data Size Bytes"
     },
     "description": {
       "default": "",

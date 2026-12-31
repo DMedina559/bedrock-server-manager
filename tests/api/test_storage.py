@@ -80,6 +80,13 @@ async def test_server_and_application_storage_breakdown_and_cache(
     (downloads_dir / "custom").mkdir(parents=True, exist_ok=True)
     (downloads_dir / "custom" / "custom.zip").write_bytes(b"c" * 3072)
 
+    plugins_dir = Path(app_context.settings.get("paths.plugins"))
+    plugins_dir.mkdir(parents=True, exist_ok=True)
+    (plugins_dir / "sample_plugin.py").write_bytes(b"x" * 600)
+    plugin_data_dir = Path(app_context.config_dir) / "plugins" / "sample_plugin"
+    plugin_data_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_data_dir / "state.json").write_bytes(b"d" * 900)
+
     first = await get_server_storage(
         GetServerStorageRequest(server_name=name), app_context=app_context
     )
@@ -118,5 +125,7 @@ async def test_server_and_application_storage_breakdown_and_cache(
     assert app_storage.downloads_bytes >= 3072
     assert app_storage.downloads_custom_bytes >= 3072
     assert app_storage.downloads_files_count >= 1
+    assert app_storage.plugins_bytes >= 600
+    assert app_storage.plugin_data_bytes >= 900
     assert len(app_storage.disks) >= 1
     assert any(s.server_name == name for s in app_storage.servers)
