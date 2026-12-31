@@ -46,13 +46,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[dev]
 
-      - name: Run subsystem test suites
-        run: >
-          python -m pytest
-          tests/backups tests/credentials tests/db tests/diagnostics
-          tests/events tests/logs tests/marketplace tests/plugins
-          tests/scheduler tests/state tests/isolation
-          --durations=25
+      - name: Run standalone subsystem test suites (zero BSM fixtures)
+        run: python -m pytest tests/subsystems --confcutdir=tests/subsystems --durations=25
 
   test-bsm-core-api:
     name: BSM Core & API (${{ matrix.os }}, py${{ matrix.python-version }})
@@ -82,13 +77,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[dev]
 
-      - name: Run BSM core, API, services, and config tests
-        run: >
-          python -m pytest
-          tests/api tests/core tests/services tests/config tests/utils
-          tests/test_architecture_checker.py tests/test_context.py
-          tests/test_error.py tests/test_logging.py
-          --durations=25
+      - name: Run BSM core, API, and wiring tests
+        run: python -m pytest tests/bsm/bedrock tests/bsm/api tests/bsm/wiring --durations=25
 
   test-bsm-web-auth:
     name: BSM Web & Auth (${{ matrix.os }}, py${{ matrix.python-version }})
@@ -119,7 +109,7 @@ jobs:
           pip install -e .[dev]
 
       - name: Run BSM web and auth tests
-        run: python -m pytest tests/web --durations=25
+        run: python -m pytest tests/bsm/web --durations=25
 
   test-bsm-cli-process:
     name: BSM CLI & Process (${{ matrix.os }}, py${{ matrix.python-version }})
@@ -150,7 +140,7 @@ jobs:
           pip install -e .[dev]
 
       - name: Run BSM CLI tests
-        run: python -m pytest tests/cli --durations=25
+        run: python -m pytest tests/bsm/cli --durations=25
 
   build-package:
     name: Build Package
