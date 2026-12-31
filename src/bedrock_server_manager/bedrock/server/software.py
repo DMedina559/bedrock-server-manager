@@ -140,6 +140,8 @@ async def _install_or_update(
             is_update_op_for_extraction
         )
         await server.set_version(actual_version_downloaded)
+        if not is_update_op_for_extraction:
+            await server.identity.generate_identity(overwrite=False)
         try:
             await set_filesystem_permissions(server)
         except PermissionsError:

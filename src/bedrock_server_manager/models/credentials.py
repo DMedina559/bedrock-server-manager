@@ -203,3 +203,120 @@ class GeneratePluginCredentialsResponse(ActionResponse):
     configured: bool
     fields: Dict[str, PluginCredentialFieldStatus] = Field(default_factory=dict)
     updated_at: Optional[datetime] = None
+
+
+class ServerIdentityCredentialStatus(BaseModel):
+    """Non-secret status metadata for one Bedrock server's ``server_identity_key.pem``."""
+
+    server_name: str
+    readiness: CredentialReadiness
+    configured: bool
+    server_running: bool
+    fingerprint: Optional[str] = None
+    curve: Optional[str] = None
+    updated_at: Optional[datetime] = None
+    error: Optional[str] = None
+
+
+class ListServerIdentityCredentialsRequest(APIRequest):
+    """Request model for listing identity key status across all Bedrock servers."""
+
+
+class ListServerIdentityCredentialsResponse(SuccessResponse):
+    """Response model listing non-secret server identity key metadata."""
+
+    servers: List[ServerIdentityCredentialStatus] = Field(default_factory=list)
+
+
+class GetServerIdentityCredentialRequest(APIRequest):
+    """Request model for reading one server's identity key status."""
+
+    server_name: NonEmptyStr
+
+
+class GetServerIdentityCredentialResponse(SuccessResponse):
+    """Response model containing one server's identity key status."""
+
+    identity: ServerIdentityCredentialStatus
+
+
+class SaveServerIdentityCredentialRequest(APIRequest):
+    """Request model for saving a running server's generated identity via BDS."""
+
+    server_name: NonEmptyStr
+
+
+class SaveServerIdentityCredentialResponse(ActionResponse):
+    """Response model returned after saving a running server's identity key."""
+
+    identity: ServerIdentityCredentialStatus
+
+
+class ServerIdentityGeneratePayload(APIRequest):
+    """HTTP payload for generating or rotating a server's P-384 identity PEM key."""
+
+    overwrite: bool = Field(
+        default=False,
+        description="When true, replace an existing saved identity key.",
+    )
+
+
+class GenerateServerIdentityCredentialRequest(ServerIdentityGeneratePayload):
+    """API request model for generating or rotating a server identity PEM key."""
+
+    server_name: NonEmptyStr
+
+
+class GenerateServerIdentityCredentialResponse(ActionResponse):
+    """Response model returned after generating or rotating a server identity key."""
+
+    identity: ServerIdentityCredentialStatus
+    restart_required: bool = False
+
+
+class ServerIdentityImportPayload(APIRequest):
+    """HTTP payload for importing an unencrypted P-384 PEM identity key."""
+
+    pem: NonEmptyStr = Field(
+        ...,
+        description="Unencrypted P-384 (secp384r1) private-key PEM content.",
+    )
+
+
+class ImportServerIdentityCredentialRequest(ServerIdentityImportPayload):
+    """API request model for importing a server identity PEM key."""
+
+    server_name: NonEmptyStr
+
+
+class ImportServerIdentityCredentialResponse(ActionResponse):
+    """Response model returned after importing a server identity PEM key."""
+
+    identity: ServerIdentityCredentialStatus
+    restart_required: bool = False
+
+
+class DeleteServerIdentityCredentialRequest(APIRequest):
+    """API request model for deleting a server's saved identity key."""
+
+    server_name: NonEmptyStr
+
+
+class DeleteServerIdentityCredentialResponse(ActionResponse):
+    """Response model returned after deleting a server's saved identity key."""
+
+    deleted: bool = False
+    restart_required: bool = False
+    identity: ServerIdentityCredentialStatus
+
+
+class ExportServerIdentityCredentialRequest(APIRequest):
+    """API request model for exporting a server's saved identity PEM key."""
+
+    server_name: NonEmptyStr
+
+
+class ExportServerIdentityCredentialResponse(SuccessResponse):
+    """API response model containing a server's validated identity PEM text."""
+
+    pem: str

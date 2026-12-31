@@ -28,16 +28,22 @@ from bedrock_server_manager.models import (
     DeleteScheduleRequest,
     DeleteServerDataRequest,
     DeleteServerDataResponse,
+    DeleteServerIdentityCredentialRequest,
+    DeleteServerIdentityCredentialResponse,
     DeleteSnapshotRequest,
     DisableAddonRequest,
     DisableAddonResponse,
     EnableAddonRequest,
     EnableAddonResponse,
     ExecutionGroupDetail,
+    ExportServerIdentityCredentialRequest,
+    ExportServerIdentityCredentialResponse,
     ExportWorldRequest,
     ExportWorldResponse,
     GeneratePluginCredentialsRequest,
     GeneratePluginCredentialsResponse,
+    GenerateServerIdentityCredentialRequest,
+    GenerateServerIdentityCredentialResponse,
     GetAllGlobalSettingsRequest,
     GetAllGlobalSettingsResponse,
     GetAllKnownPlayersRequest,
@@ -91,6 +97,8 @@ from bedrock_server_manager.models import (
     GetRawPropertiesResponse,
     GetServerBansRequest,
     GetServerBansResponse,
+    GetServerIdentityCredentialRequest,
+    GetServerIdentityCredentialResponse,
     GetServerProcessRequest,
     GetServerProcessResponse,
     GetServerRunningStatusRequest,
@@ -107,6 +115,8 @@ from bedrock_server_manager.models import (
     GetWorldNameResponse,
     ImportAddonRequest,
     ImportAddonResponse,
+    ImportServerIdentityCredentialRequest,
+    ImportServerIdentityCredentialResponse,
     ImportWorldRequest,
     ImportWorldResponse,
     InspectSnapshotRequest,
@@ -127,6 +137,8 @@ from bedrock_server_manager.models import (
     ListPluginCredentialsResponse,
     ListSchedulesRequest,
     ListSchedulesResponse,
+    ListServerIdentityCredentialsRequest,
+    ListServerIdentityCredentialsResponse,
     ListSnapshotsRequest,
     ListSnapshotsResponse,
     ListTargetOptionsRequest,
@@ -171,6 +183,8 @@ from bedrock_server_manager.models import (
     RotateHostCredentialRequest,
     RotateHostCredentialResponse,
     SaveScheduleRequest,
+    SaveServerIdentityCredentialRequest,
+    SaveServerIdentityCredentialResponse,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
     SendCommandRequest,
@@ -385,13 +399,33 @@ class CredentialsAPI(Protocol):
         self, request: DeletePluginCredentialsRequest | Mapping[str, object]
     ) -> DeletePluginCredentialsResponse: ...
 
+    async def delete_server_identity_credential(
+        self, request: DeleteServerIdentityCredentialRequest | Mapping[str, object]
+    ) -> DeleteServerIdentityCredentialResponse: ...
+
+    async def export_server_identity_credential(
+        self, request: ExportServerIdentityCredentialRequest | Mapping[str, object]
+    ) -> ExportServerIdentityCredentialResponse: ...
+
     async def generate_plugin_credentials(
         self, request: GeneratePluginCredentialsRequest | Mapping[str, object]
     ) -> GeneratePluginCredentialsResponse: ...
 
+    async def generate_server_identity_credential(
+        self, request: GenerateServerIdentityCredentialRequest | Mapping[str, object]
+    ) -> GenerateServerIdentityCredentialResponse: ...
+
     async def get_plugin_credentials(
         self, request: GetPluginCredentialsRequest | Mapping[str, object]
     ) -> GetPluginCredentialsResponse: ...
+
+    async def get_server_identity_credential(
+        self, request: GetServerIdentityCredentialRequest | Mapping[str, object]
+    ) -> GetServerIdentityCredentialResponse: ...
+
+    async def import_server_identity_credential(
+        self, request: ImportServerIdentityCredentialRequest | Mapping[str, object]
+    ) -> ImportServerIdentityCredentialResponse: ...
 
     async def list_host_credentials(
         self, request: ListHostCredentialsRequest | Mapping[str, object]
@@ -401,9 +435,17 @@ class CredentialsAPI(Protocol):
         self, request: ListPluginCredentialsRequest | Mapping[str, object]
     ) -> ListPluginCredentialsResponse: ...
 
+    async def list_server_identity_credentials(
+        self, request: ListServerIdentityCredentialsRequest | Mapping[str, object]
+    ) -> ListServerIdentityCredentialsResponse: ...
+
     async def rotate_host_credential(
         self, request: RotateHostCredentialRequest | Mapping[str, object]
     ) -> RotateHostCredentialResponse: ...
+
+    async def save_server_identity_credential(
+        self, request: SaveServerIdentityCredentialRequest | Mapping[str, object]
+    ) -> SaveServerIdentityCredentialResponse: ...
 
     async def update_plugin_credentials(
         self, request: UpdatePluginCredentialsRequest | Mapping[str, object]
@@ -884,11 +926,18 @@ API_METHODS: dict[str, dict[str, str]] = {
     },
     "credentials": {
         "delete_plugin_credentials": "delete_plugin_credentials",
+        "delete_server_identity_credential": "delete_server_identity_credential",
+        "export_server_identity_credential": "export_server_identity_credential",
         "generate_plugin_credentials": "generate_plugin_credentials",
+        "generate_server_identity_credential": "generate_server_identity_credential",
         "get_plugin_credentials": "get_plugin_credentials",
+        "get_server_identity_credential": "get_server_identity_credential",
+        "import_server_identity_credential": "import_server_identity_credential",
         "list_host_credentials": "list_host_credentials",
         "list_plugin_credentials": "list_plugin_credentials",
+        "list_server_identity_credentials": "list_server_identity_credentials",
         "rotate_host_credential": "rotate_host_credential",
+        "save_server_identity_credential": "save_server_identity_credential",
         "update_plugin_credentials": "update_plugin_credentials",
     },
     "diagnostics": {

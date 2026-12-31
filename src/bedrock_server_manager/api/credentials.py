@@ -2,26 +2,42 @@
 
 import logging
 
+from ..bedrock.server.identity import ServerIdentityStatus
 from ..context import AppContext
 from ..models.credentials import (
     BackupCredentialKeyEntry,
     BackupCredentialStatus,
     DeletePluginCredentialsRequest,
     DeletePluginCredentialsResponse,
+    DeleteServerIdentityCredentialRequest,
+    DeleteServerIdentityCredentialResponse,
+    ExportServerIdentityCredentialRequest,
+    ExportServerIdentityCredentialResponse,
     GeneratePluginCredentialsRequest,
     GeneratePluginCredentialsResponse,
+    GenerateServerIdentityCredentialRequest,
+    GenerateServerIdentityCredentialResponse,
     GetPluginCredentialsRequest,
     GetPluginCredentialsResponse,
+    GetServerIdentityCredentialRequest,
+    GetServerIdentityCredentialResponse,
+    ImportServerIdentityCredentialRequest,
+    ImportServerIdentityCredentialResponse,
     JwtCredentialStatus,
     ListHostCredentialsRequest,
     ListHostCredentialsResponse,
     ListPluginCredentialsRequest,
     ListPluginCredentialsResponse,
+    ListServerIdentityCredentialsRequest,
+    ListServerIdentityCredentialsResponse,
     MfaCredentialStatus,
     PluginCredentialFieldStatus,
     PluginCredentialsSummaryItem,
     RotateHostCredentialRequest,
     RotateHostCredentialResponse,
+    SaveServerIdentityCredentialRequest,
+    SaveServerIdentityCredentialResponse,
+    ServerIdentityCredentialStatus,
     UpdatePluginCredentialsRequest,
     UpdatePluginCredentialsResponse,
 )
@@ -192,3 +208,148 @@ async def generate_plugin_credentials(
         fields=_field_status_map(info["fields"]),
         updated_at=info["updated_at"],
     )
+
+
+def _server_identity_model(
+    status: ServerIdentityStatus,
+) -> ServerIdentityCredentialStatus:
+    return ServerIdentityCredentialStatus(
+        server_name=status.server_name,
+        readiness=status.readiness,
+        configured=status.configured,
+        server_running=status.server_running,
+        fingerprint=status.fingerprint,
+        curve=status.curve,
+        updated_at=status.updated_at,
+        error=status.error,
+    )
+
+
+@api_method("list_server_identity_credentials", expose_to_plugins=False)
+async def list_server_identity_credentials(
+    request: ListServerIdentityCredentialsRequest,
+    *,
+    app_context: AppContext,
+) -> ListServerIdentityCredentialsResponse:
+    """List non-secret ``server_identity_key.pem`` status across all servers."""
+    from ..utils import server as server_utils
+
+    servers_data, _ = await server_utils.get_servers_data(app_context=app_context)
+    items: list[ServerIdentityCredentialStatus] = []
+    for entry in sorted(servers_data, key=lambda item: str(item.get("name", ""))):
+        name = str(entry.get("name", ""))
+        if not name:
+            continue
+        server = app_context.get_server(name)
+        status = await server.identity.get_status()
+        items.append(_server_identity_model(status))
+    return ListServerIdentityCredentialsResponse(status="success", servers=items)
+
+
+@api_method("get_server_identity_credential", expose_to_plugins=False)
+async def get_server_identity_credential(
+    request: GetServerIdentityCredentialRequest,
+    *,
+    app_context: AppContext,
+) -> GetServerIdentityCredentialResponse:
+    """Return non-secret ``server_identity_key.pem`` status for one server."""
+    server = app_context.get_server(request.server_name)
+    status = await server.identity.get_status()
+    return GetServerIdentityCredentialResponse(
+        status="success",
+        identity=_server_identity_model(status),
+    )
+
+
+@api_method("generate_server_identity_credential", expose_to_plugins=False)
+async def generate_server_identity_credential(
+    request: GenerateServerIdentityCredentialRequest,
+    *,
+    app_context: AppContext,
+) -> GenerateServerIdentityCredentialResponse:
+    """Generate or rotate an unencrypted P-384 PEM identity key for a server."""
+    server = app_context.get_server(request.server_name)
+    status, restart_required = await server.identity.generate_identity(
+        overwrite=request.overwrite
+    )
+    suffix = " Restart the server to activate the new key." if restart_required else ""
+    verb = "Rotated" if request.overwrite else "Generated"
+    return GenerateServerIdentityCredentialResponse(
+        status="success",
+        message=f"{verb} server identity key for '{request.server_name}'.{suffix}",
+        identity=_server_identity_model(status),
+        restart_required=restart_required,
+    )
+
+
+@api_method("save_server_identity_credential", expose_to_plugins=False)
+async def save_server_identity_credential(
+    request: SaveServerIdentityCredentialRequest,
+    *,
+    app_context: AppContext,
+) -> SaveServerIdentityCredentialResponse:
+    """Persist a running server's generated identity key via ``serveridentity save``."""
+    server = app_context.get_server(request.server_name)
+    status = await server.identity.save_running_identity()
+    return SaveServerIdentityCredentialResponse(
+        status="success",
+        message=f"Saved server identity key for '{request.server_name}'.",
+        identity=_server_identity_model(status),
+    )
+
+
+@api_method("import_server_identity_credential", expose_to_plugins=False)
+async def import_server_identity_credential(
+    request: ImportServerIdentityCredentialRequest,
+    *,
+    app_context: AppContext,
+) -> ImportServerIdentityCredentialResponse:
+    """Validate and install an unencrypted P-384 PEM identity key for a server."""
+    server = app_context.get_server(request.server_name)
+    status, restart_required = await server.identity.import_pem(request.pem)
+    suffix = " Restart the server to activate the new key." if restart_required else ""
+    return ImportServerIdentityCredentialResponse(
+        status="success",
+        message=f"Imported server identity key for '{request.server_name}'.{suffix}",
+        identity=_server_identity_model(status),
+        restart_required=restart_required,
+    )
+
+
+@api_method("delete_server_identity_credential", expose_to_plugins=False)
+async def delete_server_identity_credential(
+    request: DeleteServerIdentityCredentialRequest,
+    *,
+    app_context: AppContext,
+) -> DeleteServerIdentityCredentialResponse:
+    """Delete a server's saved ``keys/server_identity_key.pem`` file."""
+    server = app_context.get_server(request.server_name)
+    deleted, restart_required, status = await server.identity.delete_identity()
+    if deleted:
+        suffix = (
+            " Restart the server to generate a new identity key."
+            if restart_required
+            else ""
+        )
+        msg = f"Deleted server identity key for '{request.server_name}'.{suffix}"
+    else:
+        msg = f"No saved server identity key found for '{request.server_name}'."
+    return DeleteServerIdentityCredentialResponse(
+        status="success",
+        message=msg,
+        deleted=deleted,
+        restart_required=restart_required,
+        identity=_server_identity_model(status),
+    )
+
+
+@api_method("export_server_identity_credential", expose_to_plugins=False)
+async def export_server_identity_credential(
+    request: ExportServerIdentityCredentialRequest,
+    *,
+    app_context: AppContext,
+) -> ExportServerIdentityCredentialResponse:
+    """Return the validated PEM contents of ``keys/server_identity_key.pem``."""
+    server = app_context.get_server(request.server_name)
+    pem_text = await server.identity.export_pem()
+    return ExportServerIdentityCredentialResponse(status="success", pem=pem_text)
