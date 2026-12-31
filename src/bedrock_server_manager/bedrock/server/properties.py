@@ -1,21 +1,26 @@
 """Bedrock properties component."""
 
 import ipaddress
+import json
 import logging
 import math
 import re
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
+import aiofiles
 import aiofiles.ospath
+from pydantic import ValidationError
 
 from ...error import (
     AppFileNotFoundError,
+    ConfigParseError,
     FileOperationError,
     MissingArgumentError,
     UserInputError,
 )
-from ...foundation.io import load_lines, save_lines
+from ...foundation.io import load_lines, save_json, save_lines
 from ...models.properties import (
+    PacketLimitConfig,
     ValidatePropertyValueRequest,
     ValidatePropertyValueResponse,
 )
@@ -531,3 +536,44 @@ class ServerProperties:
             return props.get(property_key, default)
         except AppFileNotFoundError:
             return default
+
+    async def get_packet_limit_config(
+        self,
+    ) -> tuple[bool, PacketLimitConfig, str]:
+        """Read and validate ``packetlimitconfig.json``.
+
+        Returns ``(exists, config, raw_content)``. When the file does not exist,
+        returns ``(False, PacketLimitConfig(), "")``.
+        """
+        config_path = self.server.paths.packet_limit_config_path
+        if not await aiofiles.ospath.isfile(config_path):
+            return False, PacketLimitConfig(), ""
+        try:
+            async with aiofiles.open(config_path, "r", encoding="utf-8") as handle:
+                raw_content = await handle.read()
+        except OSError as exc:
+            raise FileOperationError(f"Failed to read '{config_path}': {exc}") from exc
+        try:
+            parsed_json = json.loads(raw_content) if raw_content.strip() else {}
+            parsed = PacketLimitConfig.model_validate(parsed_json)
+        except (ValueError, ValidationError) as exc:
+            raise ConfigParseError(
+                f"Invalid packetlimitconfig.json for server '{self.server.server_name}': {exc}"
+            ) from exc
+        return True, parsed, raw_content
+
+    async def set_packet_limit_config(
+        self, config: PacketLimitConfig
+    ) -> PacketLimitConfig:
+        """Atomically write validated ``packetlimitconfig.json``."""
+        validated = PacketLimitConfig.model_validate(config)
+        config_path = self.server.paths.packet_limit_config_path
+        payload = validated.model_dump(exclude_none=True)
+        async with self.server.get_file_lock(config_path):
+            try:
+                await save_json(payload, config_path, indent=2)
+            except OSError as exc:
+                raise FileOperationError(
+                    f"Failed to write '{config_path}': {exc}"
+                ) from exc
+        return validated
