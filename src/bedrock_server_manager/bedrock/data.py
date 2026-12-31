@@ -30,6 +30,9 @@ class SummaryRecord(PersistentRecord):
     player_count: int = Field(ge=0)
     players: list[PlayerRecord]
     last_player_activity_at: str | None = None
+    process_owned: bool = False
+    command_available: bool = False
+    unmanaged: bool = False
 
 
 class ProcessRecord(PersistentRecord):

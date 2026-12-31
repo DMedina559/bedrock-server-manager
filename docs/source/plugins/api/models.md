@@ -13432,6 +13432,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "command_available": {
+      "default": false,
+      "title": "Command Available",
+      "type": "boolean"
+    },
     "epoch": {
       "anyOf": [
         {
@@ -13478,6 +13483,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Players Available",
       "type": "boolean"
     },
+    "process_owned": {
+      "default": false,
+      "title": "Process Owned",
+      "type": "boolean"
+    },
     "revision": {
       "anyOf": [
         {
@@ -13495,6 +13505,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "status": {
       "title": "Status",
       "type": "string"
+    },
+    "unmanaged": {
+      "default": false,
+      "title": "Unmanaged",
+      "type": "boolean"
     },
     "version": {
       "title": "Version",
