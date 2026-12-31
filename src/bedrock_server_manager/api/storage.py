@@ -94,13 +94,62 @@ def _sqlite_file_sizes(db_path: Path | None) -> tuple[int, int, int]:
     return (db_bytes, wal_bytes, shm_bytes)
 
 
-async def _collect_database_storage(app_context: AppContext) -> DatabaseStorageInfo:
+async def _detect_dialect(app_context: AppContext) -> str:
     db = getattr(app_context, "db", None)
     engine = getattr(db, "engine", None)
-    dialect = str(engine.dialect.name) if engine is not None else "unknown"
+    if engine is None:
+        return "unknown"
+    name = str(engine.dialect.name).lower()
+    if name == "mysql":
+        try:
+            async with engine.connect() as conn:
+                version = await conn.scalar(text("SELECT VERSION()"))
+                if isinstance(version, str) and "mariadb" in version.lower():
+                    return "mariadb"
+        except Exception:
+            pass
+    return name
+
+
+async def _query_external_db_size(app_context: AppContext, dialect: str) -> int:
+    db = getattr(app_context, "db", None)
+    engine = getattr(db, "engine", None)
+    if engine is None:
+        return 0
+    try:
+        async with engine.connect() as conn:
+            if dialect in ("mysql", "mariadb"):
+                val = await conn.scalar(
+                    text(
+                        "SELECT COALESCE(SUM(data_length + index_length), 0) "
+                        "FROM information_schema.tables "
+                        "WHERE table_schema = DATABASE()"
+                    )
+                )
+                return max(0, int(val or 0))
+            if dialect == "postgresql":
+                val = await conn.scalar(
+                    text("SELECT pg_database_size(current_database())")
+                )
+                return max(0, int(val or 0))
+    except Exception:
+        return 0
+    return 0
+
+
+async def _collect_database_storage(app_context: AppContext) -> DatabaseStorageInfo:
+    db = getattr(app_context, "db", None)
+    dialect = await _detect_dialect(app_context)
     is_sqlite = dialect == "sqlite"
-    db_path = _sqlite_db_path(app_context)
-    db_bytes, wal_bytes, shm_bytes = await run_in_thread(_sqlite_file_sizes, db_path)
+    if is_sqlite:
+        db_path = _sqlite_db_path(app_context)
+        db_bytes, wal_bytes, shm_bytes = await run_in_thread(
+            _sqlite_file_sizes, db_path
+        )
+    else:
+        db_bytes = await _query_external_db_size(app_context, dialect)
+        wal_bytes = 0
+        shm_bytes = 0
 
     tables: list[DatabaseTableStats] = []
     if db is not None:
@@ -545,8 +594,14 @@ async def maintain_database_storage(
         )
 
     db = app_context.db
-    db_path = _sqlite_db_path(app_context)
-    before_total = sum(await run_in_thread(_sqlite_file_sizes, db_path))
+    dialect = await _detect_dialect(app_context)
+    is_sqlite = dialect == "sqlite"
+    db_path = _sqlite_db_path(app_context) if is_sqlite else None
+    before_total = (
+        sum(await run_in_thread(_sqlite_file_sizes, db_path))
+        if is_sqlite
+        else await _query_external_db_size(app_context, dialect)
+    )
 
     now_dt = datetime.now(timezone.utc)
     cutoff_dt = now_dt - timedelta(days=request.older_than_days)
@@ -665,19 +720,47 @@ async def maintain_database_storage(
 
     vacuumed = False
     engine = db.engine
-    if (
-        request.vacuum
-        and not request.dry_run
-        and db_path is not None
-        and engine is not None
-    ):
-        async with engine.connect() as conn:
-            autocommit_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
-            await autocommit_conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
-            await autocommit_conn.execute(text("VACUUM"))
-        vacuumed = True
+    if request.vacuum and not request.dry_run and engine is not None:
+        if is_sqlite and db_path is not None:
+            async with engine.connect() as conn:
+                autocommit_conn = await conn.execution_options(
+                    isolation_level="AUTOCOMMIT"
+                )
+                await autocommit_conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                await autocommit_conn.execute(text("VACUUM"))
+            vacuumed = True
+        elif dialect == "postgresql":
+            async with engine.connect() as conn:
+                autocommit_conn = await conn.execution_options(
+                    isolation_level="AUTOCOMMIT"
+                )
+                await autocommit_conn.execute(text("VACUUM ANALYZE"))
+            vacuumed = True
+        elif dialect in ("mysql", "mariadb"):
+            allowed_tables = (
+                "audit_logs",
+                "diagnostic_history",
+                "execution_groups",
+                "target_executions",
+                "login_sessions",
+                "auth_security_events",
+            )
+            targets = [tbl for tbl in allowed_tables if tbl in rows_affected] or list(
+                allowed_tables
+            )
+            async with engine.connect() as conn:
+                autocommit_conn = await conn.execution_options(
+                    isolation_level="AUTOCOMMIT"
+                )
+                for tbl in targets:
+                    await autocommit_conn.execute(text(f"OPTIMIZE TABLE `{tbl}`"))
+            vacuumed = True
 
-    after_total = sum(await run_in_thread(_sqlite_file_sizes, db_path))
+    after_total = (
+        sum(await run_in_thread(_sqlite_file_sizes, db_path))
+        if is_sqlite
+        else await _query_external_db_size(app_context, dialect)
+    )
     reclaimed = max(0, before_total - after_total) if not request.dry_run else 0
     total_rows = sum(rows_affected.values())
 
