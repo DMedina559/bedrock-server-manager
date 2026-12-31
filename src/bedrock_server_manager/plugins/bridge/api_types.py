@@ -75,6 +75,8 @@ from bedrock_server_manager.models import (
     GetExecutionGroupRequest,
     GetGlobalSettingRequest,
     GetGlobalSettingResponse,
+    GetPacketLimitConfigRequest,
+    GetPacketLimitConfigResponse,
     GetPermissionsRequest,
     GetPermissionsResponse,
     GetPlayerCustomValueRequest,
@@ -158,6 +160,8 @@ from bedrock_server_manager.models import (
     RecoveryReportResponse,
     ReloadGlobalSettingsRequest,
     ReloadGlobalSettingsResponse,
+    ReloadPacketLimitConfigRequest,
+    ReloadPacketLimitConfigResponse,
     ReloadPluginsRequest,
     ReloadPluginsResponse,
     ReloadSinglePluginRequest,
@@ -197,6 +201,8 @@ from bedrock_server_manager.models import (
     SetCustomGlobalSettingResponse,
     SetGlobalSettingRequest,
     SetGlobalSettingResponse,
+    SetPacketLimitConfigRequest,
+    SetPacketLimitConfigResponse,
     SetPermissionsRequest,
     SetPermissionsResponse,
     SetPlayerCustomValueRequest,
@@ -593,6 +599,10 @@ class PluginsAPI(Protocol):
 
 
 class PropertiesAPI(Protocol):
+    async def get_packet_limit_config(
+        self, request: GetPacketLimitConfigRequest | Mapping[str, object]
+    ) -> GetPacketLimitConfigResponse: ...
+
     async def get_properties(
         self, request: GetPropertiesRequest | Mapping[str, object]
     ) -> GetPropertiesResponse: ...
@@ -600,6 +610,14 @@ class PropertiesAPI(Protocol):
     async def get_raw_properties(
         self, request: GetRawPropertiesRequest | Mapping[str, object]
     ) -> GetRawPropertiesResponse: ...
+
+    async def reload_packet_limit_config(
+        self, request: ReloadPacketLimitConfigRequest | Mapping[str, object]
+    ) -> ReloadPacketLimitConfigResponse: ...
+
+    async def set_packet_limit_config(
+        self, request: SetPacketLimitConfigRequest | Mapping[str, object]
+    ) -> SetPacketLimitConfigResponse: ...
 
     async def set_properties(
         self, request: SetPropertiesRequest | Mapping[str, object]
@@ -983,8 +1001,11 @@ API_METHODS: dict[str, dict[str, str]] = {
         "update_plugin_settings": "update_plugin_settings",
     },
     "properties": {
+        "get_packet_limit_config": "get_packet_limit_config",
         "get_properties": "get_properties",
         "get_raw_properties": "get_raw_properties",
+        "reload_packet_limit_config": "reload_packet_limit_config",
+        "set_packet_limit_config": "set_packet_limit_config",
         "set_properties": "set_properties",
         "validate_property_value": "validate_property_value",
     },

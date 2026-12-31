@@ -6,6 +6,37 @@
 This list contains all functions available to plugins via the `self.api` object.
 For an updated list of available APIs, please download and run the [api_docs_generator](https://github.com/DMedina559/bedrock-server-manager/blob/main/plugins/api_docs_generator.py) plugin.
 
+## `properties.get_packet_limit_config`
+```python
+await self.api.properties.get_packet_limit_config(request: bedrock_server_manager.models.properties.GetPacketLimitConfigRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return the parsed and raw ``packetlimitconfig.json`` for a server.
+
+- **Required Permission:** `properties:read`
+
+- **Returns:** `GetPacketLimitConfigResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetPacketLimitConfigRequest
+request = GetPacketLimitConfigRequest(server_name='example')
+result = await self.api.properties.get_packet_limit_config(request)
+```
+- **Request schema:** [GetPacketLimitConfigRequest](models.md#getpacketlimitconfigrequest)
+- **Response schema:** [GetPacketLimitConfigResponse](models.md#getpacketlimitconfigresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.properties.GetPacketLimitConfigRequest` | `REQUIRED` |
+
+---
+
+
 ## `properties.get_properties`
 ```python
 await self.api.properties.get_properties(request: bedrock_server_manager.models.properties.GetPropertiesRequest)
@@ -64,6 +95,68 @@ result = await self.api.properties.get_raw_properties(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.properties.GetRawPropertiesRequest` | `REQUIRED` |
+
+---
+
+
+## `properties.reload_packet_limit_config`
+```python
+await self.api.properties.reload_packet_limit_config(request: bedrock_server_manager.models.properties.ReloadPacketLimitConfigRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Trigger ``reloadpacketlimitconfig`` on a running Bedrock server.
+
+- **Required Permission:** `properties:manage`
+
+- **Returns:** `ReloadPacketLimitConfigResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import ReloadPacketLimitConfigRequest
+request = ReloadPacketLimitConfigRequest(server_name='example')
+result = await self.api.properties.reload_packet_limit_config(request)
+```
+- **Request schema:** [ReloadPacketLimitConfigRequest](models.md#reloadpacketlimitconfigrequest)
+- **Response schema:** [ReloadPacketLimitConfigResponse](models.md#reloadpacketlimitconfigresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.properties.ReloadPacketLimitConfigRequest` | `REQUIRED` |
+
+---
+
+
+## `properties.set_packet_limit_config`
+```python
+await self.api.properties.set_packet_limit_config(request: bedrock_server_manager.models.properties.SetPacketLimitConfigRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Validate and update ``packetlimitconfig.json`` for a server.
+
+- **Required Permission:** `properties:manage`
+
+- **Returns:** `SetPacketLimitConfigResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import SetPacketLimitConfigRequest
+request = SetPacketLimitConfigRequest(server_name='example', config=...)
+result = await self.api.properties.set_packet_limit_config(request)
+```
+- **Request schema:** [SetPacketLimitConfigRequest](models.md#setpacketlimitconfigrequest)
+- **Response schema:** [SetPacketLimitConfigResponse](models.md#setpacketlimitconfigresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.properties.SetPacketLimitConfigRequest` | `REQUIRED` |
 
 ---
 
