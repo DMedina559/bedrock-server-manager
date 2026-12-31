@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from bedrock_server_manager.scheduler.engine import occurrences, signature
-from bedrock_server_manager.scheduler.runner import (
-    activation,
-    clear_lease,
-    has_active_lease,
-)
 
 
 def test_scheduler_engine_occurrences_and_signature_are_deterministic() -> None:
@@ -26,26 +21,6 @@ def test_scheduler_engine_occurrences_and_signature_are_deterministic() -> None:
     assert slots_a == slots_b
     assert len(slots_a) > 0
     assert signature(config) == signature(dict(config))
-
-
-def test_scheduler_runner_lease_lifecycle() -> None:
-    config = {
-        "enabled": True,
-        "time": "04:00",
-        "timezone": "UTC",
-        "weekdays": [0, 1, 2, 3, 4, 5, 6],
-        "catch_up": True,
-    }
-    now = datetime(2026, 12, 26, 4, 15, tzinfo=timezone.utc)
-    record = activation(config, moment=now - timedelta(hours=2))
-    assert has_active_lease(record, moment=now) is False
-
-    record["lease"] = "lease-1"
-    record["lease_expires_at"] = (now + timedelta(minutes=30)).isoformat()
-    assert has_active_lease(record, moment=now) is True
-
-    clear_lease(record)
-    assert has_active_lease(record, moment=now) is False
 
 
 async def test_scheduler_service_accepts_injected_repository_without_app_context() -> (

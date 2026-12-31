@@ -161,3 +161,33 @@ async def test_content_routes_enforce_permissions(
         assert (
             await client.get("/api/v1/content/worlds/u.mcworld/download")
         ).status_code == 401
+
+
+async def test_core_content_upload_download_and_delete(admin_auth_client, app_context):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("levelname.txt", "TestWorld")
+    payload = buf.getvalue()
+
+    upload_res = await admin_auth_client.post(
+        "/api/v1/content/upload",
+        files={"file": ("my_world.mcworld", payload, "application/zip")},
+    )
+    assert upload_res.status_code == 200, upload_res.text
+    assert upload_res.json()["category"] == "worlds"
+    assert upload_res.json()["filename"] == "my_world.mcworld"
+
+    dl_res = await admin_auth_client.get(
+        "/api/v1/content/worlds/my_world.mcworld/download"
+    )
+    assert dl_res.status_code == 200
+    assert dl_res.content == payload
+
+    del_res = await admin_auth_client.delete("/api/v1/content/worlds/my_world.mcworld")
+    assert del_res.status_code == 200
+    assert (
+        await admin_auth_client.get("/api/v1/content/worlds/my_world.mcworld/download")
+    ).status_code == 404

@@ -243,34 +243,6 @@ async def test_delayed_metrics_cannot_resurrect_exited_run(
     assert not server._runtime_state.get_server_runtime(server.server_name).running
 
 
-async def test_plugin_log_wait_is_cancelled_when_owner_deactivates(
-    real_bedrock_server, app_context
-):
-    from bedrock_server_manager.api.server import wait_for_server_log
-    from bedrock_server_manager.models import WaitForServerLogRequest
-
-    server = real_bedrock_server
-    await server.start()
-    owner = "plugin:output-wait-test"
-    app_context.events.activate_owner(owner)
-    task = asyncio.create_task(
-        wait_for_server_log(
-            WaitForServerLogRequest(
-                server_name=server.server_name, text="never emitted", timeout=10
-            ),
-            app_context=app_context,
-            plugin_name="output-wait-test",
-        )
-    )
-    async with asyncio.timeout(5):
-        while not server.process.run._waiters:
-            await asyncio.sleep(0)
-    app_context.events.deactivate_owner(owner)
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert not server.process.run._waiters
-
-
 async def test_stop_escalation_keeps_reader_alive_and_finishes_cleanup(
     real_bedrock_server, dummy_server_args, tmp_path
 ):

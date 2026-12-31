@@ -1,5 +1,9 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from click.testing import CliRunner
+
+from bedrock_server_manager.cli import web as web_cli
 from bedrock_server_manager.cli.web import web
 from bedrock_server_manager.error import BSMError
 from bedrock_server_manager.web.hosting.process import WebProcessPaths
@@ -426,3 +430,60 @@ async def test_restart_local_posts_restart_token_and_awaits_new_instance(
 
     msg = await restart_local(str(tmp_path), timeout=5.0)
     assert "restarted gracefully" in msg
+
+
+def test_cli_web_start_reload_flag_validation_and_forwarding(tmp_path, monkeypatch):
+    runner = CliRunner()
+    watch_dir = tmp_path / "src"
+    watch_dir.mkdir()
+    captured: dict[str, object] = {}
+
+    def fake_run_web_server(context, **kwargs):
+        captured["context"] = context
+        captured["kwargs"] = kwargs
+
+    monkeypatch.setattr(web_cli, "run_web_server", fake_run_web_server)
+    obj = {"app_context": SimpleNamespace(config_dir=str(tmp_path))}
+
+    # Detached + --reload must be rejected.
+    res = runner.invoke(
+        web_cli.web, ["start", "--mode", "detached", "--reload"], obj=obj
+    )
+    assert res.exit_code != 0
+    assert "direct foreground mode" in res.output
+
+    # --reload-dir without --reload must be rejected.
+    res = runner.invoke(web_cli.web, ["start", "--reload-dir", str(watch_dir)], obj=obj)
+    assert res.exit_code != 0
+    assert "require --reload" in res.output
+
+    # --debug alone stays decoupled from --reload.
+    res = runner.invoke(web_cli.web, ["start", "--debug"], obj=obj)
+    assert res.exit_code == 0, res.output
+    assert captured["kwargs"]["debug"] is True
+    assert captured["kwargs"]["reload"] is False
+
+    # --reload forwards all reload flags cleanly.
+    res = runner.invoke(
+        web_cli.web,
+        [
+            "start",
+            "--reload",
+            "--reload-dir",
+            str(watch_dir),
+            "--reload-include",
+            "*.py",
+            "--reload-exclude",
+            "*.bak",
+            "--reload-delay",
+            "0.5",
+        ],
+        obj=obj,
+    )
+    assert res.exit_code == 0, res.output
+    assert captured["kwargs"]["debug"] is False
+    assert captured["kwargs"]["reload"] is True
+    assert captured["kwargs"]["reload_dirs"] == [str(watch_dir.resolve())]
+    assert captured["kwargs"]["reload_includes"] == ["*.py"]
+    assert captured["kwargs"]["reload_excludes"] == ["*.bak"]
+    assert captured["kwargs"]["reload_delay"] == 0.5

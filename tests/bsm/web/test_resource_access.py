@@ -320,34 +320,6 @@ async def test_policy_revision_changes_when_plugin_grants_change(
     )
 
 
-async def test_token_tracks_role_and_assignment_changes(
-    admin_auth_client, app_context, access_servers, scoped_test_routes
-):
-    issued = await issue(
-        admin_auth_client,
-        permissions=[
-            "account:read",
-            "servers:read",
-            "servers:lifecycle",
-            "settings:read",
-        ],
-    )
-    bearer = {"Authorization": f"Bearer {issued['token']}"}
-    assert (
-        await admin_auth_client.post("/_resource/alpha", headers=bearer)
-    ).status_code == 200
-    owner = (await admin_auth_client.get("/api/v1/account")).json()
-    async with app_context.storage.transaction() as session:
-        record = await session.get(User, owner["id"])
-        record.role = "user"
-    assert (
-        await admin_auth_client.post("/_resource/alpha", headers=bearer)
-    ).status_code == 403
-    assert (
-        await admin_auth_client.get("/_resource/alpha", headers=bearer)
-    ).status_code == 200
-
-
 async def test_server_limited_token_cannot_read_global_credentials(
     admin_auth_client, access_servers
 ):

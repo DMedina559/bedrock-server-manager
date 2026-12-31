@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from bedrock_server_manager.api.server import (
     delete_server_data,
@@ -21,7 +22,10 @@ from bedrock_server_manager.error import BlockedCommandError, ServerRunningError
 from bedrock_server_manager.models import (
     DeleteServerDataRequest,
     GetAllServerSettingsRequest,
+    GetBedrockProcessInfoRequest,
+    GetServerRunningStatusRequest,
     GetServerSettingRequest,
+    InstallNewServerRequest,
     RestartServerRequest,
     SendCommandRequest,
     SetServerCustomValueRequest,
@@ -230,3 +234,56 @@ async def test_summary_flags_unmanaged_running_process(
     assert summary.summary.command_available is False
     assert summary.summary.unmanaged is True
     assert summary.summary.players_available is False
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        DeleteServerDataRequest,
+        GetBedrockProcessInfoRequest,
+        GetServerRunningStatusRequest,
+        InstallNewServerRequest,
+        StartServerRequest,
+        StopServerRequest,
+    ],
+    ids=lambda model: model.__name__,
+)
+def test_server_requests_reject_empty_name(model):
+    with pytest.raises(ValidationError):
+        model(server_name="")
+
+
+@pytest.mark.parametrize(
+    "name", ["../outside", "invalid name"], ids=["traversal", "spaces"]
+)
+def test_install_rejects_invalid_server_names(name):
+    with pytest.raises(ValidationError):
+        InstallNewServerRequest(server_name=name)
+
+
+async def test_plugin_log_wait_is_cancelled_when_owner_deactivates(
+    real_bedrock_server, app_context
+):
+    from bedrock_server_manager.api.server import wait_for_server_log
+    from bedrock_server_manager.models import WaitForServerLogRequest
+
+    server = real_bedrock_server
+    await server.start()
+    owner = "plugin:output-wait-test"
+    app_context.events.activate_owner(owner)
+    task = asyncio.create_task(
+        wait_for_server_log(
+            WaitForServerLogRequest(
+                server_name=server.server_name, text="never emitted", timeout=10
+            ),
+            app_context=app_context,
+            plugin_name="output-wait-test",
+        )
+    )
+    async with asyncio.timeout(5):
+        while not server.process.run._waiters:
+            await asyncio.sleep(0)
+    app_context.events.deactivate_owner(owner)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not server.process.run._waiters

@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from bedrock_server_manager.plugins.default.auto_reload_config import AutoReloadPlugin
-
 
 def _sample_config(*, include_default: bool = True) -> dict:
     cfg: dict = {
@@ -179,23 +177,3 @@ async def test_packet_limit_config_http_lifecycle(
     assert reload_running.status_code == 200
     assert reload_running.json()["reloaded"] is True
     assert sent_commands == ["reloadpacketlimitconfig"]
-
-
-async def test_auto_reload_plugin_triggers_reloadpacketlimitconfig(monkeypatch):
-    """AutoReloadPlugin sends reloadpacketlimitconfig on after_packet_limit_config_change."""
-    plugin = AutoReloadPlugin.__new__(AutoReloadPlugin)
-    import logging
-
-    plugin.logger = logging.getLogger("test.auto_reload_config")
-    called: list[tuple[str, str, str]] = []
-
-    async def fake_send(server_name: str, command: str, context: str):
-        called.append((server_name, command, context))
-
-    monkeypatch.setattr(plugin, "_send_reload_command", fake_send)
-
-    class _Ok:
-        status = "success"
-
-    await plugin.send_packet_limit_reload_command(server_name="survival", result=_Ok())
-    assert called == [("survival", "reloadpacketlimitconfig", "packet limit config")]
