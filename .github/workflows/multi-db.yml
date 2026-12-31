@@ -69,8 +69,11 @@ jobs:
           python -m pytest
           tests/subsystems/db/test_models.py
           tests/subsystems/db/test_repositories.py
+          tests/subsystems/db/test_backup.py
+          tests/subsystems/db/test_storage.py
           tests/subsystems/db/test_db_concurrency_faults.py
           tests/subsystems/state/test_state.py
+          tests/subsystems/state/test_state_validation.py
           --confcutdir=tests/subsystems -v
 
   mariadb:
@@ -116,6 +119,9 @@ jobs:
           python -m pytest
           tests/subsystems/db/test_models.py
           tests/subsystems/db/test_repositories.py
+          tests/subsystems/db/test_backup.py
+          tests/subsystems/db/test_storage.py
           tests/subsystems/db/test_db_concurrency_faults.py
           tests/subsystems/state/test_state.py
+          tests/subsystems/state/test_state_validation.py
           --confcutdir=tests/subsystems -v
