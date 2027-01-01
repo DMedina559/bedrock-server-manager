@@ -22,6 +22,7 @@ from ...error import (
     ExtractError,
     FileOperationError,
     MissingArgumentError,
+    ServerRunningError,
 )
 from ...filesystem.operations import (
     atomic_world_archive,
@@ -337,6 +338,10 @@ class ServerWorlds:
         Extraction failure preserves the existing world.
         """
         async with self.server.operation_lock:
+            if await self.server.is_running():
+                raise ServerRunningError(
+                    f"Cannot import world for server '{self.server.server_name}' while the server is running. Stop the server first."
+                )
             if (
                 not isinstance(mcworld_backup_file_path, str)
                 or not mcworld_backup_file_path
