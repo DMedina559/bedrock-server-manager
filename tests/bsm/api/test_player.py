@@ -180,7 +180,7 @@ async def test_player_api_manual_pending_reconciliation_and_log_scan(
     with pytest.raises(OperationConflictError):
         await update_player(
             UpdatePlayerRequest(
-                player_id=target_id, name="steve", xuid="2535412345678901"
+                player_id=target_id, name="renamed", xuid="2535412345678901"
             ),
             app_context=app_context,
         )
@@ -197,7 +197,9 @@ async def test_player_api_manual_pending_reconciliation_and_log_scan(
 
     # Batch add with conflicting gamertag reports conflict in failed instead of crashing
     conflict_batch = await add_players_manually(
-        AddPlayersManuallyRequest(players=[PlayerPayload(name="Steve", xuid="777777")]),
+        AddPlayersManuallyRequest(
+            players=[PlayerPayload(name="Renamed", xuid="777777")]
+        ),
         app_context=app_context,
     )
     assert conflict_batch.status == "failed"
