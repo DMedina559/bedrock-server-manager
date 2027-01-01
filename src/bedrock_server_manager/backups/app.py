@@ -875,21 +875,13 @@ def restore_app_backup(
                 )
             shared_plugins_dir = Path(config_dir) / "plugins"
             if shared_plugins_dir.is_dir() and any(shared_plugins_dir.iterdir()):
-                if (
-                    "data" in restore_components
-                    and "plugins" not in restore_components
-                    and archive_has_plugin_data
-                ):
+                if "data" in restore_components and "plugins" not in restore_components:
                     raise ApplicationBackupError(
                         "Cannot restore plugin data into a shared config/data directory that "
                         "already contains entries under 'plugins/'. Specify separate config_dir "
                         "and data_dir paths to avoid overwriting installed plugins."
                     )
-                if (
-                    "plugins" in restore_components
-                    and "data" not in restore_components
-                    and archive_has_plugin_code
-                ):
+                if "plugins" in restore_components and "data" not in restore_components:
                     raise ApplicationBackupError(
                         "Cannot restore plugin code into a shared config/data directory that "
                         "already contains entries under 'plugins/'. Specify separate config_dir "

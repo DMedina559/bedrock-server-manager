@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional, cast
 
 import sqlalchemy as sa
-from sqlalchemy import Connection, delete, inspect, select, text
+from sqlalchemy import Connection, delete, inspect, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from . import models
@@ -262,18 +262,25 @@ async def restore_database(
 
     async with db.session_manager() as session:
         # 0. Guard against FK cascade deletion of live rows in omitted child tables.
-        for parent_model, child_model in omitted_dependents:
-            try:
-                has_rows = (
-                    await session.execute(select(child_model).limit(1))
-                ).first() is not None
-            except Exception:
-                has_rows = False
-            if has_rows:
-                raise ValueError(
-                    f"Cannot restore '{parent_model.__name__}' without dependent table "
-                    f"'{child_model.__name__}', which contains existing records."
+        if omitted_dependents:
+            existing_tables = set(
+                await session.run_sync(
+                    lambda sync_sess: inspect(sync_sess.connection()).get_table_names()
                 )
+            )
+            for parent_model, child_model in omitted_dependents:
+                if child_model.__tablename__ not in existing_tables:
+                    continue
+                has_rows = (
+                    await session.execute(
+                        select(literal(1)).select_from(child_model.__table__).limit(1)
+                    )
+                ).first() is not None
+                if has_rows:
+                    raise ValueError(
+                        f"Cannot restore '{parent_model.__name__}' without dependent table "
+                        f"'{child_model.__name__}', which contains existing records."
+                    )
 
         # 1. Delete existing data for included tables only (reverse order to respect foreign keys)
         for model in reversed(models_to_replace):

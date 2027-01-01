@@ -83,6 +83,18 @@ async def test_restore_database_rejects_unrelated_or_malformed_json_without_wipi
         )
         await session.commit()
 
+    # Even with a malformed timestamp in server_bans, the lightweight SELECT 1 check
+    # must detect the row and refuse to cascade-delete it.
+    from sqlalchemy import text
+
+    async with app_context.db.session_manager() as session:
+        await session.execute(
+            text(
+                "UPDATE server_bans SET banned_at = 'not-a-timestamp' WHERE player_name = 'Griefer'"
+            )
+        )
+        await session.commit()
+
     with pytest.raises(ValueError, match="dependent table 'ServerBan'"):
         await restore_database(
             app_context.db,
@@ -94,9 +106,10 @@ async def test_restore_database_rejects_unrelated_or_malformed_json_without_wipi
     async with app_context.db.session_manager() as session:
         rows = (await session.execute(User.__table__.select())).all()
         assert any(r.username == "keep_me" for r in rows)
-        bans = (await session.execute(ServerBan.__table__.select())).all()
-        assert len(bans) == 1
-        assert bans[0].player_name == "Griefer"
+        ban_count = (
+            await session.execute(text("SELECT COUNT(*) FROM server_bans"))
+        ).scalar_one()
+        assert ban_count == 1
 
 
 async def test_plugin_replacement_preserves_original_on_move_and_rollback_failures(
@@ -528,6 +541,33 @@ def test_app_backup_preserves_nested_plugin_data_and_rejects_shared_root_collisi
             offline_checker=lambda *a, **kw: (True, None),
         )
     assert installed_py.read_text(encoding="utf-8") == "# keep\n"
+
+    # 4. Empty plugins-only backup into a shared root with existing plugin data fails closed
+    empty_data_dir = tmp_path / "empty_data"
+    empty_data_dir.mkdir()
+    empty_plugins_archive, _ = create_app_backup(
+        config_dir=str(cfg_dir),
+        data_dir=str(empty_data_dir),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        output_path=backup_dir / "empty_plugins.bsmappbackup",
+        components={"plugins"},
+        encrypt=False,
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+    shared_with_data = tmp_path / "shared_existing_data"
+    (shared_with_data / "plugins" / "example").mkdir(parents=True)
+    plugin_settings = shared_with_data / "plugins" / "example" / "state.json"
+    plugin_settings.write_text('{"keep": 1}', encoding="utf-8")
+    with pytest.raises(ApplicationBackupError, match="shared config/data"):
+        restore_app_backup(
+            archive_path=empty_plugins_archive,
+            config_dir=str(shared_with_data),
+            data_dir=str(shared_with_data),
+            db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+            components={"plugins"},
+            offline_checker=lambda *a, **kw: (True, None),
+        )
+    assert plugin_settings.read_text(encoding="utf-8") == '{"keep": 1}'
 
 
 def test_encrypted_catalog_manifest_and_mixed_timestamps_in_list_app_backups(
