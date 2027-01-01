@@ -15,13 +15,38 @@ from ..kernel.models import DestinationCleanupPlan
 from ..kernel.protocols import get_default_schedule_status_provider
 
 
-def utcnow():
+def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def parsed_time(value):
+def parsed_time(value: str) -> datetime:
     stamp = datetime.fromisoformat(value)
-    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc)
+    return (
+        stamp.astimezone(timezone.utc)
+        if stamp.tzinfo is not None
+        else stamp.replace(tzinfo=timezone.utc)
+    )
+
+
+def timestamp_sort_key(value: str | None) -> datetime:
+    """Parse an optional ISO timestamp to UTC for offset-safe ordering."""
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        return parsed_time(value)
+    except (ValueError, TypeError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def is_protected_until(value: str | None, reference: datetime | None = None) -> bool:
+    """Return True when an ISO-8601 protection timestamp is strictly in the future."""
+    if not value:
+        return False
+    try:
+        cutoff = parsed_time(value)
+    except (ValueError, TypeError):
+        return False
+    return cutoff > (reference if reference is not None else utcnow())
 
 
 def destination_root(backups, name):
@@ -118,7 +143,7 @@ def readiness(backups, summaries, value, known):
         and item.verification.status == "verified"
         and (not item.encrypted or item.key_id in known)
     ]
-    usable.sort(key=lambda item: item.created_at or "", reverse=True)
+    usable.sort(key=lambda item: timestamp_sort_key(item.created_at), reverse=True)
     best = usable[0] if usable else None
     reasons = []
     if best is None:
@@ -175,9 +200,11 @@ def readiness(backups, summaries, value, known):
 
     schedule_status = get_default_schedule_status_provider()
     sched = schedule_status(backups, value) if schedule_status is not None else None
-    if (sched and sched.get("last_status") in ("failed", "skipped")) or value.get(
-        "schedule", {}
-    ).get("status") in ("failed", "skipped"):
+    recorded_schedule = value.get("schedule") or {}
+    if (sched and sched.get("last_status") in ("failed", "skipped")) or (
+        isinstance(recorded_schedule, dict)
+        and recorded_schedule.get("status") in ("failed", "skipped")
+    ):
         reasons.append("A scheduled backup failed or was missed.")
     drill = value.get("drill")
     if drill and drill.get("status") == "passed":
@@ -288,14 +315,20 @@ async def _maintain_assurance(backups: Any):
                         ).model_dump(),
                     )
     hours = backups.server.settings.get("backups.recovery_drill_interval_hours", 0)
-    previous = value.get("drill", {}).get("checked_at")
+    drill_record = value.get("drill")
+    previous = (
+        drill_record.get("checked_at") if isinstance(drill_record, dict) else None
+    )
+    previous_dt: datetime | None = None
+    if isinstance(previous, str) and previous:
+        try:
+            previous_dt = parsed_time(previous)
+        except ValueError:
+            previous_dt = None
     if (
         not hours
         or not health.recovery_backup_id
-        or (
-            previous
-            and utcnow() - datetime.fromisoformat(previous) < timedelta(hours=hours)
-        )
+        or (previous_dt is not None and utcnow() - previous_dt < timedelta(hours=hours))
     ):
         return False
     if backups.server.operation_lock.waiting:
@@ -321,6 +354,7 @@ def cleanup_preview(backups, name, *, bound=None):
         else {}
     )
     candidates = []
+    moment = utcnow()
     for identifier, record in records.items():
         if Path(safe_name(identifier)).name != identifier:
             raise BackupRestoreError("Invalid external archive name.")
@@ -334,12 +368,14 @@ def cleanup_preview(backups, name, *, bound=None):
         ):
             raise BackupRestoreError("An external copy changed; cleanup is blocked.")
         local = value["archives"].get(identifier, record)
-        protected = (
-            local.get("pinned", False)
-            or (local.get("protected_until") or "") > utcnow().isoformat()
+        protected = local.get("pinned", False) or is_protected_until(
+            local.get("protected_until"), moment
         )
         candidates.append((identifier, record, protected))
-    candidates.sort(key=lambda item: item[1].get("created_at", ""), reverse=True)
+    candidates.sort(
+        key=lambda item: timestamp_sort_key(item[1].get("created_at")),
+        reverse=True,
+    )
     keep = {item[0] for item in candidates if item[2]}
     count, budget = config.get("keep_count", 0), config.get("storage_budget_bytes", 0)
     keep.update(item[0] for item in candidates[:count] if count)

@@ -17,10 +17,12 @@ from ..kernel.protocols import get_default_schedule_status_provider
 from ..kernel.selection import server_entries
 from .assurance import (
     copy_current,
+    is_protected_until,
     maintain_assurance,
     parsed_time,
     readiness,
     remember_copy,
+    timestamp_sort_key,
 )
 
 if TYPE_CHECKING:
@@ -293,8 +295,8 @@ class ManagedBackups:
             path = await run_in_thread(self.resolve_backup, identifier)
             value = await run_in_thread(self.catalog.load)
             record = value["archives"].get(path.name, {})
-            if record.get("pinned") or (
-                record.get("protected_until") and record["protected_until"] > now()
+            if record.get("pinned") or is_protected_until(
+                record.get("protected_until")
             ):
                 raise BackupRestoreError(
                     "Unpin this backup and wait for its safety protection to expire before deleting it."
@@ -490,6 +492,13 @@ class ManagedBackups:
 
         schedule_status = get_default_schedule_status_provider()
         assurance = await run_in_thread(readiness, self, summaries, value, known)
+        created_stamps = [e["created_at"] for e in entries if e.get("created_at")]
+        verified_stamps = [
+            e["verification"]["verified_at"]
+            for e in entries
+            if e.get("verification", {}).get("status") == "verified"
+            and e.get("verification", {}).get("verified_at")
+        ]
         return BackupHealth(
             **assurance,
             schedule=(
@@ -497,17 +506,14 @@ class ManagedBackups:
             ),
             count=len(summaries),
             total_bytes=sum(item.size for item in summaries),
-            last_success_at=max((e.get("created_at", "") for e in entries), default="")
-            or None,
-            last_verified_at=max(
-                (
-                    e.get("verification", {}).get("verified_at", "")
-                    for e in entries
-                    if e.get("verification", {}).get("status") == "verified"
-                ),
-                default="",
-            )
-            or None,
+            last_success_at=(
+                max(created_stamps, key=timestamp_sort_key) if created_stamps else None
+            ),
+            last_verified_at=(
+                max(verified_stamps, key=timestamp_sort_key)
+                if verified_stamps
+                else None
+            ),
             last_failure_at=value.get("last_failure_at"),
             last_error=value.get("last_error"),
             unverified_count=sum(
@@ -615,19 +621,21 @@ class ManagedBackups:
             metadata = value["archives"]
             ordered = sorted(
                 files,
-                key=lambda i: metadata.get(i.filename, {}).get("created_at")
-                or i.filename,
+                key=lambda i: (
+                    timestamp_sort_key(metadata.get(i.filename, {}).get("created_at")),
+                    i.filename,
+                ),
                 reverse=True,
             )
             retained = {i.filename for i in ordered[:count]}
             retained.update(
                 i.filename for i in ordered if i.verification.status == "failed"
             )
-            current = now()
+            moment = datetime.now(timezone.utc)
             retained.update(
                 i.filename
                 for i in ordered
-                if i.pinned or (i.protected_until and i.protected_until > current)
+                if i.pinned or is_protected_until(i.protected_until, moment)
             )
             for kind, setting in (
                 ("day", "keep_daily"),
@@ -640,7 +648,7 @@ class ManagedBackups:
                     stamp = metadata.get(item.filename, {}).get("created_at")
                     if not stamp or len(buckets) >= limit:
                         continue
-                    date = datetime.fromisoformat(stamp)
+                    date = parsed_time(stamp)
                     bucket = date.strftime(
                         "%Y-%m-%d"
                         if kind == "day"
@@ -713,7 +721,7 @@ class ManagedBackups:
                 for i in ordered
                 if i.pinned
                 or i.verification.status == "failed"
-                or (i.protected_until and i.protected_until > current)
+                or is_protected_until(i.protected_until, moment)
             } | {usable}
             if budget:
                 total = sum(i.size for i in ordered if i.filename in retained)

@@ -191,7 +191,8 @@ class CaptureSpool:
             return reader.read(size)
 
     def offset(self, source: Path, expected_size: int | None = None) -> int | None:
-        entry = self.entries.get(source)
+        with self._lock:
+            entry = self.entries.get(source)
         if entry is None:
             return None
         size, modified, offset = entry

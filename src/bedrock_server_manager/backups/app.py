@@ -41,6 +41,7 @@ from ..db.database import Database
 from ..error import BSMError, ConfigurationError
 from ..foundation.concurrency import run_async
 from .kernel.archive import (
+    COMPRESSION_LEVELS,
     digest,
     header,
     publish_archive,
@@ -96,8 +97,28 @@ class AppBackupCatalog:
         self.path = directory / "catalog.json"
         self._lock_path = directory / ".catalog.lock"
 
+    def _ensure_safe_catalog_paths(self) -> None:
+        if self.directory.is_symlink():
+            raise ApplicationBackupError(
+                f"Application backup directory must not be a symbolic link: {self.directory}"
+            )
+        if self.path.is_symlink():
+            raise ApplicationBackupError(
+                f"Application backup catalog must not be a symbolic link: {self.path}"
+            )
+        if self._lock_path.is_symlink():
+            raise ApplicationBackupError(
+                f"Application backup catalog lock must not be a symbolic link: {self._lock_path}"
+            )
+
+    def _ensure_directory(self) -> None:
+        self._ensure_safe_catalog_paths()
+        if not self.directory.exists():
+            private_directory(self.directory)
+
     def load(self) -> dict[str, Any]:
-        if not self.path.is_file():
+        self._ensure_safe_catalog_paths()
+        if not self.path.exists() or not self.path.is_file():
             return {"archives": {}}
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
@@ -110,12 +131,12 @@ class AppBackupCatalog:
             return {"archives": {}}
 
     def save(self, data: dict[str, Any]) -> None:
-        self.directory.mkdir(parents=True, exist_ok=True)
+        self._ensure_directory()
         atomic_json(self.path, data)
 
     def record_backup(self, summary: AppBackupSummary) -> None:
         with _CATALOG_LOCK:
-            self.directory.mkdir(parents=True, exist_ok=True)
+            self._ensure_directory()
             with locked_credential_file(
                 self._lock_path, busy_message="Application backup catalog is busy."
             ):
@@ -132,7 +153,7 @@ class AppBackupCatalog:
         filename: str | None = None,
     ) -> None:
         with _CATALOG_LOCK:
-            self.directory.mkdir(parents=True, exist_ok=True)
+            self._ensure_directory()
             with locked_credential_file(
                 self._lock_path, busy_message="Application backup catalog is busy."
             ):
@@ -189,10 +210,6 @@ def assert_bsm_offline(
             "Application backup and restore operations require BSM to be stopped first.\n"
             "Please stop BSM using 'bsm web stop' (or stop the system service) and retry."
         )
-
-
-def _compute_sha256(path: Path) -> str:
-    return digest(path)
 
 
 def _sqlite_path_from_url(sync_url: str) -> Path | None:
@@ -305,6 +322,11 @@ def create_app_backup(
     """Create a complete, offline application backup archive with SecureTar encryption and component parity."""
     assert_bsm_offline(config_dir, data_dir, db_url, offline_checker=offline_checker)
 
+    if compression not in COMPRESSION_LEVELS:
+        raise ApplicationBackupError(
+            f"Unsupported backup compression mode: {compression!r}."
+        )
+
     if components is None:
         selected_components: set[AppComponent] = set(APP_COMPONENTS)
     else:
@@ -323,9 +345,17 @@ def create_app_backup(
 
     if output_path is None:
         target_dir = get_default_backups_dir(config_dir, data_dir)
-        target_dir.mkdir(parents=True, exist_ok=True)
+        if target_dir.is_symlink():
+            raise ApplicationBackupError(
+                f"Refusing to write backup through symbolic link: {target_dir}"
+            )
+        private_directory(target_dir)
         output_path = target_dir / f"bsm_app_backup_{timestamp_str}.bsmappbackup"
     else:
+        if output_path.parent.is_symlink():
+            raise ApplicationBackupError(
+                f"Refusing to write backup through symbolic link: {output_path.parent}"
+            )
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Resolve encryption credentials
@@ -436,7 +466,7 @@ def create_app_backup(
                 abs_path = Path(root) / file
                 rel_path = str(abs_path.relative_to(content_dir)).replace("\\", "/")
                 size = abs_path.stat().st_size
-                sha256 = _compute_sha256(abs_path)
+                sha256 = digest(abs_path)
 
                 # Determine component association from path prefix
                 comp: AppComponent = "config"
@@ -617,7 +647,7 @@ def drill_app_backup(
                     raise ApplicationBackupError(
                         f"Drill failed: missing file '{f_entry.path}'"
                     )
-                actual_hash = _compute_sha256(target)
+                actual_hash = digest(target)
                 if actual_hash != f_entry.sha256:
                     raise ApplicationBackupError(
                         f"Drill failed: hash mismatch on '{f_entry.path}'"
@@ -728,6 +758,13 @@ def restore_app_backup(
                 raise ApplicationBackupError(
                     f"Unknown restore component(s): {', '.join(invalid)}."
                 )
+            missing = sorted(
+                c for c in components if manifest.components.get(c) != "included"
+            )
+            if missing:
+                raise ApplicationBackupError(
+                    f"Requested component(s) not present in backup archive: {', '.join(missing)}."
+                )
             restore_components = set(components)
 
         # Check integrity of target files (deliberate staged-file readback verification)
@@ -739,7 +776,7 @@ def restore_app_backup(
                 raise ApplicationBackupError(
                     f"Integrity check failed: missing file '{f_entry.path}'."
                 )
-            if _compute_sha256(target_file) != f_entry.sha256:
+            if digest(target_file) != f_entry.sha256:
                 raise ApplicationBackupError(
                     f"Integrity check failed: checksum mismatch for '{f_entry.path}'."
                 )
@@ -763,51 +800,40 @@ def restore_app_backup(
                     f"Refusing to restore through symbolic link: {dst_data_root}"
                 )
 
+        same_cfg_and_data_root = Path(config_dir).resolve() == Path(data_dir).resolve()
+
         if "config" in restore_components:
+            dst_cfg = Path(config_dir)
             src_cfg = temp_dir / APP_PREFIXES["config"]
+            checked_cfg_names: set[str] = set()
             if src_cfg.is_dir():
-                dst_cfg = Path(config_dir)
                 for item in src_cfg.iterdir():
                     if item.name in excluded_from_cfg:
                         continue
+                    checked_cfg_names.add(item.name)
                     _reject_symlinks(dst_cfg / item.name)
+            if dst_cfg.is_dir():
+                for existing in dst_cfg.iterdir():
+                    if (
+                        existing.name in excluded_from_cfg
+                        or existing.name in checked_cfg_names
+                    ):
+                        continue
+                    _reject_symlinks(existing)
 
         if "credentials" in restore_components:
-            src_creds = temp_dir / APP_PREFIXES["credentials"]
-            if src_creds.is_dir():
-                dst_creds = Path(config_dir) / "credentials"
-                if dst_creds.is_symlink():
-                    raise ApplicationBackupError(
-                        f"Refusing to restore through symbolic link: {dst_creds}"
-                    )
-                for root, dirs, files in os.walk(src_creds, followlinks=False):
-                    rel_root = Path(root).relative_to(src_creds)
-                    target_dir = (
-                        dst_creds if rel_root == Path(".") else dst_creds / rel_root
-                    )
-                    if target_dir.is_symlink():
-                        raise ApplicationBackupError(
-                            f"Refusing to restore through symbolic link: {target_dir}"
-                        )
-                    for name in dirs + files:
-                        _reject_symlinks(target_dir / name)
+            _reject_symlinks(Path(config_dir) / "credentials")
 
         if "plugins" in restore_components:
-            src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
-            if src_plugins.is_dir():
-                dst_plugins = Path(data_dir) / "plugins"
-                if dst_plugins.is_symlink():
-                    raise ApplicationBackupError(
-                        f"Refusing to restore through symbolic link: {dst_plugins}"
-                    )
-                for item in src_plugins.iterdir():
-                    _reject_symlinks(dst_plugins / item.name)
+            _reject_symlinks(Path(data_dir) / "plugins")
 
         if "data" in restore_components:
-            if (temp_dir / APP_PREFIXES["plugins"]).is_dir():
+            if (
+                not same_cfg_and_data_root
+                or (temp_dir / APP_PREFIXES["plugins"]).is_dir()
+            ):
                 _reject_symlinks(Path(config_dir) / "plugins")
-            if (temp_dir / APP_PREFIXES["data"] / "themes").is_dir():
-                _reject_symlinks(Path(data_dir) / "themes")
+            _reject_symlinks(Path(data_dir) / "themes")
 
         target_db_path: Path | None = None
         database_instance: Database | None = None
@@ -817,17 +843,21 @@ def restore_app_backup(
                 database_instance = Database(db_url)
                 sync_url = database_instance._get_sync_db_url()
                 target_db_path = _sqlite_path_from_url(sync_url)
-                if (
+                if target_db_path is not None and (
                     (src_db_dir / "database.sqlite3").is_file()
-                    and target_db_path is not None
-                    and (
-                        target_db_path.is_symlink()
-                        or target_db_path.parent.is_symlink()
-                    )
+                    or (src_db_dir / "db_data.json").is_file()
                 ):
-                    raise ApplicationBackupError(
-                        f"Refusing to restore database through symbolic link: {target_db_path}"
-                    )
+                    for candidate in (
+                        target_db_path,
+                        Path(f"{target_db_path}-wal"),
+                        Path(f"{target_db_path}-shm"),
+                        Path(f"{target_db_path}-journal"),
+                        *target_db_path.parents,
+                    ):
+                        if candidate.is_symlink():
+                            raise ApplicationBackupError(
+                                f"Refusing to restore database through symbolic link: {candidate}"
+                            )
 
         token = uuid4().hex
         swaps: list[tuple[Path, Path | None]] = []
@@ -902,8 +932,8 @@ def restore_app_backup(
             # 1. Restore Config (clean replacement for non-excluded entries)
             if "config" in restore_components:
                 src_cfg = temp_dir / APP_PREFIXES["config"]
+                dst_cfg = Path(config_dir)
                 if src_cfg.is_dir():
-                    dst_cfg = Path(config_dir)
                     dst_cfg.mkdir(parents=True, exist_ok=True)
                     src_names = {
                         item.name
@@ -933,12 +963,21 @@ def restore_app_backup(
                         except BaseException:
                             _remove_path(staged)
                             raise
+                elif dst_cfg.is_dir():
+                    for existing in list(dst_cfg.iterdir()):
+                        if (
+                            existing.name in excluded_from_cfg
+                            or existing.name.endswith(f".{token}.bak")
+                            or existing.name.endswith(f".{token}.new")
+                        ):
+                            continue
+                        _retire_stale(existing)
 
             # 2. Restore Credentials (clean replacement)
             if "credentials" in restore_components:
                 src_creds = temp_dir / APP_PREFIXES["credentials"]
+                dst_creds = Path(config_dir) / "credentials"
                 if src_creds.is_dir():
-                    dst_creds = Path(config_dir) / "credentials"
                     staged_creds = _stage_tree_copy(
                         src_creds, Path(config_dir), "credentials", private=True
                     )
@@ -947,12 +986,14 @@ def restore_app_backup(
                     except BaseException:
                         _remove_path(staged_creds)
                         raise
+                else:
+                    _retire_stale(dst_creds)
 
             # 3. Restore Plugins (user-installed plugin modules -> data_dir/plugins)
             if "plugins" in restore_components:
                 src_plugins = temp_dir / APP_PREFIXES["data"] / "plugins"
+                dst_plugins = Path(data_dir) / "plugins"
                 if src_plugins.is_dir():
-                    dst_plugins = Path(data_dir) / "plugins"
                     staged_plugins = _stage_tree_copy(
                         src_plugins, Path(data_dir), "plugins"
                     )
@@ -961,12 +1002,14 @@ def restore_app_backup(
                     except BaseException:
                         _remove_path(staged_plugins)
                         raise
+                else:
+                    _retire_stale(dst_plugins)
 
             # 4. Restore Plugin Data & Themes (clean replacement)
             if "data" in restore_components:
                 src_plugin_data = temp_dir / APP_PREFIXES["plugins"]
+                dst_plugin_data = Path(config_dir) / "plugins"
                 if src_plugin_data.is_dir():
-                    dst_plugin_data = Path(config_dir) / "plugins"
                     staged_plugin_data = _stage_tree_copy(
                         src_plugin_data, Path(config_dir), "plugins"
                     )
@@ -975,10 +1018,12 @@ def restore_app_backup(
                     except BaseException:
                         _remove_path(staged_plugin_data)
                         raise
+                elif not same_cfg_and_data_root:
+                    _retire_stale(dst_plugin_data)
 
                 src_themes = temp_dir / APP_PREFIXES["data"] / "themes"
+                dst_themes = Path(data_dir) / "themes"
                 if src_themes.is_dir():
-                    dst_themes = Path(data_dir) / "themes"
                     staged_themes = _stage_tree_copy(
                         src_themes, Path(data_dir), "themes"
                     )
@@ -987,6 +1032,8 @@ def restore_app_backup(
                     except BaseException:
                         _remove_path(staged_themes)
                         raise
+                else:
+                    _retire_stale(dst_themes)
 
             # 5. Restore Database
             if "database" in restore_components and database_instance is not None:
@@ -1018,6 +1065,7 @@ def restore_app_backup(
                         preserve_rollback = False
                         try:
                             shutil.copy2(raw_sqlite, staged_db)
+                            protect(staged_db)
                             with staged_db.open("r+b") as staged_fd:
                                 os.fsync(staged_fd.fileno())
                             os.replace(staged_db, target_db_path)
@@ -1033,6 +1081,7 @@ def restore_app_backup(
                                 )
                                 try:
                                     shutil.copy2(rollback_db, rollback_stage)
+                                    protect(rollback_stage)
                                     with rollback_stage.open("r+b") as rb_fd:
                                         os.fsync(rb_fd.fileno())
                                     os.replace(rollback_stage, target_db_path)
@@ -1096,7 +1145,7 @@ def list_app_backups(
         cat_data = catalog.load().get("archives", {})
 
         for candidate in sorted(s_dir.iterdir()):
-            if not candidate.is_file():
+            if candidate.is_symlink() or not candidate.is_file():
                 continue
             if not candidate.name.endswith(".bsmappbackup"):
                 continue

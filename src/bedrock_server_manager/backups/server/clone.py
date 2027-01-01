@@ -17,6 +17,18 @@ from ..kernel.protocols import ServerInstaller
 from .unified import inventory
 
 
+def _is_port_property_line(line: str) -> tuple[str | None, str]:
+    """Extract normalized key and value for server-port / server-portv6 property lines."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or "=" not in stripped:
+        return None, ""
+    key, _, value = stripped.partition("=")
+    norm_key = key.strip()
+    if norm_key in ("server-port", "server-portv6"):
+        return norm_key, value.strip()
+    return None, ""
+
+
 async def prepare_copy(
     request,
     context,
@@ -60,9 +72,8 @@ async def prepare_copy(
                     continue
                 text = await run_in_thread(properties.read_text, encoding="utf-8-sig")
                 for line in text.splitlines():
-                    if line.startswith(
-                        ("server-port=", "server-portv6=")
-                    ) and line.partition("=")[2].strip() in (
+                    prop_key, prop_val = _is_port_property_line(line)
+                    if prop_key is not None and prop_val in (
                         str(request.server_port),
                         str(request.server_portv6),
                     ):
@@ -88,7 +99,7 @@ async def prepare_copy(
                 lines = [
                     line
                     for line in text.splitlines()
-                    if not line.startswith(("server-port=", "server-portv6="))
+                    if _is_port_property_line(line)[0] is None
                 ]
                 lines.extend(
                     (

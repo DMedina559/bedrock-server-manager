@@ -13,8 +13,8 @@ from ...foundation.io import temporary_directory
 from ...foundation.progress import report_stage
 from ...models.backup_restore import ListSnapshotsResponse
 from ..kernel.archive import MAX_BYTES, publish_archive, write_archive
+from ..kernel.staging import sync_tree
 from ..kernel.work import backup_worker
-from .recovery import sync_tree
 
 if TYPE_CHECKING:
     from ...context import AppContext

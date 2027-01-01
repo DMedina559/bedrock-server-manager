@@ -193,3 +193,55 @@ async def test_restore_review_can_repair_invalid_player_configuration(populated_
     plan = await server.backups.plan_restore(snapshot.backup_id, ["permissions.json"])
     assert plan.setting_changes[0].before == "Invalid current JSON (values hidden)"
     assert "invalid-secret-value" not in plan.model_dump_json()
+
+
+async def test_offset_protection_windows_and_nullable_catalog_drill_metadata(
+    populated_server, tmp_path
+):
+    from datetime import datetime, timedelta, timezone
+
+    from bedrock_server_manager.backups.server.clone import _is_port_property_line
+
+    server = populated_server
+    await server.settings.set("backups.verify_after_create", True)
+    first = await server.backups.create_snapshot()
+    await server.backups.create_snapshot()
+
+    # Set a future timestamp expressed in UTC-11 whose hour digits sort earlier than UTC now()
+    tz_minus_11 = timezone(timedelta(hours=-11))
+    future_offset_iso = (
+        (datetime.now(timezone.utc) + timedelta(hours=2))
+        .astimezone(tz_minus_11)
+        .isoformat()
+    )
+    server.backups.catalog.update(first.backup_id, protected_until=future_offset_iso)
+
+    with pytest.raises(BackupRestoreError, match="safety protection"):
+        await server.backups.delete_snapshot(first.backup_id)
+
+    await configure(server, "retention.backups", 1)
+    pruned = await server.backups.prune_managed_snapshots()
+    assert first.backup_id in pruned.retained
+    assert first.backup_id not in pruned.deleted
+
+    # Nullable 'drill' / 'schedule' and naive drill.checked_at must not crash maintenance or health
+    raw_catalog = server.backups.catalog.load()
+    raw_catalog["drill"] = None
+    raw_catalog["schedule"] = None
+    server.backups.catalog.save(raw_catalog)
+    health = await server.backups.backup_health()
+    assert health.readiness in ("ready", "attention")
+
+    raw_catalog = server.backups.catalog.load()
+    raw_catalog["drill"] = {
+        "backup_id": first.backup_id,
+        "checked_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+        "status": "failed",
+    }
+    server.backups.catalog.save(raw_catalog)
+    await configure(server, "backups.recovery_drill_interval_hours", 168)
+    assert not await maintain_assurance(server.backups)
+
+    # Whitespace-padded server-port lines in clone port helper
+    assert _is_port_property_line("  server-port = 19132 ") == ("server-port", "19132")
+    assert _is_port_property_line("# server-port=19132") == (None, "")
