@@ -124,18 +124,16 @@ def locked_credential_file(
     )
     with os.fdopen(fd, "r+b") as stream:
         protect(lock_path)
+        platform_lock: Any = (
+            import_module("msvcrt") if os.name == "nt" else import_module("fcntl")
+        )
         started = time.monotonic()
         while True:
             try:
                 if os.name == "nt":
-                    platform_lock: Any = import_module("msvcrt")
                     stream.seek(0)
                     platform_lock.locking(fd, platform_lock.LK_NBLCK, 1)
-                    if lock_path.stat().st_size == 0:
-                        stream.write(b"0")
-                        stream.flush()
                 else:
-                    platform_lock = import_module("fcntl")
                     platform_lock.flock(
                         fd, platform_lock.LOCK_EX | platform_lock.LOCK_NB
                     )
@@ -145,6 +143,10 @@ def locked_credential_file(
                     raise ConfigurationError(busy_message) from None
                 time.sleep(0.05)
         try:
+            if os.name == "nt" and lock_path.stat().st_size == 0:
+                stream.seek(0)
+                stream.write(b"0")
+                stream.flush()
             yield
         finally:
             if os.name == "nt":
@@ -159,8 +161,13 @@ def copy_credentials_tree(src: Path, dst: Path) -> list[tuple[Path, str]]:
 
     Includes all regular files and subdirectories regardless of plugin or
     subdirectory naming (such as ``data``, ``logs``, or ``tmp_*``) while
-    excluding symlinks, atomic-write staging files (``.bsm-*``), and internal
-    root lock or rotation staging files.
+    excluding symlinks, atomic-write temporary files (``.bsm-*``), and internal
+    root lock files (``_INTERNAL_ROOT_FILES`` / ``.*.lock``).
+
+    Recovery-critical files such as ``mfa.key.next`` (pending MFA rotation key
+    needed to decrypt DB rows committed before promotion) and
+    ``backup.key.legacy.*.bak`` (preserved legacy backup keyrings) are
+    intentionally included so restored backups remain crash-consistent.
     """
     copied: list[tuple[Path, str]] = []
     if not src.exists() or not src.is_dir() or src.is_symlink():
