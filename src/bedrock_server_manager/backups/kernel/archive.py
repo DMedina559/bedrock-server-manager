@@ -23,6 +23,7 @@ from ...error import BackupRestoreError
 from ...foundation.concurrency import check_cancellation
 from ...foundation.io import resolve_io_workers
 from .models import (
+    APP_COMPONENTS,
     BASE_COMPONENTS,
     COMPONENTS,
     DIRECTORY_COMPONENTS,
@@ -146,6 +147,15 @@ ARCHIVE_BUFFER_SIZE = 1024 * 1024
 COMPRESSION_LEVELS = {"fast": 1, "balanced": 6, "small": 9}
 
 
+def _open_extracted_file(path: Path, *, executable: bool = False) -> io.BufferedWriter:
+    """Create extracted files with private permissions before writing payload bytes."""
+    if os.name != "nt":
+        mode = 0o700 if executable else 0o600
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        return os.fdopen(fd, "wb")
+    return path.open("wb")
+
+
 def build_payload(
     staging: Path,
     target: Path,
@@ -156,6 +166,10 @@ def build_payload(
     spool: CaptureSpool | None = None,
 ) -> None:
     """Build a portable gzip payload using a supported compression level."""
+    if compression not in COMPRESSION_LEVELS:
+        raise BackupRestoreError(
+            f"Unsupported backup compression mode: {compression!r}."
+        )
     level = COMPRESSION_LEVELS[compression]
     logger = logging.getLogger(__name__)
     logger.debug(
@@ -329,6 +343,8 @@ def check_manifest_limits(manifest, max_bytes=MAX_BYTES, max_files=MAX_FILES):
         raise BackupRestoreError("Backup contents exceed configured recovery limits.")
     if isinstance(manifest, BackupManifest):
         validate_manifest(manifest)
+    elif isinstance(manifest, AppBackupManifest):
+        validate_app_manifest(manifest)
     else:
         validate_generic_manifest(manifest)
     return requirements
@@ -490,7 +506,7 @@ def unpack(
                 raise InterruptedError("Backup extraction aborted.")
             timings: dict[str, float] = {}
             t_open = time.perf_counter()
-            extracted_output = target_path.open("wb")
+            extracted_output = _open_extracted_file(target_path, executable=executable)
             timings["open"] = time.perf_counter() - t_open
             try:
                 if data:
@@ -514,8 +530,8 @@ def unpack(
                     t_fsync = time.perf_counter()
                     os.fsync(extracted_output.fileno())
                     timings["fsync"] = time.perf_counter() - t_fsync
-                elif executable and os.name != "nt":
-                    target_path.chmod(0o700)
+                elif os.name != "nt":
+                    target_path.chmod(0o700 if executable else 0o600)
             finally:
                 t_close = time.perf_counter()
                 extracted_output.close()
@@ -683,7 +699,12 @@ def unpack(
                                 checksum = hashlib.sha256()
                                 with work.phase("open") if work else nullcontext():
                                     extracted_output = (
-                                        target.open("wb") if materialize else None
+                                        _open_extracted_file(
+                                            target,
+                                            executable=expected_file.executable,
+                                        )
+                                        if materialize
+                                        else None
                                     )
                                 try:
                                     with stream:
@@ -750,12 +771,10 @@ def unpack(
                                             else nullcontext()
                                         ):
                                             os.fsync(extracted_output.fileno())
-                                    elif (
-                                        materialize
-                                        and expected_file.executable
-                                        and os.name != "nt"
-                                    ):
-                                        target.chmod(0o700)
+                                    elif materialize and os.name != "nt":
+                                        target.chmod(
+                                            0o700 if expected_file.executable else 0o600
+                                        )
                                 finally:
                                     if extracted_output is not None:
                                         with (
@@ -823,12 +842,74 @@ def unpack(
         ) from error
 
 
-def validate_generic_manifest(manifest: GenericArchiveManifest) -> None:
+def validate_generic_manifest(
+    manifest: GenericArchiveManifest | AppBackupManifest,
+) -> None:
     """Validate path safety and uniqueness for a host-agnostic archive manifest."""
     names = [safe_name(item.path).casefold() for item in manifest.files]
     names += [safe_name(name).casefold() for name in manifest.directories]
     if len(set(names)) != len(names) or "manifest.json" in names:
         raise ValueError("Duplicate manifest path")
+
+
+def validate_app_manifest(manifest: AppBackupManifest) -> None:
+    """Validate component coverage and prefix ownership for application backups."""
+    if set(manifest.components) != set(APP_COMPONENTS):
+        raise ValueError("Incomplete application component inventory")
+    validate_generic_manifest(manifest)
+
+    def _matches_file_component(path: str, component: str) -> bool:
+        if component == "database":
+            return path.startswith("database/")
+        if component == "config":
+            return path.startswith("config/")
+        if component == "credentials":
+            return path.startswith("credentials/")
+        if component == "plugins":
+            return path.startswith("data/plugins/")
+        if component == "data":
+            return path.startswith("plugins/") or (
+                path.startswith("data/") and not path.startswith("data/plugins/")
+            )
+        return False
+
+    for item in manifest.files:
+        if manifest.components.get(item.component) != "included" or not (
+            _matches_file_component(item.path, item.component)
+        ):
+            raise ValueError("Invalid application component path")
+
+    def _matches_included_dir(name: str) -> bool:
+        included = {c for c, s in manifest.components.items() if s == "included"}
+        if "database" in included and (
+            name == "database" or name.startswith("database/")
+        ):
+            return True
+        if "config" in included and (name == "config" or name.startswith("config/")):
+            return True
+        if "credentials" in included and (
+            name == "credentials" or name.startswith("credentials/")
+        ):
+            return True
+        if "plugins" in included and (
+            name in ("data", "data/plugins") or name.startswith("data/plugins/")
+        ):
+            return True
+        if "data" in included and (
+            name in ("plugins", "data")
+            or name.startswith("plugins/")
+            or (
+                name.startswith("data/")
+                and name != "data/plugins"
+                and not name.startswith("data/plugins/")
+            )
+        ):
+            return True
+        return False
+
+    for directory in manifest.directories:
+        if not _matches_included_dir(directory):
+            raise ValueError("Invalid application directory")
 
 
 def validate_manifest(manifest: BackupManifest) -> None:
