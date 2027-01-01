@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from pydantic import JsonValue
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -368,7 +368,23 @@ class PlayerRepository:
 
                 if player is not None:
                     changed = False
-                    if player.player_name != name:
+                    allow_name_update = True
+                    seen_at: Optional[datetime] = entry["seen_at"]
+                    existing_last = _normalize_utc(player.last_seen_at)
+                    if entry["backfill_server_only"]:
+                        if player.player_name and (
+                            seen_at is None
+                            or (existing_last is not None and seen_at <= existing_last)
+                        ):
+                            allow_name_update = False
+                    elif (
+                        seen_at is not None
+                        and existing_last is not None
+                        and seen_at < existing_last
+                    ):
+                        allow_name_update = False
+
+                    if allow_name_update and player.player_name != name:
                         old_name = player.player_name or ""
                         old_lower = old_name.lower() if old_name else None
                         if (
@@ -686,7 +702,10 @@ class PlayerRepository:
         player = res.scalar_one_or_none()
         if player is None:
             res = await session.execute(
-                select(Player).where(func.lower(Player.player_name) == name.lower())
+                select(Player).where(
+                    func.lower(Player.player_name) == name.lower(),
+                    Player.xuid.is_(None),
+                )
             )
             player = res.scalar_one_or_none()
         if player is None:
@@ -825,3 +844,27 @@ class PlayerRepository:
             "per_server": per_server,
             "sessions": serialized_sessions,
         }
+
+    async def prune_completed_sessions(
+        self,
+        session: AsyncSession,
+        *,
+        cutoff_dt: datetime,
+        dry_run: bool = False,
+    ) -> int:
+        """Count or delete completed player sessions disconnected before ``cutoff_dt``."""
+        norm_cutoff = _normalize_utc(cutoff_dt) or datetime.now(timezone.utc)
+        cond = PlayerSession.disconnected_at.is_not(None) & (
+            PlayerSession.disconnected_at < norm_cutoff
+        )
+        count = int(
+            (
+                await session.scalar(
+                    select(func.count()).select_from(PlayerSession).where(cond)
+                )
+            )
+            or 0
+        )
+        if not dry_run and count > 0:
+            await session.execute(delete(PlayerSession).where(cond))
+        return count

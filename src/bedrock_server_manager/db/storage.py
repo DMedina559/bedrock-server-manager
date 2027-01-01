@@ -542,6 +542,78 @@ class Storage:
         history["name_history"] = await self.player_name_history.get_history(xuid)
         return history
 
+    async def prune_player_sessions(
+        self, *, older_than_days: int, dry_run: bool = False
+    ) -> int:
+        """Prune completed player sessions older than ``older_than_days``."""
+        if int(older_than_days) <= 0:
+            return 0
+        from datetime import timedelta, timezone
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=int(older_than_days))
+        async with self.transaction() as session:
+            return await self.player_repo.prune_completed_sessions(
+                session, cutoff_dt=cutoff, dry_run=dry_run
+            )
+
+    async def prune_retention_history(
+        self,
+        *,
+        player_sessions_days: int = 0,
+        player_name_history_days: int = 0,
+        player_name_history_max_entries: int = 50,
+        audit_logs_days: int = 0,
+        auth_events_days: int = 0,
+    ) -> dict[str, int]:
+        """Enforce configured age/count retention policies for history tables."""
+        from datetime import timedelta, timezone
+
+        from sqlalchemy import delete
+
+        from .models import AuditLog, AuthSecurityEvent
+
+        now_dt = datetime.now(timezone.utc)
+        pruned: dict[str, int] = {}
+
+        if int(player_sessions_days) > 0:
+            pruned["player_sessions"] = await self.prune_player_sessions(
+                older_than_days=int(player_sessions_days)
+            )
+
+        if (
+            int(player_name_history_days) > 0
+            or int(player_name_history_max_entries) > 0
+        ):
+            pruned["player_name_history"] = (
+                await self.player_name_history.prune_history(
+                    max_age_days=max(0, int(player_name_history_days)),
+                    max_entries=max(1, int(player_name_history_max_entries)),
+                )
+            )
+
+        if int(audit_logs_days) > 0 or int(auth_events_days) > 0:
+            async with self.transaction() as session:
+                if int(audit_logs_days) > 0:
+                    cutoff_dt = now_dt - timedelta(days=int(audit_logs_days))
+                    res = await session.execute(
+                        delete(AuditLog).where(AuditLog.timestamp < cutoff_dt)
+                    )
+                    pruned["audit_logs"] = max(0, int(getattr(res, "rowcount", 0) or 0))
+                if int(auth_events_days) > 0:
+                    cutoff_unix = int(
+                        (now_dt - timedelta(days=int(auth_events_days))).timestamp()
+                    )
+                    res = await session.execute(
+                        delete(AuthSecurityEvent).where(
+                            AuthSecurityEvent.timestamp < cutoff_unix
+                        )
+                    )
+                    pruned["auth_security_events"] = max(
+                        0, int(getattr(res, "rowcount", 0) or 0)
+                    )
+
+        return pruned
+
     async def get_all_players(self) -> list[dict[str, Any]]:
         """Return all known and pending players from the database within a transaction."""
         async with self.transaction() as session:

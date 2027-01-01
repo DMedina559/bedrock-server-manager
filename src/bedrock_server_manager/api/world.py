@@ -28,6 +28,7 @@ import logging
 import os
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 import aiofiles.os
 import aiofiles.ospath
@@ -126,8 +127,11 @@ async def export_world(
         await aiofiles.os.makedirs(effective_export_dir, exist_ok=True)
         world_name_str = await server.get_world_name()
         timestamp = get_timestamp()
-        export_filename = f"{world_name_str}_export_{timestamp}.mcworld"
+        export_filename = f"{server_name}_{world_name_str}_export_{timestamp}_{uuid4().hex[:8]}.mcworld"
         export_file_path = os.path.join(effective_export_dir, export_filename)
+        while await aiofiles.ospath.exists(export_file_path):
+            export_filename = f"{server_name}_{world_name_str}_export_{timestamp}_{uuid4().hex[:8]}.mcworld"
+            export_file_path = os.path.join(effective_export_dir, export_filename)
         logger.debug(
             "Exporting world '%s' to '%s'...", world_name_str, export_file_path
         )

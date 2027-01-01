@@ -40,6 +40,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_MAX_TRANSIENT_LOOP_RETRIES = 5
+
+
+def _is_transient_scheduler_error(error: BaseException) -> bool:
+    """Return ``True`` for transient database, OS, or timeout errors."""
+    if isinstance(error, (OSError, TimeoutError, ConnectionError)):
+        return True
+    return any("sqlalchemy" in cls.__module__ for cls in type(error).__mro__)
+
+
 def _schedule_targets_server(config: dict[str, Any], server_name: str) -> bool:
     targets = config.get("targets")
     if isinstance(targets, dict):
@@ -124,6 +134,7 @@ class Scheduler:
         self._settings_lock = asyncio.Lock()
         self._migration_lock = asyncio.Lock()
         self._last_idle_maintenance_at: float = 0.0
+        self._last_retention_maintenance_at: float = time.monotonic()
         self._jobs: dict[str, asyncio.Task[Any]] = {}
         self.last_tick_at: float | None = None
         self._last_tick_monotonic: float | None = None
@@ -948,35 +959,58 @@ class Scheduler:
                     trigger_type="scheduled",
                     now=now,
                 )
-                await self.repository.create_execution_group(
-                    schedule_id,
-                    group_id=plan.group_id,
-                    slot=plan.slot,
-                    trigger_type=plan.trigger_type,
-                    execution_mode=plan.execution_mode,
-                    delay_seconds=plan.delay_seconds,
-                    max_concurrency=plan.max_concurrency,
-                    continue_on_failure=plan.continue_on_failure,
-                    targets=[t.to_repo_dict() for t in plan.targets],
-                    status="pending",
-                    correlation_id=current_correlation_id(),
-                    task_name=plan.task_name,
-                    options_snapshot=plan.options_snapshot,
-                    config_revision=plan.config_revision,
-                )
+                if hasattr(self.repository, "plan_scheduled_execution_group"):
+                    await self.repository.plan_scheduled_execution_group(
+                        schedule_id,
+                        group_id=plan.group_id,
+                        slot=plan.slot,
+                        trigger_type=plan.trigger_type,
+                        execution_mode=plan.execution_mode,
+                        delay_seconds=plan.delay_seconds,
+                        max_concurrency=plan.max_concurrency,
+                        continue_on_failure=plan.continue_on_failure,
+                        targets=[t.to_repo_dict() for t in plan.targets],
+                        status="pending",
+                        correlation_id=current_correlation_id(),
+                        task_name=plan.task_name,
+                        options_snapshot=plan.options_snapshot,
+                        config_revision=plan.config_revision,
+                        evaluated_at=now.isoformat(),
+                        config_matcher=lambda current, expected=signature(
+                            config
+                        ): signature(current)
+                        == expected,
+                    )
+                else:
+                    await self.repository.create_execution_group(
+                        schedule_id,
+                        group_id=plan.group_id,
+                        slot=plan.slot,
+                        trigger_type=plan.trigger_type,
+                        execution_mode=plan.execution_mode,
+                        delay_seconds=plan.delay_seconds,
+                        max_concurrency=plan.max_concurrency,
+                        continue_on_failure=plan.continue_on_failure,
+                        targets=[t.to_repo_dict() for t in plan.targets],
+                        status="pending",
+                        correlation_id=current_correlation_id(),
+                        task_name=plan.task_name,
+                        options_snapshot=plan.options_snapshot,
+                        config_revision=plan.config_revision,
+                    )
 
-                def _record_planned(current, state):
-                    if signature(current) == signature(config):
-                        state.update(
-                            slot=slot,
-                            last_planned_slot=slot,
-                            last_evaluated_at=now.isoformat(),
-                            blocked_reason=None,
-                            error=None,
-                            active_group_id=plan.group_id,
-                        )
+                    def _record_planned(current, state):
+                        if signature(current) == signature(config):
+                            state.update(
+                                slot=slot,
+                                last_planned_slot=slot,
+                                last_evaluated_at=now.isoformat(),
+                                blocked_reason=None,
+                                error=None,
+                                active_group_id=plan.group_id,
+                            )
 
-                await self.repository.mutate(schedule_id, _record_planned)
+                    await self.repository.mutate(schedule_id, _record_planned)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -1059,6 +1093,57 @@ class Scheduler:
                     exc_info=(type(error), error, error.__traceback__),
                 )
 
+    async def _run_history_retention_maintenance(self, now_mono: float) -> None:
+        """Periodically enforce configured retention policies for scheduler and player history."""
+        if self.context is None:
+            return
+        last_run = getattr(self, "_last_retention_maintenance_at", None)
+        if last_run is not None and now_mono - last_run < 3600.0:
+            return
+        self._last_retention_maintenance_at = now_mono
+
+        settings = getattr(self.context, "settings", None)
+        if settings is None:
+            return
+
+        try:
+            sched_days = int(settings.get("retention.scheduler_history_days", 30) or 0)
+            if sched_days > 0 and hasattr(self.repository, "prune_terminal_groups"):
+                cutoff_iso = (
+                    datetime.now(timezone.utc) - timedelta(days=sched_days)
+                ).isoformat()
+                await self.repository.prune_terminal_groups(cutoff_iso=cutoff_iso)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Scheduler history retention pruning failed.", exc_info=True)
+
+        storage = getattr(self.context, "storage", None)
+        if storage is not None and hasattr(storage, "prune_retention_history"):
+            try:
+                await storage.prune_retention_history(
+                    player_sessions_days=int(
+                        settings.get("retention.player_sessions_days", 90) or 0
+                    ),
+                    player_name_history_days=int(
+                        settings.get("retention.player_name_history_days", 365) or 0
+                    ),
+                    player_name_history_max_entries=int(
+                        settings.get("retention.player_name_history_max_entries", 50)
+                        or 50
+                    ),
+                    audit_logs_days=int(
+                        settings.get("retention.audit_logs_days", 90) or 0
+                    ),
+                    auth_events_days=int(
+                        settings.get("retention.auth_events_days", 90) or 0
+                    ),
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("History retention maintenance failed.", exc_info=True)
+
     async def _run_idle_maintenance(self) -> None:
         now_mono = time.monotonic()
         if (
@@ -1067,6 +1152,7 @@ class Scheduler:
         ):
             return
         self._last_idle_maintenance_at = now_mono
+        await self._run_history_retention_maintenance(now_mono)
         for name in sorted(self._enumerate_targets()):
             existing = self._jobs.get(name)
             if existing is not None and not existing.done():
@@ -1268,6 +1354,7 @@ class Scheduler:
     async def _run(self) -> None:
         try:
             recovered = False
+            consecutive_transient_errors = 0
             while True:
                 if not self._is_ready():
                     try:
@@ -1276,44 +1363,76 @@ class Scheduler:
                         pass
                     self._wake.clear()
                     continue
-                if not recovered:
-                    interrupted = await self.repository.recover()
-                    await self._reconcile_recovered_targets(interrupted)
-                    recovered = True
+                try:
+                    if not recovered:
+                        interrupted = await self.repository.recover()
+                        await self._reconcile_recovered_targets(interrupted)
+                        recovered = True
 
-                self.last_tick_at = time.time()
-                self._last_tick_monotonic = time.monotonic()
-                self.last_error_type = None
-                self._publish_runtime(
-                    {
-                        "running": True,
-                        "last_tick_at": self.last_tick_at,
-                        "active_jobs": self.coordinator.active_count,
-                        "last_error_type": None,
+                    self.last_tick_at = time.time()
+                    self._last_tick_monotonic = time.monotonic()
+                    self.last_error_type = None
+                    consecutive_transient_errors = 0
+                    self._publish_runtime(
+                        {
+                            "running": True,
+                            "last_tick_at": self.last_tick_at,
+                            "active_jobs": self.coordinator.active_count,
+                            "last_error_type": None,
+                        }
+                    )
+
+                    now = datetime.now(timezone.utc)
+                    definitions = await self.configurations()
+                    await self._evaluate_due_schedules(definitions, now)
+                    active_groups = await self.repository.list_active_groups()
+                    schedule_configs = {
+                        sid: cfg for sid, (cfg, _) in definitions.items()
                     }
-                )
+                    await self.coordinator.dispatch_ready(
+                        active_groups,
+                        schedule_configs,
+                        self.tasks.get_task_definition,
+                        now=now,
+                    )
+                    if self.coordinator.active_count == 0:
+                        await self._run_idle_maintenance()
+                    self._update_active_jobs()
 
-                now = datetime.now(timezone.utc)
-                definitions = await self.configurations()
-                await self._evaluate_due_schedules(definitions, now)
-                active_groups = await self.repository.list_active_groups()
-                schedule_configs = {sid: cfg for sid, (cfg, _) in definitions.items()}
-                await self.coordinator.dispatch_ready(
-                    active_groups,
-                    schedule_configs,
-                    self.tasks.get_task_definition,
-                    now=now,
-                )
-                if self.coordinator.active_count == 0:
-                    await self._run_idle_maintenance()
-                self._update_active_jobs()
+                    wake_delay = self.coordinator.next_wakeup_delay(
+                        active_groups, now, schedule_configs=schedule_configs
+                    )
+                    timeout = float(self._interval)
+                    if wake_delay is not None:
+                        timeout = min(timeout, max(0.05, wake_delay))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    if not _is_transient_scheduler_error(error):
+                        raise
+                    consecutive_transient_errors += 1
+                    self.last_error_type = type(error).__name__
+                    self._publish_runtime(
+                        {
+                            "running": True,
+                            "last_tick_at": self.last_tick_at,
+                            "active_jobs": self.coordinator.active_count,
+                            "last_error_type": self.last_error_type,
+                        }
+                    )
+                    if consecutive_transient_errors > _MAX_TRANSIENT_LOOP_RETRIES:
+                        raise
+                    backoff = min(60.0, float(2 ** (consecutive_transient_errors - 1)))
+                    logger.warning(
+                        "Transient scheduler loop error (%s, attempt %d/%d); retrying in %.1fs.",
+                        self.last_error_type,
+                        consecutive_transient_errors,
+                        _MAX_TRANSIENT_LOOP_RETRIES,
+                        backoff,
+                        exc_info=True,
+                    )
+                    timeout = backoff
 
-                wake_delay = self.coordinator.next_wakeup_delay(
-                    active_groups, now, schedule_configs=schedule_configs
-                )
-                timeout = float(self._interval)
-                if wake_delay is not None:
-                    timeout = min(timeout, max(0.05, wake_delay))
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=timeout)
                 except TimeoutError:

@@ -453,6 +453,14 @@ def create_app_backup(
                 themes_dst = content_dir / APP_PREFIXES["data"] / "themes"
                 _copy_tree_filtered(themes_dir, themes_dst)
 
+            name_history_file = Path(data_dir) / "player_name_history.json"
+            if name_history_file.is_file() and not name_history_file.is_symlink():
+                dst_data_root = content_dir / APP_PREFIXES["data"]
+                dst_data_root.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(
+                    name_history_file, dst_data_root / "player_name_history.json"
+                )
+
         # Inventory and hash all files
         file_list: list[AppBackupFile] = []
         directories: list[str] = []
@@ -1034,6 +1042,24 @@ def restore_app_backup(
                         raise
                 else:
                     _retire_stale(dst_themes)
+
+                src_name_history = (
+                    temp_dir / APP_PREFIXES["data"] / "player_name_history.json"
+                )
+                dst_name_history = Path(data_dir) / "player_name_history.json"
+                if src_name_history.is_file():
+                    Path(data_dir).mkdir(parents=True, exist_ok=True)
+                    staged_history = (
+                        Path(data_dir) / f".player_name_history.json.{token}.new"
+                    )
+                    shutil.copy2(src_name_history, staged_history)
+                    try:
+                        _swap_in(staged_history, dst_name_history)
+                    except BaseException:
+                        _remove_path(staged_history)
+                        raise
+                else:
+                    _retire_stale(dst_name_history)
 
             # 5. Restore Database
             if "database" in restore_components and database_instance is not None:

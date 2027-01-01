@@ -81,6 +81,48 @@ class PathsSettings(SettingsRecord):
 class RetentionSettings(SettingsRecord):
     backups: int = Field(default=3, ge=0)
     downloads: int = Field(default=3, ge=0)
+    player_sessions_days: int = Field(
+        default=90,
+        ge=0,
+        le=3650,
+        title="Player session history retention (days)",
+        description="Days to retain completed player session records before maintenance pruning. Set to 0 to keep indefinitely.",
+    )
+    player_name_history_days: int = Field(
+        default=365,
+        ge=0,
+        le=3650,
+        title="Player gamertag history retention (days)",
+        description="Days to retain historical player gamertag changes. Set to 0 to keep indefinitely.",
+    )
+    player_name_history_max_entries: int = Field(
+        default=50,
+        ge=1,
+        le=500,
+        title="Max gamertag history entries per player",
+        description="Maximum number of previous gamertags retained per player XUID.",
+    )
+    audit_logs_days: int = Field(
+        default=90,
+        ge=0,
+        le=3650,
+        title="Audit log retention (days)",
+        description="Days to retain administrative audit log entries during maintenance pruning. Set to 0 to keep indefinitely.",
+    )
+    scheduler_history_days: int = Field(
+        default=30,
+        ge=0,
+        le=3650,
+        title="Scheduler execution history retention (days)",
+        description="Days to retain completed scheduler execution history. Set to 0 to keep indefinitely.",
+    )
+    auth_events_days: int = Field(
+        default=90,
+        ge=0,
+        le=3650,
+        title="Authentication security event retention (days)",
+        description="Days to retain authentication security event logs during maintenance pruning. Set to 0 to keep indefinitely.",
+    )
 
 
 class MonitoringSettings(SettingsRecord):

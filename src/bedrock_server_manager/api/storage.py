@@ -26,6 +26,8 @@ from ..db.models import (
     Server,
     TargetExecution,
 )
+from ..db.repositories.player import PlayerRepository
+from ..db.repositories.scheduler import SchedulerRepository
 from ..error import UserInputError
 from ..filesystem.storage import StorageTTLCache, dir_size_bytes, disk_usage_for_paths
 from ..foundation.concurrency import run_in_thread
@@ -65,7 +67,6 @@ _INFLIGHT_COMPUTES: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[str, tuple[int, int, asyncio.Future[Any]]]
 ] = weakref.WeakKeyDictionary()
 _COMPRESSED_LOG_RE = re.compile(r"\.log(?:\.\d+)?\.gz$", re.IGNORECASE)
-_TERMINAL_GROUP_STATUSES = ("succeeded", "failed", "cancelled", "skipped", "partial")
 
 
 def _server_cache_key(
@@ -759,6 +760,8 @@ async def maintain_database_storage(
         or request.purge_scheduler_history
         or request.purge_expired_sessions
         or request.purge_auth_events
+        or request.purge_player_sessions
+        or request.purge_player_name_history
         or request.vacuum
     ):
         raise UserInputError(
@@ -815,45 +818,6 @@ async def maintain_database_storage(
             if not request.dry_run and count > 0:
                 await session.execute(delete(DiagnosticHistoryRow).where(cond))
 
-        if request.purge_scheduler_history:
-            group_cond = (
-                ExecutionGroup.finished_at.is_not(None)
-                & (ExecutionGroup.finished_at < cutoff_iso)
-                & ExecutionGroup.status.in_(_TERMINAL_GROUP_STATUSES)
-            )
-            group_ids = list(
-                (
-                    await session.scalars(
-                        select(ExecutionGroup.group_id).where(group_cond)
-                    )
-                ).all()
-            )
-            target_count = (
-                int(
-                    (
-                        await session.scalar(
-                            select(func.count())
-                            .select_from(TargetExecution)
-                            .where(TargetExecution.group_id.in_(group_ids))
-                        )
-                    )
-                    or 0
-                )
-                if group_ids
-                else 0
-            )
-            rows_affected["execution_groups"] = len(group_ids)
-            rows_affected["target_executions"] = target_count
-            if not request.dry_run and group_ids:
-                await session.execute(
-                    delete(TargetExecution).where(
-                        TargetExecution.group_id.in_(group_ids)
-                    )
-                )
-                await session.execute(
-                    delete(ExecutionGroup).where(ExecutionGroup.group_id.in_(group_ids))
-                )
-
         if request.purge_expired_sessions:
             sess_cond = or_(
                 LoginSession.expires_at < now_unix,
@@ -887,8 +851,49 @@ async def maintain_database_storage(
             if not request.dry_run and count > 0:
                 await session.execute(delete(AuthSecurityEvent).where(auth_cond))
 
+        if request.purge_player_sessions:
+            player_repo = PlayerRepository()
+            rows_affected["player_sessions"] = (
+                await player_repo.prune_completed_sessions(
+                    session,
+                    cutoff_dt=cutoff_dt,
+                    dry_run=request.dry_run,
+                )
+            )
+
         if not request.dry_run:
             await session.commit()
+
+    if request.purge_scheduler_history:
+        scheduler_svc = getattr(app_context, "_scheduler", None)
+        sched_repo = (
+            getattr(scheduler_svc, "repository", None)
+            if scheduler_svc is not None
+            else None
+        )
+        if sched_repo is None or not hasattr(sched_repo, "prune_terminal_groups"):
+            sched_repo = SchedulerRepository(db, storage=app_context.storage)
+        groups_pruned, targets_pruned = await sched_repo.prune_terminal_groups(
+            cutoff_iso=cutoff_iso,
+            dry_run=request.dry_run,
+        )
+        rows_affected["execution_groups"] = groups_pruned
+        rows_affected["target_executions"] = targets_pruned
+
+    if request.purge_player_name_history:
+        history_store = getattr(app_context.storage, "player_name_history", None)
+        if history_store is not None and hasattr(history_store, "prune_history"):
+            max_entries = int(
+                app_context.settings.get("retention.player_name_history_max_entries")
+                or 50
+            )
+            rows_affected["player_name_history"] = await history_store.prune_history(
+                max_age_days=request.older_than_days,
+                max_entries=max_entries,
+                dry_run=request.dry_run,
+            )
+        else:
+            rows_affected["player_name_history"] = 0
 
     vacuumed = False
     engine = db.engine
@@ -916,6 +921,7 @@ async def maintain_database_storage(
                 "target_executions",
                 "login_sessions",
                 "auth_security_events",
+                "player_sessions",
             )
             targets = [tbl for tbl in allowed_tables if tbl in rows_affected] or list(
                 allowed_tables
