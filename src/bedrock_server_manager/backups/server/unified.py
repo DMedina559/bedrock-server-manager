@@ -67,18 +67,10 @@ from ..kernel.models import (
 from ..kernel.selection import selection, server_entries
 from ..kernel.space import capture_preflight, existing_parent, restore_capacity
 from ..kernel.spool import CaptureSpool
-from ..kernel.staging import (  # noqa: F401
-    DEFAULT_COPY_WORKERS,
-    MAX_COPY_WORKERS,
-    SMALL_FILE_BUFFER_LIMIT,
-    _collect_copy_tasks,
-    _copy_single_file,
-    _fast_tree_scan,
-    _norm_path_key,
+from ..kernel.staging import (
     copy_source,
     inventory,
     is_link,
-    resolve_copy_workers,
     verify_staging,
 )
 from ..kernel.work import backup_worker, tree_paths
