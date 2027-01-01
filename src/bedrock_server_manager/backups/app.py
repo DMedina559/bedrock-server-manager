@@ -858,17 +858,43 @@ def restore_app_backup(
                 )
 
         same_cfg_and_data_root = Path(config_dir).resolve() == Path(data_dir).resolve()
-        if (
-            same_cfg_and_data_root
-            and "plugins" in restore_components
-            and "data" in restore_components
-            and (temp_dir / APP_PREFIXES["data"] / "plugins").is_dir()
-            and (temp_dir / APP_PREFIXES["plugins"]).is_dir()
-        ):
-            raise ApplicationBackupError(
-                "Cannot restore separate plugin code and plugin data trees into a single "
-                "shared config/data directory. Specify separate config_dir and data_dir paths."
-            )
+        if same_cfg_and_data_root:
+            archive_has_plugin_code = (
+                temp_dir / APP_PREFIXES["data"] / "plugins"
+            ).is_dir()
+            archive_has_plugin_data = (temp_dir / APP_PREFIXES["plugins"]).is_dir()
+            if (
+                "plugins" in restore_components
+                and "data" in restore_components
+                and archive_has_plugin_code
+                and archive_has_plugin_data
+            ):
+                raise ApplicationBackupError(
+                    "Cannot restore separate plugin code and plugin data trees into a single "
+                    "shared config/data directory. Specify separate config_dir and data_dir paths."
+                )
+            shared_plugins_dir = Path(config_dir) / "plugins"
+            if shared_plugins_dir.is_dir() and any(shared_plugins_dir.iterdir()):
+                if (
+                    "data" in restore_components
+                    and "plugins" not in restore_components
+                    and archive_has_plugin_data
+                ):
+                    raise ApplicationBackupError(
+                        "Cannot restore plugin data into a shared config/data directory that "
+                        "already contains entries under 'plugins/'. Specify separate config_dir "
+                        "and data_dir paths to avoid overwriting installed plugins."
+                    )
+                if (
+                    "plugins" in restore_components
+                    and "data" not in restore_components
+                    and archive_has_plugin_code
+                ):
+                    raise ApplicationBackupError(
+                        "Cannot restore plugin code into a shared config/data directory that "
+                        "already contains entries under 'plugins/'. Specify separate config_dir "
+                        "and data_dir paths to avoid overwriting plugin data."
+                    )
 
         if "config" in restore_components:
             dst_cfg = Path(config_dir)

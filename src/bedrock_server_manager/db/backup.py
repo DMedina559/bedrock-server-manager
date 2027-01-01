@@ -221,6 +221,24 @@ def validate_backup_payload(
     return present_tables
 
 
+def _dependent_child_models(
+    parent_models: list[Any],
+) -> list[tuple[Any, Any]]:
+    """Return ``(parent_model, child_model)`` pairs where child has an FK to parent."""
+    by_tablename = {m.__tablename__: m for m in MODELS_TO_MANAGE}
+    parent_set = set(parent_models)
+    deps: list[tuple[Any, Any]] = []
+    for child in MODELS_TO_MANAGE:
+        if child in parent_set:
+            continue
+        for fk in child.__table__.foreign_keys:
+            parent = by_tablename.get(fk.column.table.name)
+            if parent is not None and parent in parent_set and parent is not child:
+                deps.append((parent, child))
+                break
+    return deps
+
+
 async def restore_database(
     db: Database,
     backup_data: Dict[str, Any],
@@ -230,15 +248,33 @@ async def restore_database(
     """Restores database records from a dictionary payload asynchronously.
 
     Only managed tables explicitly present in ``backup_data`` are cleared and
-    replaced, leaving omitted tables untouched. Set ``require_full=True`` to
-    require core tables (``User``, ``Setting``, ``Server``) before restoring.
+    replaced, leaving omitted tables untouched. Refuses to delete parent tables
+    when an omitted dependent child table contains live rows (preventing
+    foreign-key cascade data loss). Set ``require_full=True`` to require core
+    tables (``User``, ``Setting``, ``Server``) and complete table coverage for
+    populated tables before restoring.
     """
     present_tables = set(
         validate_backup_payload(backup_data, require_full=require_full)
     )
     models_to_replace = [m for m in MODELS_TO_MANAGE if m.__name__ in present_tables]
+    omitted_dependents = _dependent_child_models(models_to_replace)
 
     async with db.session_manager() as session:
+        # 0. Guard against FK cascade deletion of live rows in omitted child tables.
+        for parent_model, child_model in omitted_dependents:
+            try:
+                has_rows = (
+                    await session.execute(select(child_model).limit(1))
+                ).first() is not None
+            except Exception:
+                has_rows = False
+            if has_rows:
+                raise ValueError(
+                    f"Cannot restore '{parent_model.__name__}' without dependent table "
+                    f"'{child_model.__name__}', which contains existing records."
+                )
+
         # 1. Delete existing data for included tables only (reverse order to respect foreign keys)
         for model in reversed(models_to_replace):
             await session.execute(delete(model))

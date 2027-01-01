@@ -65,10 +65,38 @@ async def test_restore_database_rejects_unrelated_or_malformed_json_without_wipi
     with pytest.raises(ValueError, match="missing required table"):
         await restore_database(app_context.db, {"Server": []}, require_full=True)
 
-    # Existing user row must remain intact
+    # Restoring Server without dependent ServerBan when bans exist must fail closed
+    # instead of cascade-deleting ServerBan rows.
+    from bedrock_server_manager.db.models import Server, ServerBan
+
+    async with app_context.db.session_manager() as session:
+        srv = Server(server_name="ban_srv")
+        session.add(srv)
+        await session.flush()
+        session.add(
+            ServerBan(
+                server_id=srv.id,
+                player_name="Griefer",
+                xuid="2535000000009999",
+                reason="test",
+            )
+        )
+        await session.commit()
+
+    with pytest.raises(ValueError, match="dependent table 'ServerBan'"):
+        await restore_database(
+            app_context.db,
+            {"User": [], "Setting": [], "Server": []},
+            require_full=True,
+        )
+
+    # Existing user and server ban rows must remain intact
     async with app_context.db.session_manager() as session:
         rows = (await session.execute(User.__table__.select())).all()
         assert any(r.username == "keep_me" for r in rows)
+        bans = (await session.execute(ServerBan.__table__.select())).all()
+        assert len(bans) == 1
+        assert bans[0].player_name == "Griefer"
 
 
 async def test_plugin_replacement_preserves_original_on_move_and_rollback_failures(
@@ -484,6 +512,22 @@ def test_app_backup_preserves_nested_plugin_data_and_rejects_shared_root_collisi
             components={"plugins", "data"},
             offline_checker=lambda *a, **kw: (True, None),
         )
+
+    # 3. Data-only restore into a shared root with existing installed plugins fails closed
+    shared_with_plugin = tmp_path / "shared_existing"
+    (shared_with_plugin / "plugins").mkdir(parents=True)
+    installed_py = shared_with_plugin / "plugins" / "keep_me.py"
+    installed_py.write_text("# keep\n", encoding="utf-8")
+    with pytest.raises(ApplicationBackupError, match="shared config/data"):
+        restore_app_backup(
+            archive_path=archive,
+            config_dir=str(shared_with_plugin),
+            data_dir=str(shared_with_plugin),
+            db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+            components={"data"},
+            offline_checker=lambda *a, **kw: (True, None),
+        )
+    assert installed_py.read_text(encoding="utf-8") == "# keep\n"
 
 
 def test_encrypted_catalog_manifest_and_mixed_timestamps_in_list_app_backups(
