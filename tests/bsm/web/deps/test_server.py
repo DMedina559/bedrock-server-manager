@@ -1,6 +1,3 @@
-import pytest
-
-
 async def test_server_dependency_accepts_actual_installation(
     admin_auth_client, real_bedrock_server
 ):
@@ -11,13 +8,8 @@ async def test_server_dependency_accepts_actual_installation(
     assert "properties" in response.json()
 
 
-@pytest.mark.parametrize(
-    ("name", "expected_status"),
-    [("missing_server", 404), ("missing@server", 400)],
-)
-async def test_server_dependency_rejects_missing_or_invalid_names(
-    admin_auth_client, name, expected_status
-):
-    response = await admin_auth_client.get(f"/api/v1/server/{name}/properties/get")
-    assert response.status_code == expected_status
-    assert "error" in response.json()
+async def test_server_dependency_rejects_missing_or_invalid_names(admin_auth_client):
+    for name, expected_status in (("missing_server", 404), ("missing@server", 400)):
+        response = await admin_auth_client.get(f"/api/v1/server/{name}/properties/get")
+        assert response.status_code == expected_status
+        assert "error" in response.json()

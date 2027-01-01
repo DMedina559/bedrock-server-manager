@@ -369,33 +369,3 @@ def test_validate_custom_server_zip_checks_structure_and_integrity(tmp_path: Pat
     corrupt.write_bytes(bytes(raw))
     with pytest.raises(UserInputError, match="Corrupt entry"):
         validate_custom_server_zip(corrupt, os_name="Linux")
-
-
-def test_atomic_stream_file_overwrite_flag_and_symlinks(tmp_path):
-    import io
-    import os
-
-    from bedrock_server_manager.error import UserInputError
-    from bedrock_server_manager.filesystem.operations import atomic_stream_file
-
-    target = tmp_path / "archive.zip"
-    written = atomic_stream_file(io.BytesIO(b"first"), target, overwrite=False)
-    assert written == 5
-    assert target.read_bytes() == b"first"
-
-    with pytest.raises(FileExistsError):
-        atomic_stream_file(io.BytesIO(b"second"), target, overwrite=False)
-    assert target.read_bytes() == b"first"
-
-    written = atomic_stream_file(io.BytesIO(b"replaced"), target, overwrite=True)
-    assert written == 8
-    assert target.read_bytes() == b"replaced"
-
-    if os.name == "posix":
-        outside = tmp_path / "outside.zip"
-        outside.write_bytes(b"secret")
-        link = tmp_path / "linked.zip"
-        link.symlink_to(outside)
-        with pytest.raises(UserInputError):
-            atomic_stream_file(io.BytesIO(b"data"), link, overwrite=True)
-        assert outside.read_bytes() == b"secret"

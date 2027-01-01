@@ -7,9 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from bedrock_server_manager.api.contract import APIResponseValidationError
-from bedrock_server_manager.api.settings import get_all_global_settings
 from bedrock_server_manager.bedrock.data import ALLOWLIST, PERMISSIONS, ManifestRecord
-from bedrock_server_manager.models import GetAllGlobalSettingsRequest
 from bedrock_server_manager.services.auth.user_service import UserService
 from bedrock_server_manager.services.plugin_service import PluginService
 from bedrock_server_manager.services.settings_service import SettingsService
@@ -126,14 +124,6 @@ async def test_missing_null_setting_is_persisted(storage):
     loaded = await storage.load_state()
     assert "missing" in loaded.settings.custom
     assert loaded.settings.custom["missing"] is None
-
-
-async def test_plugin_updates_appear_in_bulk_settings(app_context):
-    await app_context.plugin_service.set_setting("example", "value", 42)
-    result = await get_all_global_settings(
-        GetAllGlobalSettingsRequest(), app_context=app_context
-    )
-    assert result.settings["plugin_settings"]["example"]["value"] == 42
 
 
 async def test_nullable_entity_fields_can_be_cleared(storage):

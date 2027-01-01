@@ -728,7 +728,6 @@ def test_validate_plugin_version_enforces_pep440():
             validate_plugin_version(bad)
 
 
-@pytest.mark.asyncio
 async def test_plugin_upload_and_discovery_reject_invalid_pep440_version(app_context):
     import io
 

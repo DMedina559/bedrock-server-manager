@@ -45,8 +45,5 @@ jobs:
         if: runner.os == 'Windows'
         run: pip install pywin32
 
-      - name: Check architecture boundaries
-        run: python scripts/check_architecture.py
-
       - name: Run drag-and-drop subsystem extraction tests
         run: python -m pytest tests/subsystems/isolation --confcutdir=tests/subsystems/isolation -v

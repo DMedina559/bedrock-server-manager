@@ -1,3 +1,6 @@
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -740,3 +743,182 @@ def test_h94d823f5ab1_preserves_canonical_passkey_unique_index_when_exposed_as_u
             )
     finally:
         engine.dispose()
+
+
+def test_alembic_migration_4_2_migrates_legacy_schedules_and_runs(tmp_path):
+    from pathlib import Path
+
+    import bedrock_server_manager.db.database as database_module
+
+    db_file = tmp_path / "migration_test.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    cfg.set_main_option("skip_logging_config", "true")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    # Upgrade to the 4.1 revision immediately preceding the consolidated 4.2 migration
+    command.upgrade(cfg, "g83c712e49a0")
+
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO schedules (schedule_id, configuration, state) VALUES (:id, :cfg, :st)"
+            ),
+            {
+                "id": "legacy-backup",
+                "cfg": '{"task":"backup:create","server_name":"survival","enabled":true,"time":"03:00","timezone":"UTC","weekdays":[0,1,2,3,4,5,6],"catch_up":true,"stagger_minutes":15,"options":{}}',
+                "st": '{"status":"completed","attempts":1}',
+            },
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO schedules (schedule_id, configuration, state) VALUES (:id, :cfg, :st)"
+            ),
+            {
+                "id": "legacy-global",
+                "cfg": '{"task":"system:sync_marketplace_sources","server_name":"survival","enabled":true,"time":"04:00","timezone":"UTC","weekdays":[0,1,2,3,4,5,6],"catch_up":true,"stagger_minutes":5,"options":{}}',
+                "st": '{"status":"waiting","attempts":0}',
+            },
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO schedules (schedule_id, configuration, state) VALUES (:id, :cfg, :st)"
+            ),
+            {
+                "id": "legacy-plugin",
+                "cfg": '{"task":"demo_plugin:nightly_maintenance","server_name":"survival","enabled":true,"time":"05:00","timezone":"UTC","weekdays":[0,1,2,3,4,5,6],"catch_up":true,"stagger_minutes":10,"options":{"notify":true}}',
+                "st": '{"status":"waiting","attempts":0}',
+            },
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO schedule_runs (run_id, schedule_id, slot, status, started_at, finished_at, correlation_id, error) "
+                "VALUES (:rid, :sid, :slot, :status, :started, :finished, :corr, :err)"
+            ),
+            {
+                "rid": "r" * 32,
+                "sid": "legacy-backup",
+                "slot": "schedule:legacy-backup:abc:2026-12-27T03:00:00+00:00",
+                "status": "completed",
+                "started": "2026-12-27T03:00:00+00:00",
+                "finished": "2026-12-27T03:01:00+00:00",
+                "corr": "corr-1",
+                "err": None,
+            },
+        )
+
+    # Upgrade to head (consolidated 4.2 migration h94d823f5ab1)
+    command.upgrade(cfg, "head")
+
+    inspector = sa.inspect(engine)
+    assert inspector.has_table("execution_groups")
+    assert inspector.has_table("target_executions")
+    assert not inspector.has_table("schedule_runs")
+
+    import json
+
+    with engine.connect() as conn:
+        rows = {
+            r[0]: json.loads(r[1]) if isinstance(r[1], str) else r[1]
+            for r in conn.execute(
+                sa.text("SELECT schedule_id, configuration FROM schedules")
+            ).fetchall()
+        }
+        assert "server_name" not in rows["legacy-backup"]
+        assert "stagger_minutes" not in rows["legacy-backup"]
+        assert rows["legacy-backup"]["targets"] == {"servers": ["survival"]}
+        assert rows["legacy-backup"]["execution"]["mode"] == "parallel"
+        assert rows["legacy-global"]["targets"] is None
+        assert "server_name" not in rows["legacy-plugin"]
+        assert rows["legacy-plugin"]["targets"] == {"servers": ["survival"]}
+        assert rows["legacy-plugin"]["options"] == {"notify": True}
+
+        groups = conn.execute(
+            sa.text(
+                "SELECT group_id, schedule_id, status, total_targets, completed_targets FROM execution_groups"
+            )
+        ).fetchall()
+        assert len(groups) == 1
+        assert groups[0] == ("r" * 32, "legacy-backup", "completed", 1, 1)
+
+        targets = conn.execute(
+            sa.text("SELECT execution_id, target_key, status FROM target_executions")
+        ).fetchall()
+        assert len(targets) == 1
+        assert targets[0] == ("r" * 32, "servers:survival", "completed")
+
+    # Downgrade back to g83c712e49a0 restores schedule_runs cleanly
+    command.downgrade(cfg, "g83c712e49a0")
+    inspector = sa.inspect(engine)
+    assert inspector.has_table("schedule_runs")
+    assert not inspector.has_table("execution_groups")
+    assert not inspector.has_table("target_executions")
+    engine.dispose()
+
+
+def test_alembic_migration_preserves_completed_slot_identity(tmp_path):
+    import json
+    from pathlib import Path
+
+    import bedrock_server_manager.db.database as database_module
+    from bedrock_server_manager.scheduler.engine import signature
+
+    db_file = tmp_path / "slot_migration.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+    cfg.set_main_option("skip_logging_config", "true")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "g83c712e49a0")
+    old_cfg = {
+        "task": "backup:create",
+        "server_name": "survival",
+        "enabled": True,
+        "time": "03:00",
+        "timezone": "UTC",
+        "weekdays": [0, 1, 2, 3, 4, 5, 6],
+        "catch_up": True,
+        "stagger_minutes": 0,
+        "options": {},
+    }
+    old_sig = signature(old_cfg)
+    old_slot = f"schedule:daily-slot:{old_sig}:2026-12-28T03:00:00+00:00"
+    old_state = {
+        "status": "completed",
+        "slot": old_slot,
+        "last_planned_slot": old_slot,
+        "completed_slots": [old_slot],
+    }
+
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO schedules (schedule_id, configuration, state) VALUES (:id, :cfg, :st)"
+            ),
+            {
+                "id": "daily-slot",
+                "cfg": json.dumps(old_cfg),
+                "st": json.dumps(old_state),
+            },
+        )
+
+    command.upgrade(cfg, "head")
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            sa.text(
+                "SELECT configuration, state FROM schedules WHERE schedule_id = 'daily-slot'"
+            )
+        ).fetchone()
+        assert row is not None
+        new_cfg = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+        new_state = json.loads(row[1]) if isinstance(row[1], str) else row[1]
+
+    new_sig = signature(new_cfg)
+    expected_slot = f"schedule:daily-slot:{new_sig}:2026-12-28T03:00:00+00:00"
+    assert new_state["slot"] == expected_slot
+    assert new_state["last_planned_slot"] == expected_slot
+    assert expected_slot in new_state["completed_slots"]
+    engine.dispose()

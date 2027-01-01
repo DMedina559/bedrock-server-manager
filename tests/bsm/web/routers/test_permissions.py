@@ -1,8 +1,6 @@
 import json
 from pathlib import Path
 
-import pytest
-
 
 async def test_permission_update_round_trip(admin_auth_client, real_bedrock_server):
     base = f"/api/v1/server/{real_bedrock_server.server_name}/permissions"
@@ -31,9 +29,12 @@ async def test_permission_update_round_trip(admin_auth_client, real_bedrock_serv
     }
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
+async def test_invalid_permission_preserves_disk(
+    admin_auth_client, real_bedrock_server
+):
+    path = Path(real_bedrock_server.paths.server_dir) / "permissions.json"
+    original = path.read_bytes()
+    for payload in (
         {"players": [{"xuid": "123", "name": "Player1", "permission": "invalid"}]},
         {"players": [{"xuid": "123", "name": "Player1", "permission": 1}]},
         {"players": [{"xuid": "123", "name": "Player1", "permission": None}]},
@@ -44,33 +45,27 @@ async def test_permission_update_round_trip(admin_auth_client, real_bedrock_serv
                 {"xuid": "123", "permission": "member"},
             ]
         },
-    ],
-)
-async def test_invalid_permission_preserves_disk(
-    admin_auth_client, real_bedrock_server, payload
-):
-    path = Path(real_bedrock_server.paths.server_dir) / "permissions.json"
-    original = path.read_bytes()
-    response = await admin_auth_client.post(
-        f"/api/v1/server/{real_bedrock_server.server_name}/permissions/set",
-        json=payload,
-    )
-    assert response.status_code == 422
-    assert path.read_bytes() == original
+    ):
+        response = await admin_auth_client.post(
+            f"/api/v1/server/{real_bedrock_server.server_name}/permissions/set",
+            json=payload,
+        )
+        assert response.status_code == 422
+        assert path.read_bytes() == original
 
 
-@pytest.mark.parametrize("authenticated,expected", [(False, 401), (True, 403)])
 async def test_permission_changes_require_moderator(
-    unauth_client, auth_client, real_bedrock_server, authenticated, expected
+    unauth_client, auth_client, real_bedrock_server
 ):
-    client = auth_client if authenticated else unauth_client
-    response = await client.post(
-        f"/api/v1/server/{real_bedrock_server.server_name}/permissions/set",
-        json={
-            "players": [{"xuid": "123", "name": "Player1", "permission": "operator"}]
-        },
-    )
-    assert response.status_code == expected
+    payload = {
+        "players": [{"xuid": "123", "name": "Player1", "permission": "operator"}]
+    }
+    for client, expected in ((unauth_client, 401), (auth_client, 403)):
+        response = await client.post(
+            f"/api/v1/server/{real_bedrock_server.server_name}/permissions/set",
+            json=payload,
+        )
+        assert response.status_code == expected
 
 
 async def test_missing_permissions_file_returns_empty_permissions(

@@ -92,3 +92,10 @@ async def test_users_router_crud_and_last_admin_guards(
     not_found = await admin_auth_client.post("/api/v1/users/9999/delete")
     assert not_found.status_code == 404
     assert "not found" in not_found.json()["error"]["message"].lower()
+
+
+async def test_unknown_role_rejected_by_http_before_write(admin_auth_client):
+    response = await admin_auth_client.post(
+        "/api/v1/users/1/role", json={"role": "owner"}
+    )
+    assert response.status_code == 422

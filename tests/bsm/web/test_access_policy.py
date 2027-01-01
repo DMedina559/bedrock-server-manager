@@ -1,12 +1,24 @@
 """Authorization migration invariants and schema agreement."""
 
+import re
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import APIRouter, FastAPI, Security
 from httpx2 import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from bedrock_server_manager.web.deps.auth import get_current_user, require_permissions
+from bedrock_server_manager.web.deps.server import (
+    validate_server_exists,
+    validate_server_registered,
+)
 from bedrock_server_manager.web.schemas import UserResponse
-from bedrock_server_manager.web.security.access_metadata import configure_access_schema
+from bedrock_server_manager.web.security.access_metadata import (
+    api_routes,
+    configure_access_schema,
+    dependency_tree,
+)
 from bedrock_server_manager.web.security.access_policy import AccessPolicy, Permission
 from bedrock_server_manager.web.security.auth import create_access_token
 
@@ -410,3 +422,116 @@ class Plugin(PluginBase):
     assert "plugin:permission_example:jobs:run" not in policy.descriptions
     with pytest.raises(AttributeError):
         _ = plugin.api.runtime.register_http_permission
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+async def test_server_probes_never_run_for_anonymous_or_unprivileged_tokens(
+    test_app, unauth_client, admin_auth_client, app_context, monkeypatch, assigned
+):
+    from bedrock_server_manager.db.models import Server
+    from bedrock_server_manager.utils import server as server_utils
+    from bedrock_server_manager.web.security.authorization import SERVER_PERMISSIONS
+
+    await app_context.server_service.register_or_update_server(
+        "allowed", status="STOPPED"
+    )
+    async with app_context.storage.transaction() as session:
+        allowed = await session.scalar(
+            select(Server.access_id).where(Server.server_name == "allowed")
+        )
+    payload = {
+        "name": "No private server access",
+        "permissions": sorted(SERVER_PERMISSIONS) if assigned else ["account:read"],
+    }
+    if assigned:
+        payload["server_ids"] = [allowed]
+    issued = await admin_auth_client.post("/api/v1/account/tokens", json=payload)
+    assert issued.status_code == 201
+    token = issued.json()["token"]
+    # Register a real identity so the same denial must hold for known and absent names.
+    await app_context.server_service.register_or_update_server(
+        "private", status="STOPPED"
+    )
+    probe = AsyncMock(
+        side_effect=AssertionError("Resource probed before authorization")
+    )
+    monkeypatch.setattr(server_utils, "validate_server", probe)
+    monkeypatch.setattr(
+        app_context,
+        "get_server",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Registered server probed")
+        ),
+    )
+    routes = [
+        route
+        for route in api_routes(test_app)
+        if any(
+            node.call in {validate_server_exists, validate_server_registered}
+            for node in dependency_tree(route.dependant)
+        )
+    ]
+    assert routes
+    for route in routes:
+        for name in ("private", "missing"):
+            path = re.sub(r"\{[^}]+\}", "1", route.path.replace("{server_name}", name))
+            method = next(iter(route.methods - {"HEAD", "OPTIONS"}))
+            anonymous = await unauth_client.request(method, path, json={})
+            assert anonymous.status_code == 401, (method, path, anonymous.text)
+            restricted = await unauth_client.request(
+                method, path, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+            assert restricted.status_code == 403, (method, path, restricted.text)
+    probe.assert_not_awaited()
+
+
+async def test_preview_is_not_a_mutation_step_up_exception(
+    admin_auth_client, test_user, app_context
+):
+    from sqlalchemy import update
+
+    from bedrock_server_manager.db.models import LoginSession
+
+    account = (await admin_auth_client.get("/api/v1/account")).json()
+    async with app_context.storage.transaction() as db:
+        await db.execute(
+            update(LoginSession)
+            .where(LoginSession.id == account["session_id"])
+            .values(verified_at=0)
+        )
+    path = f"/api/v1/access/users/{test_user.id}/servers"
+    payload = {"mode": "assigned", "grants": []}
+    assert (
+        await admin_auth_client.post(path + "/preview", json=payload)
+    ).status_code == 200
+    assert (await admin_auth_client.put(path, json=payload)).status_code == 403
+
+
+def test_contextual_access_metadata(core_openapi_schema):
+    schema = core_openapi_schema
+    assert (
+        "recent-interactive-verification"
+        in schema["paths"]["/api/v1/account/tokens"]["post"]["x-bsm-access"][
+            "additional_checks"
+        ]
+    )
+    assert schema["paths"]["/api/v1/plugins/{plugin_name}/settings"]["get"][
+        "x-bsm-access"
+    ]["credential_alternatives"]
+
+
+def test_conditional_access_contract_has_actual_capabilities(core_openapi_schema):
+    document = core_openapi_schema
+    for path, method, permission, local in (
+        ("/api/v1/health", "get", "health:read", "LocalReadiness"),
+        ("/api/v1/runtime/shutdown", "post", "runtime:shutdown", "APIKeyHeader"),
+        ("/api/v1/runtime/restart", "post", "runtime:restart", "LocalRestart"),
+    ):
+        operation = document["paths"][path][method]
+        alternatives = operation["x-bsm-access"]["credential_alternatives"]
+        assert any(item["permissions"] == [permission] for item in alternatives)
+        assert {"OAuth2PasswordBearer": [permission]} in operation["security"]
+        assert {local: []} in operation["security"]
+    operation = document["paths"]["/api/v1/logs/history"]["get"]
+    assert {"OAuth2PasswordBearer": ["application:logs"]} in operation["security"]
+    assert {"OAuth2PasswordBearer": ["servers:logs"]} in operation["security"]

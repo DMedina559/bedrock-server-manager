@@ -33,6 +33,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python 3.11
@@ -47,13 +48,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[dev]
 
-      - name: Run DB, state, and concurrency subsystem suites against SQLite
+      - name: Run DB, state, and diagnostics subsystem suites against SQLite
         run: >
           python -m pytest
           tests/subsystems/db/test_models.py
           tests/subsystems/db/test_repositories.py
+          tests/subsystems/db/test_backup.py
+          tests/subsystems/db/test_storage.py
           tests/subsystems/db/test_db_concurrency_faults.py
           tests/subsystems/state/test_state.py
+          tests/subsystems/state/test_state_validation.py
+          tests/subsystems/diagnostics/test_diagnostics_core.py
+          tests/subsystems/scheduler/test_scheduler_reliability.py
+          tests/subsystems/scheduler/test_multi_target_scheduler.py
           --confcutdir=tests/subsystems -v
 
   postgresql:
@@ -78,6 +85,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python 3.11
@@ -99,8 +107,14 @@ jobs:
           python -m pytest
           tests/subsystems/db/test_models.py
           tests/subsystems/db/test_repositories.py
+          tests/subsystems/db/test_backup.py
+          tests/subsystems/db/test_storage.py
           tests/subsystems/db/test_db_concurrency_faults.py
           tests/subsystems/state/test_state.py
+          tests/subsystems/state/test_state_validation.py
+          tests/subsystems/diagnostics/test_diagnostics_core.py
+          tests/subsystems/scheduler/test_scheduler_reliability.py
+          tests/subsystems/scheduler/test_multi_target_scheduler.py
           --confcutdir=tests/subsystems -v
 
   mariadb:
@@ -124,6 +138,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python 3.11
@@ -145,6 +160,12 @@ jobs:
           python -m pytest
           tests/subsystems/db/test_models.py
           tests/subsystems/db/test_repositories.py
+          tests/subsystems/db/test_backup.py
+          tests/subsystems/db/test_storage.py
           tests/subsystems/db/test_db_concurrency_faults.py
           tests/subsystems/state/test_state.py
+          tests/subsystems/state/test_state_validation.py
+          tests/subsystems/diagnostics/test_diagnostics_core.py
+          tests/subsystems/scheduler/test_scheduler_reliability.py
+          tests/subsystems/scheduler/test_multi_target_scheduler.py
           --confcutdir=tests/subsystems -v

@@ -267,3 +267,20 @@ async def test_player_metadata_rbac_and_allowlist_alias_privacy(
         assert hist["total_sessions"] == 1
         assert hist["sessions"][0]["server_name"] == real_bedrock_server.server_name
         assert hist["sessions"][0]["is_active"] is True
+
+
+async def test_server_process_info_route_and_auth(
+    admin_auth_client, auth_client, unauth_client, real_bedrock_server
+):
+    name = real_bedrock_server.server_name
+    assert (
+        await unauth_client.get(f"/api/v1/server/{name}/process_info")
+    ).status_code == 401
+    user_res = await auth_client.get(f"/api/v1/server/{name}/process_info")
+    assert user_res.status_code == 200, user_res.text
+
+    res = await admin_auth_client.get(f"/api/v1/server/{name}/process_info")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["status"] == "success"
+    assert body["process_info"] is None

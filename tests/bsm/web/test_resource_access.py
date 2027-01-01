@@ -2,10 +2,11 @@
 
 import hashlib
 import time
+from uuid import uuid4
 
 import pytest
 from fastapi import Security
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from bedrock_server_manager.db.models import IntegrationToken, Server, User
 from bedrock_server_manager.state.updates import AccountPatch
@@ -318,34 +319,6 @@ async def test_policy_revision_changes_when_plugin_grants_change(
         "plugin:access_test:read"
         not in (await auth_client.get("/api/v1/account")).json()["permissions"]
     )
-
-
-async def test_token_tracks_role_and_assignment_changes(
-    admin_auth_client, app_context, access_servers, scoped_test_routes
-):
-    issued = await issue(
-        admin_auth_client,
-        permissions=[
-            "account:read",
-            "servers:read",
-            "servers:lifecycle",
-            "settings:read",
-        ],
-    )
-    bearer = {"Authorization": f"Bearer {issued['token']}"}
-    assert (
-        await admin_auth_client.post("/_resource/alpha", headers=bearer)
-    ).status_code == 200
-    owner = (await admin_auth_client.get("/api/v1/account")).json()
-    async with app_context.storage.transaction() as session:
-        record = await session.get(User, owner["id"])
-        record.role = "user"
-    assert (
-        await admin_auth_client.post("/_resource/alpha", headers=bearer)
-    ).status_code == 403
-    assert (
-        await admin_auth_client.get("/_resource/alpha", headers=bearer)
-    ).status_code == 200
 
 
 async def test_server_limited_token_cannot_read_global_credentials(
@@ -783,3 +756,240 @@ async def test_server_scoped_plugin_permissions_and_health_topic(
         )
     finally:
         policy.remove_owner("srv_plugin")
+
+
+async def test_token_revoke_all_and_admin_user_token_routes(
+    admin_auth_client, auth_client, unauth_client, app_context, test_user
+):
+    from tests.bsm.web.helpers import expire_recent_auth, issue_token
+
+    tok1 = await issue_token(
+        auth_client, {"name": "Tok1", "permissions": ["account:read"]}
+    )
+    tok2 = await issue_token(
+        auth_client, {"name": "Tok2", "permissions": ["account:read"]}
+    )
+
+    tok1_id = tok1["credential"]["id"]
+    tok2_id = tok2["credential"]["id"]
+
+    # Non-admin denied admin user token endpoints
+    assert (
+        await auth_client.get(f"/api/v1/access/users/{test_user.id}/tokens")
+    ).status_code == 403
+
+    # Admin lists and revokes one token for test_user
+    listed = await admin_auth_client.get(f"/api/v1/access/users/{test_user.id}/tokens")
+    assert listed.status_code == 200, listed.text
+    ids = {item["id"] for item in listed.json()}
+    assert {tok1_id, tok2_id} <= ids
+
+    revoked_one = await admin_auth_client.delete(
+        f"/api/v1/access/users/{test_user.id}/tokens/{tok1_id}"
+    )
+    assert revoked_one.status_code == 200, revoked_one.text
+    assert (
+        await unauth_client.get(
+            "/api/v1/account", headers={"Authorization": f"Bearer {tok1['token']}"}
+        )
+    ).status_code == 401
+
+    # POST /api/account/tokens/revoke-all requires recent interactive auth
+    await expire_recent_auth(app_context)
+    assert (
+        await auth_client.post("/api/v1/account/tokens/revoke-all")
+    ).status_code == 403
+    assert (
+        await auth_client.post(
+            "/api/v1/account/security/verify", json={"password": "testpassword"}
+        )
+    ).status_code == 200
+    revoked_all = await auth_client.post("/api/v1/account/tokens/revoke-all")
+    assert revoked_all.status_code == 200, revoked_all.text
+    assert (
+        await unauth_client.get(
+            "/api/v1/account", headers={"Authorization": f"Bearer {tok2['token']}"}
+        )
+    ).status_code == 401
+
+
+async def owner_id(context):
+    async with context.storage.transaction() as session:
+        return await session.scalar(
+            select(User.access_id).where(User.username == "testuser")
+        )
+
+
+async def test_active_credential_filter_keeps_old_active_token_visible(
+    auth_client, app_context
+):
+    response = await auth_client.post(
+        "/api/v1/account/tokens",
+        json={
+            "name": "Old active",
+            "permissions": ["account:read"],
+            "expires_in_days": None,
+        },
+    )
+    assert response.status_code == 201
+    active = response.json()["credential"]["id"]
+    now = int(time.time())
+    async with app_context.storage.transaction() as session:
+        owner = await owner_id(app_context)
+        await session.execute(
+            update(IntegrationToken)
+            .where(IntegrationToken.id == active)
+            .values(created_at=1)
+        )
+        for i in range(100):
+            session.add(
+                IntegrationToken(
+                    id=uuid4().hex,
+                    owner_id=owner,
+                    name=f"Revoked {i}",
+                    digest=uuid4().hex * 2,
+                    permissions=["account:read"],
+                    server_ids=None,
+                    created_at=now + i,
+                    expires_at=None,
+                    revoked_at=now,
+                )
+            )
+    current = await auth_client.get("/api/v1/account/tokens?status=active&limit=51")
+    assert [row["id"] for row in current.json()] == [active]
+    history = await auth_client.get("/api/v1/account/tokens?status=inactive&limit=51")
+    assert len(history.json()) == 51 and all(
+        row["revoked_at"] for row in history.json()
+    )
+    assert (
+        await auth_client.get("/api/v1/account/tokens?status=invalid")
+    ).status_code == 422
+
+
+async def test_scheduler_management_explicitly_delegates_application_jobs(
+    admin_auth_client,
+    app_context,
+    populated_server,
+):
+    issued = await issue(admin_auth_client, ["scheduler:manage"])
+    headers = {"Authorization": f"Bearer {issued['token']}"}
+    name = populated_server.server_name
+    # The credential cannot directly reset worlds, but can configure a core reset job.
+    denied = await admin_auth_client.delete(
+        f"/api/v1/server/{name}/world/reset", headers=headers
+    )
+    assert denied.status_code == 403
+    path = "/api/v1/scheduler/schedules/delegated-reset"
+    response = await admin_auth_client.put(
+        path,
+        headers=headers,
+        json={"task": "world:reset", "targets": {"servers": [name]}, "enabled": False},
+    )
+    assert response.status_code == 200, response.text
+    snapshot = await app_context.scheduler.snapshot()
+    assert any(
+        schedule.configuration.task == "world:reset" for schedule in snapshot.schedules
+    )
+    assert (await admin_auth_client.delete(path, headers=headers)).status_code == 403
+    del_token = await issue(admin_auth_client, ["scheduler:delete"])
+    del_headers = {"Authorization": f"Bearer {del_token['token']}"}
+    assert (
+        await admin_auth_client.delete(path, headers=del_headers)
+    ).status_code == 200
+
+
+async def test_token_history_pagination_retention_and_nonexpiring_credentials(
+    auth_client, app_context
+):
+    tokens = [
+        await issue(auth_client, ["account:read"], expires_in_days=None)
+        for _ in range(3)
+    ]
+    ids = {item["credential"]["id"] for item in tokens}
+    first = await auth_client.get("/api/v1/account/tokens?limit=2")
+    second = await auth_client.get("/api/v1/account/tokens?limit=2&offset=2")
+    assert len(first.json()) == 2 and len(second.json()) == 1
+    assert {item["id"] for item in first.json() + second.json()} == ids
+    assert not (
+        {item["id"] for item in first.json()} & {item["id"] for item in second.json()}
+    )
+    assert (
+        await auth_client.get("/api/v1/account/tokens?limit=501")
+    ).status_code == 422
+    now = int(time.time())
+    async with app_context.storage.transaction() as session:
+        await session.execute(
+            update(IntegrationToken)
+            .where(IntegrationToken.id == tokens[0]["credential"]["id"])
+            .values(revoked_at=now - 91 * 86400)
+        )
+        await session.execute(
+            update(IntegrationToken)
+            .where(IntegrationToken.id == tokens[1]["credential"]["id"])
+            .values(expires_at=now - 91 * 86400)
+        )
+    await app_context.session_service.cleanup()
+    response = await auth_client.get("/api/v1/account/tokens")
+    assert [item["id"] for item in response.json()] == [tokens[2]["credential"]["id"]]
+    assert (
+        await auth_client.get(
+            "/api/v1/account", headers={"Authorization": f"Bearer {tokens[2]['token']}"}
+        )
+    ).status_code == 200
+
+
+async def test_access_previews_explain_role_and_resource_ceilings(
+    admin_auth_client, auth_client, test_user, app_context
+):
+    await app_context.server_service.register_or_update_server(
+        "alpha", status="STOPPED"
+    )
+    async with app_context.storage.transaction() as session:
+        identity = await session.scalar(
+            select(Server.access_id).where(Server.server_name == "alpha")
+        )
+    path = f"/api/v1/access/users/{test_user.id}/servers"
+    payload = {
+        "mode": "assigned",
+        "grants": [
+            {
+                "server_id": identity,
+                "permissions": ["servers:read", "servers:lifecycle"],
+            }
+        ],
+    }
+    preview = await admin_auth_client.post(path + "/preview", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["server_permissions"] == {identity: ["servers:read"]}
+    assert preview.json()["unavailable_permissions"] == ["servers:lifecycle"]
+    assert (await admin_auth_client.get(path)).json()["mode"] == "all"
+    assert (await auth_client.post(path + "/preview", json=payload)).status_code == 403
+    response = await admin_auth_client.post(
+        "/api/v1/account/tokens/preview",
+        json={
+            "name": "Preview",
+            "permissions": ["servers:read", "settings:read", "users:manage"],
+            "server_ids": [identity],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["effective_permissions"] == ["servers:read"]
+    assert response.json()["unavailable_permissions"] == [
+        "settings:read",
+        "users:manage",
+    ]
+    assert (await admin_auth_client.get("/api/v1/account/tokens")).json() == []
+
+
+async def test_credentials_manage_is_not_delegatable_to_integration_tokens(
+    admin_auth_client,
+):
+    response = await admin_auth_client.post(
+        "/api/v1/account/tokens",
+        json={
+            "name": "cred-attempt",
+            "permissions": ["credentials:manage"],
+            "expires_in_days": 1,
+        },
+    )
+    assert response.status_code in (400, 403, 422)

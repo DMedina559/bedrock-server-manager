@@ -1,14 +1,16 @@
 """Cross-transport session revocation, factor recovery, and cookie boundaries."""
 
+import asyncio
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pyotp
 import pytest
 from jose import jwt
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from bedrock_server_manager.db.models import AccountSecurity, LoginSession
+from bedrock_server_manager.db.models import AccountSecurity, LoginSession, User
 from bedrock_server_manager.services.auth import session_service
 from tests.bsm.web.helpers import login
 
@@ -499,3 +501,247 @@ async def test_revoke_passkey_revokes_other_sessions_and_closes_sockets(
     assert rows[s1_id].revoked_at is None
     assert rows[s2_id].revoked_at is not None
     close_mock.assert_awaited_once_with(owner_id)
+
+
+async def test_session_rename_bulk_revoke_and_admin_security_routes(
+    admin_auth_client, auth_client, unauth_client, test_user, test_admin_user
+):
+    from tests.bsm.web.helpers import enroll_totp, login
+
+    # Create a second login session for test_user
+    second = await login(unauth_client, username=test_user.username)
+    assert second.status_code == 200
+    second_bearer = {"Authorization": f"Bearer {second.json()['access_token']}"}
+    sessions = (await auth_client.get("/api/v1/account/sessions")).json()
+    assert len(sessions) >= 2
+    current_id = (await auth_client.get("/api/v1/account")).json()["session_id"]
+
+    # PATCH /api/account/sessions/{session_id}
+    renamed = await auth_client.patch(
+        f"/api/v1/account/sessions/{current_id}", json={"name": "Workstation"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    refreshed = (await auth_client.get("/api/v1/account/sessions")).json()
+    assert next(s for s in refreshed if s["id"] == current_id)["name"] == "Workstation"
+
+    # POST /api/account/sessions/revoke (mode="others") revokes other session, keeps current
+    revoked_others = await auth_client.post(
+        "/api/v1/account/sessions/revoke", json={"mode": "others"}
+    )
+    assert revoked_others.status_code == 200, revoked_others.text
+    assert (await auth_client.get("/api/v1/account")).status_code == 200
+    assert (
+        await unauth_client.get("/api/v1/account", headers=second_bearer)
+    ).status_code == 401
+
+    # Create another session and let admin revoke it via DELETE /api/access/users/{uid}/sessions/{sid}
+    third = await login(unauth_client, username=test_user.username)
+    assert third.status_code == 200
+    third_bearer = {"Authorization": f"Bearer {third.json()['access_token']}"}
+    third_id = (
+        await unauth_client.get("/api/v1/account", headers=third_bearer)
+    ).json()["session_id"]
+    assert (
+        await auth_client.delete(
+            f"/api/v1/access/users/{test_user.id}/sessions/{third_id}"
+        )
+    ).status_code == 403
+    admin_rev = await admin_auth_client.delete(
+        f"/api/v1/access/users/{test_user.id}/sessions/{third_id}"
+    )
+    assert admin_rev.status_code == 200, admin_rev.text
+    assert (
+        await unauth_client.get("/api/v1/account", headers=third_bearer)
+    ).status_code == 401
+
+    # GET /api/access/users/{uid}/passkeys
+    assert (
+        await auth_client.get(f"/api/v1/access/users/{test_user.id}/passkeys")
+    ).status_code == 403
+    pks = await admin_auth_client.get(f"/api/v1/access/users/{test_user.id}/passkeys")
+    assert pks.status_code == 200 and pks.json() == []
+
+    # DELETE /api/access/users/{uid}/mfa rejects self-reset (403) and resets another user's MFA
+    assert (
+        await admin_auth_client.delete(f"/api/v1/access/users/{test_admin_user.id}/mfa")
+    ).status_code == 403
+    await enroll_totp(auth_client)
+    reset_mfa = await admin_auth_client.delete(
+        f"/api/v1/access/users/{test_user.id}/mfa"
+    )
+    assert reset_mfa.status_code == 200, reset_mfa.text
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
+
+
+async def test_administrative_recent_proof_checked_once(
+    admin_auth_client, app_context, test_user, monkeypatch
+):
+    service = app_context.session_service
+    recent = AsyncMock(wraps=service.require_recent)
+    monkeypatch.setattr(service, "require_recent", recent)
+    response = await admin_auth_client.post(
+        f"/api/v1/access/users/{test_user.id}/sessions/revoke"
+    )
+    assert response.status_code == 200, response.text
+    recent.assert_awaited_once()
+    async with app_context.storage.transaction() as session:
+        await session.execute(update(LoginSession).values(verified_at=0))
+    recent.reset_mock()
+    response = await admin_auth_client.post(
+        f"/api/v1/access/users/{test_user.id}/sessions/revoke"
+    )
+    assert response.status_code == 403
+    assert response.headers["X-BSM-Recent-Auth"] == "required"
+    recent.assert_awaited_once()
+
+
+async def test_required_admin_mfa_allows_only_enrollment_until_completed(
+    admin_auth_client, app_context, test_app
+):
+    token_response = await admin_auth_client.post(
+        "/api/v1/account/tokens",
+        json={"name": "existing integration", "permissions": ["settings:read"]},
+    )
+    assert token_response.status_code == 201, token_response.text
+    integration = token_response.json()["token"]
+
+    @test_app.get("/_enrollment_escape")
+    async def escape():
+        return {"escaped": True}
+
+    await app_context.settings.set("security.require_admin_mfa", True)
+    assert app_context.settings.get("security.require_admin_mfa") is True
+    account = (await admin_auth_client.get("/api/v1/account")).json()
+    assert account["mfa_enrollment_required"] is True
+    assert (await admin_auth_client.get("/_enrollment_escape")).status_code == 403
+    assert set(account["permissions"]) == {"account:read", "sessions:manage"}
+    assert (await admin_auth_client.get("/api/v1/settings/get")).status_code == 403
+    assert (
+        await admin_auth_client.get(
+            "/api/v1/settings/get", headers={"Authorization": f"Bearer {integration}"}
+        )
+    ).status_code == 200
+    enrollment = await admin_auth_client.post("/api/v1/account/security/mfa/enroll")
+    assert enrollment.status_code == 200, enrollment.text
+    confirmed = await admin_auth_client.post(
+        "/api/v1/account/security/mfa/confirm",
+        json={"code": pyotp.TOTP(enrollment.json()["secret"]).now()},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert (await admin_auth_client.get("/api/v1/account")).json()[
+        "mfa_enrollment_required"
+    ] is False
+    assert (await admin_auth_client.get("/api/v1/settings/get")).status_code == 200
+    assert (
+        await admin_auth_client.delete("/api/v1/account/security/mfa")
+    ).status_code == 403
+
+
+async def test_mfa_enrollment_invalidates_inflight_password_only_proof(
+    auth_client, app_context, monkeypatch
+):
+    original = app_context.trusted_device_service.verify_factor
+
+    for operation in ("login", "verify"):
+        verified, release = asyncio.Event(), asyncio.Event()
+
+        async def pause(*args, v=verified, r=release, **kwargs):
+            result = await original(*args, **kwargs)
+            v.set()
+            await r.wait()
+            return result
+
+        with monkeypatch.context() as fault:
+            fault.setattr(app_context.trusted_device_service, "verify_factor", pause)
+            if operation == "login":
+                pending = asyncio.create_task(
+                    auth_client.post(
+                        "/api/v1/auth/token",
+                        data={"username": "testuser", "password": "testpassword"},
+                    )
+                )
+            else:
+                pending = asyncio.create_task(
+                    auth_client.post(
+                        "/api/v1/account/security/verify",
+                        json={"password": "testpassword"},
+                    )
+                )
+            try:
+                await asyncio.wait_for(verified.wait(), 5)
+                enrollment = await auth_client.post(
+                    "/api/v1/account/security/mfa/enroll"
+                )
+                confirmed = await auth_client.post(
+                    "/api/v1/account/security/mfa/confirm",
+                    json={"code": pyotp.TOTP(enrollment.json()["secret"]).now()},
+                )
+                assert confirmed.status_code == 200, confirmed.text
+            finally:
+                release.set()
+            result = await pending
+            assert result.status_code == 401, result.text
+        # Reset MFA for second iteration
+        await auth_client.delete("/api/v1/account/security/mfa")
+
+
+async def test_successful_recent_verification_resets_its_attempt_budget(
+    auth_client, app_context
+):
+    await app_context.settings.set("security.auth_account_attempts", 3)
+    for _ in range(4):
+        assert (
+            await auth_client.post(
+                "/api/v1/account/security/verify", json={"password": "testpassword"}
+            )
+        ).status_code == 200
+
+
+async def test_idle_expired_sessions_do_not_exhaust_active_login_limit(
+    auth_client, app_context
+):
+    now = int(time.time())
+    async with app_context.storage.transaction() as session:
+        owner = await session.scalar(
+            select(User.access_id).where(User.username == "testuser")
+        )
+        for index in range(100):
+            session.add(
+                LoginSession(
+                    id=f"{index:032x}",
+                    owner_id=owner,
+                    name="idle",
+                    user_agent="",
+                    ip_address="",
+                    created_at=now - 90000,
+                    last_seen_at=now - 90000,
+                    expires_at=now + 86400,
+                    verified_at=1,
+                )
+            )
+    login = await auth_client.post(
+        "/api/v1/auth/token", data={"username": "testuser", "password": "testpassword"}
+    )
+    assert login.status_code == 200, login.text
+
+
+async def test_role_change_revokes_sessions_even_if_connection_cleanup_fails(
+    auth_client, app_context, monkeypatch
+):
+    from bedrock_server_manager.error import IncompleteOperationError
+    from bedrock_server_manager.state.updates import AccountPatch
+
+    monkeypatch.setattr(
+        app_context.user_service,
+        "revoke_connections",
+        AsyncMock(side_effect=RuntimeError("socket unavailable")),
+    )
+    with pytest.raises(IncompleteOperationError):
+        await app_context.user_service.update_account(
+            action="role", username="testuser", values=AccountPatch(role="moderator")
+        )
+    assert (await auth_client.get("/api/v1/account")).status_code == 401
+    async with app_context.storage.transaction() as session:
+        owner = await session.scalar(select(User).where(User.username == "testuser"))
+        assert owner.auth_revision > 0
+        assert owner.role == "moderator"

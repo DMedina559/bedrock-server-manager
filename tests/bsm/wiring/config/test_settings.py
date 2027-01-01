@@ -160,27 +160,6 @@ async def test_settings_reload(settings, db):
     assert settings.get("web.port") == 5555
 
 
-async def test_settings_from_dict_unflattens_and_deep_merges():
-    """Test SettingsState.from_dict correctly deep merges flat and section settings."""
-    from bedrock_server_manager.state.settings import SettingsState
-
-    data_flat_first = {
-        "web.jwt_secret_key": "secret_123",
-        "web": {"host": "127.0.0.1", "port": 11325, "token_expires_weeks": 4},
-    }
-    s1 = SettingsState.from_dict(data_flat_first)
-    assert s1.get("web.jwt_secret_key") == "secret_123"
-    assert s1.get("web.port") == 11325
-
-    data_section_first = {
-        "web": {"host": "127.0.0.1", "port": 11325, "token_expires_weeks": 4},
-        "web.jwt_secret_key": "secret_123",
-    }
-    s2 = SettingsState.from_dict(data_section_first)
-    assert s2.get("web.jwt_secret_key") == "secret_123"
-    assert s2.get("web.port") == 11325
-
-
 async def test_save_settings_removes_legacy_flat_keys(app_context, db):
     """Test save_settings cleans up legacy dot-notation keys in the settings table."""
     async with db.session_manager() as session:

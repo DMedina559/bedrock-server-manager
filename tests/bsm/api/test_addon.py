@@ -238,7 +238,6 @@ async def test_batch_addon_preflight_dedupe_and_restart_only_on_success(
     assert stopped == []
 
 
-@pytest.mark.asyncio
 async def test_import_addon_mixed_preflight_and_uninstall_write_failure(
     app_context, populated_server, tmp_path, monkeypatch
 ):

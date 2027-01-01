@@ -282,3 +282,56 @@ async def test_http_create_backup_stop_start_server_flag(
     assert original_process.returncode is not None
     assert await server.is_running()
     assert server.process._process is not original_process
+
+
+async def test_backup_list_prune_and_dry_run_routes(
+    admin_auth_client, app_context, populated_server, wait_for_task
+):
+    name = populated_server.server_name
+
+    # Create a real snapshot first
+    await task_result(
+        admin_auth_client,
+        app_context,
+        await admin_auth_client.post(f"/api/v1/server/{name}/backups", json={}),
+        wait_for_task,
+    )
+    snapshots = (await admin_auth_client.get(f"/api/v1/server/{name}/backups")).json()
+    backup_id = snapshots["backups"][0]["backup_id"]
+
+    # POST /api/server/{name}/backups/{backup_id}/dry-run
+    dry_run = await admin_auth_client.post(
+        f"/api/v1/server/{name}/backups/{backup_id}/dry-run",
+        json={"components": ["world"]},
+    )
+    assert dry_run.status_code == 202, dry_run.text
+    dry_result = await task_result(
+        admin_auth_client, app_context, dry_run, wait_for_task
+    )
+    assert dry_result["status"] == "success"
+
+    # PUT /api/server/{name}/backups/prune
+    pruned = await admin_auth_client.put(
+        f"/api/v1/server/{name}/backups/prune",
+        json={},
+    )
+    assert pruned.status_code == 202, pruned.text
+    prune_result = await task_result(
+        admin_auth_client, app_context, pruned, wait_for_task
+    )
+    assert prune_result["status"] in {"success", "skipped"}
+
+
+async def test_delete_server_snapshot_route(admin_auth_client, real_bedrock_server):
+    server_name = real_bedrock_server.server_name
+    backup_dir = Path(real_bedrock_server.backups._directory())
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    archive = backup_dir / "20261101T120000Z_deadbeef.bsmbackup"
+    archive.write_bytes(b"backup-data")
+
+    response = await admin_auth_client.delete(
+        f"/api/v1/server/{server_name}/backups/{archive.name}"
+    )
+    assert response.status_code == 200, response.text
+    assert not archive.exists()
+    assert f"Deleted backup '{archive.name}'." in response.json()["message"]

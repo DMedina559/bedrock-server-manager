@@ -4,16 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from bedrock_server_manager.api.storage import (
     _invalidate_storage_cache,
     get_application_storage,
     get_server_storage,
-)
-from bedrock_server_manager.filesystem.storage import (
-    dir_size_bytes,
-    disk_usage_for_paths,
 )
 from bedrock_server_manager.models import (
     GetApplicationStorageRequest,
@@ -21,36 +15,6 @@ from bedrock_server_manager.models import (
 )
 
 
-def test_dir_size_bytes_skips_symlinks_and_missing(tmp_path: Path) -> None:
-    root = tmp_path / "sample"
-    (root / "sub").mkdir(parents=True)
-    (root / "a.bin").write_bytes(b"a" * 100)
-    (root / "sub" / "b.bin").write_bytes(b"b" * 250)
-
-    outside = tmp_path / "outside.bin"
-    outside.write_bytes(b"x" * 1000)
-    try:
-        (root / "link.bin").symlink_to(outside)
-    except OSError:
-        pass
-
-    assert dir_size_bytes(root) == 350
-    assert dir_size_bytes(tmp_path / "missing") == 0
-
-
-def test_disk_usage_for_paths_deduplicates_same_volume(tmp_path: Path) -> None:
-    a = tmp_path / "servers"
-    b = tmp_path / "backups"
-    a.mkdir()
-    disks = disk_usage_for_paths([("servers", a), ("backups", b)])
-    assert len(disks) == 1
-    assert disks[0]["label"] == "servers, backups"
-    assert disks[0]["total_bytes"] > 0
-    assert disks[0]["free_bytes"] >= 0
-    assert 0.0 <= disks[0]["used_percent"] <= 100.0
-
-
-@pytest.mark.asyncio
 async def test_server_and_application_storage_breakdown_and_cache(
     app_context, real_bedrock_server
 ) -> None:
@@ -137,7 +101,6 @@ async def test_server_and_application_storage_breakdown_and_cache(
     assert any(s.server_name == name for s in app_storage.servers)
 
 
-@pytest.mark.asyncio
 async def test_storage_maintenance_dry_run_and_execute(
     app_context, real_bedrock_server
 ) -> None:

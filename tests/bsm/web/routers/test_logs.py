@@ -1,11 +1,14 @@
 """Integration tests for log file browsing, filtering, download, and DB-free config routes."""
 
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 from httpx2 import AsyncClient
 
 from bedrock_server_manager.config import bcm_config
 from bedrock_server_manager.context import AppContext
+from bedrock_server_manager.web.realtime.log_streamer import LogHistoryPage
+from tests.bsm.web.helpers import issue_token
 
 
 async def test_app_log_files_entries_content_and_download(
@@ -218,3 +221,78 @@ async def test_logging_config_get_and_put_db_free(
     # Persisted to DB-free bootstrap JSON
     assert bcm_config.get_logging_config() == updated
     assert app_context.log_level == "WARNING"
+
+
+async def _issue(client, permissions, **extra):
+    return await issue_token(
+        client, {"name": "Scoped", "permissions": permissions, **extra}
+    )
+
+
+async def test_application_log_http_and_socket_scopes_agree(
+    admin_auth_client, app_context, monkeypatch
+):
+    token = await _issue(admin_auth_client, ["application:logs"])
+    headers = {"Authorization": f"Bearer {token['token']}"}
+    read = AsyncMock(
+        return_value=LogHistoryPage(
+            data="safe", start=0, end=4, file_id="file", has_more=False
+        )
+    )
+    monkeypatch.setattr(app_context.log_streamer, "read_history", read)
+    response = await admin_auth_client.get(
+        "/api/v1/logs/history?topic=app_log", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == "safe"
+    assert (
+        await admin_auth_client.get(
+            "/api/v1/logs/history?topic=server_log:private", headers=headers
+        )
+    ).status_code == 403
+    _, authorization = await app_context.access_service.authenticate(token["token"])
+    assert await app_context.access_service.topic_allowed(authorization, "app_log")
+    assert not await app_context.access_service.topic_allowed(
+        authorization, "server_log:private"
+    )
+    read.assert_awaited_once()
+
+
+async def test_server_log_http_and_socket_scopes_respect_token_server_ids(
+    admin_auth_client,
+    app_context,
+    monkeypatch,
+):
+    for name in ("log_alpha", "log_beta"):
+        await app_context.server_service.register_or_update_server(name)
+    identities = await app_context.access_service.server_identities()
+    issued = await _issue(
+        admin_auth_client,
+        ["servers:read", "servers:logs", "application:logs"],
+        server_ids=[identities["log_alpha"]],
+    )
+    read = AsyncMock(
+        return_value=LogHistoryPage(
+            data="safe", start=0, end=4, file_id="file", has_more=False
+        )
+    )
+    monkeypatch.setattr(app_context.log_streamer, "read_history", read)
+    headers = {"Authorization": f"Bearer {issued['token']}"}
+    for topic, expected in (
+        ("server_log:log_alpha", 200),
+        ("server_log:log_beta", 403),
+        ("app_log", 403),
+    ):
+        response = await admin_auth_client.get(
+            "/api/v1/logs/history", params={"topic": topic}, headers=headers
+        )
+        assert response.status_code == expected, response.text
+    _, authorization = await app_context.access_service.authenticate(issued["token"])
+    assert await app_context.access_service.topic_allowed(
+        authorization, "server_log:log_alpha"
+    )
+    assert not await app_context.access_service.topic_allowed(
+        authorization, "server_log:log_beta"
+    )
+    assert not await app_context.access_service.topic_allowed(authorization, "app_log")
+    read.assert_awaited_once()

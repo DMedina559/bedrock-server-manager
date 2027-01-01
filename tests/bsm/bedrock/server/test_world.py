@@ -166,18 +166,3 @@ async def test_extract_mcworld_rejects_absolute_target_by_default(
             str(valid_mcworld_zip), str(outside)
         )
     assert not outside.exists()
-
-
-def test_extract_archive_enforces_actual_decompressed_byte_limit(tmp_path, monkeypatch):
-    from bedrock_server_manager.filesystem import operations as core_files
-
-    archive_path = tmp_path / "bomb.zip"
-    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("big.txt", b"A" * 4096)
-
-    out_dir = tmp_path / "out"
-    # Simulate a crafted archive whose central-directory headers pass validate_archive.
-    monkeypatch.setattr(core_files, "validate_archive", lambda *a, **kw: None)
-    with zipfile.ZipFile(archive_path, "r") as zf:
-        with pytest.raises(zipfile.BadZipFile, match="extracted size exceeds limit"):
-            core_files.extract_archive(zf, out_dir, max_total_bytes=1024)

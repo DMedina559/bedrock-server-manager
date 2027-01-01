@@ -1,3 +1,9 @@
+import pytest
+from fastapi import APIRouter, Security
+
+from bedrock_server_manager.web.deps.auth import require_permissions
+
+
 async def test_http_plugin_lifecycle_persists_configuration(
     admin_auth_client, app_context, plugin_factory
 ):
@@ -305,3 +311,132 @@ async def test_backup_components_share_valid_schema_and_save_from_plugin_form(
         )
         assert rejected.status_code == 400
         assert "components" in rejected.json()["error"]["message"]
+
+
+async def test_plugin_pages_route_and_auth(admin_auth_client, unauth_client):
+    assert (await unauth_client.get("/api/v1/plugins/pages")).status_code == 401
+    res = await admin_auth_client.get("/api/v1/plugins/pages")
+    assert res.status_code == 200, res.text
+    assert isinstance(res.json(), dict)
+
+
+async def test_plugin_settings_use_their_own_scope(
+    auth_client, admin_auth_client, plugin_factory, app_context
+):
+    from tests.bsm.web.helpers import SCOPED_SETTINGS_PLUGIN_SOURCE as SOURCE
+
+    await plugin_factory("profiles", SOURCE)
+    await app_context.server_service.register_or_update_server("one")
+    path = "/api/v1/plugins/profiles/settings"
+    assert (
+        await auth_client.get(path, params={"scope": "server", "server_name": "one"})
+    ).status_code == 200
+    assert (await auth_client.get(path)).status_code == 403
+    assert (await auth_client.get(path, params={"scope": "global"})).status_code == 403
+    issued = await admin_auth_client.post(
+        "/api/v1/account/tokens",
+        json={"name": "Global profiles", "permissions": ["settings:read"]},
+    )
+    headers = {"Authorization": "Bearer " + issued.json()["token"]}
+    assert (
+        await admin_auth_client.get(path, params={"scope": "global"}, headers=headers)
+    ).status_code == 200
+    assert (await admin_auth_client.get(path, headers=headers)).status_code == 403
+
+
+async def test_plugin_routes_reject_collisions_without_mounting(app_context, test_app):
+    manager = app_context.plugin_manager
+    original = list(test_app.routes)
+    router = APIRouter()
+
+    @router.get("/plugin-audit", operation_id="get_account")
+    async def collision(user=Security(require_permissions, scopes=["account:read"])):
+        return {}
+
+    with pytest.raises(ValueError, match="operationId"):
+        await manager._register_routers("collision", [router])
+    assert list(test_app.routes) == original
+    assert "collision" not in manager._router_owners
+    another = APIRouter()
+
+    @another.get("/items/{first}/status", operation_id="first_operation")
+    async def first_binding(
+        user=Security(require_permissions, scopes=["servers:read"])
+    ):
+        return {}
+
+    @another.get("/items/{second}/status", operation_id="second_operation")
+    async def second_binding(
+        user=Security(require_permissions, scopes=["servers:read"])
+    ):
+        return {}
+
+    with pytest.raises(ValueError, match="Duplicate HTTP route"):
+        await manager._register_routers("alias", [another])
+    assert list(test_app.routes) == original
+
+    hijack = APIRouter()
+
+    @hijack.get("/api/v1/server/{different}/status", operation_id="hijack_operation")
+    async def hijack_binding(
+        user=Security(require_permissions, scopes=["servers:read"])
+    ):
+        return {}
+
+    with pytest.raises(ValueError, match="must be relative"):
+        await manager._register_routers("hijack", [hijack])
+    assert list(test_app.routes) == original
+
+
+async def test_server_scoped_plugin_tokens_cannot_cross_servers(
+    admin_auth_client, app_context, plugin_factory
+):
+    from tests.bsm.web.helpers import SCOPED_SETTINGS_PLUGIN_SOURCE as SOURCE
+
+    await plugin_factory("profiles", SOURCE)
+    for name in ("one", "two"):
+        await app_context.server_service.register_or_update_server(name)
+    identity = (await app_context.access_service.server_identities())["one"]
+    issued = await admin_auth_client.post(
+        "/api/v1/account/tokens",
+        json={
+            "name": "One profile",
+            "permissions": ["servers:read", "servers:configure"],
+            "server_ids": [identity],
+        },
+    )
+    assert issued.status_code == 201, issued.text
+    headers = {"Authorization": "Bearer " + issued.json()["token"]}
+    path = "/api/v1/plugins/profiles/settings"
+    for name, code in [("one", 200), ("two", 403)]:
+        assert (
+            await admin_auth_client.get(
+                path, headers=headers, params={"scope": "server", "server_name": name}
+            )
+        ).status_code == code
+        assert (
+            await admin_auth_client.put(
+                path,
+                headers=headers,
+                json={
+                    "scope": "server",
+                    "server_name": name,
+                    "settings": {"a": 3, "b": True},
+                },
+            )
+        ).status_code == code
+    assert (await admin_auth_client.get(path, headers=headers)).status_code == 403
+
+
+async def test_unknown_plugin_scope_is_rejected_before_mount(app_context, test_app):
+    original = list(test_app.routes)
+    router = APIRouter()
+
+    @router.get("/unknown-plugin-scope", operation_id="scope_audit_unknown")
+    async def endpoint(user=Security(require_permissions, scopes=["missing:scope"])):
+        return {}
+
+    with pytest.raises(ValueError):
+        await app_context.plugin_manager._register_routers("unknown-scope", [router])
+    assert list(test_app.routes) == original
+    assert "unknown-scope" not in app_context.plugin_manager._router_owners

@@ -6,9 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from pydantic import ValidationError
-
-from bedrock_server_manager.state.models import ServerRuntimeInfo
 
 
 async def test_process_probe_updates_runtime_and_stopped_probe_clears_stats(
@@ -31,12 +28,6 @@ async def test_process_probe_updates_runtime_and_stopped_probe_clears_stats(
     assert (
         snapshot.pid is None and snapshot.cpu_percent == 0 and snapshot.memory_mb == 0
     )
-
-
-@pytest.mark.parametrize("values", [{"pid": 1}, {"players_online": 1}])
-def test_runtime_rejects_inconsistent_snapshots(values):
-    with pytest.raises(ValidationError):
-        ServerRuntimeInfo.model_validate(values)
 
 
 async def test_running_probe_replaces_stale_process_identity(

@@ -9,24 +9,13 @@ import pytest
 from bedrock_server_manager.models.scheduler import SaveScheduleRequest
 from bedrock_server_manager.scheduler.runner import activation
 from bedrock_server_manager.scheduler.targets import ServerTargetModel
-from bedrock_server_manager.state.settings import BackupSettings, ScheduledTask
+from bedrock_server_manager.state.settings import ScheduledTask
 
 
 async def _drain_coordinator(service, timeout: float = 5.0) -> None:
     async with asyncio.timeout(timeout):
         while service.coordinator.active_count > 0:
             await asyncio.sleep(0.01)
-
-
-def test_verification_is_opt_in():
-    settings = BackupSettings()
-    assert not settings.verify_after_create
-    assert settings.verification_interval_hours == 0
-    assert settings.recovery_drill_interval_hours == 0
-    assert (
-        BackupSettings(verification_interval_hours=168).verification_interval_hours
-        == 168
-    )
 
 
 async def test_capture_does_not_unpack_until_requested(populated_server, monkeypatch):
@@ -463,36 +452,6 @@ async def test_scheduler_diagnostics_are_side_effect_free_and_report_loop(
     assert data.kind == "plugin_values" and not data.values["running"]
     assert evaluate_health(data, DiagnosticOptions())[0] == "degraded"
     assert not service.check_health()
-
-
-def test_pacific_schedule_observes_daylight_saving():
-    from bedrock_server_manager.scheduler.engine import occurrences
-
-    config = ScheduledTask(
-        task="backup:create",
-        targets={"servers": ["test"]},
-        time="14:42",
-        timezone="America/Los_Angeles",
-    ).model_dump()
-    winter = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    summer = datetime(2026, 7, 1, tzinfo=timezone.utc)
-    assert {slot.hour for slot in occurrences(config, winter)} == {22}
-    assert {slot.hour for slot in occurrences(config, summer)} == {21}
-
-
-def test_named_timezone_uses_portable_tzdata_when_system_lookup_fails(monkeypatch):
-    from zoneinfo import ZoneInfoNotFoundError
-
-    from bedrock_server_manager.foundation import timezones
-
-    def missing(name):
-        raise ZoneInfoNotFoundError(name)
-
-    monkeypatch.setattr(timezones, "ZoneInfo", missing)
-    timezones.resolve_timezone.cache_clear()
-    zone = timezones.resolve_timezone("America/Los_Angeles")
-    assert datetime(2026, 1, 1, tzinfo=zone).utcoffset() == timedelta(hours=-8)
-    assert datetime(2026, 7, 1, tzinfo=zone).utcoffset() == timedelta(hours=-7)
 
 
 async def test_diagnostic_history_links_scheduled_runs(

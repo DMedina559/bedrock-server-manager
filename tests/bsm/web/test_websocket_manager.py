@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -93,21 +94,6 @@ async def test_websocket_disconnect_on_send_error(
 
     # Client should be removed from active connections
     assert client_id not in connection_manager.active_connections
-
-
-async def test_data_provider_registration_and_unregistration(connection_manager):
-    """Test registering and unregistering topic data providers by plugin."""
-
-    def dummy_handler(topic, data):
-        return {"status": "ok"}
-
-    connection_manager.register_data_provider(
-        "server-status", dummy_handler, "plugin_a"
-    )
-    assert connection_manager.get_data_provider("server-status") == dummy_handler
-
-    connection_manager.unregister_plugin_providers("plugin_a")
-    assert connection_manager.get_data_provider("server-status") is None
 
 
 async def test_unregister_plugin_providers(connection_manager):
@@ -291,3 +277,41 @@ async def test_send_failure_attempts_close_1011(socket_user):
     await manager.send_to_client({"type": "ping"}, client_id)
     assert client_id not in manager.active_connections
     ws.close.assert_awaited_once_with(code=1011, reason="send_timeout")
+
+
+async def test_outbound_delivery_authorizes_once_under_lock_and_encodes_filtered_data(
+    test_user,
+):
+    from bedrock_server_manager.web.security.authorization import Authorization
+
+    authorization = Authorization(
+        user_id=test_user.id,
+        username=test_user.username,
+        owner_id="owner",
+        permissions=frozenset(),
+        servers={},
+        grants=None,
+    )
+    resolver = AsyncMock(return_value=authorization)
+    filtering = AsyncMock(return_value={"redacted": True})
+    manager = ConnectionManager(
+        authorization_resolver=resolver, message_filter=filtering
+    )
+    socket = MagicMock(send_text=AsyncMock())
+    identifier = await manager.connect(socket, test_user, authorization=authorization)
+    client = manager.active_connections[identifier]
+    await client.send_lock.acquire()
+    pending = asyncio.create_task(
+        manager.send_to_client({"secret": "not delivered"}, identifier)
+    )
+    await asyncio.sleep(0)
+    resolver.assert_not_awaited()
+    client.send_lock.release()
+    result = await pending
+    assert result.sent == 1
+    resolver.assert_awaited_once()
+    assert json.loads(socket.send_text.call_args.args[0]) == {"redacted": True}
+    # A subsequent committed revocation is still checked for every delivery.
+    resolver.return_value = None
+    result = await manager.send_to_client({"secret": "not delivered"}, identifier)
+    assert result.sent == 0 and identifier not in manager.active_connections

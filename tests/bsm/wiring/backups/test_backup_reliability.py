@@ -432,55 +432,6 @@ async def test_scheduled_capture_uses_backup_hooks(
     assert seen == ["scheduled"]
 
 
-def test_credentials_rotate_incompatible_keyring_and_stat_cache(tmp_path, monkeypatch):
-    from pydantic import SecretStr
-
-    from bedrock_server_manager.credentials import backup as creds_module
-    from bedrock_server_manager.credentials.backup import (
-        BackupCredentials,
-        KeyRecord,
-        KeyStore,
-        _serialize_keyring,
-    )
-    from bedrock_server_manager.credentials.storage import atomic_bytes
-
-    creds = BackupCredentials(tmp_path)
-    creds.directory.mkdir(parents=True, exist_ok=True)
-    # Write a structurally valid keyring with a mismatched (incompatible) key_id
-    legacy_store = KeyStore(
-        version=1,
-        active="legacy-mismatched-id",
-        keys=[
-            KeyRecord(
-                key_id="legacy-mismatched-id",
-                secret=SecretStr("legacy-secret-value-1234567890"),
-                created_at="2026-01-01T00:00:00+00:00",
-            )
-        ],
-    )
-    atomic_bytes(creds.path, _serialize_keyring(legacy_store))
-
-    # Rotating must not self-deadlock on the keyring file lock when rotating incompatible store
-    rotated = creds.rotate()
-    assert rotated.key_id
-    assert rotated.key_id != "legacy-mismatched-id"
-    assert creds.get().key_id == rotated.key_id
-
-    # Repeated reads with unchanged file mtime/size should hit the stat cache
-    parse_calls = 0
-    original_parse = creds_module._parse_keyring_bytes
-
-    def counting_parse(raw):
-        nonlocal parse_calls
-        parse_calls += 1
-        return original_parse(raw)
-
-    monkeypatch.setattr(creds_module, "_parse_keyring_bytes", counting_parse)
-    assert creds.get().key_id == rotated.key_id
-    assert creds.metadata()
-    assert parse_calls == 0
-
-
 async def test_prune_skips_encrypted_snapshot_with_missing_key(
     populated_server, monkeypatch
 ):

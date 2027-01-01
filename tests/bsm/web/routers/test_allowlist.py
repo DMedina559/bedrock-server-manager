@@ -1,8 +1,6 @@
 import json
 from pathlib import Path
 
-import pytest
-
 
 async def test_allowlist_round_trip_persists_players(
     admin_auth_client, real_bedrock_server
@@ -72,44 +70,36 @@ async def test_allowlist_round_trip_persists_players(
     }
 
 
-@pytest.mark.parametrize(
-    "method,suffix,payload",
-    [
+async def test_allowlist_requires_authentication(unauth_client, real_bedrock_server):
+    for method, suffix, payload in (
         ("POST", "/add", {"players": [{"name": "Steve"}]}),
         ("GET", "/get", None),
         ("DELETE", "/remove", {"players": ["Steve"]}),
-    ],
-)
-async def test_allowlist_requires_authentication(
-    unauth_client, real_bedrock_server, method, suffix, payload
-):
-    response = await unauth_client.request(
-        method,
-        f"/api/v1/server/{real_bedrock_server.server_name}/allowlist{suffix}",
-        **({"json": payload} if payload else {}),
-    )
-    assert response.status_code == 401
+    ):
+        response = await unauth_client.request(
+            method,
+            f"/api/v1/server/{real_bedrock_server.server_name}/allowlist{suffix}",
+            **({"json": payload} if payload else {}),
+        )
+        assert response.status_code == 401
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"players": "invalid"},
-        {"players": []},
-        {"players": [{"name": "Steve"}, {"name": "steve"}]},
-    ],
-)
 async def test_allowlist_invalid_input_preserves_file(
-    admin_auth_client, real_bedrock_server, payload
+    admin_auth_client, real_bedrock_server
 ):
     path = Path(real_bedrock_server.paths.server_dir) / "allowlist.json"
     original = path.read_bytes()
-    response = await admin_auth_client.post(
-        f"/api/v1/server/{real_bedrock_server.server_name}/allowlist/add",
-        json=payload,
-    )
-    assert response.status_code == 422
-    assert path.read_bytes() == original
+    for payload in (
+        {"players": "invalid"},
+        {"players": []},
+        {"players": [{"name": "Steve"}, {"name": "steve"}]},
+    ):
+        response = await admin_auth_client.post(
+            f"/api/v1/server/{real_bedrock_server.server_name}/allowlist/add",
+            json=payload,
+        )
+        assert response.status_code == 422
+        assert path.read_bytes() == original
 
 
 async def test_allowlist_corrupt_file_returns_safe_error(

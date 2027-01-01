@@ -2,7 +2,6 @@
 
 import os
 
-import pytest
 from httpx2 import ASGITransport, AsyncClient
 
 from bedrock_server_manager.config import get_installed_version
@@ -56,45 +55,42 @@ async def test_readiness_capability_cannot_shutdown_or_access_user_api(
     assert not server.should_exit
 
 
-@pytest.mark.parametrize("credential", [None, "invalid", "shutdown", "previous"])
 async def test_readiness_rejects_missing_invalid_and_other_capabilities(
-    app_context, test_app, unauth_client, credential
+    app_context, test_app, unauth_client
 ):
     runtime, _ = attach_runtime(app_context, test_app)
     values = {
         "shutdown": runtime._token,
         "previous": WebRuntime()._readiness_token,
     }
-    headers = (
-        {}
-        if credential is None
-        else {"X-BSM-Readiness-Token": values.get(credential, credential)}
-    )
-    response = await unauth_client.get("/api/v1/health", headers=headers)
-    assert response.status_code == 401
+    for credential in (None, "invalid", "shutdown", "previous"):
+        headers = (
+            {}
+            if credential is None
+            else {"X-BSM-Readiness-Token": values.get(credential, credential)}
+        )
+        response = await unauth_client.get("/api/v1/health", headers=headers)
+        assert response.status_code == 401
 
 
-@pytest.mark.parametrize(
-    ("peer", "forwarded"),
-    [
+async def test_remote_or_forwarded_remote_clients_cannot_use_local_readiness(
+    app_context, test_app, running_app
+):
+    runtime, _ = attach_runtime(app_context, test_app)
+    for peer, forwarded in (
         ("203.0.113.10", None),
         ("203.0.113.10", "127.0.0.1"),
         ("127.0.0.1", "203.0.113.10"),
-    ],
-)
-async def test_remote_or_forwarded_remote_clients_cannot_use_local_readiness(
-    app_context, test_app, running_app, peer, forwarded
-):
-    runtime, _ = attach_runtime(app_context, test_app)
-    headers = {"X-BSM-Readiness-Token": runtime._readiness_token}
-    if forwarded:
-        headers["X-Forwarded-For"] = forwarded
-    async with AsyncClient(
-        transport=ASGITransport(app=running_app, client=(peer, 12345)),
-        base_url="http://testserver",
-    ) as client:
-        response = await client.get("/api/v1/health", headers=headers)
-    assert response.status_code == 403
+    ):
+        headers = {"X-BSM-Readiness-Token": runtime._readiness_token}
+        if forwarded:
+            headers["X-Forwarded-For"] = forwarded
+        async with AsyncClient(
+            transport=ASGITransport(app=running_app, client=(peer, 12345)),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.get("/api/v1/health", headers=headers)
+        assert response.status_code == 403
 
 
 async def test_unmanaged_host_has_no_local_readiness(unauth_client):

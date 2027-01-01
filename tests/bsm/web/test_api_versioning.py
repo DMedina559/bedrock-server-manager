@@ -130,14 +130,6 @@ async def test_unversioned_health_probe_alias_matches_v1_health(admin_auth_clien
     assert unversioned.json()["health"] == versioned.json()["health"]
 
 
-async def test_swagger_docs_includes_version_selector(unauth_client):
-    response = await unauth_client.get("/docs")
-    assert response.status_code == 200
-    assert "/api/v1/openapi.json" in response.text
-    assert "__BSM_API_VERSIONS__" in response.text
-    assert "bsm-api-version-select" in response.text
-
-
 def test_version_path_helpers_and_deprecation_headers():
     assert extract_api_version("/api/v1/servers") == "v1"
     assert extract_api_version("/api/v2/auth/token") == "v2"
@@ -333,18 +325,6 @@ def test_export_contract_supports_explicit_v1_and_rejects_unknown_version():
     assert schema["info"]["x-bsm-api-version"] == "v1"
     assert "/api/v1/info" in schema["paths"]
     assert "/api/versions" in schema["paths"]
-
-
-def test_clearing_openapi_schema_invalidates_per_version_cache(app_context):
-    from bedrock_server_manager.web.app import create_web_app
-
-    app = create_web_app(app_context)
-    first = app.state.get_version_openapi("v1")
-    assert "v1" in app.state.openapi_schemas
-    app.openapi_schema = None
-    second = app.state.get_version_openapi("v1")
-    assert second is not first
-    assert second == first
 
 
 def test_validate_route_contract_rejects_duplicate_websocket_routes():

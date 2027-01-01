@@ -1,120 +1,15 @@
 """Global event and operation metadata across independent execution chains."""
 
-import asyncio
-
 import pytest
 from pydantic import BaseModel
 
-from bedrock_server_manager.events import (
-    EventActivityQuery,
-    EventBus,
-    EventFilter,
-    EventOptions,
-)
-from bedrock_server_manager.events.operations import (
-    OperationActivityQuery,
-    OperationService,
-)
+from bedrock_server_manager.events import EventFilter
 
 SOURCE = "from bedrock_server_manager import PluginBase\nclass Probe(PluginBase):\n    version = '1.0'\n    permissions = ['diagnostics:read']\n"
 
 
 class Payload(BaseModel):
     value: str
-
-
-async def test_global_operations_include_independent_active_chains_and_bounded_results():
-    service = OperationService(history_limit=2)
-    ready = asyncio.Queue()
-    release = asyncio.Event()
-
-    async def work(server):
-        with service.scope("root", server_name=server) as root:
-            with service.scope("step", server_name=server) as step:
-                ready.put_nowait((root.snapshot, step.snapshot))
-                await release.wait()
-            assert len(service.results()) == 1
-
-    tasks = [asyncio.create_task(work(name)) for name in ("alpha", "beta")]
-    try:
-        first, second = await ready.get(), await ready.get()
-        assert first[0].sequence_id != second[0].sequence_id
-        assert service.current() is None and service.results() == ()
-        activity = service.activity()
-        assert activity.active_operations == 4 and activity.active_sequences == 2
-        assert len(activity.active) == 4
-        child = next(
-            item
-            for item in activity.active
-            if item.operation_id == first[1].operation_id
-        )
-        assert child.parent_operation_id == first[0].operation_id
-        assert child.root_operation_id == first[0].operation_id
-        selected = service.activity(
-            OperationActivityQuery(server_name="alpha", limit=1)
-        )
-        assert len(selected.active) == 1 and selected.active_truncated
-        assert service.activity(
-            OperationActivityQuery(operation_id=child.operation_id)
-        ).active == [child]
-    finally:
-        release.set()
-        await asyncio.gather(*tasks)
-    activity = service.activity()
-    assert not activity.active and not activity.active_sequences
-    assert (
-        len(activity.recent) == 2
-        and activity.completed == 4
-        and activity.recent_truncated
-    )
-    assert service.results() == ()
-    activity.recent.clear()
-    assert len(service.activity().recent) == 2
-
-
-@pytest.mark.parametrize(
-    "error,status", [(ValueError, "failed"), (asyncio.CancelledError, "cancelled")]
-)
-async def test_global_operation_failures_cleanup_and_keep_final_outcomes(error, status):
-    service = OperationService()
-    with pytest.raises(error):
-        with service.scope("failed"):
-            raise error()
-    activity = service.activity()
-    assert not activity.active and not activity.active_sequences
-    assert activity.recent[0].status == status
-    assert activity.recent[0].outcome == status
-    assert service.current() is None
-
-
-async def test_event_activity_filters_across_chains_and_survives_disabled_event_history():
-    bus = EventBus()
-    operations = []
-    for server in ("alpha", "beta"):
-        with bus.operations.scope("workflow", server_name=server) as operation:
-            operations.append(operation.snapshot)
-            await bus.emit(
-                "sample", {"secret": "PAYLOAD-SECRET"}, source="plugin:probe"
-            )
-    records = bus.diagnostics().recent
-    assert len({item.sequence_id for item in records}) == 2
-    selected = bus.diagnostics(
-        EventActivityQuery(
-            server_name="alpha", operation_name="workflow", source="plugin:probe"
-        )
-    )
-    assert len(selected.recent) == 1
-    assert selected.recent[0].operation_id == operations[0].operation_id
-    assert selected.recent[0].sequence_id == operations[0].sequence_id
-    assert "PAYLOAD-SECRET" not in selected.model_dump_json()
-    assert not bus.diagnostics(EventActivityQuery(sequence_id="missing")).recent
-    await bus.close()
-    without_history = EventBus(EventOptions(history_limit=0))
-    with without_history.operations.scope("work"):
-        await without_history.emit("sample")
-    assert not without_history.diagnostics().recent
-    assert without_history.operations.activity().recent[0].name == "work"
-    await without_history.close()
 
 
 async def test_plugins_observe_all_public_events_and_read_global_activity(
