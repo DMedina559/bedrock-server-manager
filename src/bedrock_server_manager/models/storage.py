@@ -144,6 +144,8 @@ class DatabaseMaintenancePayload(APIRequest):
     purge_scheduler_history: bool = False
     purge_expired_sessions: bool = False
     purge_auth_events: bool = False
+    purge_player_sessions: bool = False
+    purge_player_name_history: bool = False
     vacuum: bool = False
 
 

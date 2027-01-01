@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, List
@@ -15,6 +16,9 @@ from ..protocols import clear_lease, has_active_lease, schedule_activation
 _MAX_RETAINED_GROUPS = 100
 _TERMINAL_TARGET_STATUSES = frozenset({"completed", "skipped", "cancelled"})
 _ACTIVE_GROUP_STATUSES = frozenset({"pending", "running", "paused"})
+TERMINAL_GROUP_STATUSES = frozenset(
+    {"completed", "failed", "cancelled", "skipped", "partial", "interrupted"}
+)
 _DISPATCHABLE_GROUP_STATUSES = frozenset({"pending", "running"})
 
 
@@ -426,6 +430,233 @@ class SchedulerRepository:
             return _group_to_dict(
                 group, targets=[_target_to_dict(t) for t in target_rows]
             )
+
+    async def plan_scheduled_execution_group(
+        self,
+        schedule_id: str,
+        *,
+        group_id: str,
+        slot: str,
+        trigger_type: str,
+        execution_mode: str,
+        delay_seconds: int,
+        max_concurrency: int | None,
+        continue_on_failure: bool,
+        targets: List[dict[str, Any]],
+        status: str = "pending",
+        task_name: str | None = None,
+        options_snapshot: dict[str, Any] | None = None,
+        config_revision: str | None = None,
+        correlation_id: str | None = None,
+        error: str | None = None,
+        evaluated_at: str | None = None,
+        config_matcher: Callable[[dict[str, Any]], bool] | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        """Atomically persist a scheduled execution group and advance the schedule cursor.
+
+        Idempotently returns ``(existing_group, False)`` if a scheduled execution
+        group already exists for ``(schedule_id, slot)``, reconciling the
+        schedule's ``last_planned_slot`` in the same transaction.
+        """
+        now_iso = evaluated_at or datetime.now(timezone.utc).isoformat()
+        async with self._write((schedule_id,)) as session:
+            existing = (
+                await session.execute(
+                    select(ExecutionGroup)
+                    .where(
+                        ExecutionGroup.schedule_id == schedule_id,
+                        ExecutionGroup.slot == slot,
+                        ExecutionGroup.trigger_type == "scheduled",
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+            if existing is not None:
+                sched = await session.get(Schedule, schedule_id)
+                if sched is not None:
+                    st = dict(sched.state)
+                    prev_slot = st.get("last_planned_slot")
+                    if not prev_slot or str(prev_slot) < slot:
+                        st["last_planned_slot"] = slot
+                        st["slot"] = slot
+                        st["last_evaluated_at"] = now_iso
+                        st["active_group_id"] = existing.group_id
+                        sched.state = st
+                existing_targets = (
+                    (
+                        await session.execute(
+                            select(TargetExecution)
+                            .where(TargetExecution.group_id == existing.group_id)
+                            .order_by(TargetExecution.sequence_index.asc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                return (
+                    _group_to_dict(
+                        existing,
+                        targets=[_target_to_dict(t) for t in existing_targets],
+                    ),
+                    False,
+                )
+
+            group = ExecutionGroup(
+                group_id=group_id,
+                schedule_id=schedule_id,
+                slot=slot,
+                trigger_type=trigger_type,
+                status=status,
+                task_name=task_name,
+                options_snapshot=(
+                    dict(options_snapshot)
+                    if isinstance(options_snapshot, dict)
+                    else options_snapshot
+                ),
+                config_revision=config_revision,
+                execution_mode=execution_mode,
+                delay_seconds=delay_seconds,
+                max_concurrency=max_concurrency,
+                continue_on_failure=continue_on_failure,
+                total_targets=len(targets),
+                completed_targets=0,
+                failed_targets=0,
+                skipped_targets=0,
+                created_at=now_iso,
+                started_at=now_iso if status == "running" else None,
+                finished_at=now_iso if status not in _ACTIVE_GROUP_STATUSES else None,
+                correlation_id=correlation_id,
+                error=error,
+            )
+            session.add(group)
+            target_rows: list[TargetExecution] = []
+            for item in targets:
+                t_row = TargetExecution(
+                    execution_id=item["execution_id"],
+                    group_id=group_id,
+                    schedule_id=schedule_id,
+                    target_key=item["target_key"],
+                    target_payload=item.get("target_payload"),
+                    sequence_index=item.get("sequence_index", 0),
+                    status=item.get("status", "pending"),
+                    attempts=item.get("attempts", 0),
+                    retry_count=item.get("retry_count", 0),
+                    lease=item.get("lease"),
+                    lease_expires_at=item.get("lease_expires_at"),
+                    not_before=item.get("not_before"),
+                    next_retry_at=item.get("next_retry_at"),
+                    idempotency_key=item["idempotency_key"],
+                    started_at=item.get("started_at"),
+                    finished_at=item.get("finished_at"),
+                    correlation_id=item.get("correlation_id") or correlation_id,
+                    error=item.get("error"),
+                )
+                session.add(t_row)
+                target_rows.append(t_row)
+
+            if target_rows and status in _ACTIVE_GROUP_STATUSES:
+                _compute_group_rollup(group, target_rows, now_iso=now_iso)
+
+            sched = await session.get(Schedule, schedule_id)
+            if sched is not None:
+                if config_matcher is None or config_matcher(dict(sched.configuration)):
+                    st = dict(sched.state)
+                    st.update(
+                        slot=slot,
+                        last_planned_slot=slot,
+                        last_evaluated_at=now_iso,
+                        blocked_reason=None,
+                        error=None,
+                        active_group_id=group_id,
+                    )
+                    sched.state = st
+
+            await session.flush()
+
+            stale_ids = (
+                (
+                    await session.execute(
+                        select(ExecutionGroup.group_id)
+                        .where(
+                            ExecutionGroup.schedule_id == schedule_id,
+                            ExecutionGroup.status.notin_(tuple(_ACTIVE_GROUP_STATUSES)),
+                        )
+                        .order_by(
+                            ExecutionGroup.created_at.desc(),
+                            ExecutionGroup.group_id.desc(),
+                        )
+                        .offset(_MAX_RETAINED_GROUPS)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if stale_ids:
+                await session.execute(
+                    delete(TargetExecution).where(
+                        TargetExecution.group_id.in_(stale_ids)
+                    )
+                )
+                await session.execute(
+                    delete(ExecutionGroup).where(ExecutionGroup.group_id.in_(stale_ids))
+                )
+
+            return (
+                _group_to_dict(
+                    group, targets=[_target_to_dict(t) for t in target_rows]
+                ),
+                True,
+            )
+
+    async def prune_terminal_groups(
+        self,
+        *,
+        cutoff_iso: str,
+        dry_run: bool = False,
+    ) -> tuple[int, int]:
+        """Count or delete terminal execution groups finished before ``cutoff_iso``.
+
+        Runs inside the repository's coordinated write lock so concurrent
+        retries cannot race with history deletion.
+
+        :returns: ``(groups_count, targets_count)``.
+        """
+        async with self._write() as session:
+            group_cond = (
+                ExecutionGroup.finished_at.is_not(None)
+                & (ExecutionGroup.finished_at < cutoff_iso)
+                & ExecutionGroup.status.in_(tuple(TERMINAL_GROUP_STATUSES))
+            )
+            group_ids = list(
+                (
+                    await session.scalars(
+                        select(ExecutionGroup.group_id).where(group_cond)
+                    )
+                ).all()
+            )
+            if not group_ids:
+                return 0, 0
+            target_count = int(
+                (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(TargetExecution)
+                        .where(TargetExecution.group_id.in_(group_ids))
+                    )
+                )
+                or 0
+            )
+            if not dry_run:
+                await session.execute(
+                    delete(TargetExecution).where(
+                        TargetExecution.group_id.in_(group_ids)
+                    )
+                )
+                await session.execute(
+                    delete(ExecutionGroup).where(ExecutionGroup.group_id.in_(group_ids))
+                )
+            return len(group_ids), target_count
 
     async def get_execution_group(self, group_id: str) -> dict[str, Any] | None:
         async with self.db.session_manager() as session:
@@ -1002,14 +1233,44 @@ class SchedulerRepository:
                     _compute_group_rollup(group, targets, now_iso=now_iso)
 
             schedules = (await session.execute(select(Schedule))).scalars().all()
+            # Reconcile each schedule's last_planned_slot against persisted scheduled groups
+            latest_slots: dict[str, tuple[str, str]] = {}
+            scheduled_groups = (
+                await session.execute(
+                    select(
+                        ExecutionGroup.schedule_id,
+                        ExecutionGroup.slot,
+                        ExecutionGroup.group_id,
+                    ).where(ExecutionGroup.trigger_type == "scheduled")
+                )
+            ).all()
+            for s_id, s_slot, s_gid in scheduled_groups:
+                if not s_slot:
+                    continue
+                prev = latest_slots.get(s_id)
+                if prev is None or str(s_slot) > prev[0]:
+                    latest_slots[s_id] = (str(s_slot), str(s_gid))
+
             for row in schedules:
-                if row.state.get("status") == "running" or row.state.get("lease"):
-                    value = dict(row.state)
+                value = dict(row.state)
+                changed = False
+                if value.get("status") == "running" or value.get("lease"):
                     clear_lease(value)
-                    row.state = dict(
-                        value,
+                    value.update(
                         status="interrupted",
                         error="Application stopped before the task completed.",
                     )
+                    changed = True
+                latest = latest_slots.get(row.schedule_id)
+                if latest is not None:
+                    persisted_slot, persisted_gid = latest
+                    current_planned = value.get("last_planned_slot")
+                    if not current_planned or str(current_planned) < persisted_slot:
+                        value["last_planned_slot"] = persisted_slot
+                        value["slot"] = persisted_slot
+                        value.setdefault("active_group_id", persisted_gid)
+                        changed = True
+                if changed:
+                    row.state = value
 
         return interrupted_targets

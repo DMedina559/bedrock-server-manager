@@ -123,8 +123,18 @@ class PlayerNameHistoryStore:
                 pass
             raise
 
-    async def record_renames(self, renames: Sequence[dict[str, Any]]) -> None:
+    async def record_renames(
+        self,
+        renames: Sequence[dict[str, Any]],
+        *,
+        max_entries: int | None = None,
+    ) -> None:
         """Append one or more ``(xuid, old_name, new_name, changed_at)`` renames."""
+        limit = (
+            max(1, int(max_entries))
+            if max_entries is not None
+            else MAX_NAME_HISTORY_PER_PLAYER
+        )
         pending: list[tuple[str, str, str, str]] = []
         for item in renames:
             xuid = str(item.get("xuid") or "").strip()
@@ -171,8 +181,8 @@ class PlayerNameHistoryStore:
                             "changed_at": ts,
                         },
                     )
-                    if len(entries) > MAX_NAME_HISTORY_PER_PLAYER:
-                        del entries[MAX_NAME_HISTORY_PER_PLAYER:]
+                    if len(entries) > limit:
+                        del entries[limit:]
                     changed = True
                 if changed:
                     self._write_sync(data)
@@ -194,3 +204,71 @@ class PlayerNameHistoryStore:
         async with self._get_lock():
             data = await run_in_thread(self._read_sync)
             return list(data.get(clean_xuid, []))
+
+    async def prune_history(
+        self,
+        *,
+        max_age_days: int = 0,
+        max_entries: int = MAX_NAME_HISTORY_PER_PLAYER,
+        dry_run: bool = False,
+    ) -> int:
+        """Count or remove historical gamertag entries older than ``max_age_days`` or over ``max_entries``.
+
+        When ``max_age_days`` is ``0``, age-based pruning is skipped and only
+        the per-player ``max_entries`` cap is enforced.
+        """
+        from datetime import timedelta
+
+        limit = max(1, int(max_entries))
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(days=int(max_age_days))
+            if int(max_age_days) > 0
+            else None
+        )
+
+        async with self._get_lock():
+
+            def _apply() -> int:
+                data = self._read_sync()
+                removed = 0
+                updated: dict[str, list[dict[str, str]]] = {}
+                for xuid, entries in data.items():
+                    kept: list[dict[str, str]] = []
+                    for item in entries:
+                        if cutoff is not None:
+                            raw_ts = item.get("changed_at")
+                            try:
+                                parsed = (
+                                    datetime.fromisoformat(raw_ts)
+                                    if isinstance(raw_ts, str)
+                                    else None
+                                )
+                                if parsed is not None:
+                                    if parsed.tzinfo is None:
+                                        parsed = parsed.replace(tzinfo=timezone.utc)
+                                    else:
+                                        parsed = parsed.astimezone(timezone.utc)
+                                    if parsed < cutoff:
+                                        removed += 1
+                                        continue
+                            except ValueError:
+                                pass
+                        kept.append(item)
+                    if len(kept) > limit:
+                        removed += len(kept) - limit
+                        kept = kept[:limit]
+                    if kept:
+                        updated[xuid] = kept
+                if not dry_run and removed > 0:
+                    self._write_sync(updated)
+                return removed
+
+            try:
+                return await run_in_thread(_apply)
+            except OSError as error:
+                logger.warning(
+                    "Could not prune player name history file '%s': %s",
+                    self._path,
+                    error,
+                )
+                return 0
