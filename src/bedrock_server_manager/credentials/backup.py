@@ -134,9 +134,15 @@ class BackupCredentials:
                         return current
                 except Exception:
                     pass
-                backup_path = self.directory / "backup.key.legacy.bak"
-                if not backup_path.exists():
-                    atomic_bytes(backup_path, self.path.read_bytes())
+                timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                backup_path = self.directory / f"backup.key.legacy.{timestamp}.bak"
+                counter = 1
+                while backup_path.exists():
+                    backup_path = (
+                        self.directory / f"backup.key.legacy.{timestamp}.{counter}.bak"
+                    )
+                    counter += 1
+                atomic_bytes(backup_path, self.path.read_bytes())
             secret = generate_secret("urlsafe", nbytes=32)
             record = KeyRecord(
                 key_id=key_id(secret),
@@ -158,17 +164,23 @@ class BackupCredentials:
         with locked_credential_file(lock_path):
             return _do_rotate()
 
-    def _load(self, *, _locked: bool = False) -> KeyStore:
-        private_directory(self.directory)
+    def _load(self, *, _locked: bool = False, allow_migrate: bool = False) -> KeyStore:
         if not self.path.exists():
+            if self.path.is_symlink():
+                raise ConfigurationError("Private storage must not be a symbolic link.")
             self._cached_stat = None
             self._cached_store = None
             return KeyStore()
-        protect(self.path)
+        if self.path.is_symlink():
+            raise ConfigurationError("Private storage must not be a symbolic link.")
         st = self.path.stat()
         stat_key = (st.st_ino, st.st_mtime_ns, st.st_size)
         if self._cached_stat == stat_key and self._cached_store is not None:
             return self._cached_store.model_copy(deep=True)
+        private_directory(self.directory)
+        protect(self.path)
+        st = self.path.stat()
+        stat_key = (st.st_ino, st.st_mtime_ns, st.st_size)
         try:
             store = self._validate_structure(
                 _parse_keyring_bytes(self.path.read_bytes())
@@ -178,7 +190,11 @@ class BackupCredentials:
         if any(
             key_id(item.secret.get_secret_value()) != item.key_id for item in store.keys
         ):
-            return self._rotate_incompatible_store(_locked=_locked)
+            if allow_migrate:
+                return self._rotate_incompatible_store(_locked=_locked)
+            raise ConfigurationError(
+                "Backup keyring contains incompatible key identifiers; rotate the backup key to migrate it safely."
+            )
         self._cached_stat = stat_key
         self._cached_store = store.model_copy(deep=True)
         return store
@@ -195,7 +211,7 @@ class BackupCredentials:
             private_directory(self.directory)
             lock_path = self.directory / ".backup.key.lock"
             with locked_credential_file(lock_path):
-                store = self._load(_locked=True)
+                store = self._load(_locked=True, allow_migrate=True)
                 secret = generate_secret("urlsafe", nbytes=32)
                 record = KeyRecord(
                     key_id=key_id(secret),
