@@ -15,7 +15,12 @@ from sqlalchemy.engine.url import make_url
 
 from ..context import AppContext
 from ..db import models
-from ..db.backup import backup_database, get_current_db_revision, restore_database
+from ..db.backup import (
+    backup_database,
+    get_current_db_revision,
+    restore_database,
+    validate_backup_payload,
+)
 from ..db.database import (
     REMOVED_PRE_4_0_REVISIONS,
     run_migrations_downgrade,
@@ -76,8 +81,16 @@ def db_status(ctx: click.Context):
     is_flag=True,
     help="Skip confirmation prompts and automatically backup.",
 )
+@click.option(
+    "--allow-missing-backup",
+    is_flag=True,
+    default=False,
+    help="Allow unattended migration to proceed even if the pre-migration backup fails.",
+)
 @click.pass_context
-def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
+def upgrade(
+    ctx: click.Context, yes: bool, allow_missing_backup: bool = False
+):  # noqa: C901
     """Upgrades the database to the latest version, stamping it if necessary."""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database upgrade")
@@ -100,7 +113,19 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
         click.secho(f"Database data backup successful! Saved to {output}", fg="green")
     except Exception as e:
         click.secho(f"Failed to create database backup: {e}", fg="red")
-        if not yes and not click.confirm(
+        if allow_missing_backup:
+            click.secho(
+                "Proceeding without a backup due to --allow-missing-backup.",
+                fg="yellow",
+            )
+        elif yes:
+            click.secho(
+                "Aborting unattended upgrade because pre-migration backup failed. "
+                "Fix backup storage or pass --allow-missing-backup to override.",
+                fg="red",
+            )
+            raise click.Abort()
+        elif not click.confirm(
             "Do you want to continue without a backup?", default=False
         ):
             raise click.Abort()
@@ -275,8 +300,19 @@ def upgrade(ctx: click.Context, yes: bool):  # noqa: C901
     is_flag=True,
     help="Skip confirmation prompts.",
 )
+@click.option(
+    "--allow-missing-backup",
+    is_flag=True,
+    default=False,
+    help="Allow unattended downgrade to proceed even if the pre-downgrade backup fails.",
+)
 @click.pass_context
-def downgrade(ctx: click.Context, revision: str, yes: bool = False):
+def downgrade(
+    ctx: click.Context,
+    revision: str,
+    yes: bool = False,
+    allow_missing_backup: bool = False,
+):
     """Downgrades the database to a previous version."""
     app_context: AppContext = ctx.obj["app_context"]
     assert_bsm_offline_cli(app_context, operation_name="Database downgrade")
@@ -315,7 +351,19 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
                 click.secho(f"Database backed up to {backup_path}", fg="green")
             except Exception as e:
                 click.secho(f"Failed to create database backup: {e}", fg="red")
-                if not yes and not click.confirm(
+                if allow_missing_backup:
+                    click.secho(
+                        "Proceeding without a backup due to --allow-missing-backup.",
+                        fg="yellow",
+                    )
+                elif yes:
+                    click.secho(
+                        "Aborting unattended downgrade because pre-downgrade backup failed. "
+                        "Fix backup storage or pass --allow-missing-backup to override.",
+                        fg="red",
+                    )
+                    raise click.Abort()
+                elif not click.confirm(
                     "Do you want to continue without a backup?", default=False
                 ):
                     raise click.Abort()
@@ -339,7 +387,19 @@ def downgrade(ctx: click.Context, revision: str, yes: bool = False):
                 click.secho(f"Database backed up to {backup_path}", fg="green")
             except Exception as e:
                 click.secho(f"Failed to create database backup: {e}", fg="red")
-                if not yes and not click.confirm(
+                if allow_missing_backup:
+                    click.secho(
+                        "Proceeding without a backup due to --allow-missing-backup.",
+                        fg="yellow",
+                    )
+                elif yes:
+                    click.secho(
+                        "Aborting unattended downgrade because pre-downgrade backup failed. "
+                        "Fix backup storage or pass --allow-missing-backup to override.",
+                        fg="red",
+                    )
+                    raise click.Abort()
+                elif not click.confirm(
                     "Do you want to continue without a backup?", default=False
                 ):
                     raise click.Abort()
@@ -422,13 +482,15 @@ def restore_db(ctx: click.Context, input: str):
     try:
         with open(input, "r") as f:
             backup_data = json.load(f)
+        validate_backup_payload(backup_data)
     except Exception as e:
-        click.secho(f"Failed to read backup file: {e}", fg="red")
+        click.secho(f"Failed to read or validate backup file: {e}", fg="red")
         raise click.Abort()
 
     # Check for version mismatch
     current_db_rev = run_async(get_current_db_revision(target_db.engine))
-    backup_rev = backup_data.get("_metadata", {}).get("alembic_version")
+    raw_meta = backup_data.get("_metadata")
+    backup_rev = raw_meta.get("alembic_version") if isinstance(raw_meta, dict) else None
 
     if current_db_rev and backup_rev and current_db_rev != backup_rev:
         click.secho("\nWARNING: Database version mismatch!", fg="yellow", bold=True)

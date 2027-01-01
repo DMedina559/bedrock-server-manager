@@ -157,8 +157,41 @@ async def backup_database(db: Database, output_path: str) -> None:
     await asyncio.to_thread(_write_atomic)
 
 
-async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
-    """Restores database records from a dictionary payload asynchronously. Wipes existing data!"""
+def validate_backup_payload(backup_data: Any) -> None:
+    """Validate a JSON database backup payload before any destructive restore.
+
+    Rejects non-dict payloads, payloads containing no recognized managed tables,
+    invalid ``_metadata`` sections, malformed table row lists, and oversized
+    passkey credential IDs.
+    """
+    if not isinstance(backup_data, dict):
+        raise ValueError("Invalid database backup payload: expected a JSON object.")
+
+    metadata = backup_data.get("_metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        raise ValueError(
+            "Invalid database backup payload: '_metadata' must be a JSON object."
+        )
+
+    managed_names = {model.__name__ for model in MODELS_TO_MANAGE}
+    present_tables = [key for key in backup_data if key in managed_names]
+    if not present_tables:
+        raise ValueError(
+            "Invalid database backup payload: no recognized database tables found."
+        )
+
+    for table_name in present_tables:
+        rows = backup_data[table_name]
+        if not isinstance(rows, list):
+            raise ValueError(
+                f"Invalid database backup payload: table '{table_name}' must be a list of records."
+            )
+        for idx, rec in enumerate(rows):
+            if not isinstance(rec, dict):
+                raise ValueError(
+                    f"Invalid database backup payload: record {idx} in '{table_name}' must be an object."
+                )
+
     oversized_passkeys = [
         rec.get("id")
         for rec in backup_data.get("PasskeyCredential", [])
@@ -169,6 +202,11 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
             "Cannot restore backup: "
             f"{len(oversized_passkeys)} passkey record(s) have credential_id exceeding 768 characters."
         )
+
+
+async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
+    """Restores database records from a dictionary payload asynchronously. Wipes existing data!"""
+    validate_backup_payload(backup_data)
 
     async with db.session_manager() as session:
         # 1. Delete existing data (reverse order to respect foreign keys)
