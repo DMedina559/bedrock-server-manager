@@ -20,7 +20,7 @@ from ...credentials.storage import (
     fsync_directory,
     private_directory,
 )
-from ...error import UserInputError
+from ...error import BackupRestoreError, UserInputError
 from ..sdk.settings import prune_dropped_fields
 
 RESERVED_PLUGIN_DIRS = frozenset({"public", "shared", "private", "credentials"})
@@ -44,10 +44,14 @@ class PluginFileStat(BaseModel):
     modified_at: datetime
 
 
-def _validate_plugin_identifier(plugin_name: str) -> str:
-    if not plugin_name:
+def validate_plugin_identifier(plugin_name: str) -> str:
+    """Validate that ``plugin_name`` is a single safe, non-reserved plugin directory name."""
+    if not plugin_name or plugin_name in {".", ".."}:
         raise UserInputError("Invalid plugin identifier.")
-    safe_name(plugin_name)
+    try:
+        safe_name(plugin_name)
+    except BackupRestoreError as err:
+        raise UserInputError("Invalid plugin identifier.") from err
     if (
         Path(plugin_name).name != plugin_name
         or plugin_name.lower() in RESERVED_PLUGIN_DIRS
@@ -56,21 +60,25 @@ def _validate_plugin_identifier(plugin_name: str) -> str:
     return plugin_name
 
 
+_validate_plugin_identifier = validate_plugin_identifier
+
+
 def _resolve_scope_parts(plugin_name: str, scope: str) -> tuple[str, ...]:
     if scope == "public":
         if plugin_name:
-            _validate_plugin_identifier(plugin_name)
+            validate_plugin_identifier(plugin_name)
         return ("plugins", "public")
     if scope == "private":
-        validated = _validate_plugin_identifier(plugin_name)
+        validated = validate_plugin_identifier(plugin_name)
         return ("plugins", validated)
     if scope == "credentials":
-        validated = _validate_plugin_identifier(plugin_name)
+        validated = validate_plugin_identifier(plugin_name)
         return (CREDENTIALS_DIR_NAME, "plugins", validated)
     raise UserInputError("Invalid plugin file scope.")
 
 
-def _reject_symlinks_along(root_path: Path, segments: tuple[str, ...]) -> None:
+def reject_symlinks_along(root_path: Path, segments: tuple[str, ...]) -> None:
+    """Raise :class:`UserInputError` if ``root_path`` or any joined segment is a symlink."""
     current = root_path
     if current.is_symlink():
         raise UserInputError("Plugin paths must not follow symbolic links.")
@@ -78,6 +86,9 @@ def _reject_symlinks_along(root_path: Path, segments: tuple[str, ...]) -> None:
         current = current / segment
         if current.is_symlink():
             raise UserInputError("Plugin paths must not follow symbolic links.")
+
+
+_reject_symlinks_along = reject_symlinks_along
 
 
 def _ensure_scope_parent_dirs(
