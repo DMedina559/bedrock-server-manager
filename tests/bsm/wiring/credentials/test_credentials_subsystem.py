@@ -881,3 +881,138 @@ async def test_mfa_key_protects_new_and_existing_paths(app_context, monkeypatch)
     if os.name != "nt":
         assert path.stat().st_mode & 0o777 == 0o600
         assert path.parent.stat().st_mode & 0o777 == 0o700
+
+
+async def test_mfa_rotate_preserves_staged_key_on_post_commit_cancellation(
+    app_context, monkeypatch
+):
+    from contextlib import asynccontextmanager
+
+    cipher_before = app_context.credentials.mfa.cipher(create=True)
+    secret = pyotp.random_base32()
+    enc = cipher_before.encrypt(secret.encode("utf-8")).decode("utf-8")
+
+    async with app_context.storage.transaction() as session:
+        session.add(
+            AccountSecurity(
+                owner_id="cancel-owner",
+                totp_secret=enc,
+                pending_secret=None,
+                recovery_hashes=[],
+                last_counter=-1,
+                version=1,
+            )
+        )
+
+    orig_transaction = app_context.storage.transaction
+    injected = False
+
+    @asynccontextmanager
+    async def cancelling_after_commit(*args, **kwargs):
+        nonlocal injected
+        async with orig_transaction(*args, **kwargs) as session:
+            yield session
+        # Inner transaction has now committed; simulate cancellation right after commit
+        if not injected:
+            injected = True
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(app_context.storage, "transaction", cancelling_after_commit)
+
+    with pytest.raises(asyncio.CancelledError):
+        await app_context.credentials.mfa.rotate()
+
+    # Staged key MUST remain on disk so the already-committed DB secret is recoverable
+    assert app_context.credentials.mfa.next_path.exists()
+
+    # MultiFernet cipher decrypts the committed secret seamlessly
+    async with orig_transaction() as session:
+        row = await session.get(AccountSecurity, "cancel-owner")
+        assert row is not None and row.totp_secret is not None
+        assert (
+            app_context.credentials.mfa.cipher(create=False)
+            .decrypt(row.totp_secret.encode("utf-8"))
+            .decode("utf-8")
+            == secret
+        )
+
+    # Restoring normal transactions and running recovery promotes mfa.key.next cleanly
+    monkeypatch.setattr(app_context.storage, "transaction", orig_transaction)
+    async with app_context.credentials.mfa.async_lock():
+        assert await app_context.credentials.mfa.recover_pending_rotation() is True
+    assert not app_context.credentials.mfa.next_path.exists()
+
+    async with orig_transaction() as session:
+        row = await session.get(AccountSecurity, "cancel-owner")
+        assert row is not None and row.totp_secret is not None
+        assert (
+            app_context.credentials.mfa.cipher(create=False)
+            .decrypt(row.totp_secret.encode("utf-8"))
+            .decode("utf-8")
+            == secret
+        )
+
+
+async def test_plugin_generate_persists_validator_normalized_value(app_context):
+    from pydantic import field_validator
+
+    class NormalizingCreds(BaseModel):
+        token: SecretStr | None = generated_secret(
+            kind="hex", nbytes=16, reveal_once=True
+        )
+
+        @field_validator("token")
+        @classmethod
+        def uppercase_token(cls, value: SecretStr | None) -> SecretStr | None:
+            if value is None:
+                return None
+            return SecretStr(value.get_secret_value().upper())
+
+    app_context.plugin_service.credentials_models["norm_plugin"] = NormalizingCreds
+    gen_fields, revealed, status = await app_context.credentials.plugins.generate(
+        "norm_plugin", fields=["token"]
+    )
+    assert gen_fields == ["token"]
+    assert status["status"] == "configured"
+    assert revealed["token"] == revealed["token"].upper()
+
+    raw_file = (
+        Path(app_context.config_dir)
+        / "credentials"
+        / "plugins"
+        / "norm_plugin"
+        / "credentials.json"
+    )
+    persisted = json.loads(raw_file.read_text(encoding="utf-8"))
+    assert persisted["token"] == revealed["token"]
+    assert persisted["token"] == persisted["token"].upper()
+
+    loaded = await app_context.credentials.plugins.load_validated("norm_plugin")
+    assert loaded is not None and loaded.token is not None
+    assert loaded.token.get_secret_value() == revealed["token"]
+
+
+async def test_jwt_rotate_logs_websocket_notification_failure(
+    app_context, monkeypatch, caplog
+):
+    import logging
+    from types import SimpleNamespace
+
+    async def failing_notify(_client):
+        raise RuntimeError("ws disconnect failed")
+
+    fake_client = SimpleNamespace(authorization=None)
+    fake_cm = SimpleNamespace(
+        active_connections={"c1": fake_client},
+        _authorization_changed=failing_notify,
+        shutdown=AsyncMock(),
+    )
+    monkeypatch.setattr(app_context, "_connection_manager", fake_cm)
+
+    with caplog.at_level(
+        logging.WARNING, logger="bedrock_server_manager.credentials.jwt"
+    ):
+        await app_context.credentials.jwt.rotate()
+
+    assert "Failed to notify WebSocket client after JWT key rotation" in caplog.text
+    assert "ws disconnect failed" in caplog.text
