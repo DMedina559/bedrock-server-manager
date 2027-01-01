@@ -8,7 +8,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from weakref import WeakValueDictionary
+from weakref import WeakKeyDictionary
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy import func, or_, select
@@ -30,8 +30,8 @@ if TYPE_CHECKING:
     from ..context import AppContext
 
 _LOCK = threading.RLock()
-_ASYNC_LOCKS: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
-    WeakValueDictionary()
+_ASYNC_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    WeakKeyDictionary()
 )
 
 
@@ -153,9 +153,15 @@ class MfaCredentials:
                 fsync_directory(self.directory)
 
     def async_lock(self) -> asyncio.Lock:
-        """Return the per-event-loop lock coordinating MFA encryption and rotation."""
+        """Return the per-(event-loop, config_dir) lock coordinating MFA operations."""
         loop = asyncio.get_running_loop()
-        return _ASYNC_LOCKS.setdefault(loop, asyncio.Lock())
+        key = str(Path(self.context.config_dir).resolve())
+        loop_locks = _ASYNC_LOCKS.setdefault(loop, {})
+        lock = loop_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            loop_locks[key] = lock
+        return lock
 
     def _can_decrypt(self, fernet: Fernet, ciphertext: str) -> bool:
         try:
@@ -264,6 +270,7 @@ class MfaCredentials:
             new_fernet = Fernet(new_key)
 
             staged = False
+            entering_commit = False
             reencrypted = 0
             try:
                 async with self.context.storage.transaction(durable=True) as session:
@@ -317,14 +324,19 @@ class MfaCredentials:
                             )
                         row.version += 1
                         reencrypted += 1
+                    entering_commit = True
             except InvalidToken as error:
-                if staged:
+                if staged and not entering_commit:
                     await run_in_thread(self._cleanup_next_key_sync)
                 raise ConfigurationError(
                     "Cannot rotate MFA key because stored TOTP secrets do not match credentials/mfa.key."
                 ) from error
             except BaseException:
-                if staged:
+                # Only delete mfa.key.next if failure occurred before entering
+                # transaction commit. On ambiguous commit errors or cancellation
+                # during/after commit, keep mfa.key.next so cipher() and
+                # recover_pending_rotation() can reconcile safely.
+                if staged and not entering_commit:
                     await run_in_thread(self._cleanup_next_key_sync)
                 raise
 

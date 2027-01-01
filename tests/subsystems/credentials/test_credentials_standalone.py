@@ -198,7 +198,12 @@ def test_copy_credentials_tree_includes_special_plugin_names_and_excludes_stagin
 
     (src / "jwt.key").write_text("jwt-secret\n", encoding="utf-8")
     (src / ".jwt.key.lock").write_text("", encoding="utf-8")
+    (src / ".mfa.key.lock").write_text("", encoding="utf-8")
+    (src / ".backup.key.lock").write_text("", encoding="utf-8")
     (src / "mfa.key.next").write_text("staged\n", encoding="utf-8")
+    (src / "backup.key.legacy.20260101T000000000000Z.bak").write_text(
+        "legacy\n", encoding="utf-8"
+    )
     (src / "plugins" / "data" / "credentials.json").write_text("{}", encoding="utf-8")
     (src / "plugins" / "tmp_example" / "credentials.json").write_text(
         "{}", encoding="utf-8"
@@ -213,12 +218,15 @@ def test_copy_credentials_tree_includes_special_plugin_names_and_excludes_stagin
 
     assert "jwt.key" in rels
     assert "mfa.key.next" in rels
+    assert "backup.key.legacy.20260101T000000000000Z.bak" in rels
     assert "plugins/data/credentials.json" in rels
     assert "plugins/tmp_example/credentials.json" in rels
     assert "plugins/demo/logs/api.key" in rels
     assert "plugins/demo/session.lock" in rels
 
     assert ".jwt.key.lock" not in rels
+    assert ".mfa.key.lock" not in rels
+    assert ".backup.key.lock" not in rels
     assert "plugins/demo/.bsm-stale" not in rels
 
 
@@ -248,3 +256,154 @@ def test_credential_storage_lazy_dir_and_internal_symlink_rejection(tmp_path):
         load_source_token(tmp_path, "alias_src")
     with pytest.raises(ConfigurationError):
         delete_source_token(tmp_path, "alias_src")
+
+
+def test_locked_credential_file_windows_post_lock_io_error_unlocks_immediately(
+    tmp_path, monkeypatch
+):
+    import os as real_os
+    from types import SimpleNamespace
+
+    from bedrock_server_manager.credentials import storage as storage_mod
+
+    real_lock_path = tmp_path / ".test.key.lock"
+
+    class FakeLockPath:
+        def __fspath__(self) -> str:
+            return str(real_lock_path)
+
+        def is_symlink(self) -> bool:
+            return False
+
+        def stat(self):
+            raise OSError("simulated post-lock stat failure")
+
+    lock_ops: list[int] = []
+    fake_msvcrt = SimpleNamespace(
+        LK_NBLCK=1,
+        LK_UNLCK=2,
+        locking=lambda fd, mode, nbytes: lock_ops.append(mode),
+    )
+    fake_os = SimpleNamespace(
+        name="nt",
+        open=real_os.open,
+        fdopen=real_os.fdopen,
+        O_RDWR=real_os.O_RDWR,
+        O_CREAT=real_os.O_CREAT,
+        O_NOFOLLOW=getattr(real_os, "O_NOFOLLOW", 0),
+    )
+
+    monkeypatch.setattr(storage_mod, "os", fake_os)
+    monkeypatch.setattr(storage_mod, "protect", lambda path, *, directory=False: None)
+    monkeypatch.setattr(storage_mod, "import_module", lambda name: fake_msvcrt)
+
+    with pytest.raises(OSError, match="simulated post-lock stat failure"):
+        with storage_mod.locked_credential_file(FakeLockPath()):  # type: ignore[arg-type]
+            pytest.fail("body should not execute when post-lock I/O fails")
+
+    # Must acquire once and unlock immediately without retrying LK_NBLCK.
+    assert lock_ops == [fake_msvcrt.LK_NBLCK, fake_msvcrt.LK_UNLCK]
+
+
+def test_backup_credentials_readonly_rejects_incompatible_and_skips_protect_on_cache_hit(
+    tmp_path, monkeypatch
+):
+    from bedrock_server_manager.credentials import backup as backup_mod
+    from bedrock_server_manager.credentials.backup import (
+        BackupCredentials,
+        KeyRecord,
+        KeyStore,
+        _serialize_keyring,
+    )
+    from bedrock_server_manager.credentials.storage import atomic_bytes
+
+    creds = BackupCredentials(str(tmp_path))
+    creds.directory.mkdir(parents=True, exist_ok=True)
+    legacy_store = KeyStore(
+        version=1,
+        active="legacy-mismatched-id",
+        keys=[
+            KeyRecord(
+                key_id="legacy-mismatched-id",
+                secret=SecretStr("legacy-secret-value-1234567890"),
+                created_at="2026-01-01T00:00:00+00:00",
+            )
+        ],
+    )
+    legacy_bytes = _serialize_keyring(legacy_store)
+    atomic_bytes(creds.path, legacy_bytes)
+
+    # Read-only calls must NOT overwrite backup.key or create legacy backups
+    with pytest.raises(ConfigurationError, match="incompatible key identifiers"):
+        creds.get()
+    with pytest.raises(ConfigurationError, match="incompatible key identifiers"):
+        creds.metadata()
+    assert creds.path.read_bytes() == legacy_bytes
+    assert list(creds.directory.glob("backup.key.legacy*.bak")) == []
+
+    # Explicit rotate preserves timestamped legacy backup
+    rotated_1 = creds.rotate()
+    baks_1 = sorted(creds.directory.glob("backup.key.legacy.*.bak"))
+    assert len(baks_1) == 1
+    assert baks_1[0].read_bytes() == legacy_bytes
+
+    # A second incompatible incident creates a distinct second timestamped backup
+    atomic_bytes(creds.path, legacy_bytes)
+    rotated_2 = creds.rotate()
+    assert rotated_2.key_id != rotated_1.key_id
+    baks_2 = sorted(creds.directory.glob("backup.key.legacy.*.bak"))
+    assert len(baks_2) == 2
+
+    # Repeated reads on an unchanged file must skip protect() (no Windows ACL churn)
+    protect_calls = 0
+    orig_protect = backup_mod.protect
+
+    def counting_protect(path, *, directory=False):
+        nonlocal protect_calls
+        protect_calls += 1
+        return orig_protect(path, directory=directory)
+
+    monkeypatch.setattr(backup_mod, "protect", counting_protect)
+    assert creds.get().key_id == rotated_2.key_id
+    assert creds.metadata()["active"] == rotated_2.key_id
+    assert protect_calls == 0
+
+
+def test_extract_generated_secret_spec_rejects_bool_and_invalid_types():
+    from bedrock_server_manager.credentials import extract_generated_secret_spec
+
+    bad_specs = [
+        "not-a-dict",
+        {"nbytes": True},
+        {"nbytes": False},
+        {"nbytes": "32"},
+        {"kind": 123},
+        {"kind": "unknown_kind"},
+        {"prefix": 42},
+        {"auto_init": "yes"},
+        {"reveal_once": 1},
+    ]
+    for bad in bad_specs:
+
+        class BadModel(BaseModel):
+            secret: SecretStr | None = Field(
+                default=None, json_schema_extra={"x-bsm-generate": bad}
+            )
+
+        with pytest.raises(ValueError):
+            extract_generated_secret_spec(BadModel.model_fields["secret"])
+        with pytest.raises(ConfigurationError):
+            validate_credentials_model(BadModel)
+
+
+async def test_jwt_async_locks_are_scoped_per_config_dir(tmp_path):
+    from bedrock_server_manager.credentials.jwt import _get_async_lock
+
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    lock_a1 = _get_async_lock(dir_a)
+    lock_a2 = _get_async_lock(str(dir_a))
+    lock_b = _get_async_lock(dir_b)
+
+    assert lock_a1 is lock_a2
+    assert lock_a1 is not lock_b

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from weakref import WeakValueDictionary
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import func, select, update
 
@@ -28,11 +29,24 @@ if TYPE_CHECKING:
     from ..config.settings import Settings
     from ..context import AppContext
 
+logger = logging.getLogger(__name__)
 _LOCK = threading.RLock()
-_ASYNC_LOCKS: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
-    WeakValueDictionary()
+_ASYNC_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    WeakKeyDictionary()
 )
 PRIVATE_FIELDS = frozenset({"jwt_secret_key", "jwt_key_initialized"})
+
+
+def _get_async_lock(config_dir: str | Path) -> asyncio.Lock:
+    """Return the per-(event-loop, config_dir) lock coordinating JWT operations."""
+    loop = asyncio.get_running_loop()
+    key = str(Path(config_dir).resolve())
+    loop_locks = _ASYNC_LOCKS.setdefault(loop, {})
+    lock = loop_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        loop_locks[key] = lock
+    return lock
 
 
 def _parse_key_bytes(data: bytes) -> str:
@@ -133,8 +147,7 @@ async def signing_key(settings: "Settings", *, create: bool = True) -> str | Non
     cached = settings._jwt_signing_credential
     if cached is not None:
         return cached
-    loop = asyncio.get_running_loop()
-    lock = _ASYNC_LOCKS.setdefault(loop, asyncio.Lock())
+    lock = _get_async_lock(settings.config_dir)
     async with lock:
         cached = settings._jwt_signing_credential
         if cached is not None:
@@ -222,8 +235,7 @@ class JwtCredentials:
 
     async def rotate(self) -> dict[str, Any]:
         """Rotate ``jwt.key`` and immediately revoke all active login sessions."""
-        loop = asyncio.get_running_loop()
-        lock = _ASYNC_LOCKS.setdefault(loop, asyncio.Lock())
+        lock = _get_async_lock(self.context.config_dir)
         async with lock:
             new_key, updated_at = await run_in_thread(
                 _rotate_file_key, self.context.config_dir
@@ -259,8 +271,11 @@ class JwtCredentials:
                         ):
                             try:
                                 await cm._authorization_changed(client)
-                            except Exception:
-                                pass
+                            except Exception as error:
+                                logger.warning(
+                                    "Failed to notify WebSocket client after JWT key rotation: %s",
+                                    error,
+                                )
 
             return {
                 "configured": True,
