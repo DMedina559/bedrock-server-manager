@@ -105,3 +105,22 @@ def test_storage_ttl_cache_single_flight_and_error_non_poisoning() -> None:
             "failing", lambda: (_ for _ in ()).throw(RuntimeError("boom"))
         )
     assert cache.get("failing") == (False, None)
+
+
+def test_storage_ttl_cache_rejects_older_compute_seq_after_newer_refresh() -> None:
+    cache = StorageTTLCache(ttl_seconds=60.0)
+    gen_a, seq_a = cache.begin_compute("app:root")
+    gen_b, seq_b = cache.begin_compute("app:root")
+    assert seq_b > seq_a
+
+    # Newer compute finishes first and populates cache
+    assert (
+        cache.set("app:root", "newer", expected_generation=gen_b, compute_seq=seq_b)
+        is True
+    )
+    # Older compute finishes later and must not overwrite newer snapshot
+    assert (
+        cache.set("app:root", "older", expected_generation=gen_a, compute_seq=seq_a)
+        is False
+    )
+    assert cache.get("app:root") == (True, "newer")
