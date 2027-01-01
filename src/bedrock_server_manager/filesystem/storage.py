@@ -149,6 +149,7 @@ class StorageTTLCache:
         self._lock = threading.Lock()
         self._entries: dict[str, tuple[float, Any, int]] = {}
         self._generation: int = 0
+        self._next_seq: int = 0
         self._key_seq: dict[str, int] = {}
         self._inflight: dict[str, tuple[int, int, threading.Event]] = {}
 
@@ -159,9 +160,10 @@ class StorageTTLCache:
             return self._generation
 
     def begin_compute(self, key: str) -> tuple[int, int]:
-        """Reserve a monotonic ``(generation, compute_seq)`` token for ``key``."""
+        """Reserve a globally monotonic ``(generation, compute_seq)`` token for ``key``."""
         with self._lock:
-            seq = self._key_seq.get(key, 0) + 1
+            self._next_seq += 1
+            seq = self._next_seq
             self._key_seq[key] = seq
             self._prune_key_seq_locked()
             return self._generation, seq
@@ -221,15 +223,16 @@ class StorageTTLCache:
             ):
                 return False
             if compute_seq is not None:
-                latest_seq = self._key_seq.get(key, 0)
-                if compute_seq < latest_seq:
+                latest_seq = self._key_seq.get(key)
+                if latest_seq is None or compute_seq != latest_seq:
                     return False
                 existing = self._entries.get(key)
                 if existing is not None and compute_seq < existing[2]:
                     return False
                 effective_seq = compute_seq
             else:
-                effective_seq = self._key_seq.get(key, 0) + 1
+                self._next_seq += 1
+                effective_seq = self._next_seq
                 self._key_seq[key] = effective_seq
             self._evict_expired_locked(now)
             self._entries[key] = (now, value, effective_seq)
@@ -263,13 +266,15 @@ class StorageTTLCache:
                     else:
                         my_event = threading.Event()
                         gen = self._generation
-                        seq = self._key_seq.get(key, 0) + 1
+                        self._next_seq += 1
+                        seq = self._next_seq
                         self._key_seq[key] = seq
                         self._inflight[key] = (gen, seq, my_event)
                 else:
                     my_event = threading.Event()
                     gen = self._generation
-                    seq = self._key_seq.get(key, 0) + 1
+                    self._next_seq += 1
+                    seq = self._next_seq
                     self._key_seq[key] = seq
                     self._inflight[key] = (gen, seq, my_event)
 
@@ -289,8 +294,7 @@ class StorageTTLCache:
 
             now = time.monotonic()
             with self._lock:
-                latest_seq = self._key_seq.get(key, 0)
-                if self._generation == gen and seq >= latest_seq:
+                if self._generation == gen and self._key_seq.get(key) == seq:
                     self._evict_expired_locked(now)
                     self._entries[key] = (now, value, seq)
                     self._enforce_capacity_locked()

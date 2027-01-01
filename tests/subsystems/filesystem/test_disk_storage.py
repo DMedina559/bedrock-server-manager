@@ -125,10 +125,22 @@ def test_storage_ttl_cache_rejects_older_compute_seq_after_newer_refresh() -> No
     )
     assert cache.get("app:root") == (True, "newer")
 
-    # Sequence metadata is cleaned up on eviction and invalidation
+    # Sequence metadata is cleaned up on eviction and invalidation, and
+    # evicted tokens can no longer write stale results back into the cache.
     small = StorageTTLCache(ttl_seconds=60.0, max_entries=2)
+    gen_old, seq_old = small.begin_compute("app:root")
+    gen_new, seq_new = small.begin_compute("app:root")
+    assert (
+        small.set("app:root", "newer", expected_generation=gen_new, compute_seq=seq_new)
+        is True
+    )
     for i in range(10):
         small.set(f"server:s{i}:dir", i)
     assert len(small._key_seq) <= 2
+    assert (
+        small.set("app:root", "stale", expected_generation=gen_old, compute_seq=seq_old)
+        is False
+    )
+    assert small.get("app:root") == (False, None)
     small.invalidate_prefix("server:")
     assert small._key_seq == {}
