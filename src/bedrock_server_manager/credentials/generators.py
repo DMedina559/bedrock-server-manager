@@ -14,6 +14,8 @@ from cryptography.fernet import Fernet
 from pydantic import Field
 from pydantic.fields import FieldInfo
 
+from ..error import ConfigurationError
+
 GeneratorKind = Literal["urlsafe", "hex", "fernet", "uuid", "alphanumeric"]
 
 VALID_GENERATOR_KINDS: frozenset[str] = frozenset(
@@ -163,17 +165,49 @@ def extract_generated_secret_spec(field_info: FieldInfo) -> GeneratedSecret | No
         if isinstance(item, GeneratedSecret):
             return item
     extra = field_info.json_schema_extra
-    if isinstance(extra, dict):
-        raw = extra.get("x-bsm-generate")
-        if isinstance(raw, dict):
-            raw_kind = raw.get("kind", "urlsafe")
-            raw_nbytes = raw.get("nbytes", 32)
-            raw_prefix = raw.get("prefix", "")
+    if isinstance(extra, dict) and "x-bsm-generate" in extra:
+        raw = extra["x-bsm-generate"]
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise ConfigurationError(
+                "Invalid x-bsm-generate metadata: expected a mapping."
+            )
+        raw_kind = raw.get("kind", "urlsafe")
+        if not isinstance(raw_kind, str):
+            raise ConfigurationError(
+                "Invalid x-bsm-generate 'kind': expected a string."
+            )
+        raw_nbytes = raw.get("nbytes", 32)
+        if not isinstance(raw_nbytes, int) or isinstance(raw_nbytes, bool):
+            raise ConfigurationError(
+                "Invalid x-bsm-generate 'nbytes': expected an integer."
+            )
+        raw_prefix = raw.get("prefix", "")
+        if not isinstance(raw_prefix, str):
+            raise ConfigurationError(
+                "Invalid x-bsm-generate 'prefix': expected a string."
+            )
+        raw_auto_init = raw.get("auto_init", False)
+        if not isinstance(raw_auto_init, bool):
+            raise ConfigurationError(
+                "Invalid x-bsm-generate 'auto_init': expected a boolean."
+            )
+        raw_reveal_once = raw.get("reveal_once", False)
+        if not isinstance(raw_reveal_once, bool):
+            raise ConfigurationError(
+                "Invalid x-bsm-generate 'reveal_once': expected a boolean."
+            )
+        try:
             return GeneratedSecret(
                 kind=cast(GeneratorKind, raw_kind),
-                nbytes=raw_nbytes if isinstance(raw_nbytes, int) else 32,
-                prefix=raw_prefix if isinstance(raw_prefix, str) else "",
-                auto_init=bool(raw.get("auto_init", False)),
-                reveal_once=bool(raw.get("reveal_once", False)),
+                nbytes=raw_nbytes,
+                prefix=raw_prefix,
+                auto_init=raw_auto_init,
+                reveal_once=raw_reveal_once,
             )
+        except ValueError as error:
+            raise ConfigurationError(
+                f"Invalid x-bsm-generate specification: {error}"
+            ) from error
     return None

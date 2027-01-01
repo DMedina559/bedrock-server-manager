@@ -16,8 +16,8 @@ from pydantic import (
     BaseModel,
     SecretBytes,
     SecretStr,
+    TypeAdapter,
     ValidationError,
-    create_model,
 )
 from pydantic_core import to_jsonable_python
 
@@ -188,25 +188,23 @@ def _validate_generated_fields(
     model: type[BaseModel],
     candidate: dict[str, Any],
     generated_canonicals: list[str],
-) -> None:
-    """Validate newly generated field values against their declared Pydantic constraints."""
+) -> dict[str, Any]:
+    """Validate and normalize generated field values against their declared Pydantic constraints."""
+    normalized_candidate = dict(candidate)
     for canonical in generated_canonicals:
         field_info = model.model_fields[canonical]
-        field_copy = copy.copy(field_info)
-        field_copy.alias = None
-        field_copy.validation_alias = None
-        field_copy.serialization_alias = None
         field_annotation: Any = (
             field_info.annotation if field_info.annotation is not None else Any
         )
-        field_defs: dict[str, Any] = {canonical: (field_annotation, field_copy)}
-        single_model = create_model(
-            f"_GeneratedFieldCheck_{canonical}",
-            **field_defs,
+        adapter_type: Any = (
+            typing.Annotated[(field_annotation, *field_info.metadata)]
+            if field_info.metadata
+            else field_annotation
         )
+        adapter: TypeAdapter[Any] = TypeAdapter(adapter_type)
         try:
-            single_model.model_validate_json(
-                json.dumps({canonical: candidate[canonical]}),
+            validated_field = adapter.validate_json(
+                json.dumps(candidate[canonical]),
                 strict=True,
                 context={"plugin_name": plugin_id},
             )
@@ -215,16 +213,19 @@ def _validate_generated_fields(
                 f"Generated credential for field '{canonical}' in plugin '{plugin_id}' "
                 "does not satisfy the declared field constraints."
             ) from None
+        normalized_candidate[canonical] = serialize_credentials_value(
+            validated_field, _top_level=False
+        )
 
     all_required_present = all(
-        name in candidate and _is_value_set(candidate[name])
+        name in normalized_candidate and _is_value_set(normalized_candidate[name])
         for name, info in model.model_fields.items()
         if info.is_required()
     )
     if all_required_present:
-        validation_payload = _normalize_for_validation(model, candidate)
+        validation_payload = _normalize_for_validation(model, normalized_candidate)
         try:
-            model.model_validate_json(
+            validated = model.model_validate_json(
                 json.dumps(validation_payload),
                 strict=True,
                 context={"plugin_name": plugin_id},
@@ -240,6 +241,13 @@ def _validate_generated_fields(
                 f"Generated credentials for plugin '{plugin_id}' failed model validation. "
                 f"Check: {bad_fields}."
             ) from None
+        serialized = cast(dict[str, Any], serialize_credentials_value(validated))
+        return {
+            k: v
+            for k, v in serialized.items()
+            if k in normalized_candidate and _is_value_set(v)
+        }
+    return normalized_candidate
 
 
 def _sanitize_schema_node(node: Any, *, is_property: bool = False) -> None:
@@ -732,16 +740,24 @@ class PluginCredentialsStore:
                         revealed[schema_name] = new_value
 
                 if generated_schema_fields:
-                    _validate_generated_fields(
+                    persisted = _validate_generated_fields(
                         plugin_id, model, candidate, generated_canonicals
                     )
+                    for canonical in generated_canonicals:
+                        schema_name = canonical_to_schema[canonical]
+                        if (
+                            schema_name in revealed
+                            and canonical in persisted
+                            and isinstance(persisted[canonical], str)
+                        ):
+                            revealed[schema_name] = persisted[canonical]
                     file_storage = get_plugin_file_storage()
                     await run_in_thread(
                         file_storage.write_content,
                         self.context.config_dir,
                         plugin_id,
                         MANAGED_CREDENTIALS_FILENAME,
-                        candidate,
+                        persisted,
                         scope="credentials",
                         format="json",
                     )
