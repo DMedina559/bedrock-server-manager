@@ -569,6 +569,37 @@ def test_app_backup_preserves_nested_plugin_data_and_rejects_shared_root_collisi
         )
     assert plugin_settings.read_text(encoding="utf-8") == '{"keep": 1}'
 
+    # 5. Data-only backup with themes (and no plugin data) restores cleanly into a shared
+    # root containing installed plugins without touching existing plugins/
+    theme_only_cfg = tmp_path / "theme_only_cfg"
+    theme_only_data = tmp_path / "theme_only_data"
+    theme_only_cfg.mkdir()
+    (theme_only_data / "themes").mkdir(parents=True)
+    (theme_only_data / "themes" / "ocean.css").write_text(
+        "body { color: teal; }\n", encoding="utf-8"
+    )
+    theme_only_archive, _ = create_app_backup(
+        config_dir=str(theme_only_cfg),
+        data_dir=str(theme_only_data),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        output_path=backup_dir / "themes_only.bsmappbackup",
+        components={"data"},
+        encrypt=False,
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+    restore_app_backup(
+        archive_path=theme_only_archive,
+        config_dir=str(shared_with_plugin),
+        data_dir=str(shared_with_plugin),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        components={"data"},
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+    assert (shared_with_plugin / "themes" / "ocean.css").read_text(
+        encoding="utf-8"
+    ) == "body { color: teal; }\n"
+    assert installed_py.read_text(encoding="utf-8") == "# keep\n"
+
 
 def test_encrypted_catalog_manifest_and_mixed_timestamps_in_list_app_backups(
     tmp_path: Path,
