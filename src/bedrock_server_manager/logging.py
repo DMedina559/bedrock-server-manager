@@ -1,7 +1,6 @@
 """Application logging with concise console output and diagnostic file records."""
 
 import copy
-import glob
 import logging
 import os
 import platform
@@ -220,14 +219,35 @@ def _prune_old_logs(
     if keep < 1:
         raise ValueError("Log retention must be at least one file.")
     try:
-        files = glob.glob(os.path.join(log_dir, f"{glob.escape(base_name)}_*.log"))
+        prefix = f"{base_name}_"
+        files: list[str] = []
+        with os.scandir(log_dir) as entries:
+            for entry in entries:
+                try:
+                    if (
+                        not entry.is_symlink()
+                        and entry.is_file(follow_symlinks=False)
+                        and entry.name.startswith(prefix)
+                        and entry.name.endswith(".log")
+                    ):
+                        files.append(entry.path)
+                except OSError:
+                    continue
         files.sort(key=os.path.getmtime)
         for path in files[: max(0, len(files) - keep + 1)]:
             try:
                 os.remove(path)
-                for rotated in glob.glob(f"{glob.escape(path)}.*"):
-                    if rotated.rsplit(".", 1)[-1].isdigit():
-                        os.remove(rotated)
+                base_filename = os.path.basename(path)
+                rotated_prefix = f"{base_filename}."
+                with os.scandir(log_dir) as entries:
+                    for entry in entries:
+                        if (
+                            not entry.is_symlink()
+                            and entry.is_file(follow_symlinks=False)
+                            and entry.name.startswith(rotated_prefix)
+                            and entry.name[len(rotated_prefix) :].isdigit()
+                        ):
+                            os.remove(entry.path)
             except OSError as error:
                 logging.getLogger(__name__).warning(
                     "Could not remove old log '%s': %s", path, error
