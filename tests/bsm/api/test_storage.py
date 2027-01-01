@@ -521,17 +521,18 @@ async def test_purge_plugin_data_respects_pending_unloading_draining_and_lifecyc
         pm._draining_plugins.pop("pending_mod", None)
         monkeypatch.undo()
 
-    # 4. Canonical api._plugin_name ownership is respected
+    # 4. Canonical api._plugin_name ownership is respected (including case variants)
     canonical_inst = SimpleNamespace(
         name="Display Name", api=SimpleNamespace(_plugin_name="pending_mod")
     )
     pm.plugins.append(canonical_inst)
     try:
-        with pytest.raises(UserInputError, match="active plugin"):
-            await purge_plugin_data(
-                PurgePluginDataRequest(name="pending_mod", dry_run=False),
-                app_context=app_context,
-            )
+        for candidate in ("pending_mod", "Pending_Mod", "PENDING_MOD"):
+            with pytest.raises(UserInputError, match="active plugin"):
+                await purge_plugin_data(
+                    PurgePluginDataRequest(name=candidate, dry_run=False),
+                    app_context=app_context,
+                )
         assert pending_dir.exists()
     finally:
         pm.plugins.remove(canonical_inst)

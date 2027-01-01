@@ -2340,32 +2340,50 @@ class PluginManager:
                 return False
 
     def is_plugin_active_or_owned(self, plugin_name: str) -> bool:
-        """Return ``True`` if ``plugin_name`` is loaded, loading, unloading, or draining."""
+        """Return ``True`` if ``plugin_name`` is loaded, loading, unloading, or draining.
+
+        Matches identifiers case-insensitively so differently capitalized paths
+        cannot bypass ownership checks on case-insensitive filesystems.
+        """
         canonical = plugin_name.strip()
         if not canonical:
             return False
-        if canonical in self._pending_plugins or canonical in self._unloading:
+        canonical_lower = canonical.lower()
+        if any(k.lower() == canonical_lower for k in self._pending_plugins):
+            return True
+        if any(k.lower() == canonical_lower for k in self._unloading):
             return True
         for plugin in self.plugins:
             owner_name = getattr(
                 getattr(plugin, "api", None), "_plugin_name", None
             ) or getattr(plugin, "name", None)
-            if owner_name == canonical or getattr(plugin, "name", None) == canonical:
+            if (
+                isinstance(owner_name, str) and owner_name.lower() == canonical_lower
+            ) or (
+                isinstance(getattr(plugin, "name", None), str)
+                and plugin.name.lower() == canonical_lower
+            ):
                 return True
         for inst in self._pending_plugins.values():
             owner_name = getattr(
                 getattr(inst, "api", None), "_plugin_name", None
             ) or getattr(inst, "name", None)
-            if owner_name == canonical or getattr(inst, "name", None) == canonical:
+            if (
+                isinstance(owner_name, str) and owner_name.lower() == canonical_lower
+            ) or (
+                isinstance(getattr(inst, "name", None), str)
+                and inst.name.lower() == canonical_lower
+            ):
                 return True
-        draining_owners = self._draining_plugins.get(canonical)
-        if draining_owners is not None:
-            still_draining = self.diagnostic_pending(canonical) or any(
+        for key, draining_owners in list(self._draining_plugins.items()):
+            if key.lower() != canonical_lower:
+                continue
+            still_draining = self.diagnostic_pending(key) or any(
                 self.events.owner_pending(o) for o in draining_owners
             )
             if still_draining:
                 return True
-            self._draining_plugins.pop(canonical, None)
+            self._draining_plugins.pop(key, None)
         return False
 
     @asynccontextmanager
