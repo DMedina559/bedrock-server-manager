@@ -122,12 +122,25 @@ class AppBackupCatalog:
             return {"archives": {}}
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            return (
-                cast(dict[str, Any], loaded)
-                if isinstance(loaded, dict)
-                else {"archives": {}}
-            )
+            if not isinstance(loaded, dict):
+                logger.warning(
+                    "Invalid application backup catalog '%s'; ignoring cached entries.",
+                    self.path,
+                )
+                return {"archives": {}}
+            archives = loaded.get("archives")
+            if not isinstance(archives, dict):
+                logger.warning(
+                    "Malformed 'archives' mapping in catalog '%s'; ignoring cached entries.",
+                    self.path,
+                )
+                return {"archives": {}}
+            return cast(dict[str, Any], loaded)
         except Exception:
+            logger.warning(
+                "Could not parse application backup catalog '%s'; ignoring cached entries.",
+                self.path,
+            )
             return {"archives": {}}
 
     def save(self, data: dict[str, Any]) -> None:
@@ -141,7 +154,20 @@ class AppBackupCatalog:
                 self._lock_path, busy_message="Application backup catalog is busy."
             ):
                 data = self.load()
-                archives = data.setdefault("archives", {})
+                archives = data.get("archives")
+                if not isinstance(archives, dict):
+                    archives = {}
+                    data["archives"] = archives
+                # Remove any stale catalog entry that previously pointed to the same filename.
+                stale_keys = [
+                    key
+                    for key, rec in archives.items()
+                    if key != summary.backup_id
+                    and isinstance(rec, dict)
+                    and rec.get("filename") == summary.filename
+                ]
+                for key in stale_keys:
+                    archives.pop(key, None)
                 archives[summary.backup_id] = summary.model_dump(mode="json")
                 self.save(data)
 
@@ -232,6 +258,12 @@ def _backup_sqlite_file(src_path: Path, dst_path: Path) -> None:
         src_conn.backup(dst_conn)
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise ApplicationBackupError(
+        f"Failed to scan directory during application backup/restore: {error}"
+    ) from error
+
+
 def _copy_tree_filtered(
     src: Path,
     dst: Path,
@@ -243,7 +275,7 @@ def _copy_tree_filtered(
         return copied
 
     dst.mkdir(parents=True, exist_ok=True)
-    for root, dirs, files in os.walk(src, followlinks=False):
+    for root, dirs, files in os.walk(src, followlinks=False, onerror=_raise_walk_error):
         root_path = Path(root)
         dirs[:] = [
             d
@@ -350,7 +382,10 @@ def create_app_backup(
                 f"Refusing to write backup through symbolic link: {target_dir}"
             )
         private_directory(target_dir)
-        output_path = target_dir / f"bsm_app_backup_{timestamp_str}.bsmappbackup"
+        output_path = (
+            target_dir
+            / f"bsm_app_backup_{timestamp_str}_{uuid4().hex[:8]}.bsmappbackup"
+        )
     else:
         if output_path.parent.is_symlink():
             raise ApplicationBackupError(
@@ -464,7 +499,9 @@ def create_app_backup(
         # Inventory and hash all files
         file_list: list[AppBackupFile] = []
         directories: list[str] = []
-        for root, dirs, files in os.walk(content_dir):
+        for root, dirs, files in os.walk(
+            content_dir, followlinks=False, onerror=_raise_walk_error
+        ):
             for d in dirs:
                 rel_d = str((Path(root) / d).relative_to(content_dir)).replace(
                     "\\", "/"
@@ -888,16 +925,17 @@ def restore_app_backup(
                 if backup is not None and (backup.exists() or backup.is_symlink()):
                     os.replace(backup, target)
                 raise
-            fsync_directory(target.parent)
+            # Record swap immediately so rollback still reverts target if fsync fails.
             swaps.append((target, backup))
+            fsync_directory(target.parent)
 
         def _retire_stale(target: Path) -> None:
             if not (target.exists() or target.is_symlink()):
                 return
             backup = target.parent / f".{target.name}.{token}.bak"
             os.replace(target, backup)
-            fsync_directory(target.parent)
             swaps.append((target, backup))
+            fsync_directory(target.parent)
 
         def _stage_tree_copy(
             src: Path, dst_parent: Path, name: str, *, private: bool = False
@@ -906,7 +944,9 @@ def restore_app_backup(
             staged = dst_parent / f".{name}.{token}.new"
             if private:
                 private_directory(staged)
-                for root, dirs, files in os.walk(src, followlinks=False):
+                for root, dirs, files in os.walk(
+                    src, followlinks=False, onerror=_raise_walk_error
+                ):
                     root_path = Path(root)
                     rel_root = root_path.relative_to(src)
                     target_dir = staged if rel_root == Path(".") else staged / rel_root
@@ -1168,7 +1208,15 @@ def list_app_backups(
             continue
 
         catalog = AppBackupCatalog(s_dir)
-        cat_data = catalog.load().get("archives", {})
+        raw_archives = catalog.load().get("archives")
+        cat_by_filename: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_archives, dict):
+            for c_rec in raw_archives.values():
+                if not isinstance(c_rec, dict):
+                    continue
+                fname = c_rec.get("filename")
+                if isinstance(fname, str) and fname:
+                    cat_by_filename[fname] = c_rec
 
         for candidate in sorted(s_dir.iterdir()):
             if candidate.is_symlink() or not candidate.is_file():
@@ -1183,19 +1231,18 @@ def list_app_backups(
 
             try:
                 hdr = header(candidate)
+                file_size = candidate.stat().st_size
                 manifest: AppBackupManifest | None = None
-                # Check catalog cache first
-                for c_rec in cat_data.values():
-                    if c_rec.get("filename") == candidate.name and c_rec.get(
-                        "manifest"
-                    ):
-                        try:
-                            manifest = AppBackupManifest.model_validate_json(
-                                json.dumps(c_rec["manifest"])
-                            )
-                        except Exception:
-                            manifest = None
-                        break
+                c_rec = cat_by_filename.get(candidate.name)
+                if (
+                    isinstance(c_rec, dict)
+                    and c_rec.get("manifest") is not None
+                    and c_rec.get("size") == file_size
+                ):
+                    try:
+                        manifest = AppBackupManifest.model_validate(c_rec["manifest"])
+                    except Exception:
+                        manifest = None
 
                 if manifest is None and (not hdr.encrypted or config_dir):
                     try:
