@@ -753,3 +753,111 @@ def test_app_restore_preflight_sqlite_wal_rollback_and_empty_components(
     ]
     preserved_conn.close()
     assert "committed_only_in_wal" in preserved_rows
+
+
+def test_app_backup_catalog_symlinks_db_permissions_and_clean_empty_restore(
+    tmp_path, monkeypatch
+):
+    import os
+    import sqlite3
+
+    from bedrock_server_manager.backups.app import (
+        AppBackupCatalog,
+        ApplicationBackupError,
+        create_app_backup,
+        restore_app_backup,
+    )
+
+    monkeypatch.setattr(
+        "bedrock_server_manager.backups.app.check_bsm_offline",
+        lambda *args, **kwargs: (True, None),
+    )
+
+    # 1. AppBackupCatalog rejects symlinked catalog.json
+    cat_dir = tmp_path / "cat"
+    cat_dir.mkdir()
+    outside_json = tmp_path / "outside_cat.json"
+    outside_json.write_text('{"archives": {}}', encoding="utf-8")
+    if _try_symlink(cat_dir / "catalog.json", outside_json):
+        catalog = AppBackupCatalog(cat_dir)
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            catalog.load()
+        with pytest.raises(ApplicationBackupError, match="symbolic link"):
+            catalog.save({"archives": {}})
+
+    # 2. Clean restore of initially-empty directories & private DB permissions
+    config_dir = tmp_path / "cfg"
+    data_dir = tmp_path / "data"
+    config_dir.mkdir()
+    data_dir.mkdir()
+    db_path = tmp_path / "secure.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.execute("INSERT INTO t (name) VALUES ('clean')")
+    conn.commit()
+    conn.close()
+
+    archive_path = tmp_path / "empty_dirs.bsmappbackup"
+    create_app_backup(
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{db_path}",
+        output_path=archive_path,
+        components={"config", "plugins", "data", "database"},
+        encrypt=False,
+    )
+
+    # Requesting an absent component ('credentials') fails explicitly
+    with pytest.raises(ApplicationBackupError, match="not present in backup archive"):
+        restore_app_backup(
+            archive_path=archive_path,
+            config_dir=str(config_dir),
+            data_dir=str(data_dir),
+            db_url=f"sqlite:///{db_path}",
+            components={"credentials"},
+        )
+
+    # Add post-backup files in plugins/themes/config; restore must retire them cleanly
+    (config_dir / "stale.json").write_text("{}", encoding="utf-8")
+    (data_dir / "plugins").mkdir()
+    (data_dir / "plugins" / "rogue.py").write_text("x = 1", encoding="utf-8")
+    (data_dir / "themes").mkdir()
+    (data_dir / "themes" / "rogue.css").write_text("body {}", encoding="utf-8")
+    if os.name != "nt":
+        db_path.chmod(0o644)
+
+    restore_app_backup(
+        archive_path=archive_path,
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{db_path}",
+    )
+    assert not (config_dir / "stale.json").exists()
+    assert not (data_dir / "plugins").exists()
+    assert not (data_dir / "themes").exists()
+    if os.name != "nt":
+        assert db_path.stat().st_mode & 0o777 == 0o600
+
+    # Shared root (config_dir == data_dir): restoring 'plugins' + 'data' must not clobber restored plugins
+    shared_root = tmp_path / "shared"
+    (shared_root / "plugins").mkdir(parents=True)
+    (shared_root / "plugins" / "kept.py").write_text("ok = True", encoding="utf-8")
+    shared_archive = tmp_path / "shared.bsmappbackup"
+    create_app_backup(
+        config_dir=str(shared_root),
+        data_dir=str(shared_root),
+        db_url=f"sqlite:///{db_path}",
+        output_path=shared_archive,
+        components={"plugins", "data"},
+        encrypt=False,
+    )
+    (shared_root / "plugins" / "extra.py").write_text("bad = True", encoding="utf-8")
+    restore_app_backup(
+        archive_path=shared_archive,
+        config_dir=str(shared_root),
+        data_dir=str(shared_root),
+        db_url=f"sqlite:///{db_path}",
+        components={"plugins", "data"},
+    )
+    assert (shared_root / "plugins" / "kept.py").is_file()
+    assert not (shared_root / "plugins" / "extra.py").exists()
