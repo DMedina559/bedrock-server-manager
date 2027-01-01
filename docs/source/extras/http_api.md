@@ -93,7 +93,7 @@ Allowlist, permission, and ban endpoints accept typed `players` arrays and retur
 
 - `GET /api/v1/downloads/list` (`downloads:read`): List uploaded custom ZIPs and metadata.
 - `POST /api/v1/downloads/custom/upload?overwrite=false` (`downloads:manage`, multipart `file`): Upload and validate a custom server `.zip` (`409` on conflict unless `overwrite=true`, `413` above `web.max_content_upload_bytes`).
-- `DELETE /api/v1/downloads/custom/{filename}` (`downloads:manage`): Delete a custom ZIP.
+- `DELETE /api/v1/downloads/custom/{filename}` (`downloads:delete`): Delete a custom ZIP.
 - Pass `"server_version": "CUSTOM"` and `"server_zip_path": "<filename>.zip"` to `POST /api/v1/server/install`.
 
 ## Upgrade integrations

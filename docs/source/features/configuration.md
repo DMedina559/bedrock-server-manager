@@ -59,7 +59,7 @@ Review and manage bans for the selected server.
 BSM maintains a global database of known player Gamertag and XUID pairs (`GET /api/v1/players/get`) so you can select players when editing allowlists, permissions, or bans without typing XUIDs manually:
 
 - **Scan server logs (`PUT /api/v1/players/scan`, `players:manage`):** Scans all installed servers' log files for `Player connected: <Name>, xuid: <XUID>` lines and merges discovered players into the global database (also schedulable via the `player:scan` task).
-- **Add known players manually (`POST /api/v1/players/add`, `players:manage`):** Pre-populate `"Gamertag:XUID"` entries before a player has connected for the first time.
+- **Add known players manually (`POST /api/v1/players/add`, `players:manage`):** Pre-populate player entries before a player has connected for the first time using a typed `players` list (`{"players": [{"name": "Steve", "xuid": "2535412345678901"}]}`; `xuid`, `alias`, and `notes` are optional/nullable).
 
 ## Batch access-control API payloads
 
