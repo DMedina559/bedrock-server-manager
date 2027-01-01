@@ -319,6 +319,36 @@ def _parse_level(value: object, *, default: int) -> tuple[int, bool]:
     return default, True
 
 
+def get_active_application_log_paths(log_dir: str | None = None) -> set[str]:
+    """Return normalized realpaths of all open file handlers on the root logger.
+
+    When ``log_dir`` is provided, only handlers whose file resides directly
+    inside ``log_dir`` are included.
+    """
+    target_dir = (
+        os.path.normcase(os.path.realpath(log_dir)) if log_dir is not None else None
+    )
+    active: set[str] = set()
+    for handler in list(logging.getLogger().handlers):
+        if not isinstance(handler, logging.FileHandler):
+            continue
+        base_filename = getattr(handler, "baseFilename", None)
+        if not base_filename:
+            continue
+        try:
+            real_path = os.path.normcase(os.path.realpath(base_filename))
+            if target_dir is not None:
+                if (
+                    os.path.normcase(os.path.realpath(os.path.dirname(base_filename)))
+                    != target_dir
+                ):
+                    continue
+            active.add(real_path)
+        except OSError:
+            continue
+    return active
+
+
 def get_application_log_path(log_dir: str) -> str | None:
     """Return the file this process writes in the requested log directory."""
     directory = os.path.normcase(os.path.realpath(log_dir))

@@ -160,10 +160,8 @@ async def purge_plugin_data(
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> PurgePluginDataResponse:
-    """Preview or delete a plugin's data directory (requires step-up auth for active plugins)."""
-    pm = getattr(app_context, "plugin_manager", None)
-    installed = set(getattr(pm, "plugin_config", {}).keys()) if pm else set()
-    if not dry_run and plugin_name.strip() in installed:
+    """Preview or delete a plugin's data directory (requires step-up auth for actual purges)."""
+    if not dry_run:
         await require_recent_interactive(request, current_user, app_context)
     return await storage_api.purge_plugin_data(
         PurgePluginDataRequest(name=plugin_name, dry_run=dry_run),
