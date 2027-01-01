@@ -765,6 +765,7 @@ def test_app_backup_catalog_symlinks_db_permissions_and_clean_empty_restore(
         AppBackupCatalog,
         ApplicationBackupError,
         create_app_backup,
+        drill_app_backup,
         restore_app_backup,
     )
 
@@ -861,3 +862,31 @@ def test_app_backup_catalog_symlinks_db_permissions_and_clean_empty_restore(
     )
     assert (shared_root / "plugins" / "kept.py").is_file()
     assert not (shared_root / "plugins" / "extra.py").exists()
+
+    # Custom --output into an existing directory (e.g. Docker /data bind mount) must not chmod 0700 the parent mount
+    mount_dir = tmp_path / "mounted_data"
+    mount_dir.mkdir()
+    if os.name != "nt":
+        mount_dir.chmod(0o755)
+    mounted_archive = mount_dir / "smoke.bsmappbackup"
+    create_app_backup(
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{db_path}",
+        output_path=mounted_archive,
+        components={"config"},
+        encrypt=False,
+    )
+    drill_res = drill_app_backup(
+        mounted_archive,
+        config_dir=str(config_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{db_path}",
+    )
+    assert drill_res.status == "passed"
+    if os.name != "nt":
+        assert mount_dir.stat().st_mode & 0o777 == 0o755
+        assert (mount_dir / "catalog.json").stat().st_mode & 0o777 == 0o600
+        fresh_cat_dir = tmp_path / "fresh_catalog_dir"
+        AppBackupCatalog(fresh_cat_dir).save({"archives": {}})
+        assert fresh_cat_dir.stat().st_mode & 0o777 == 0o700

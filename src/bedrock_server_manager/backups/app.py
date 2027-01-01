@@ -111,6 +111,11 @@ class AppBackupCatalog:
                 f"Application backup catalog lock must not be a symbolic link: {self._lock_path}"
             )
 
+    def _ensure_directory(self) -> None:
+        self._ensure_safe_catalog_paths()
+        if not self.directory.exists():
+            private_directory(self.directory)
+
     def load(self) -> dict[str, Any]:
         self._ensure_safe_catalog_paths()
         if not self.path.exists() or not self.path.is_file():
@@ -126,14 +131,12 @@ class AppBackupCatalog:
             return {"archives": {}}
 
     def save(self, data: dict[str, Any]) -> None:
-        self._ensure_safe_catalog_paths()
-        private_directory(self.directory)
+        self._ensure_directory()
         atomic_json(self.path, data)
 
     def record_backup(self, summary: AppBackupSummary) -> None:
         with _CATALOG_LOCK:
-            self._ensure_safe_catalog_paths()
-            private_directory(self.directory)
+            self._ensure_directory()
             with locked_credential_file(
                 self._lock_path, busy_message="Application backup catalog is busy."
             ):
@@ -150,8 +153,7 @@ class AppBackupCatalog:
         filename: str | None = None,
     ) -> None:
         with _CATALOG_LOCK:
-            self._ensure_safe_catalog_paths()
-            private_directory(self.directory)
+            self._ensure_directory()
             with locked_credential_file(
                 self._lock_path, busy_message="Application backup catalog is busy."
             ):
