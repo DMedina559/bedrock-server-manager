@@ -289,6 +289,9 @@ class StorageTTLCache:
                     current = self._inflight.get(key)
                     if current is not None and current[2] is my_event:
                         self._inflight.pop(key, None)
+                    if self._key_seq.get(key) == seq and key not in self._entries:
+                        self._key_seq.pop(key, None)
+                    self._prune_key_seq_locked()
                     my_event.set()
                 raise
 

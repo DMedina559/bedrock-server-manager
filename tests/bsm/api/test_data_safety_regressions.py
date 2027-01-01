@@ -60,6 +60,11 @@ async def test_restore_database_rejects_unrelated_or_malformed_json_without_wipi
         with pytest.raises(ValueError):
             await restore_database(app_context.db, bad_payload)  # type: ignore[arg-type]
 
+    # Partial payload with only Server must NOT wipe omitted User rows
+    await restore_database(app_context.db, {"Server": []})
+    with pytest.raises(ValueError, match="missing required table"):
+        await restore_database(app_context.db, {"Server": []}, require_full=True)
+
     # Existing user row must remain intact
     async with app_context.db.session_manager() as session:
         rows = (await session.execute(User.__table__.select())).all()
@@ -430,3 +435,158 @@ def test_unattended_migration_aborts_on_backup_failure_unless_overridden(
     )
     assert res_override.exit_code == 0
     assert downgrade_called.await_count == 1
+
+
+def test_app_backup_preserves_nested_plugin_data_and_rejects_shared_root_collision(
+    tmp_path: Path,
+) -> None:
+    cfg_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    backup_dir = tmp_path / "backups"
+    nested = cfg_dir / "plugins" / "example" / "data"
+    nested.mkdir(parents=True)
+    (nested / "records.json").write_text('{"ok": true}', encoding="utf-8")
+    (data_dir / "plugins").mkdir(parents=True)
+    (data_dir / "plugins" / "example.py").write_text("# code\n", encoding="utf-8")
+    backup_dir.mkdir()
+
+    archive, _ = create_app_backup(
+        config_dir=str(cfg_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        output_path=backup_dir / "full.bsmappbackup",
+        components={"plugins", "data"},
+        encrypt=False,
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+
+    # 1. Clean restore preserves nested plugin data/records.json
+    restore_app_backup(
+        archive_path=archive,
+        config_dir=str(cfg_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        components={"plugins", "data"},
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+    assert (nested / "records.json").read_text(encoding="utf-8") == '{"ok": true}'
+    assert (data_dir / "plugins" / "example.py").is_file()
+
+    # 2. Restoring both plugins and data into a single shared root fails closed
+    shared_root = tmp_path / "shared"
+    shared_root.mkdir()
+    with pytest.raises(ApplicationBackupError, match="shared config/data"):
+        restore_app_backup(
+            archive_path=archive,
+            config_dir=str(shared_root),
+            data_dir=str(shared_root),
+            db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+            components={"plugins", "data"},
+            offline_checker=lambda *a, **kw: (True, None),
+        )
+
+
+def test_encrypted_catalog_manifest_and_mixed_timestamps_in_list_app_backups(
+    tmp_path: Path,
+) -> None:
+    cfg_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    backup_dir = tmp_path / "backups"
+    cfg_dir.mkdir()
+    data_dir.mkdir()
+    backup_dir.mkdir()
+    (cfg_dir / "a.txt").write_text("secret", encoding="utf-8")
+
+    enc_path = backup_dir / "enc.bsmappbackup"
+    _, enc_manifest = create_app_backup(
+        config_dir=str(cfg_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        output_path=enc_path,
+        components={"config"},
+        encrypt=True,
+        recovery_key="test-recovery-key-for-catalog-1234",
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+
+    # Listing encrypted backup WITHOUT local config_dir must still return cached manifest
+    listed_no_key = list_app_backups([backup_dir], config_dir=None)
+    assert len(listed_no_key) == 1
+    assert listed_no_key[0][2] is not None
+    assert listed_no_key[0][2].backup_id == enc_manifest.backup_id
+
+    # Second backup with mixed naive/aware timestamps in catalog must sort without TypeError
+    plain_path = backup_dir / "plain.bsmappbackup"
+    _, plain_manifest = create_app_backup(
+        config_dir=str(cfg_dir),
+        data_dir=str(data_dir),
+        db_url=f"sqlite:///{tmp_path / 'dummy.db'}",
+        output_path=plain_path,
+        components={"config"},
+        encrypt=False,
+        offline_checker=lambda *a, **kw: (True, None),
+    )
+    catalog_file = backup_dir / "catalog.json"
+    cat = json.loads(catalog_file.read_text(encoding="utf-8"))
+    rec = cat["archives"][str(plain_manifest.backup_id)]
+    rec["manifest"]["created_at"] = "2026-06-01T12:00:00"  # naive ISO timestamp
+    catalog_file.write_text(json.dumps(cat), encoding="utf-8")
+
+    listed_mixed = list_app_backups([backup_dir], config_dir=None)
+    assert len(listed_mixed) == 2
+
+
+async def test_player_name_history_preserves_existing_file_on_read_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from bedrock_server_manager.db.player_name_history import PlayerNameHistoryStore
+
+    store = PlayerNameHistoryStore(str(tmp_path))
+    await store.record_renames(
+        [
+            {
+                "xuid": "1001",
+                "old_name": "FirstOld",
+                "new_name": "FirstNew",
+                "changed_at": datetime.now(timezone.utc),
+            }
+        ]
+    )
+
+    real_open = open
+
+    def flaky_open(path, mode="r", *args, **kwargs):
+        if str(path) == store.path and "r" in mode:
+            raise OSError("temporary read failure")
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", flaky_open)
+    await store.record_renames(
+        [
+            {
+                "xuid": "2002",
+                "old_name": "SecondOld",
+                "new_name": "SecondNew",
+                "changed_at": datetime.now(timezone.utc),
+            }
+        ]
+    )
+    monkeypatch.undo()
+
+    # First player's history must still be intact
+    first_hist = await store.get_history("1001")
+    assert len(first_hist) == 1
+    assert first_hist[0]["name"] == "FirstOld"
+
+
+def test_storage_ttl_cache_cleans_up_sequence_tokens_on_failed_computes() -> None:
+    from bedrock_server_manager.filesystem.storage import StorageTTLCache
+
+    cache = StorageTTLCache(ttl_seconds=60.0, max_entries=2)
+    for idx in range(50):
+        with pytest.raises(RuntimeError):
+            cache.get_or_compute(
+                f"fail:{idx}",
+                lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+            )
+    assert len(cache._key_seq) == 0

@@ -365,6 +365,7 @@ async def install_uploaded_plugin(
 
     staging_root = Path(tempfile.mkdtemp(prefix="bsm-plugin-stage-", dir=user_dir))
     backup_root: Path | None = None
+    rollback_failed = False
     try:
         backup_root = Path(tempfile.mkdtemp(prefix="bsm-plugin-backup-", dir=user_dir))
         raw_upload = staging_root / f"upload{ext}"
@@ -432,7 +433,6 @@ async def install_uploaded_plugin(
                 user_dir / plugin_name if is_package else user_dir / f"{plugin_name}.py"
             )
             target_installed = False
-            rollback_failed = False
             try:
                 for entry in existing_entries:
                     backup_dest = backup_root / entry.name
@@ -521,7 +521,7 @@ async def install_uploaded_plugin(
     finally:
         shutil.rmtree(staging_root, ignore_errors=True)
         if backup_root is not None:
-            if locals().get("rollback_failed", False):
+            if rollback_failed:
                 logger.error(
                     "Preserving plugin recovery directory '%s' after rollback failure.",
                     backup_root,
