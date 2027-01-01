@@ -63,25 +63,39 @@ def status(backups, value=None, moment=None):
     ]
     if not matching:
         return None
-    # Prefer an enabled schedule if multiple exist (deterministic tiebreaker).
-    matching.sort(
-        key=lambda item: (
-            not item[0].get("enabled", False),
-            item[0].get("time", ""),
-            item[0].get("timezone", ""),
-        )
-    )
-    config, record = matching[0]
     moment = moment or datetime.now(timezone.utc)
-    try:
-        future = [slot for slot in occurrences(config, moment) if slot > moment]
-    except (ValueError, KeyError):
-        future = []
+
+    def _next_slot(cfg: dict) -> datetime | None:
+        if not cfg.get("enabled", False):
+            return None
+        try:
+            future_slots = [slot for slot in occurrences(cfg, moment) if slot > moment]
+            return future_slots[0] if future_slots else None
+        except (ValueError, KeyError):
+            return None
+
+    ranked = []
+    for cfg, rec in matching:
+        next_slot = _next_slot(cfg)
+        ranked.append(
+            (
+                not cfg.get("enabled", False),
+                next_slot is None,
+                next_slot or datetime.max.replace(tzinfo=timezone.utc),
+                cfg.get("time", ""),
+                cfg.get("timezone", ""),
+                cfg,
+                rec,
+                next_slot,
+            )
+        )
+    ranked.sort(key=lambda item: item[:5])
+    _, _, _, _, _, config, record, next_slot = ranked[0]
     return {
         "enabled": config["enabled"],
         "timezone": config["timezone"],
         "time": config["time"],
-        "next_run_at": future[0].isoformat() if future and config["enabled"] else None,
+        "next_run_at": next_slot.isoformat() if next_slot is not None else None,
         "last_status": record.get("status"),
         "last_success_at": record.get("last_success_at"),
         "last_error": record.get("error"),

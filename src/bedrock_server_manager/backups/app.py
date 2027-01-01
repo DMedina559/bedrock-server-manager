@@ -63,14 +63,18 @@ from .kernel.protocols import OfflineChecker, get_default_offline_checker
 
 logger = logging.getLogger(__name__)
 
-EXCLUDED_DIR_NAMES = frozenset(
+EXCLUDED_CACHE_DIR_NAMES = frozenset(
     {
         "__pycache__",
         ".git",
         ".pytest_cache",
         ".mypy_cache",
-        "runtime",
         "node_modules",
+    }
+)
+EXCLUDED_ROOT_DIR_NAMES = frozenset(
+    {
+        "runtime",
         "servers",
         "backups",
         "downloads",
@@ -79,6 +83,7 @@ EXCLUDED_DIR_NAMES = frozenset(
         "logs",
     }
 )
+EXCLUDED_DIR_NAMES = EXCLUDED_CACHE_DIR_NAMES | EXCLUDED_ROOT_DIR_NAMES
 EXCLUDED_EXTENSIONS = frozenset({".pyc", ".pyo", ".pyd", ".tmp", ".log", ".lock"})
 
 
@@ -122,12 +127,25 @@ class AppBackupCatalog:
             return {"archives": {}}
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            return (
-                cast(dict[str, Any], loaded)
-                if isinstance(loaded, dict)
-                else {"archives": {}}
-            )
+            if not isinstance(loaded, dict):
+                logger.warning(
+                    "Invalid application backup catalog '%s'; ignoring cached entries.",
+                    self.path,
+                )
+                return {"archives": {}}
+            archives = loaded.get("archives")
+            if not isinstance(archives, dict):
+                logger.warning(
+                    "Malformed 'archives' mapping in catalog '%s'; ignoring cached entries.",
+                    self.path,
+                )
+                return {"archives": {}}
+            return cast(dict[str, Any], loaded)
         except Exception:
+            logger.warning(
+                "Could not parse application backup catalog '%s'; ignoring cached entries.",
+                self.path,
+            )
             return {"archives": {}}
 
     def save(self, data: dict[str, Any]) -> None:
@@ -141,7 +159,20 @@ class AppBackupCatalog:
                 self._lock_path, busy_message="Application backup catalog is busy."
             ):
                 data = self.load()
-                archives = data.setdefault("archives", {})
+                archives = data.get("archives")
+                if not isinstance(archives, dict):
+                    archives = {}
+                    data["archives"] = archives
+                # Remove any stale catalog entry that previously pointed to the same filename.
+                stale_keys = [
+                    key
+                    for key, rec in archives.items()
+                    if key != summary.backup_id
+                    and isinstance(rec, dict)
+                    and rec.get("filename") == summary.filename
+                ]
+                for key in stale_keys:
+                    archives.pop(key, None)
                 archives[summary.backup_id] = summary.model_dump(mode="json")
                 self.save(data)
 
@@ -232,10 +263,18 @@ def _backup_sqlite_file(src_path: Path, dst_path: Path) -> None:
         src_conn.backup(dst_conn)
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise ApplicationBackupError(
+        f"Failed to scan directory during application backup/restore: {error}"
+    ) from error
+
+
 def _copy_tree_filtered(
     src: Path,
     dst: Path,
-    excluded_dirs: frozenset[str] = EXCLUDED_DIR_NAMES,
+    excluded_dirs: frozenset[str] = EXCLUDED_CACHE_DIR_NAMES,
+    *,
+    root_excluded_dirs: frozenset[str] = frozenset(),
 ) -> list[tuple[Path, str]]:
     """Copy directory recursively, excluding transient/runtime/server files and symlinks."""
     copied: list[tuple[Path, str]] = []
@@ -243,17 +282,19 @@ def _copy_tree_filtered(
         return copied
 
     dst.mkdir(parents=True, exist_ok=True)
-    for root, dirs, files in os.walk(src, followlinks=False):
+    for root, dirs, files in os.walk(src, followlinks=False, onerror=_raise_walk_error):
         root_path = Path(root)
+        rel_root = root_path.relative_to(src)
+        is_root = rel_root == Path(".")
         dirs[:] = [
             d
             for d in dirs
             if d not in excluded_dirs
-            and not d.startswith((".tmp", "tmp"))
+            and not (is_root and d in root_excluded_dirs)
+            and not d.startswith(".tmp")
             and not (root_path / d).is_symlink()
         ]
 
-        rel_root = root_path.relative_to(src)
         target_dir = dst / rel_root
         target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -350,7 +391,10 @@ def create_app_backup(
                 f"Refusing to write backup through symbolic link: {target_dir}"
             )
         private_directory(target_dir)
-        output_path = target_dir / f"bsm_app_backup_{timestamp_str}.bsmappbackup"
+        output_path = (
+            target_dir
+            / f"bsm_app_backup_{timestamp_str}_{uuid4().hex[:8]}.bsmappbackup"
+        )
     else:
         if output_path.parent.is_symlink():
             raise ApplicationBackupError(
@@ -411,13 +455,16 @@ def create_app_backup(
             if config_path.exists():
                 cfg_dst = content_dir / APP_PREFIXES["config"]
                 # Exclude directories managed by dedicated components (credentials, database, plugin data)
-                excluded_from_cfg = EXCLUDED_DIR_NAMES | {
+                excluded_from_cfg = EXCLUDED_ROOT_DIR_NAMES | {
                     "credentials",
                     "plugins",
                     "db",
                 }
                 _copy_tree_filtered(
-                    config_path, cfg_dst, excluded_dirs=excluded_from_cfg
+                    config_path,
+                    cfg_dst,
+                    excluded_dirs=EXCLUDED_CACHE_DIR_NAMES,
+                    root_excluded_dirs=excluded_from_cfg,
                 )
 
         # 3. Credentials
@@ -464,7 +511,9 @@ def create_app_backup(
         # Inventory and hash all files
         file_list: list[AppBackupFile] = []
         directories: list[str] = []
-        for root, dirs, files in os.walk(content_dir):
+        for root, dirs, files in os.walk(
+            content_dir, followlinks=False, onerror=_raise_walk_error
+        ):
             for d in dirs:
                 rel_d = str((Path(root) / d).relative_to(content_dir)).replace(
                     "\\", "/"
@@ -809,6 +858,39 @@ def restore_app_backup(
                 )
 
         same_cfg_and_data_root = Path(config_dir).resolve() == Path(data_dir).resolve()
+        if same_cfg_and_data_root:
+            archive_has_plugin_code = (
+                temp_dir / APP_PREFIXES["data"] / "plugins"
+            ).is_dir()
+            archive_has_plugin_data = (temp_dir / APP_PREFIXES["plugins"]).is_dir()
+            if (
+                "plugins" in restore_components
+                and "data" in restore_components
+                and archive_has_plugin_code
+                and archive_has_plugin_data
+            ):
+                raise ApplicationBackupError(
+                    "Cannot restore separate plugin code and plugin data trees into a single "
+                    "shared config/data directory. Specify separate config_dir and data_dir paths."
+                )
+            shared_plugins_dir = Path(config_dir) / "plugins"
+            if shared_plugins_dir.is_dir() and any(shared_plugins_dir.iterdir()):
+                if (
+                    "data" in restore_components
+                    and "plugins" not in restore_components
+                    and archive_has_plugin_data
+                ):
+                    raise ApplicationBackupError(
+                        "Cannot restore plugin data into a shared config/data directory that "
+                        "already contains entries under 'plugins/'. Specify separate config_dir "
+                        "and data_dir paths to avoid overwriting installed plugins."
+                    )
+                if "plugins" in restore_components and "data" not in restore_components:
+                    raise ApplicationBackupError(
+                        "Cannot restore plugin code into a shared config/data directory that "
+                        "already contains entries under 'plugins/'. Specify separate config_dir "
+                        "and data_dir paths to avoid overwriting plugin data."
+                    )
 
         if "config" in restore_components:
             dst_cfg = Path(config_dir)
@@ -888,16 +970,17 @@ def restore_app_backup(
                 if backup is not None and (backup.exists() or backup.is_symlink()):
                     os.replace(backup, target)
                 raise
-            fsync_directory(target.parent)
+            # Record swap immediately so rollback still reverts target if fsync fails.
             swaps.append((target, backup))
+            fsync_directory(target.parent)
 
         def _retire_stale(target: Path) -> None:
             if not (target.exists() or target.is_symlink()):
                 return
             backup = target.parent / f".{target.name}.{token}.bak"
             os.replace(target, backup)
-            fsync_directory(target.parent)
             swaps.append((target, backup))
+            fsync_directory(target.parent)
 
         def _stage_tree_copy(
             src: Path, dst_parent: Path, name: str, *, private: bool = False
@@ -906,7 +989,9 @@ def restore_app_backup(
             staged = dst_parent / f".{name}.{token}.new"
             if private:
                 private_directory(staged)
-                for root, dirs, files in os.walk(src, followlinks=False):
+                for root, dirs, files in os.walk(
+                    src, followlinks=False, onerror=_raise_walk_error
+                ):
                     root_path = Path(root)
                     rel_root = root_path.relative_to(src)
                     target_dir = staged if rel_root == Path(".") else staged / rel_root
@@ -1168,7 +1253,15 @@ def list_app_backups(
             continue
 
         catalog = AppBackupCatalog(s_dir)
-        cat_data = catalog.load().get("archives", {})
+        raw_archives = catalog.load().get("archives")
+        cat_by_filename: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_archives, dict):
+            for c_rec in raw_archives.values():
+                if not isinstance(c_rec, dict):
+                    continue
+                fname = c_rec.get("filename")
+                if isinstance(fname, str) and fname:
+                    cat_by_filename[fname] = c_rec
 
         for candidate in sorted(s_dir.iterdir()):
             if candidate.is_symlink() or not candidate.is_file():
@@ -1183,19 +1276,20 @@ def list_app_backups(
 
             try:
                 hdr = header(candidate)
+                file_size = candidate.stat().st_size
                 manifest: AppBackupManifest | None = None
-                # Check catalog cache first
-                for c_rec in cat_data.values():
-                    if c_rec.get("filename") == candidate.name and c_rec.get(
-                        "manifest"
-                    ):
-                        try:
-                            manifest = AppBackupManifest.model_validate_json(
-                                json.dumps(c_rec["manifest"])
-                            )
-                        except Exception:
-                            manifest = None
-                        break
+                c_rec = cat_by_filename.get(candidate.name)
+                if (
+                    isinstance(c_rec, dict)
+                    and c_rec.get("manifest") is not None
+                    and c_rec.get("size") == file_size
+                ):
+                    try:
+                        manifest = AppBackupManifest.model_validate_json(
+                            json.dumps(c_rec["manifest"])
+                        )
+                    except Exception:
+                        manifest = None
 
                 if manifest is None and (not hdr.encrypted or config_dir):
                     try:
@@ -1209,10 +1303,19 @@ def list_app_backups(
             except Exception:
                 continue
 
+    def _sort_created_at(
+        item: tuple[Path, BackupHeader, AppBackupManifest | None],
+    ) -> datetime:
+        manifest_obj = item[2]
+        if manifest_obj is None:
+            return datetime.min.replace(tzinfo=timezone.utc)
+        dt = manifest_obj.created_at
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
     results.sort(
-        key=lambda item: (
-            item[2].created_at if item[2] else datetime.min.replace(tzinfo=timezone.utc)
-        ),
+        key=_sort_created_at,
         reverse=True,
     )
     return results

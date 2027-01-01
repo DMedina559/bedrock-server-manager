@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional, cast
 
 import sqlalchemy as sa
-from sqlalchemy import Connection, delete, inspect, select, text
+from sqlalchemy import Connection, delete, inspect, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from . import models
@@ -157,8 +157,48 @@ async def backup_database(db: Database, output_path: str) -> None:
     await asyncio.to_thread(_write_atomic)
 
 
-async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
-    """Restores database records from a dictionary payload asynchronously. Wipes existing data!"""
+REQUIRED_FULL_BACKUP_TABLES = frozenset({"User", "Setting", "Server"})
+
+
+def validate_backup_payload(
+    backup_data: Any, *, require_full: bool = False
+) -> list[str]:
+    """Validate a JSON database backup payload before any destructive restore.
+
+    Rejects non-dict payloads, payloads containing no recognized managed tables,
+    incomplete full restores when ``require_full=True``, invalid ``_metadata``
+    sections, malformed table row lists, and oversized passkey credential IDs.
+
+    :returns: List of recognized managed table names present in ``backup_data``.
+    """
+    if not isinstance(backup_data, dict):
+        raise ValueError("Invalid database backup payload: expected a JSON object.")
+
+    metadata = backup_data.get("_metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        raise ValueError(
+            "Invalid database backup payload: '_metadata' must be a JSON object."
+        )
+
+    managed_names = {model.__name__ for model in MODELS_TO_MANAGE}
+    present_tables = [key for key in backup_data if key in managed_names]
+    if not present_tables:
+        raise ValueError(
+            "Invalid database backup payload: no recognized database tables found."
+        )
+
+    for table_name in present_tables:
+        rows = backup_data[table_name]
+        if not isinstance(rows, list):
+            raise ValueError(
+                f"Invalid database backup payload: table '{table_name}' must be a list of records."
+            )
+        for idx, rec in enumerate(rows):
+            if not isinstance(rec, dict):
+                raise ValueError(
+                    f"Invalid database backup payload: record {idx} in '{table_name}' must be an object."
+                )
+
     oversized_passkeys = [
         rec.get("id")
         for rec in backup_data.get("PasskeyCredential", [])
@@ -170,13 +210,84 @@ async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
             f"{len(oversized_passkeys)} passkey record(s) have credential_id exceeding 768 characters."
         )
 
+    if require_full:
+        missing_required = sorted(REQUIRED_FULL_BACKUP_TABLES - set(present_tables))
+        if missing_required:
+            raise ValueError(
+                "Incomplete database backup payload: missing required table(s): "
+                f"{', '.join(missing_required)}."
+            )
+
+    return present_tables
+
+
+def _dependent_child_models(
+    parent_models: list[Any],
+) -> list[tuple[Any, Any]]:
+    """Return ``(parent_model, child_model)`` pairs where child has an FK to parent."""
+    by_tablename = {m.__tablename__: m for m in MODELS_TO_MANAGE}
+    parent_set = set(parent_models)
+    deps: list[tuple[Any, Any]] = []
+    for child in MODELS_TO_MANAGE:
+        if child in parent_set:
+            continue
+        for fk in child.__table__.foreign_keys:
+            parent = by_tablename.get(fk.column.table.name)
+            if parent is not None and parent in parent_set and parent is not child:
+                deps.append((parent, child))
+                break
+    return deps
+
+
+async def restore_database(
+    db: Database,
+    backup_data: Dict[str, Any],
+    *,
+    require_full: bool = False,
+) -> None:
+    """Restores database records from a dictionary payload asynchronously.
+
+    Only managed tables explicitly present in ``backup_data`` are cleared and
+    replaced, leaving omitted tables untouched. Refuses to delete parent tables
+    when an omitted dependent child table contains live rows (preventing
+    foreign-key cascade data loss). Set ``require_full=True`` to require core
+    tables (``User``, ``Setting``, ``Server``) and complete table coverage for
+    populated tables before restoring.
+    """
+    present_tables = set(
+        validate_backup_payload(backup_data, require_full=require_full)
+    )
+    models_to_replace = [m for m in MODELS_TO_MANAGE if m.__name__ in present_tables]
+    omitted_dependents = _dependent_child_models(models_to_replace)
+
     async with db.session_manager() as session:
-        # 1. Delete existing data (reverse order to respect foreign keys)
-        for model in reversed(MODELS_TO_MANAGE):
+        # 0. Guard against FK cascade deletion of live rows in omitted child tables.
+        if omitted_dependents:
+            existing_tables = set(
+                await session.run_sync(
+                    lambda sync_sess: inspect(sync_sess.connection()).get_table_names()
+                )
+            )
+            for parent_model, child_model in omitted_dependents:
+                if child_model.__tablename__ not in existing_tables:
+                    continue
+                has_rows = (
+                    await session.execute(
+                        select(literal(1)).select_from(child_model.__table__).limit(1)
+                    )
+                ).first() is not None
+                if has_rows:
+                    raise ValueError(
+                        f"Cannot restore '{parent_model.__name__}' without dependent table "
+                        f"'{child_model.__name__}', which contains existing records."
+                    )
+
+        # 1. Delete existing data for included tables only (reverse order to respect foreign keys)
+        for model in reversed(models_to_replace):
             await session.execute(delete(model))
 
         # 2. Insert new data
-        for model in MODELS_TO_MANAGE:
+        for model in models_to_replace:
             model_name = model.__name__
             if model_name not in backup_data:
                 continue

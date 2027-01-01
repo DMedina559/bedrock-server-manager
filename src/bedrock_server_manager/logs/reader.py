@@ -109,9 +109,12 @@ def search_raw_log_lines(
         identity = compute_file_id(path, stat)
         truncated = stat.st_size > max_scan_bytes
         if truncated:
-            file.seek(stat.st_size - max_scan_bytes)
-            # Discard the partial first line after seeking into the tail.
-            file.readline()
+            start_offset = stat.st_size - max_scan_bytes
+            # Only discard the first line when seeking into the middle of a line.
+            file.seek(start_offset - 1)
+            prev_byte = file.read(1)
+            if prev_byte != b"\n":
+                file.readline()
         raw_bytes = file.read(max_scan_bytes)
 
     text = raw_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")

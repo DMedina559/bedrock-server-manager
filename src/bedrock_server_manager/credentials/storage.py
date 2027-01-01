@@ -173,8 +173,11 @@ def copy_credentials_tree(src: Path, dst: Path) -> list[tuple[Path, str]]:
     if not src.exists() or not src.is_dir() or src.is_symlink():
         return copied
 
+    def _raise_walk_error(error: OSError) -> None:
+        raise error
+
     private_directory(dst)
-    for root, dirs, files in os.walk(src, followlinks=False):
+    for root, dirs, files in os.walk(src, followlinks=False, onerror=_raise_walk_error):
         root_path = Path(root)
         dirs[:] = [d for d in dirs if not (root_path / d).is_symlink()]
 
