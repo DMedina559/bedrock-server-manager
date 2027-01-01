@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shutil
 import time
+import weakref
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Awaitable, Callable, Literal, TypeVar
 
 from sqlalchemy import delete, func, or_, select, text
 
@@ -27,6 +29,8 @@ from ..db.models import (
 from ..error import UserInputError
 from ..filesystem.storage import StorageTTLCache, dir_size_bytes, disk_usage_for_paths
 from ..foundation.concurrency import run_in_thread
+from ..logging import get_active_application_log_paths
+from ..logs.inventory import is_valid_log_filename
 from ..models.storage import (
     DatabaseMaintenanceRequest,
     DatabaseMaintenanceResponse,
@@ -47,13 +51,48 @@ from ..models.storage import (
     WorldStorageInfo,
 )
 from ..plugins.bridge.api_bridge import api_method
+from ..plugins.host.files import (
+    RESERVED_PLUGIN_DIRS,
+    reject_symlinks_along,
+    validate_plugin_identifier,
+)
 from ..plugins.sdk.scopes import PluginScope
 
-_STORAGE_CACHE = StorageTTLCache(ttl_seconds=60.0)
-_RESERVED_PLUGIN_DIRS = frozenset({"public", "shared", "private", "credentials"})
-_SAFE_PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_ACTIVE_LOG_NAMES = frozenset({"latest.log", "bedrock_server_manager.log"})
+T = TypeVar("T")
+
+_STORAGE_CACHE = StorageTTLCache(ttl_seconds=60.0, max_entries=128)
+_INFLIGHT_COMPUTES: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[str, asyncio.Future[Any]]
+] = weakref.WeakKeyDictionary()
+_COMPRESSED_LOG_RE = re.compile(r"\.log(?:\.\d+)?\.gz$", re.IGNORECASE)
 _TERMINAL_GROUP_STATUSES = ("succeeded", "failed", "cancelled", "skipped", "partial")
+
+
+def _server_cache_key(
+    server_name: str,
+    server_dir: Path,
+    backup_dir: Path,
+    server_log_dir: Path,
+) -> str:
+    return f"server:{server_name}:{server_dir}:{backup_dir}:{server_log_dir}"
+
+
+def _app_cache_key(
+    *,
+    servers_dir: Path,
+    backups_dir: Path,
+    content_dir: Path,
+    downloads_dir: Path,
+    plugins_dir: Path,
+    plugin_data_dir: Path,
+    app_logs_dir: Path,
+    themes_dir: Path,
+    db_path: Path | None,
+) -> str:
+    return (
+        f"app:{servers_dir}:{backups_dir}:{content_dir}:{downloads_dir}:"
+        f"{plugins_dir}:{plugin_data_dir}:{app_logs_dir}:{themes_dir}:{db_path or ''}"
+    )
 
 
 def _invalidate_storage_cache(server_name: str | None = None) -> None:
@@ -61,8 +100,86 @@ def _invalidate_storage_cache(server_name: str | None = None) -> None:
     if server_name is None:
         _STORAGE_CACHE.invalidate(None)
         return
-    _STORAGE_CACHE.invalidate(f"server:{server_name}")
-    _STORAGE_CACHE.invalidate("app")
+    _STORAGE_CACHE.invalidate_prefix(f"server:{server_name}:")
+    _STORAGE_CACHE.invalidate_prefix("app:")
+
+
+def _resolve_app_logs_dir(app_context: AppContext) -> Path:
+    configured = app_context.settings.get("paths.logs")
+    if configured:
+        return Path(str(configured))
+    log_dir = getattr(app_context, "log_dir", None)
+    if log_dir:
+        return Path(str(log_dir))
+    config_dir = str(app_context.config_dir or "")
+    return Path(config_dir) / "logs" if config_dir else Path("")
+
+
+def _norm_realpath(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(str(path)))
+
+
+def _is_subpath(child: Path, parent: Path) -> bool:
+    if not str(child) or not str(parent):
+        return False
+    try:
+        parent_real = _norm_realpath(parent)
+        child_real = _norm_realpath(child)
+        return os.path.commonpath([parent_real, child_real]) == parent_real
+    except (OSError, ValueError):
+        return False
+
+
+def _is_prunable_log_filename(filename: str) -> bool:
+    """Return ``True`` only for recognized BSM/Bedrock log and rotated archive names."""
+    if not filename or len(filename) > 255:
+        return False
+    if "/" in filename or "\\" in filename or "\x00" in filename:
+        return False
+    if filename in {".", ".."} or filename.startswith("."):
+        return False
+    return is_valid_log_filename(filename) or bool(_COMPRESSED_LOG_RE.search(filename))
+
+
+async def _coalesced_cached_compute(
+    cache_key: str,
+    *,
+    refresh: bool,
+    compute: Callable[[], Awaitable[T]],
+) -> tuple[T, bool]:
+    """Check cache before async I/O and coalesce concurrent misses for ``cache_key``."""
+    if not refresh:
+        hit, cached_value = _STORAGE_CACHE.get(cache_key)
+        if hit:
+            return cached_value, True
+
+    loop = asyncio.get_running_loop()
+    inflight = _INFLIGHT_COMPUTES.setdefault(loop, {})
+    if not refresh:
+        existing = inflight.get(cache_key)
+        if existing is not None:
+            return await asyncio.shield(existing), False
+
+    future: asyncio.Future[Any] = loop.create_future()
+    future.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
+    if not refresh:
+        inflight[cache_key] = future
+
+    generation = _STORAGE_CACHE.generation
+    try:
+        result = await compute()
+    except BaseException as exc:
+        if not future.done():
+            future.set_exception(exc)
+        raise
+    else:
+        _STORAGE_CACHE.set(cache_key, result, expected_generation=generation)
+        if not future.done():
+            future.set_result(result)
+        return result, False
+    finally:
+        if inflight.get(cache_key) is future:
+            inflight.pop(cache_key, None)
 
 
 def _file_size_or_zero(path: Path) -> int:
@@ -192,8 +309,9 @@ def _compute_server_storage(
     server_dir: Path,
     backup_dir: Path,
     active_world_name: str | None,
+    server_log_dir: Path | None = None,
 ) -> ServerStorageBreakdown:
-    total_bytes = dir_size_bytes(server_dir)
+    install_bytes = dir_size_bytes(server_dir)
     worlds_dir = server_dir / "worlds"
     worlds: list[WorldStorageInfo] = []
     worlds_total_bytes = 0
@@ -241,7 +359,11 @@ def _compute_server_storage(
         server_dir / "system_behavior_packs"
     ) + dir_size_bytes(server_dir / "system_resource_packs")
     addons_bytes = world_addons_bytes + system_addons_bytes
-    logs_bytes = dir_size_bytes(server_dir / "logs")
+    logs_bytes = (
+        dir_size_bytes(server_log_dir)
+        if server_log_dir is not None and str(server_log_dir)
+        else 0
+    )
     backups_bytes = dir_size_bytes(backup_dir)
     backups_count = 0
     if backup_dir.is_dir() and not backup_dir.is_symlink():
@@ -257,9 +379,19 @@ def _compute_server_storage(
         except OSError:
             backups_count = 0
 
-    other_bytes = max(
-        0, total_bytes - worlds_total_bytes - system_addons_bytes - logs_bytes
+    logs_inside_server = bool(
+        server_log_dir is not None
+        and str(server_log_dir)
+        and _is_subpath(server_log_dir, server_dir)
     )
+    if logs_inside_server:
+        total_bytes = install_bytes
+        other_bytes = max(
+            0, install_bytes - worlds_total_bytes - system_addons_bytes - logs_bytes
+        )
+    else:
+        total_bytes = install_bytes + logs_bytes
+        other_bytes = max(0, install_bytes - worlds_total_bytes - system_addons_bytes)
 
     return ServerStorageBreakdown(
         server_name=server_name,
@@ -316,7 +448,7 @@ def _collect_plugin_storage(
                     if (
                         not entry.is_symlink()
                         and entry.is_dir(follow_symlinks=False)
-                        and entry.name not in _RESERVED_PLUGIN_DIRS
+                        and entry.name.lower() not in RESERVED_PLUGIN_DIRS
                     ):
                         names.add(entry.name)
         except OSError:
@@ -368,28 +500,32 @@ async def get_server_storage(
     """Return a cached async disk-usage breakdown for one managed server."""
     server = app_context.get_server(request.server_name)
     server_dir = Path(server.paths.server_dir)
+    server_log_dir = Path(server.paths.server_log_dir)
     backups_root = Path(str(app_context.settings.get("paths.backups") or ""))
     backup_dir = backups_root / request.server_name
-    try:
-        active_world_name: str | None = await server.get_world_name()
-    except Exception:
-        active_world_name = None
 
-    cache_key = f"server:{request.server_name}:{server_dir}"
+    cache_key = _server_cache_key(
+        request.server_name, server_dir, backup_dir, server_log_dir
+    )
 
-    def _compute() -> ServerStorageBreakdown:
-        return _compute_server_storage(
+    async def _compute_async() -> ServerStorageBreakdown:
+        try:
+            active_world_name: str | None = await server.get_world_name()
+        except Exception:
+            active_world_name = None
+        return await run_in_thread(
+            _compute_server_storage,
             server_name=request.server_name,
             server_dir=server_dir,
             backup_dir=backup_dir,
             active_world_name=active_world_name,
+            server_log_dir=server_log_dir,
         )
 
-    breakdown, was_cached = await run_in_thread(
-        _STORAGE_CACHE.get_or_compute,
+    breakdown, was_cached = await _coalesced_cached_compute(
         cache_key,
-        _compute,
         refresh=request.refresh,
+        compute=_compute_async,
     )
     if was_cached:
         breakdown = breakdown.model_copy(update={"cached": True})
@@ -408,168 +544,191 @@ async def get_application_storage(
     plugins_dir = Path(str(app_context.settings.get("paths.plugins") or ""))
     config_dir = Path(str(app_context.config_dir or ""))
     plugin_data_dir = config_dir / "plugins" if str(config_dir) else Path("")
-    app_logs_dir = (
-        Path(str(app_context.settings.get("paths.logs") or ""))
-        if app_context.settings.get("paths.logs")
-        else (config_dir / "logs" if str(config_dir) else Path(""))
-    )
+    app_logs_dir = _resolve_app_logs_dir(app_context)
     themes_dir = (
         Path(str(app_context.settings.get("paths.themes") or ""))
         if app_context.settings.get("paths.themes")
         else (config_dir / "themes" if str(config_dir) else Path(""))
     )
+    db_path = _sqlite_db_path(app_context)
 
-    server_entries: list[tuple[str, Path, Path, str | None]] = []
-    if servers_dir.is_dir():
-        from ..utils.server import valid_server_names
-
-        names = valid_server_names(app_context.state)
-        if not names:
-            try:
-                names = sorted(
-                    entry.name
-                    for entry in os.scandir(servers_dir)
-                    if entry.is_dir(follow_symlinks=False)
-                )
-            except OSError:
-                names = []
-        for name in names:
-            try:
-                srv = app_context.prepare_server(name)
-                if not await srv.is_installed():
-                    continue
-                try:
-                    world_name: str | None = await srv.get_world_name()
-                except Exception:
-                    world_name = None
-                server_entries.append(
-                    (
-                        name,
-                        Path(srv.paths.server_dir),
-                        backups_dir / name,
-                        world_name,
-                    )
-                )
-            except Exception:
-                continue
-
-    installed_origins: dict[str, str] = {}
-    pm = getattr(app_context, "plugin_manager", None)
-    if pm is not None:
-        for p_name in getattr(pm, "plugin_config", {}).keys():
-            origin = pm.get_plugin_origin(p_name)
-            installed_origins[p_name] = str(origin.get("source", "user"))
-
-    database_info = await _collect_database_storage(app_context)
-
-    cache_key = (
-        f"app:{servers_dir}:{backups_dir}:{content_dir}:{downloads_dir}:"
-        f"{plugins_dir}:{plugin_data_dir}:{app_logs_dir}"
+    cache_key = _app_cache_key(
+        servers_dir=servers_dir,
+        backups_dir=backups_dir,
+        content_dir=content_dir,
+        downloads_dir=downloads_dir,
+        plugins_dir=plugins_dir,
+        plugin_data_dir=plugin_data_dir,
+        app_logs_dir=app_logs_dir,
+        themes_dir=themes_dir,
+        db_path=db_path,
     )
 
-    def _compute() -> GetApplicationStorageResponse:
-        server_summaries: list[ServerStorageSummary] = []
-        servers_total = 0
-        for name, s_dir, b_dir, w_name in server_entries:
-            detail = _compute_server_storage(
-                server_name=name,
-                server_dir=s_dir,
-                backup_dir=b_dir,
-                active_world_name=w_name,
-            )
-            servers_total += detail.total_bytes
-            server_summaries.append(
-                ServerStorageSummary(
-                    server_name=detail.server_name,
-                    total_bytes=detail.total_bytes,
-                    active_world_name=detail.active_world_name,
-                    active_world_bytes=detail.active_world_bytes,
-                    worlds_total_bytes=detail.worlds_total_bytes,
-                    addons_bytes=detail.addons_bytes,
-                    backups_bytes=detail.backups_bytes,
-                    backups_count=detail.backups_count,
+    async def _compute_async() -> GetApplicationStorageResponse:
+        server_entries: list[tuple[str, Path, Path, Path, str | None]] = []
+        if servers_dir.is_dir():
+            from ..utils.server import valid_server_names
+
+            names = valid_server_names(app_context.state)
+            if not names:
+                try:
+                    names = sorted(
+                        entry.name
+                        for entry in os.scandir(servers_dir)
+                        if entry.is_dir(follow_symlinks=False)
+                    )
+                except OSError:
+                    names = []
+            for name in names:
+                try:
+                    srv = app_context.prepare_server(name)
+                    if not await srv.is_installed():
+                        continue
+                    try:
+                        world_name: str | None = await srv.get_world_name()
+                    except Exception:
+                        world_name = None
+                    server_entries.append(
+                        (
+                            name,
+                            Path(srv.paths.server_dir),
+                            backups_dir / name,
+                            Path(srv.paths.server_log_dir),
+                            world_name,
+                        )
+                    )
+                except Exception:
+                    continue
+
+        installed_origins: dict[str, str] = {}
+        pm = getattr(app_context, "plugin_manager", None)
+        if pm is not None:
+            for p_name in getattr(pm, "plugin_config", {}).keys():
+                origin = pm.get_plugin_origin(p_name)
+                installed_origins[p_name] = str(origin.get("source", "user"))
+
+        database_info = await _collect_database_storage(app_context)
+
+        def _compute_sync() -> GetApplicationStorageResponse:
+            server_summaries: list[ServerStorageSummary] = []
+            servers_total = 0
+            overlapping_server_logs = 0
+            counted_log_roots: set[str] = set()
+            for name, s_dir, b_dir, s_log_dir, w_name in server_entries:
+                detail = _compute_server_storage(
+                    server_name=name,
+                    server_dir=s_dir,
+                    backup_dir=b_dir,
+                    active_world_name=w_name,
+                    server_log_dir=s_log_dir,
                 )
+                servers_total += detail.total_bytes
+                if (
+                    str(app_logs_dir)
+                    and str(s_log_dir)
+                    and _is_subpath(s_log_dir, app_logs_dir)
+                ):
+                    norm_log_dir = _norm_realpath(s_log_dir)
+                    if norm_log_dir not in counted_log_roots:
+                        counted_log_roots.add(norm_log_dir)
+                        overlapping_server_logs += detail.logs_bytes
+                server_summaries.append(
+                    ServerStorageSummary(
+                        server_name=detail.server_name,
+                        total_bytes=detail.total_bytes,
+                        active_world_name=detail.active_world_name,
+                        active_world_bytes=detail.active_world_bytes,
+                        worlds_total_bytes=detail.worlds_total_bytes,
+                        addons_bytes=detail.addons_bytes,
+                        backups_bytes=detail.backups_bytes,
+                        backups_count=detail.backups_count,
+                    )
+                )
+            server_summaries.sort(
+                key=lambda item: (-item.total_bytes, item.server_name.lower())
             )
-        server_summaries.sort(
-            key=lambda item: (-item.total_bytes, item.server_name.lower())
-        )
 
-        backups_total = dir_size_bytes(backups_dir)
-        content_worlds = dir_size_bytes(content_dir / "worlds")
-        content_addons = dir_size_bytes(content_dir / "addons")
-        downloads_total = dir_size_bytes(downloads_dir)
-        downloads_custom = dir_size_bytes(downloads_dir / "custom")
-        downloads_cache = max(0, downloads_total - downloads_custom)
-        downloads_files_count = _count_files(downloads_dir)
-        plugins_total = dir_size_bytes(plugins_dir) if str(plugins_dir) else 0
-        plugin_data_total = (
-            dir_size_bytes(plugin_data_dir) if str(plugin_data_dir) else 0
-        )
-        app_logs_total = dir_size_bytes(app_logs_dir) if str(app_logs_dir) else 0
-        themes_total = dir_size_bytes(themes_dir) if str(themes_dir) else 0
-        plugin_items = _collect_plugin_storage(
-            installed_origins=installed_origins,
-            plugins_dir=plugins_dir,
-            plugin_data_dir=plugin_data_dir,
-        )
+            backups_total = dir_size_bytes(backups_dir)
+            content_worlds = dir_size_bytes(content_dir / "worlds")
+            content_addons = dir_size_bytes(content_dir / "addons")
+            downloads_total = dir_size_bytes(downloads_dir)
+            downloads_custom = dir_size_bytes(downloads_dir / "custom")
+            downloads_cache = max(0, downloads_total - downloads_custom)
+            downloads_files_count = _count_files(downloads_dir)
+            plugins_total = dir_size_bytes(plugins_dir) if str(plugins_dir) else 0
+            plugin_data_total = (
+                dir_size_bytes(plugin_data_dir) if str(plugin_data_dir) else 0
+            )
+            raw_app_logs_total = (
+                dir_size_bytes(app_logs_dir) if str(app_logs_dir) else 0
+            )
+            app_logs_total = max(0, raw_app_logs_total - overlapping_server_logs)
+            themes_total = dir_size_bytes(themes_dir) if str(themes_dir) else 0
+            plugin_items = _collect_plugin_storage(
+                installed_origins=installed_origins,
+                plugins_dir=plugins_dir,
+                plugin_data_dir=plugin_data_dir,
+            )
 
-        bsm_total = (
-            servers_total
-            + backups_total
-            + content_worlds
-            + content_addons
-            + downloads_total
-            + plugins_total
-            + plugin_data_total
-            + app_logs_total
-            + themes_total
-            + database_info.total_bytes
-        )
+            bsm_total = (
+                servers_total
+                + backups_total
+                + content_worlds
+                + content_addons
+                + downloads_total
+                + plugins_total
+                + plugin_data_total
+                + app_logs_total
+                + themes_total
+                + database_info.total_bytes
+            )
 
-        labeled: list[tuple[str, Path]] = []
-        if str(servers_dir):
-            labeled.append(("servers", servers_dir))
-        if str(backups_dir):
-            labeled.append(("backups", backups_dir))
-        if str(content_dir):
-            labeled.append(("content", content_dir))
-        if str(downloads_dir):
-            labeled.append(("downloads", downloads_dir))
-        if str(plugins_dir):
-            labeled.append(("plugins", plugins_dir))
+            labeled: list[tuple[str, Path]] = []
+            if str(servers_dir):
+                labeled.append(("servers", servers_dir))
+            if str(backups_dir):
+                labeled.append(("backups", backups_dir))
+            if str(content_dir):
+                labeled.append(("content", content_dir))
+            if str(downloads_dir):
+                labeled.append(("downloads", downloads_dir))
+            if str(plugins_dir):
+                labeled.append(("plugins", plugins_dir))
 
-        disks = [
-            DiskUsageInfo.model_validate(item) for item in disk_usage_for_paths(labeled)
-        ]
+            disks = [
+                DiskUsageInfo.model_validate(item)
+                for item in disk_usage_for_paths(labeled)
+            ]
 
-        return GetApplicationStorageResponse(
-            servers_total_bytes=servers_total,
-            backups_total_bytes=backups_total,
-            content_worlds_bytes=content_worlds,
-            content_addons_bytes=content_addons,
-            downloads_bytes=downloads_total,
-            downloads_cache_bytes=downloads_cache,
-            downloads_custom_bytes=downloads_custom,
-            downloads_files_count=downloads_files_count,
-            plugins_bytes=plugins_total,
-            plugin_data_bytes=plugin_data_total,
-            app_logs_bytes=app_logs_total,
-            themes_bytes=themes_total,
-            database=database_info,
-            bsm_total_bytes=bsm_total,
-            disks=disks,
-            servers=server_summaries,
-            plugins=plugin_items,
-            computed_at=datetime.now(timezone.utc),
-            cached=False,
-        )
+            return GetApplicationStorageResponse(
+                servers_total_bytes=servers_total,
+                backups_total_bytes=backups_total,
+                content_worlds_bytes=content_worlds,
+                content_addons_bytes=content_addons,
+                downloads_bytes=downloads_total,
+                downloads_cache_bytes=downloads_cache,
+                downloads_custom_bytes=downloads_custom,
+                downloads_files_count=downloads_files_count,
+                plugins_bytes=plugins_total,
+                plugin_data_bytes=plugin_data_total,
+                app_logs_bytes=app_logs_total,
+                themes_bytes=themes_total,
+                database=database_info,
+                bsm_total_bytes=bsm_total,
+                disks=disks,
+                servers=server_summaries,
+                plugins=plugin_items,
+                computed_at=datetime.now(timezone.utc),
+                cached=False,
+            )
+
+        return await run_in_thread(_compute_sync)
 
     result: GetApplicationStorageResponse
-    result, was_cached = await run_in_thread(
-        _STORAGE_CACHE.get_or_compute,
+    result, was_cached = await _coalesced_cached_compute(
         cache_key,
-        _compute,
         refresh=request.refresh,
+        compute=_compute_async,
     )
     if was_cached:
         result = result.model_copy(update={"cached": True})
@@ -783,30 +942,112 @@ async def maintain_database_storage(
     )
 
 
+def _collect_active_log_paths(
+    app_context: AppContext,
+    app_logs_dir: Path,
+    extra_active_paths: tuple[str, ...] = (),
+) -> tuple[set[str], set[str]]:
+    """Collect normalized canonical paths of all live app and server log files.
+
+    Returns ``(active_realpaths, failed_server_names)``. Servers whose active
+    console state cannot be inspected safely are reported in
+    ``failed_server_names`` so callers fail closed and skip pruning them.
+    """
+    active: set[str] = set()
+    active.update(
+        get_active_application_log_paths(
+            str(app_logs_dir) if str(app_logs_dir) else None
+        )
+    )
+    # Also protect any open root file handler regardless of configured directory.
+    active.update(get_active_application_log_paths(None))
+
+    for raw in extra_active_paths:
+        if raw:
+            try:
+                active.add(_norm_realpath(raw))
+            except OSError:
+                continue
+
+    failed_servers: set[str] = set()
+    seen_servers: dict[str, Any] = {}
+
+    cached_servers = getattr(app_context, "_servers", None)
+    if isinstance(cached_servers, dict):
+        for s_name, srv in list(cached_servers.items()):
+            seen_servers[str(s_name)] = srv
+
+    state = getattr(app_context, "state", None)
+    state_servers = getattr(state, "servers", None)
+    if isinstance(state_servers, dict):
+        for s_name in list(state_servers.keys()):
+            name_str = str(s_name)
+            if name_str in seen_servers:
+                continue
+            try:
+                seen_servers[name_str] = app_context.get_server(
+                    name_str, require_installation=False
+                )
+            except Exception:
+                failed_servers.add(name_str)
+
+    for s_name, srv in seen_servers.items():
+        try:
+            process = getattr(srv, "process", None)
+            if process is None:
+                continue
+            runs = getattr(process, "console_runs", ())
+            for run in list(runs):
+                closed = getattr(run, "closed", None)
+                is_closed = closed.is_set() if closed is not None else False
+                if not is_closed:
+                    log_path = getattr(run, "log_path", None)
+                    if log_path:
+                        active.add(_norm_realpath(log_path))
+        except Exception:
+            failed_servers.add(s_name)
+
+    return active, failed_servers
+
+
 @api_method("prune_storage_logs", expose_to_plugins=False)
 async def prune_storage_logs(
     request: PruneLogsRequest, *, app_context: AppContext
 ) -> PruneLogsResponse:
-    """Preview or delete rotated application and server log files older than ``older_than_days``."""
+    """Preview or delete rotated application and server log files older than ``older_than_days``.
+
+    Active application log handlers and open Bedrock server console runs are
+    excluded from both preview and execution.
+    """
     if not request.include_app_logs and not request.include_server_logs:
         raise UserInputError("Select application logs, server logs, or both.")
 
-    config_dir = Path(str(app_context.config_dir or ""))
-    app_logs_dir = (
-        Path(str(app_context.settings.get("paths.logs") or ""))
-        if app_context.settings.get("paths.logs")
-        else (config_dir / "logs" if str(config_dir) else Path(""))
-    )
-    servers_dir = Path(str(app_context.settings.get("paths.servers") or ""))
+    app_logs_dir = _resolve_app_logs_dir(app_context)
+
+    extra_active: list[str] = []
+    log_streamer = getattr(app_context, "log_streamer", None)
+    if log_streamer is not None:
+        try:
+            streamer_path = await log_streamer._get_app_log_path()
+            if streamer_path:
+                extra_active.append(str(streamer_path))
+        except Exception:
+            pass
+    extra_active_tuple = tuple(extra_active)
 
     def _run() -> PruneLogsResponse:
         cutoff_epoch = time.time() - (request.older_than_days * 86400)
-        candidates: list[tuple[Path, int]] = []
+        active_paths, failed_servers = _collect_active_log_paths(
+            app_context, app_logs_dir, extra_active_tuple
+        )
+        candidates: list[tuple[Path, int, str | None]] = []
+        seen_candidates: set[str] = set()
 
-        def _scan_log_dir(directory: Path) -> None:
+        def _scan_log_dir(directory: Path, owner_server: str | None) -> None:
             if not str(directory) or not directory.is_dir() or directory.is_symlink():
                 return
             try:
+                base_real = _norm_realpath(directory)
                 with os.scandir(directory) as entries:
                     for entry in entries:
                         try:
@@ -814,45 +1055,102 @@ async def prune_storage_logs(
                                 follow_symlinks=False
                             ):
                                 continue
-                            lower = entry.name.lower()
-                            if lower in _ACTIVE_LOG_NAMES:
+                            if not _is_prunable_log_filename(entry.name):
                                 continue
-                            if not (
-                                lower.endswith((".log", ".gz", ".txt"))
-                                or ".log." in lower
+                            entry_path = Path(entry.path)
+                            target_real = _norm_realpath(entry_path)
+                            if (
+                                os.path.commonpath([base_real, target_real])
+                                != base_real
+                                or target_real == base_real
+                            ):
+                                continue
+                            if (
+                                target_real in active_paths
+                                or target_real in seen_candidates
                             ):
                                 continue
                             st = entry.stat(follow_symlinks=False)
                             if st.st_mtime <= cutoff_epoch:
+                                seen_candidates.add(target_real)
                                 candidates.append(
-                                    (Path(entry.path), max(0, int(st.st_size)))
+                                    (entry_path, max(0, int(st.st_size)), owner_server)
                                 )
-                        except OSError:
+                        except (OSError, ValueError):
                             continue
             except OSError:
                 return
 
         if request.include_app_logs:
-            _scan_log_dir(app_logs_dir)
-        if request.include_server_logs and str(servers_dir) and servers_dir.is_dir():
-            try:
-                with os.scandir(servers_dir) as entries:
-                    for entry in entries:
-                        if not entry.is_symlink() and entry.is_dir(
-                            follow_symlinks=False
-                        ):
-                            _scan_log_dir(Path(entry.path) / "logs")
-            except OSError:
-                pass
+            _scan_log_dir(app_logs_dir, None)
 
-        total_bytes = sum(size for _, size in candidates)
-        sample_files = [path.name for path, _ in candidates[:50]]
+        if request.include_server_logs:
+            scanned_dirs: set[str] = set()
+            canonical_servers_logs = (
+                app_logs_dir / "servers" if str(app_logs_dir) else Path("")
+            )
+            if (
+                str(canonical_servers_logs)
+                and canonical_servers_logs.is_dir()
+                and not canonical_servers_logs.is_symlink()
+            ):
+                try:
+                    with os.scandir(canonical_servers_logs) as entries:
+                        for entry in entries:
+                            if entry.is_symlink() or not entry.is_dir(
+                                follow_symlinks=False
+                            ):
+                                continue
+                            if entry.name in failed_servers:
+                                continue
+                            sub_path = Path(entry.path)
+                            norm_sub = _norm_realpath(sub_path)
+                            if norm_sub in scanned_dirs:
+                                continue
+                            scanned_dirs.add(norm_sub)
+                            _scan_log_dir(sub_path, entry.name)
+                except OSError:
+                    pass
+
+            state = getattr(app_context, "state", None)
+            state_servers = getattr(state, "servers", None)
+            if isinstance(state_servers, dict):
+                for s_name in list(state_servers.keys()):
+                    name_str = str(s_name)
+                    if name_str in failed_servers:
+                        continue
+                    try:
+                        srv = app_context.get_server(
+                            name_str, require_installation=False
+                        )
+                        s_log_dir = Path(srv.paths.server_log_dir)
+                        if not s_log_dir.is_dir() or s_log_dir.is_symlink():
+                            continue
+                        norm_sub = _norm_realpath(s_log_dir)
+                        if norm_sub in scanned_dirs:
+                            continue
+                        scanned_dirs.add(norm_sub)
+                        _scan_log_dir(s_log_dir, name_str)
+                    except Exception:
+                        continue
+
+        total_bytes = sum(size for _, size, _ in candidates)
+        sample_files = [path.name for path, _, _ in candidates[:50]]
         deleted = 0
         reclaimed = 0
 
         if not request.dry_run:
-            for path, size in candidates:
+            fresh_active, fresh_failed = _collect_active_log_paths(
+                app_context, app_logs_dir, extra_active_tuple
+            )
+            for path, size, owner_server in candidates:
                 try:
+                    if owner_server and owner_server in fresh_failed:
+                        continue
+                    if path.is_symlink():
+                        continue
+                    if _norm_realpath(path) in fresh_active:
+                        continue
                     path.unlink()
                     deleted += 1
                     reclaimed += size
@@ -884,32 +1182,39 @@ async def purge_plugin_data(
 ) -> PurgePluginDataResponse:
     """Preview or delete a plugin's data directory under ``<config_dir>/plugins/<name>``."""
     name = request.name.strip()
-    if (
-        not name
-        or name in _RESERVED_PLUGIN_DIRS
-        or ".." in name
-        or _SAFE_PLUGIN_NAME_RE.fullmatch(name) is None
-    ):
-        raise UserInputError("Invalid plugin name.")
+    validate_plugin_identifier(name)
 
-    config_dir = Path(str(app_context.config_dir or ""))
-    plugin_data_root = (config_dir / "plugins").resolve()
-    target_dir = (plugin_data_root / name).resolve()
-    try:
-        target_dir.relative_to(plugin_data_root)
-    except ValueError as err:
-        raise UserInputError("Invalid plugin data path.") from err
+    raw_config_dir = str(app_context.config_dir or "").strip()
+    if not raw_config_dir:
+        raise UserInputError("Plugin data root is not configured.")
+    config_dir = Path(raw_config_dir)
+    reject_symlinks_along(config_dir, ("plugins", name))
+
+    raw_root = config_dir / "plugins"
+    raw_target = raw_root / name
+    plugin_data_root = raw_root.resolve()
+    target_dir = raw_target.resolve()
+    if (
+        target_dir == plugin_data_root
+        or target_dir.parent != plugin_data_root
+        or target_dir.name.lower() in RESERVED_PLUGIN_DIRS
+    ):
+        raise UserInputError("Invalid plugin data path.")
 
     pm = getattr(app_context, "plugin_manager", None)
     installed_names = set(getattr(pm, "plugin_config", {}).keys()) if pm else set()
     is_orphaned = name not in installed_names
+    is_loaded = bool(
+        pm and any(getattr(p, "name", None) == name for p in getattr(pm, "plugins", ()))
+    )
+    if not request.dry_run and is_loaded:
+        raise UserInputError(
+            f"Cannot purge data for active plugin '{name}'. Disable or unload it first."
+        )
 
     def _run() -> PurgePluginDataResponse:
-        if (
-            not target_dir.exists()
-            or target_dir.is_symlink()
-            or not target_dir.is_dir()
-        ):
+        reject_symlinks_along(config_dir, ("plugins", name))
+        if not raw_target.exists() or not raw_target.is_dir():
             return PurgePluginDataResponse(
                 dry_run=request.dry_run,
                 name=name,
@@ -918,10 +1223,21 @@ async def purge_plugin_data(
                 reclaimed_bytes=0,
                 message=f"No data directory found for plugin '{name}'.",
             )
-        files_count = _count_files(target_dir)
-        size_bytes = dir_size_bytes(target_dir)
+        if raw_target.resolve() != target_dir or target_dir.parent != plugin_data_root:
+            raise UserInputError("Invalid plugin data path.")
+
+        files_count = _count_files(raw_target)
+        size_bytes = dir_size_bytes(raw_target)
         if not request.dry_run:
-            shutil.rmtree(target_dir)
+            # Re-verify path safety right before destructive removal.
+            reject_symlinks_along(config_dir, ("plugins", name))
+            if (
+                raw_target.is_symlink()
+                or raw_target.resolve() != target_dir
+                or target_dir.parent != plugin_data_root
+            ):
+                raise UserInputError("Plugin data path changed during purge.")
+            shutil.rmtree(raw_target)
             _invalidate_storage_cache()
         return PurgePluginDataResponse(
             dry_run=request.dry_run,
