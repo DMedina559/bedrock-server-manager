@@ -261,29 +261,44 @@ def test_credential_storage_lazy_dir_and_internal_symlink_rejection(tmp_path):
 def test_locked_credential_file_windows_post_lock_io_error_unlocks_immediately(
     tmp_path, monkeypatch
 ):
+    import os as real_os
     from types import SimpleNamespace
 
     from bedrock_server_manager.credentials import storage as storage_mod
 
-    lock_path = tmp_path / ".test.key.lock"
+    real_lock_path = tmp_path / ".test.key.lock"
+
+    class FakeLockPath:
+        def __fspath__(self) -> str:
+            return str(real_lock_path)
+
+        def is_symlink(self) -> bool:
+            return False
+
+        def stat(self):
+            raise OSError("simulated post-lock stat failure")
+
     lock_ops: list[int] = []
     fake_msvcrt = SimpleNamespace(
         LK_NBLCK=1,
         LK_UNLCK=2,
         locking=lambda fd, mode, nbytes: lock_ops.append(mode),
     )
+    fake_os = SimpleNamespace(
+        name="nt",
+        open=real_os.open,
+        fdopen=real_os.fdopen,
+        O_RDWR=real_os.O_RDWR,
+        O_CREAT=real_os.O_CREAT,
+        O_NOFOLLOW=getattr(real_os, "O_NOFOLLOW", 0),
+    )
 
-    monkeypatch.setattr(storage_mod.os, "name", "nt")
+    monkeypatch.setattr(storage_mod, "os", fake_os)
     monkeypatch.setattr(storage_mod, "protect", lambda path, *, directory=False: None)
     monkeypatch.setattr(storage_mod, "import_module", lambda name: fake_msvcrt)
 
-    def failing_stat(self, *args, **kwargs):
-        raise OSError("simulated post-lock stat failure")
-
-    monkeypatch.setattr(type(lock_path), "stat", failing_stat)
-
     with pytest.raises(OSError, match="simulated post-lock stat failure"):
-        with storage_mod.locked_credential_file(lock_path):
+        with storage_mod.locked_credential_file(FakeLockPath()):  # type: ignore[arg-type]
             pytest.fail("body should not execute when post-lock I/O fails")
 
     # Must acquire once and unlock immediately without retrying LK_NBLCK.
@@ -375,8 +390,10 @@ def test_extract_generated_secret_spec_rejects_bool_and_invalid_types():
                 default=None, json_schema_extra={"x-bsm-generate": bad}
             )
 
-        with pytest.raises(ConfigurationError):
+        with pytest.raises(ValueError):
             extract_generated_secret_spec(BadModel.model_fields["secret"])
+        with pytest.raises(ConfigurationError):
+            validate_credentials_model(BadModel)
 
 
 async def test_jwt_async_locks_are_scoped_per_config_dir(tmp_path):

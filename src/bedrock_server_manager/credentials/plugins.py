@@ -89,7 +89,12 @@ def validate_credentials_model(model: type[BaseModel]) -> None:
                 f"Credential field '{field_name}' uses SecretBytes, which is not supported "
                 "in credentials_model; use SecretStr instead."
             )
-        spec = extract_generated_secret_spec(field_info)
+        try:
+            spec = extract_generated_secret_spec(field_info)
+        except ValueError as error:
+            raise ConfigurationError(
+                f"Credential field '{field_name}' has an invalid generator specification: {error}"
+            ) from error
         if spec is not None and not _annotation_accepts_str(field_info.annotation):
             raise ConfigurationError(
                 f"Generatable credential field '{field_name}' must be typed as SecretStr or str."
