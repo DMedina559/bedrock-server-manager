@@ -62,7 +62,7 @@ T = TypeVar("T")
 
 _STORAGE_CACHE = StorageTTLCache(ttl_seconds=60.0, max_entries=128)
 _INFLIGHT_COMPUTES: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, dict[str, asyncio.Future[Any]]
+    asyncio.AbstractEventLoop, dict[str, tuple[int, int, asyncio.Future[Any]]]
 ] = weakref.WeakKeyDictionary()
 _COMPRESSED_LOG_RE = re.compile(r"\.log(?:\.\d+)?\.gz$", re.IGNORECASE)
 _TERMINAL_GROUP_STATUSES = ("succeeded", "failed", "cancelled", "skipped", "partial")
@@ -147,7 +147,13 @@ async def _coalesced_cached_compute(
     refresh: bool,
     compute: Callable[[], Awaitable[T]],
 ) -> tuple[T, bool]:
-    """Check cache before async I/O and coalesce concurrent misses for ``cache_key``."""
+    """Check cache before async I/O and coalesce concurrent misses for ``cache_key``.
+
+    Associates each in-flight computation with its invalidation generation and
+    monotonic per-key sequence number so requests arriving after invalidation
+    never join a stale computation and older computations never overwrite newer
+    explicit refreshes.
+    """
     if not refresh:
         hit, cached_value = _STORAGE_CACHE.get(cache_key)
         if hit:
@@ -158,14 +164,15 @@ async def _coalesced_cached_compute(
     if not refresh:
         existing = inflight.get(cache_key)
         if existing is not None:
-            return await asyncio.shield(existing), False
+            existing_gen, _, existing_future = existing
+            if existing_gen == _STORAGE_CACHE.generation:
+                return await asyncio.shield(existing_future), False
 
     future: asyncio.Future[Any] = loop.create_future()
     future.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
-    if not refresh:
-        inflight[cache_key] = future
+    generation, compute_seq = _STORAGE_CACHE.begin_compute(cache_key)
+    inflight[cache_key] = (generation, compute_seq, future)
 
-    generation = _STORAGE_CACHE.generation
     try:
         result = await compute()
     except BaseException as exc:
@@ -173,12 +180,18 @@ async def _coalesced_cached_compute(
             future.set_exception(exc)
         raise
     else:
-        _STORAGE_CACHE.set(cache_key, result, expected_generation=generation)
+        _STORAGE_CACHE.set(
+            cache_key,
+            result,
+            expected_generation=generation,
+            compute_seq=compute_seq,
+        )
         if not future.done():
             future.set_result(result)
         return result, False
     finally:
-        if inflight.get(cache_key) is future:
+        current = inflight.get(cache_key)
+        if current is not None and current[2] is future:
             inflight.pop(cache_key, None)
 
 
@@ -1121,11 +1134,11 @@ async def prune_storage_logs(
         reclaimed = 0
 
         if not request.dry_run:
-            fresh_active, fresh_failed = _collect_active_log_paths(
-                app_context, app_logs_dir
-            )
             for path, size, owner_server in candidates:
                 try:
+                    fresh_active, fresh_failed = _collect_active_log_paths(
+                        app_context, app_logs_dir
+                    )
                     if owner_server and owner_server in fresh_failed:
                         continue
                     if path.is_symlink():
@@ -1185,13 +1198,6 @@ async def purge_plugin_data(
     pm = getattr(app_context, "plugin_manager", None)
     installed_names = set(getattr(pm, "plugin_config", {}).keys()) if pm else set()
     is_orphaned = name not in installed_names
-    is_loaded = bool(
-        pm and any(getattr(p, "name", None) == name for p in getattr(pm, "plugins", ()))
-    )
-    if not request.dry_run and is_loaded:
-        raise UserInputError(
-            f"Cannot purge data for active plugin '{name}'. Disable or unload it first."
-        )
 
     def _run() -> PurgePluginDataResponse:
         reject_symlinks_along(config_dir, ("plugins", name))
@@ -1233,6 +1239,9 @@ async def purge_plugin_data(
             ),
         )
 
+    if not request.dry_run and pm is not None:
+        async with pm.guard_plugin_data_purge(name):
+            return await run_in_thread(_run)
     return await run_in_thread(_run)
 
 

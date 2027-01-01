@@ -472,3 +472,172 @@ async def test_storage_cache_hits_skip_async_io_and_targeted_invalidation_works(
     )
     assert call_count == 1
     assert r1.bsm_total_bytes == r2.bsm_total_bytes
+
+
+async def test_purge_plugin_data_respects_pending_unloading_draining_and_lifecycle_lock(
+    app_context, monkeypatch
+) -> None:
+    plugins_root = Path(app_context.config_dir) / "plugins"
+    pm = app_context.plugin_manager
+
+    # 1. Pending (loading) plugin cannot be purged
+    pending_dir = plugins_root / "pending_mod"
+    pending_dir.mkdir(parents=True, exist_ok=True)
+    (pending_dir / "init.json").write_text("{}", encoding="utf-8")
+    pm._pending_plugins["pending_mod"] = SimpleNamespace(name="pending_mod")
+    try:
+        with pytest.raises(UserInputError, match="active plugin"):
+            await purge_plugin_data(
+                PurgePluginDataRequest(name="pending_mod", dry_run=False),
+                app_context=app_context,
+            )
+        assert pending_dir.exists()
+    finally:
+        pm._pending_plugins.pop("pending_mod", None)
+
+    # 2. Unloading plugin cannot be purged
+    pm._unloading.add("pending_mod")
+    try:
+        with pytest.raises(UserInputError, match="active plugin"):
+            await purge_plugin_data(
+                PurgePluginDataRequest(name="pending_mod", dry_run=False),
+                app_context=app_context,
+            )
+        assert pending_dir.exists()
+    finally:
+        pm._unloading.discard("pending_mod")
+
+    # 3. Draining plugin with pending work cannot be purged
+    pm._draining_plugins["pending_mod"] = {"plugin:pending_mod"}
+    monkeypatch.setattr(pm, "diagnostic_pending", lambda name: name == "pending_mod")
+    try:
+        with pytest.raises(UserInputError, match="active plugin"):
+            await purge_plugin_data(
+                PurgePluginDataRequest(name="pending_mod", dry_run=False),
+                app_context=app_context,
+            )
+        assert pending_dir.exists()
+    finally:
+        pm._draining_plugins.pop("pending_mod", None)
+        monkeypatch.undo()
+
+    # 4. Canonical api._plugin_name ownership is respected
+    canonical_inst = SimpleNamespace(
+        name="Display Name", api=SimpleNamespace(_plugin_name="pending_mod")
+    )
+    pm.plugins.append(canonical_inst)
+    try:
+        with pytest.raises(UserInputError, match="active plugin"):
+            await purge_plugin_data(
+                PurgePluginDataRequest(name="pending_mod", dry_run=False),
+                app_context=app_context,
+            )
+        assert pending_dir.exists()
+    finally:
+        pm.plugins.remove(canonical_inst)
+
+    # 5. Purge serializes behind PluginManager._lifecycle_lock
+    async with pm._lifecycle_lock:
+        purge_task = asyncio.create_task(
+            purge_plugin_data(
+                PurgePluginDataRequest(name="pending_mod", dry_run=False),
+                app_context=app_context,
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert not purge_task.done()
+        assert pending_dir.exists()
+    res = await purge_task
+    assert res.dry_run is False
+    assert not pending_dir.exists()
+
+
+async def test_storage_cache_refresh_supersedes_older_compute_and_invalidation_splits_inflight(
+    app_context, monkeypatch
+) -> None:
+    _invalidate_storage_cache()
+
+    # Scenario 1: Request A starts, Request B refreshes and finishes first,
+    # Request A finishes later and must NOT overwrite Request B's newer snapshot.
+    a_started = asyncio.Event()
+    release_a = asyncio.Event()
+    real_collect_db = storage_mod._collect_database_storage
+    call_num = 0
+
+    async def ordered_collect_db(ctx):
+        nonlocal call_num
+        call_num += 1
+        my_call = call_num
+        info = await real_collect_db(ctx)
+        if my_call == 1:
+            a_started.set()
+            await release_a.wait()
+            return info.model_copy(update={"db_bytes": 111, "total_bytes": 111})
+        return info.model_copy(update={"db_bytes": 222, "total_bytes": 222})
+
+    monkeypatch.setattr(storage_mod, "_collect_database_storage", ordered_collect_db)
+
+    task_a = asyncio.create_task(
+        get_application_storage(GetApplicationStorageRequest(), app_context=app_context)
+    )
+    await a_started.wait()
+
+    res_b = await get_application_storage(
+        GetApplicationStorageRequest(refresh=True), app_context=app_context
+    )
+    assert res_b.database.db_bytes == 222
+
+    release_a.set()
+    res_a = await task_a
+    assert res_a.database.db_bytes == 111
+
+    cached = await get_application_storage(
+        GetApplicationStorageRequest(), app_context=app_context
+    )
+    assert cached.cached is True
+    assert cached.database.db_bytes == 222
+
+    # Scenario 2: Request arriving after invalidation must NOT join an older
+    # pre-invalidation in-flight computation.
+    _invalidate_storage_cache()
+    stale_started = asyncio.Event()
+    release_stale = asyncio.Event()
+    phase = 0
+
+    async def invalidation_collect_db(ctx):
+        nonlocal phase
+        phase += 1
+        my_phase = phase
+        info = await real_collect_db(ctx)
+        if my_phase == 1:
+            stale_started.set()
+            await release_stale.wait()
+            return info.model_copy(update={"db_bytes": 100, "total_bytes": 100})
+        return info.model_copy(update={"db_bytes": 333, "total_bytes": 333})
+
+    monkeypatch.setattr(
+        storage_mod, "_collect_database_storage", invalidation_collect_db
+    )
+
+    stale_task = asyncio.create_task(
+        get_application_storage(GetApplicationStorageRequest(), app_context=app_context)
+    )
+    await stale_started.wait()
+
+    # Maintenance invalidates cache while stale_task is still running
+    _invalidate_storage_cache()
+
+    # New request must start its own fresh compute instead of joining stale_task
+    fresh_res = await get_application_storage(
+        GetApplicationStorageRequest(), app_context=app_context
+    )
+    assert fresh_res.database.db_bytes == 333
+
+    release_stale.set()
+    await stale_task
+
+    after_cached = await get_application_storage(
+        GetApplicationStorageRequest(), app_context=app_context
+    )
+    assert after_cached.cached is True
+    assert after_cached.database.db_bytes == 333
