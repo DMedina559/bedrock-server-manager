@@ -163,7 +163,18 @@ class StorageTTLCache:
         with self._lock:
             seq = self._key_seq.get(key, 0) + 1
             self._key_seq[key] = seq
+            self._prune_key_seq_locked()
             return self._generation, seq
+
+    def _prune_key_seq_locked(self) -> None:
+        max_seq_keys = max(self._max_entries * 2, 16)
+        if len(self._key_seq) <= max_seq_keys:
+            return
+        for key in list(self._key_seq):
+            if key not in self._entries and key not in self._inflight:
+                self._key_seq.pop(key, None)
+                if len(self._key_seq) <= max_seq_keys:
+                    break
 
     def _evict_expired_locked(self, now: float) -> None:
         expired = [
@@ -171,11 +182,15 @@ class StorageTTLCache:
         ]
         for key in expired:
             self._entries.pop(key, None)
+            if key not in self._inflight:
+                self._key_seq.pop(key, None)
 
     def _enforce_capacity_locked(self) -> None:
         while len(self._entries) > self._max_entries:
             oldest_key = min(self._entries.items(), key=lambda item: item[1][0])[0]
             self._entries.pop(oldest_key, None)
+            if oldest_key not in self._inflight:
+                self._key_seq.pop(oldest_key, None)
 
     def get(self, key: str) -> tuple[bool, Any]:
         """Return ``(hit, value)`` for ``key`` if present and unexpired."""
@@ -291,8 +306,10 @@ class StorageTTLCache:
             self._generation += 1
             if key is None:
                 self._entries.clear()
+                self._key_seq.clear()
             else:
                 self._entries.pop(key, None)
+                self._key_seq.pop(key, None)
 
     def invalidate_prefix(self, prefix: str) -> None:
         """Invalidate all cache keys starting with ``prefix``."""
@@ -301,6 +318,9 @@ class StorageTTLCache:
             matching = [k for k in self._entries if k.startswith(prefix)]
             for key in matching:
                 self._entries.pop(key, None)
+            matching_seq = [k for k in self._key_seq if k.startswith(prefix)]
+            for key in matching_seq:
+                self._key_seq.pop(key, None)
 
 
 __all__ = [

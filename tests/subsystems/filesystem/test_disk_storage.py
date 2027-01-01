@@ -124,3 +124,11 @@ def test_storage_ttl_cache_rejects_older_compute_seq_after_newer_refresh() -> No
         is False
     )
     assert cache.get("app:root") == (True, "newer")
+
+    # Sequence metadata is cleaned up on eviction and invalidation
+    small = StorageTTLCache(ttl_seconds=60.0, max_entries=2)
+    for i in range(10):
+        small.set(f"server:s{i}:dir", i)
+    assert len(small._key_seq) <= 2
+    small.invalidate_prefix("server:")
+    assert small._key_seq == {}
