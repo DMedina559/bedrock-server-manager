@@ -135,12 +135,70 @@ def disk_usage_for_paths(
 
 
 class StorageTTLCache:
-    """Thread-safe bounded TTL cache for filesystem storage calculations."""
+    """Thread-safe bounded TTL cache for filesystem storage calculations.
 
-    def __init__(self, ttl_seconds: float = 60.0) -> None:
+    Supports generation-checked writes so concurrent invalidations never get
+    overwritten by an in-flight computation, as well as single-flight
+    deduplication for simultaneous misses on the same key.
+    """
+
+    def __init__(self, ttl_seconds: float = 60.0, max_entries: int = 128) -> None:
         self._ttl = max(1.0, float(ttl_seconds))
+        self._max_entries = max(1, int(max_entries))
         self._lock = threading.Lock()
         self._entries: dict[str, tuple[float, Any]] = {}
+        self._generation: int = 0
+        self._inflight: dict[str, threading.Event] = {}
+
+    @property
+    def generation(self) -> int:
+        """Current invalidation generation counter."""
+        with self._lock:
+            return self._generation
+
+    def _evict_expired_locked(self, now: float) -> None:
+        expired = [
+            key for key, (ts, _) in self._entries.items() if (now - ts) >= self._ttl
+        ]
+        for key in expired:
+            self._entries.pop(key, None)
+
+    def _enforce_capacity_locked(self) -> None:
+        while len(self._entries) > self._max_entries:
+            oldest_key = min(self._entries.items(), key=lambda item: item[1][0])[0]
+            self._entries.pop(oldest_key, None)
+
+    def get(self, key: str) -> tuple[bool, Any]:
+        """Return ``(hit, value)`` for ``key`` if present and unexpired."""
+        now = time.monotonic()
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return False, None
+            if (now - entry[0]) >= self._ttl:
+                self._entries.pop(key, None)
+                return False, None
+            return True, entry[1]
+
+    def set(
+        self,
+        key: str,
+        value: Any,
+        *,
+        expected_generation: int | None = None,
+    ) -> bool:
+        """Store ``value`` under ``key`` unless invalidated since ``expected_generation``."""
+        now = time.monotonic()
+        with self._lock:
+            if (
+                expected_generation is not None
+                and self._generation != expected_generation
+            ):
+                return False
+            self._evict_expired_locked(now)
+            self._entries[key] = (now, value)
+            self._enforce_capacity_locked()
+            return True
 
     def get_or_compute(
         self,
@@ -150,24 +208,65 @@ class StorageTTLCache:
         refresh: bool = False,
     ) -> tuple[T, bool]:
         """Return ``(value, was_cached)`` using cached data when fresh."""
-        now = time.monotonic()
-        if not refresh:
+        while True:
+            now = time.monotonic()
+            wait_event: threading.Event | None = None
             with self._lock:
-                entry = self._entries.get(key)
-                if entry is not None and (now - entry[0]) < self._ttl:
-                    return entry[1], True
+                if not refresh:
+                    entry = self._entries.get(key)
+                    if entry is not None:
+                        if (now - entry[0]) < self._ttl:
+                            return entry[1], True
+                        self._entries.pop(key, None)
+                    wait_event = self._inflight.get(key)
+                    if wait_event is None:
+                        my_event = threading.Event()
+                        self._inflight[key] = my_event
+                        gen = self._generation
+                else:
+                    my_event = threading.Event()
+                    self._inflight[key] = my_event
+                    gen = self._generation
 
-        value = compute()
-        with self._lock:
-            self._entries[key] = (time.monotonic(), value)
-        return value, False
+            if wait_event is not None:
+                wait_event.wait()
+                continue
+
+            try:
+                value = compute()
+            except BaseException:
+                with self._lock:
+                    if self._inflight.get(key) is my_event:
+                        self._inflight.pop(key, None)
+                    my_event.set()
+                raise
+
+            now = time.monotonic()
+            with self._lock:
+                if self._generation == gen:
+                    self._evict_expired_locked(now)
+                    self._entries[key] = (now, value)
+                    self._enforce_capacity_locked()
+                if self._inflight.get(key) is my_event:
+                    self._inflight.pop(key, None)
+                my_event.set()
+            return value, False
 
     def invalidate(self, key: str | None = None) -> None:
         """Invalidate a single cache key or clear all cached storage entries."""
         with self._lock:
+            self._generation += 1
             if key is None:
                 self._entries.clear()
             else:
+                self._entries.pop(key, None)
+
+    def invalidate_prefix(self, prefix: str) -> None:
+        """Invalidate all cache keys starting with ``prefix``."""
+        with self._lock:
+            self._generation += 1
+            matching = [k for k in self._entries if k.startswith(prefix)]
+            for key in matching:
                 self._entries.pop(key, None)
 
 
