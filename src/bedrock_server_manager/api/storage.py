@@ -945,7 +945,6 @@ async def maintain_database_storage(
 def _collect_active_log_paths(
     app_context: AppContext,
     app_logs_dir: Path,
-    extra_active_paths: tuple[str, ...] = (),
 ) -> tuple[set[str], set[str]]:
     """Collect normalized canonical paths of all live app and server log files.
 
@@ -961,13 +960,6 @@ def _collect_active_log_paths(
     )
     # Also protect any open root file handler regardless of configured directory.
     active.update(get_active_application_log_paths(None))
-
-    for raw in extra_active_paths:
-        if raw:
-            try:
-                active.add(_norm_realpath(raw))
-            except OSError:
-                continue
 
     failed_servers: set[str] = set()
     seen_servers: dict[str, Any] = {}
@@ -1024,21 +1016,10 @@ async def prune_storage_logs(
 
     app_logs_dir = _resolve_app_logs_dir(app_context)
 
-    extra_active: list[str] = []
-    log_streamer = getattr(app_context, "log_streamer", None)
-    if log_streamer is not None:
-        try:
-            streamer_path = await log_streamer._get_app_log_path()
-            if streamer_path:
-                extra_active.append(str(streamer_path))
-        except Exception:
-            pass
-    extra_active_tuple = tuple(extra_active)
-
     def _run() -> PruneLogsResponse:
         cutoff_epoch = time.time() - (request.older_than_days * 86400)
         active_paths, failed_servers = _collect_active_log_paths(
-            app_context, app_logs_dir, extra_active_tuple
+            app_context, app_logs_dir
         )
         candidates: list[tuple[Path, int, str | None]] = []
         seen_candidates: set[str] = set()
@@ -1141,7 +1122,7 @@ async def prune_storage_logs(
 
         if not request.dry_run:
             fresh_active, fresh_failed = _collect_active_log_paths(
-                app_context, app_logs_dir, extra_active_tuple
+                app_context, app_logs_dir
             )
             for path, size, owner_server in candidates:
                 try:
