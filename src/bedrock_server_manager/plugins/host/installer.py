@@ -431,6 +431,8 @@ async def install_uploaded_plugin(
             installed_target = (
                 user_dir / plugin_name if is_package else user_dir / f"{plugin_name}.py"
             )
+            target_installed = False
+            rollback_failed = False
             try:
                 for entry in existing_entries:
                     backup_dest = backup_root / entry.name
@@ -438,6 +440,7 @@ async def install_uploaded_plugin(
                     backed_up.append((backup_dest, entry))
 
                 shutil.move(str(staged_artifact), str(installed_target))
+                target_installed = True
                 plugin_manager._runtime_records.pop(plugin_name, None)
                 plugin_manager._discovery_failed_plugins.discard(plugin_name)
                 plugin_manager._incompatible_plugins.discard(plugin_name)
@@ -450,15 +453,31 @@ async def install_uploaded_plugin(
                             f"Uploaded plugin '{plugin_name}' failed to load after installation."
                         )
             except BaseException:
-                # Roll back filesystem changes on failure.
-                if installed_target.exists():
-                    if installed_target.is_dir():
-                        shutil.rmtree(installed_target, ignore_errors=True)
-                    else:
-                        installed_target.unlink(missing_ok=True)
-                for backup_dest, original in backed_up:
+                # Roll back only filesystem changes this installer actually performed.
+                if target_installed and installed_target.exists():
+                    try:
+                        if installed_target.is_dir():
+                            shutil.rmtree(installed_target)
+                        else:
+                            installed_target.unlink(missing_ok=True)
+                    except Exception:
+                        rollback_failed = True
+                        logger.exception(
+                            "Failed to remove partial plugin replacement '%s' during rollback.",
+                            installed_target,
+                        )
+                for backup_dest, original in reversed(backed_up):
                     if backup_dest.exists():
-                        shutil.move(str(backup_dest), str(original))
+                        try:
+                            shutil.move(str(backup_dest), str(original))
+                        except Exception:
+                            rollback_failed = True
+                            logger.exception(
+                                "Failed to restore original plugin '%s' from recovery path '%s'; "
+                                "preserving recovery directory.",
+                                original,
+                                backup_dest,
+                            )
                 plugin_manager._loader.purge_plugin_modules(plugin_name)
                 _clear_plugin_modules(plugin_name)
                 try:
@@ -466,7 +485,7 @@ async def install_uploaded_plugin(
                     plugin_manager._discovery_failed_plugins.discard(plugin_name)
                     plugin_manager._incompatible_plugins.discard(plugin_name)
                     await plugin_manager._synchronize_config_with_disk()
-                    if was_enabled and was_loaded:
+                    if was_enabled and was_loaded and not rollback_failed:
                         await plugin_manager.load_plugin_by_name(plugin_name)
                 except Exception:
                     logger.exception(
@@ -502,7 +521,13 @@ async def install_uploaded_plugin(
     finally:
         shutil.rmtree(staging_root, ignore_errors=True)
         if backup_root is not None:
-            shutil.rmtree(backup_root, ignore_errors=True)
+            if locals().get("rollback_failed", False):
+                logger.error(
+                    "Preserving plugin recovery directory '%s' after rollback failure.",
+                    backup_root,
+                )
+            else:
+                shutil.rmtree(backup_root, ignore_errors=True)
 
 
 async def delete_user_plugin(
@@ -596,10 +621,25 @@ async def delete_user_plugin(
         finally:
             await plugin_manager._synchronize_config_with_disk()
 
+        builtin_reloaded = True
         if has_builtin and was_enabled:
-            await plugin_manager.load_plugin_by_name(validated_name)
+            builtin_reloaded = bool(
+                await plugin_manager.load_plugin_by_name(validated_name)
+            )
+            if not builtin_reloaded:
+                logger.warning(
+                    "Removed custom override for '%s', but reloading the built-in plugin failed.",
+                    validated_name,
+                )
 
-    if has_builtin:
+    response_status: Literal["success", "partial"] = "success"
+    if has_builtin and was_enabled and not builtin_reloaded:
+        response_status = "partial"
+        message = (
+            f"Removed custom override for '{validated_name}', but reloading the built-in plugin failed. "
+            "Reload plugins or restart to retry activation."
+        )
+    elif has_builtin:
         message = f"Removed custom override for '{validated_name}' and reverted to the built-in plugin."
     elif credentials_purged:
         message = (
@@ -608,7 +648,7 @@ async def delete_user_plugin(
     else:
         message = f"Deleted plugin '{validated_name}'."
     return DeletePluginResponse(
-        status="success",
+        status=response_status,
         plugin_name=validated_name,
         reverted_to_builtin=has_builtin,
         credentials_purged=credentials_purged,
