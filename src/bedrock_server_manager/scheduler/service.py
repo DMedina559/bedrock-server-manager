@@ -134,6 +134,7 @@ class Scheduler:
         self._settings_lock = asyncio.Lock()
         self._migration_lock = asyncio.Lock()
         self._last_idle_maintenance_at: float = 0.0
+        self._last_retention_maintenance_at: float = time.monotonic()
         self._jobs: dict[str, asyncio.Task[Any]] = {}
         self.last_tick_at: float | None = None
         self._last_tick_monotonic: float | None = None
