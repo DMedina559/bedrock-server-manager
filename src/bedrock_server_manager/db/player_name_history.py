@@ -48,18 +48,26 @@ class PlayerNameHistoryStore:
         """Return the path of the JSON history file."""
         return self._path
 
-    def _read_sync(self) -> dict[str, list[dict[str, str]]]:
-        if not os.path.isfile(self._path):
+    def _read_sync(self, *, strict: bool = False) -> dict[str, list[dict[str, str]]]:
+        if not os.path.exists(self._path):
             return {}
         try:
             with open(self._path, "r", encoding="utf-8") as handle:
                 raw = json.load(handle)
+        except FileNotFoundError:
+            return {}
         except (OSError, ValueError) as error:
             logger.warning(
                 "Could not read player name history file '%s': %s", self._path, error
             )
+            if strict:
+                raise
             return {}
         if not isinstance(raw, dict):
+            if strict:
+                raise ValueError(
+                    f"Invalid player name history format in '{self._path}'."
+                )
             return {}
         cleaned: dict[str, list[dict[str, str]]] = {}
         for xuid, entries in raw.items():
@@ -163,7 +171,7 @@ class PlayerNameHistoryStore:
         async with self._get_lock():
 
             def _apply() -> None:
-                data = self._read_sync()
+                data = self._read_sync(strict=True)
                 changed = False
                 for xuid, old_name, new_name, ts in pending:
                     entries = data.setdefault(xuid, [])
@@ -189,9 +197,9 @@ class PlayerNameHistoryStore:
 
             try:
                 await run_in_thread(_apply)
-            except OSError as error:
+            except (OSError, ValueError) as error:
                 logger.warning(
-                    "Could not write player name history file '%s': %s",
+                    "Could not update player name history file '%s': %s",
                     self._path,
                     error,
                 )
@@ -229,7 +237,7 @@ class PlayerNameHistoryStore:
         async with self._get_lock():
 
             def _apply() -> int:
-                data = self._read_sync()
+                data = self._read_sync(strict=True)
                 removed = 0
                 updated: dict[str, list[dict[str, str]]] = {}
                 for xuid, entries in data.items():
@@ -265,7 +273,7 @@ class PlayerNameHistoryStore:
 
             try:
                 return await run_in_thread(_apply)
-            except OSError as error:
+            except (OSError, ValueError) as error:
                 logger.warning(
                     "Could not prune player name history file '%s': %s",
                     self._path,

@@ -482,7 +482,7 @@ def restore_db(ctx: click.Context, input: str):
     try:
         with open(input, "r") as f:
             backup_data = json.load(f)
-        validate_backup_payload(backup_data)
+        validate_backup_payload(backup_data, require_full=True)
     except Exception as e:
         click.secho(f"Failed to read or validate backup file: {e}", fg="red")
         raise click.Abort()

@@ -157,12 +157,19 @@ async def backup_database(db: Database, output_path: str) -> None:
     await asyncio.to_thread(_write_atomic)
 
 
-def validate_backup_payload(backup_data: Any) -> None:
+REQUIRED_FULL_BACKUP_TABLES = frozenset({"User", "Setting", "Server"})
+
+
+def validate_backup_payload(
+    backup_data: Any, *, require_full: bool = False
+) -> list[str]:
     """Validate a JSON database backup payload before any destructive restore.
 
     Rejects non-dict payloads, payloads containing no recognized managed tables,
-    invalid ``_metadata`` sections, malformed table row lists, and oversized
-    passkey credential IDs.
+    incomplete full restores when ``require_full=True``, invalid ``_metadata``
+    sections, malformed table row lists, and oversized passkey credential IDs.
+
+    :returns: List of recognized managed table names present in ``backup_data``.
     """
     if not isinstance(backup_data, dict):
         raise ValueError("Invalid database backup payload: expected a JSON object.")
@@ -203,18 +210,41 @@ def validate_backup_payload(backup_data: Any) -> None:
             f"{len(oversized_passkeys)} passkey record(s) have credential_id exceeding 768 characters."
         )
 
+    if require_full:
+        missing_required = sorted(REQUIRED_FULL_BACKUP_TABLES - set(present_tables))
+        if missing_required:
+            raise ValueError(
+                "Incomplete database backup payload: missing required table(s): "
+                f"{', '.join(missing_required)}."
+            )
 
-async def restore_database(db: Database, backup_data: Dict[str, Any]) -> None:
-    """Restores database records from a dictionary payload asynchronously. Wipes existing data!"""
-    validate_backup_payload(backup_data)
+    return present_tables
+
+
+async def restore_database(
+    db: Database,
+    backup_data: Dict[str, Any],
+    *,
+    require_full: bool = False,
+) -> None:
+    """Restores database records from a dictionary payload asynchronously.
+
+    Only managed tables explicitly present in ``backup_data`` are cleared and
+    replaced, leaving omitted tables untouched. Set ``require_full=True`` to
+    require core tables (``User``, ``Setting``, ``Server``) before restoring.
+    """
+    present_tables = set(
+        validate_backup_payload(backup_data, require_full=require_full)
+    )
+    models_to_replace = [m for m in MODELS_TO_MANAGE if m.__name__ in present_tables]
 
     async with db.session_manager() as session:
-        # 1. Delete existing data (reverse order to respect foreign keys)
-        for model in reversed(MODELS_TO_MANAGE):
+        # 1. Delete existing data for included tables only (reverse order to respect foreign keys)
+        for model in reversed(models_to_replace):
             await session.execute(delete(model))
 
         # 2. Insert new data
-        for model in MODELS_TO_MANAGE:
+        for model in models_to_replace:
             model_name = model.__name__
             if model_name not in backup_data:
                 continue
