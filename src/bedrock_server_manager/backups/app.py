@@ -63,14 +63,18 @@ from .kernel.protocols import OfflineChecker, get_default_offline_checker
 
 logger = logging.getLogger(__name__)
 
-EXCLUDED_DIR_NAMES = frozenset(
+EXCLUDED_CACHE_DIR_NAMES = frozenset(
     {
         "__pycache__",
         ".git",
         ".pytest_cache",
         ".mypy_cache",
-        "runtime",
         "node_modules",
+    }
+)
+EXCLUDED_ROOT_DIR_NAMES = frozenset(
+    {
+        "runtime",
         "servers",
         "backups",
         "downloads",
@@ -79,6 +83,7 @@ EXCLUDED_DIR_NAMES = frozenset(
         "logs",
     }
 )
+EXCLUDED_DIR_NAMES = EXCLUDED_CACHE_DIR_NAMES | EXCLUDED_ROOT_DIR_NAMES
 EXCLUDED_EXTENSIONS = frozenset({".pyc", ".pyo", ".pyd", ".tmp", ".log", ".lock"})
 
 
@@ -267,7 +272,9 @@ def _raise_walk_error(error: OSError) -> None:
 def _copy_tree_filtered(
     src: Path,
     dst: Path,
-    excluded_dirs: frozenset[str] = EXCLUDED_DIR_NAMES,
+    excluded_dirs: frozenset[str] = EXCLUDED_CACHE_DIR_NAMES,
+    *,
+    root_excluded_dirs: frozenset[str] = frozenset(),
 ) -> list[tuple[Path, str]]:
     """Copy directory recursively, excluding transient/runtime/server files and symlinks."""
     copied: list[tuple[Path, str]] = []
@@ -277,15 +284,17 @@ def _copy_tree_filtered(
     dst.mkdir(parents=True, exist_ok=True)
     for root, dirs, files in os.walk(src, followlinks=False, onerror=_raise_walk_error):
         root_path = Path(root)
+        rel_root = root_path.relative_to(src)
+        is_root = rel_root == Path(".")
         dirs[:] = [
             d
             for d in dirs
             if d not in excluded_dirs
-            and not d.startswith((".tmp", "tmp"))
+            and not (is_root and d in root_excluded_dirs)
+            and not d.startswith(".tmp")
             and not (root_path / d).is_symlink()
         ]
 
-        rel_root = root_path.relative_to(src)
         target_dir = dst / rel_root
         target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -446,13 +455,16 @@ def create_app_backup(
             if config_path.exists():
                 cfg_dst = content_dir / APP_PREFIXES["config"]
                 # Exclude directories managed by dedicated components (credentials, database, plugin data)
-                excluded_from_cfg = EXCLUDED_DIR_NAMES | {
+                excluded_from_cfg = EXCLUDED_ROOT_DIR_NAMES | {
                     "credentials",
                     "plugins",
                     "db",
                 }
                 _copy_tree_filtered(
-                    config_path, cfg_dst, excluded_dirs=excluded_from_cfg
+                    config_path,
+                    cfg_dst,
+                    excluded_dirs=EXCLUDED_CACHE_DIR_NAMES,
+                    root_excluded_dirs=excluded_from_cfg,
                 )
 
         # 3. Credentials
@@ -846,6 +858,17 @@ def restore_app_backup(
                 )
 
         same_cfg_and_data_root = Path(config_dir).resolve() == Path(data_dir).resolve()
+        if (
+            same_cfg_and_data_root
+            and "plugins" in restore_components
+            and "data" in restore_components
+            and (temp_dir / APP_PREFIXES["data"] / "plugins").is_dir()
+            and (temp_dir / APP_PREFIXES["plugins"]).is_dir()
+        ):
+            raise ApplicationBackupError(
+                "Cannot restore separate plugin code and plugin data trees into a single "
+                "shared config/data directory. Specify separate config_dir and data_dir paths."
+            )
 
         if "config" in restore_components:
             dst_cfg = Path(config_dir)
@@ -1240,7 +1263,9 @@ def list_app_backups(
                     and c_rec.get("size") == file_size
                 ):
                     try:
-                        manifest = AppBackupManifest.model_validate(c_rec["manifest"])
+                        manifest = AppBackupManifest.model_validate_json(
+                            json.dumps(c_rec["manifest"])
+                        )
                     except Exception:
                         manifest = None
 
@@ -1256,10 +1281,19 @@ def list_app_backups(
             except Exception:
                 continue
 
+    def _sort_created_at(
+        item: tuple[Path, BackupHeader, AppBackupManifest | None],
+    ) -> datetime:
+        manifest_obj = item[2]
+        if manifest_obj is None:
+            return datetime.min.replace(tzinfo=timezone.utc)
+        dt = manifest_obj.created_at
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
     results.sort(
-        key=lambda item: (
-            item[2].created_at if item[2] else datetime.min.replace(tzinfo=timezone.utc)
-        ),
+        key=_sort_created_at,
         reverse=True,
     )
     return results
