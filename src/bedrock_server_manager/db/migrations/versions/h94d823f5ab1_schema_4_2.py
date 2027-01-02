@@ -582,6 +582,51 @@ def upgrade():
             unique=False,
         )
 
+    if not inspector.has_table("player_groups"):
+        op.create_table(
+            "player_groups",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("name", sa.String(length=80), nullable=False),
+            sa.Column("color", sa.String(length=16), nullable=True),
+            sa.Column("description", sa.String(length=500), nullable=True),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint("name"),
+        )
+        op.create_index(
+            "ix_player_groups_id", "player_groups", ["id"], unique=False
+        )
+        op.create_index(
+            "ix_player_groups_name", "player_groups", ["name"], unique=True
+        )
+
+    if not inspector.has_table("player_group_members"):
+        op.create_table(
+            "player_group_members",
+            sa.Column("group_id", sa.Integer(), nullable=False),
+            sa.Column("player_id", sa.Integer(), nullable=False),
+            sa.Column("added_at", sa.DateTime(timezone=True), nullable=False),
+            sa.ForeignKeyConstraint(
+                ["group_id"], ["player_groups.id"], ondelete="CASCADE"
+            ),
+            sa.ForeignKeyConstraint(
+                ["player_id"], ["players.id"], ondelete="CASCADE"
+            ),
+            sa.PrimaryKeyConstraint("group_id", "player_id"),
+        )
+        op.create_index(
+            "ix_player_group_members_group_id",
+            "player_group_members",
+            ["group_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_group_members_player_id",
+            "player_group_members",
+            ["player_id"],
+            unique=False,
+        )
+
     # ------------------------------------------------------------------
     # 5. Multi-target scheduler: execution_groups & target_executions
     # ------------------------------------------------------------------
@@ -1035,6 +1080,12 @@ def downgrade():
     # ------------------------------------------------------------------
     # 2. Drop player_moderation_events, player_sessions, server activity, & player metadata
     # ------------------------------------------------------------------
+    if inspector.has_table("player_group_members"):
+        op.drop_table("player_group_members")
+
+    if inspector.has_table("player_groups"):
+        op.drop_table("player_groups")
+
     if inspector.has_table("player_moderation_events"):
         op.drop_table("player_moderation_events")
 
