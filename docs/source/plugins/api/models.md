@@ -56,6 +56,211 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## AddGlobalBanRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "players": {
+      "description": "List of players to ban.",
+      "items": {
+        "$ref": "#/$defs/BanPlayerPayload"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    }
+  },
+  "required": [
+    "players"
+  ],
+  "title": "AddGlobalBanRequest",
+  "type": "object"
+}
+```
+
+## AddGlobalBanResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Batch response for adding or updating global bans.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "title": "AddGlobalBanResponse",
+  "type": "object"
+}
+```
+
+## AddPlayerWarningRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "reason": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "examples": [
+            "example"
+          ],
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    }
+  },
+  "required": [
+    "reason",
+    "player_id"
+  ],
+  "title": "AddPlayerWarningRequest",
+  "type": "object"
+}
+```
+
+## AddPlayerWarningResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for issuing an administrative warning.",
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/PlayerModerationEventInfo"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event"
+  ],
+  "title": "AddPlayerWarningResponse",
+  "type": "object"
+}
+```
+
 ## AddPlayersManuallyRequest
 
 ```json
@@ -138,6 +343,30 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
     "players": {
       "description": "List of players to ban.",
       "items": {
@@ -1413,6 +1642,47 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Banned At"
     },
+    "banned_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Banned By"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Id"
+    },
+    "is_global": {
+      "default": false,
+      "title": "Is Global",
+      "type": "boolean"
+    },
     "player_name": {
       "title": "Player Name",
       "type": "string"
@@ -1428,6 +1698,30 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Reason"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "unban_schedule_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Unban Schedule Id"
     },
     "xuid": {
       "title": "Xuid",
@@ -1448,8 +1742,34 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
-  "description": "Single player entry for server ban batch addition.",
+  "description": "Single player entry for server or global ban batch addition.",
   "properties": {
+    "duration_seconds": {
+      "anyOf": [
+        {
+          "maximum": 315360000,
+          "minimum": 60,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duration Seconds"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
     "name": {
       "minLength": 1,
       "pattern": ".*\\S.*",
@@ -6212,6 +6532,63 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetGlobalBansRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "include_expired": {
+      "default": true,
+      "title": "Include Expired",
+      "type": "boolean"
+    }
+  },
+  "title": "GetGlobalBansRequest",
+  "type": "object"
+}
+```
+
+## GetGlobalBansResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bans": {
+      "items": {
+        "$ref": "#/$defs/BanInfo"
+      },
+      "title": "Bans",
+      "type": "array"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "bans"
+  ],
+  "title": "GetGlobalBansResponse",
+  "type": "object"
+}
+```
+
 ## GetGlobalSettingRequest
 
 ```json
@@ -6594,6 +6971,109 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetPlayerModerationRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for reading a player's moderation history.",
+  "properties": {
+    "action": {
+      "anyOf": [
+        {
+          "enum": [
+            "ban",
+            "unban",
+            "kick",
+            "warn"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Action"
+    },
+    "limit": {
+      "default": 50,
+      "maximum": 200,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id"
+  ],
+  "title": "GetPlayerModerationRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerModerationResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for a player's moderation history.",
+  "properties": {
+    "events": {
+      "items": {
+        "$ref": "#/$defs/PlayerModerationEventInfo"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "total": {
+      "minimum": 0,
+      "title": "Total",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id",
+    "total"
+  ],
+  "title": "GetPlayerModerationResponse",
+  "type": "object"
+}
+```
+
 ## GetPlayerRequest
 
 ```json
@@ -6926,6 +7406,16 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "include_expired": {
+      "default": true,
+      "title": "Include Expired",
+      "type": "boolean"
+    },
+    "include_global": {
+      "default": false,
+      "title": "Include Global",
+      "type": "boolean"
+    },
     "server_name": {
       "examples": [
         "example"
@@ -8054,6 +8544,141 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {}
 ```
 
+## KickPlayersRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "players": {
+      "description": "List of online player gamertags to kick.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "maxLength": 255,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "players",
+    "server_name"
+  ],
+  "title": "KickPlayersRequest",
+  "type": "object"
+}
+```
+
+## KickPlayersResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Batch response for kicking online players.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "server_name"
+  ],
+  "title": "KickPlayersResponse",
+  "type": "object"
+}
+```
+
 ## KnownPlayerInfo
 
 ```json
@@ -8890,6 +9515,121 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "message"
   ],
   "title": "ManageSnapshotResponse",
+  "type": "object"
+}
+```
+
+## MessagePlayersRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "message": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Message",
+      "type": "string"
+    },
+    "mode": {
+      "default": "tell",
+      "enum": [
+        "tell",
+        "title",
+        "actionbar"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "players": {
+      "description": "List of online player gamertags to message.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "players",
+    "message",
+    "server_name"
+  ],
+  "title": "MessagePlayersRequest",
+  "type": "object"
+}
+```
+
+## MessagePlayersResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Batch response for messaging online players.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "server_name"
+  ],
+  "title": "MessagePlayersResponse",
   "type": "object"
 }
 ```
@@ -9812,6 +10552,131 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "xuid"
   ],
   "title": "PlayerInfo",
+  "type": "object"
+}
+```
+
+## PlayerModerationEventInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Recorded moderation event for a player.",
+  "properties": {
+    "action": {
+      "enum": [
+        "ban",
+        "unban",
+        "kick",
+        "warn"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "player_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Player Id"
+    },
+    "player_name": {
+      "title": "Player Name",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
+    }
+  },
+  "required": [
+    "id",
+    "player_name",
+    "action",
+    "created_at"
+  ],
+  "title": "PlayerModerationEventInfo",
   "type": "object"
 }
 ```
@@ -12035,6 +12900,121 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## RemoveGlobalBanRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "players": {
+      "description": "List of player XUIDs to unban.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    }
+  },
+  "required": [
+    "players"
+  ],
+  "title": "RemoveGlobalBanRequest",
+  "type": "object"
+}
+```
+
+## RemoveGlobalBanResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Batch response for removing global bans.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "title": "RemoveGlobalBanResponse",
+  "type": "object"
+}
+```
+
 ## RemovePermissionsRequest
 
 ```json
@@ -12215,6 +13195,30 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
     "players": {
       "description": "List of player XUIDs to unban.",
       "items": {
@@ -12225,6 +13229,19 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "minItems": 1,
       "title": "Players",
       "type": "array"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
     },
     "server_name": {
       "examples": [
@@ -13431,6 +14448,27 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       },
       "title": "Options",
       "type": "object"
+    },
+    "run_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Run At"
+    },
+    "schedule_kind": {
+      "default": "recurring",
+      "enum": [
+        "recurring",
+        "once"
+      ],
+      "title": "Schedule Kind",
+      "type": "string"
     },
     "targets": {
       "anyOf": [
@@ -15705,6 +16743,149 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "accepting"
   ],
   "title": "TasksDiagnostics",
+  "type": "object"
+}
+```
+
+## TransferPlayersRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "host": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Host"
+    },
+    "players": {
+      "description": "List of online player gamertags to transfer.",
+      "items": {
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Players",
+      "type": "array"
+    },
+    "port": {
+      "anyOf": [
+        {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Port"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "target_server": {
+      "anyOf": [
+        {
+          "examples": [
+            "example"
+          ],
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Server"
+    }
+  },
+  "required": [
+    "players",
+    "server_name"
+  ],
+  "title": "TransferPlayersRequest",
+  "type": "object"
+}
+```
+
+## TransferPlayersResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Batch response for transferring online players.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "failed": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FailureInfo"
+      },
+      "title": "Failed",
+      "type": "object"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "default": "success",
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "server_name"
+  ],
+  "title": "TransferPlayersResponse",
   "type": "object"
 }
 ```

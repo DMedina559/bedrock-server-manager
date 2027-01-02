@@ -10,6 +10,9 @@ from ...models import (
     AddPlayersManuallyRequest,
     AddPlayersManuallyResponse,
     AddPlayersPayload,
+    AddPlayerWarningPayload,
+    AddPlayerWarningRequest,
+    AddPlayerWarningResponse,
     DeletePlayerCustomValueRequest,
     DeletePlayerCustomValueResponse,
     GetAllKnownPlayersRequest,
@@ -18,11 +21,20 @@ from ...models import (
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
     GetPlayerHistoryResponse,
+    GetPlayerModerationRequest,
+    GetPlayerModerationResponse,
     GetPlayerRequest,
     GetPlayerResponse,
+    KickPlayersPayload,
+    KickPlayersRequest,
+    KickPlayersResponse,
     LinkPlayerUserPayload,
     LinkPlayerUserRequest,
     LinkPlayerUserResponse,
+    MessagePlayersPayload,
+    MessagePlayersRequest,
+    MessagePlayersResponse,
+    ModerationAction,
     PlayerCustomValuePayload,
     RemovePlayersPayload,
     RemovePlayersRequest,
@@ -31,11 +43,14 @@ from ...models import (
     ScanAndUpdatePlayerDbResponse,
     SetPlayerCustomValueRequest,
     SetPlayerCustomValueResponse,
+    TransferPlayersPayload,
+    TransferPlayersRequest,
+    TransferPlayersResponse,
     UpdatePlayerPayload,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
-from ..deps import get_app_context
+from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions
 from ..schemas import UserResponse
 from ..security.access_policy import Permission
@@ -307,5 +322,137 @@ async def delete_player_custom(
     """Delete a dot-path key from a player's custom plugin metadata."""
     return await player_api.delete_player_custom_value(
         request=DeletePlayerCustomValueRequest(player_id=player_id, key=key),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/players/{player_id}/moderation",
+    operation_id="get_player_moderation",
+    tags=["Player Management"],
+    response_model=GetPlayerModerationResponse,
+)
+async def get_single_player_moderation(
+    player_id: int,
+    action: ModerationAction | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.BANS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetPlayerModerationResponse:
+    """Return moderation history (bans, unbans, kicks, warnings) for a player."""
+    return await player_api.get_player_moderation(
+        request=GetPlayerModerationRequest(
+            player_id=player_id, action=action, limit=limit, offset=offset
+        ),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/players/{player_id}/warnings",
+    operation_id="add_player_warning",
+    tags=["Player Management"],
+    response_model=AddPlayerWarningResponse,
+)
+async def post_add_player_warning(
+    player_id: int,
+    payload: AddPlayerWarningPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.BANS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> AddPlayerWarningResponse:
+    """Issue an administrative warning/strike to a known player."""
+    return await player_api.add_player_warning(
+        request=AddPlayerWarningRequest(
+            player_id=player_id,
+            reason=payload.reason,
+            server_name=payload.server_name,
+            actor_user_id=current_user.id,
+            actor_username=current_user.username,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/server/{server_name}/players/kick",
+    operation_id="kick_server_players",
+    tags=["Server Access"],
+    response_model=KickPlayersResponse,
+)
+async def post_kick_server_players(
+    payload: KickPlayersPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.BANS_MANAGE]
+    ),
+    server_name: str = Depends(validate_server_exists),
+    app_context: AppContext = Depends(get_app_context),
+) -> KickPlayersResponse:
+    """Kick one or more online players from a running server."""
+    return await player_api.kick_players(
+        request=KickPlayersRequest(
+            server_name=server_name,
+            players=payload.players,
+            reason=payload.reason,
+            actor_user_id=current_user.id,
+            actor_username=current_user.username,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/server/{server_name}/players/message",
+    operation_id="message_server_players",
+    tags=["Server Access"],
+    response_model=MessagePlayersResponse,
+)
+async def post_message_server_players(
+    payload: MessagePlayersPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SERVERS_COMMAND]
+    ),
+    server_name: str = Depends(validate_server_exists),
+    app_context: AppContext = Depends(get_app_context),
+) -> MessagePlayersResponse:
+    """Send a whisper, title, or actionbar message to online players."""
+    return await player_api.message_players(
+        request=MessagePlayersRequest(
+            server_name=server_name,
+            players=payload.players,
+            message=payload.message,
+            mode=payload.mode,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/server/{server_name}/players/transfer",
+    operation_id="transfer_server_players",
+    tags=["Server Access"],
+    response_model=TransferPlayersResponse,
+)
+async def post_transfer_server_players(
+    payload: TransferPlayersPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.SERVERS_COMMAND]
+    ),
+    server_name: str = Depends(validate_server_exists),
+    app_context: AppContext = Depends(get_app_context),
+) -> TransferPlayersResponse:
+    """Transfer one or more online players to another server or host:port."""
+    return await player_api.transfer_players(
+        request=TransferPlayersRequest(
+            server_name=server_name,
+            players=payload.players,
+            host=payload.host,
+            port=payload.port,
+            target_server=payload.target_server,
+        ),
         app_context=app_context,
     )

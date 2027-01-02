@@ -6,6 +6,37 @@
 This list contains all functions available to plugins via the `self.api` object.
 For an updated list of available APIs, please download and run the [api_docs_generator](https://github.com/DMedina559/bedrock-server-manager/blob/main/plugins/api_docs_generator.py) plugin.
 
+## `player.add_player_warning`
+```python
+await self.api.player.add_player_warning(request: bedrock_server_manager.models.player.AddPlayerWarningRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Record an administrative warning/strike against a known player.
+
+- **Required Permission:** `bans:manage`
+
+- **Returns:** `AddPlayerWarningResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import AddPlayerWarningRequest
+request = AddPlayerWarningRequest(reason=..., player_id=...)
+result = await self.api.player.add_player_warning(request)
+```
+- **Request schema:** [AddPlayerWarningRequest](models.md#addplayerwarningrequest)
+- **Response schema:** [AddPlayerWarningResponse](models.md#addplayerwarningresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.AddPlayerWarningRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.add_players_manually`
 ```python
 await self.api.player.add_players_manually(request: bedrock_server_manager.models.player.AddPlayersManuallyRequest)
@@ -192,6 +223,99 @@ result = await self.api.player.get_player_history(request)
 ---
 
 
+## `player.get_player_moderation`
+```python
+await self.api.player.get_player_moderation(request: bedrock_server_manager.models.player.GetPlayerModerationRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return recorded moderation events (bans, unbans, kicks, warnings) for a player.
+
+- **Required Permission:** `bans:read`
+
+- **Returns:** `GetPlayerModerationResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetPlayerModerationRequest
+request = GetPlayerModerationRequest(player_id=...)
+result = await self.api.player.get_player_moderation(request)
+```
+- **Request schema:** [GetPlayerModerationRequest](models.md#getplayermoderationrequest)
+- **Response schema:** [GetPlayerModerationResponse](models.md#getplayermoderationresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.GetPlayerModerationRequest` | `REQUIRED` |
+
+---
+
+
+## `player.kick_players`
+```python
+await self.api.player.kick_players(request: bedrock_server_manager.models.player.KickPlayersRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Kick one or more online players from a running server and log moderation events.
+
+- **Required Permission:** `bans:manage`
+
+- **Returns:** `KickPlayersResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import KickPlayersRequest
+request = KickPlayersRequest(players=..., server_name='example')
+result = await self.api.player.kick_players(request)
+```
+- **Request schema:** [KickPlayersRequest](models.md#kickplayersrequest)
+- **Response schema:** [KickPlayersResponse](models.md#kickplayersresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.KickPlayersRequest` | `REQUIRED` |
+
+---
+
+
+## `player.message_players`
+```python
+await self.api.player.message_players(request: bedrock_server_manager.models.player.MessagePlayersRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Send a private whisper, title, or actionbar message to online players.
+
+- **Required Permission:** `servers:command`
+
+- **Returns:** `MessagePlayersResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import MessagePlayersRequest
+request = MessagePlayersRequest(players=..., message=..., server_name='example')
+result = await self.api.player.message_players(request)
+```
+- **Request schema:** [MessagePlayersRequest](models.md#messageplayersrequest)
+- **Response schema:** [MessagePlayersResponse](models.md#messageplayersresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.MessagePlayersRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.remove_players`
 ```python
 await self.api.player.remove_players(request: bedrock_server_manager.models.player.RemovePlayersRequest)
@@ -281,6 +405,37 @@ result = await self.api.player.set_player_custom_value(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.SetPlayerCustomValueRequest` | `REQUIRED` |
+
+---
+
+
+## `player.transfer_players`
+```python
+await self.api.player.transfer_players(request: bedrock_server_manager.models.player.TransferPlayersRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Transfer one or more online players to another Bedrock server or host:port.
+
+- **Required Permission:** `servers:command`
+
+- **Returns:** `TransferPlayersResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import TransferPlayersRequest
+request = TransferPlayersRequest(players=..., server_name='example')
+result = await self.api.player.transfer_players(request)
+```
+- **Request schema:** [TransferPlayersRequest](models.md#transferplayersrequest)
+- **Response schema:** [TransferPlayersResponse](models.md#transferplayersresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.TransferPlayersRequest` | `REQUIRED` |
 
 ---
 

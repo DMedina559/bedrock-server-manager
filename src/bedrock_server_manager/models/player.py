@@ -1,17 +1,19 @@
 """Serializable player API and HTTP contracts."""
 
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
 
 from .common import (
     APIRequest,
     APIResponse,
+    BatchOperationResponse,
     BatchResultResponse,
     NonEmptyStr,
     PartialResponse,
     PlayerScanDetails,
     PlayerScanError,
+    ServerName,
     SuccessResponse,
     Xuid,
 )
@@ -293,6 +295,137 @@ class DeletePlayerCustomValueResponse(SuccessResponse):
     custom: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+ModerationAction = Literal["ban", "unban", "kick", "warn"]
+
+
+class PlayerModerationEventInfo(APIResponse):
+    """Recorded moderation event for a player."""
+
+    id: int
+    player_id: int | None = None
+    xuid: str | None = None
+    player_name: str
+    server_name: str | None = None
+    action: ModerationAction
+    reason: str | None = None
+    expires_at: str | None = None
+    actor_user_id: int | None = None
+    actor_username: str | None = None
+    created_at: str
+
+
+class AddPlayerWarningPayload(APIRequest):
+    """Request payload for issuing an administrative warning to a player."""
+
+    reason: Annotated[str, Field(strict=True, min_length=1, max_length=500)]
+    server_name: ServerName | None = None
+
+
+class AddPlayerWarningRequest(AddPlayerWarningPayload):
+    player_id: PlayerId
+    actor_user_id: int | None = None
+    actor_username: str | None = None
+
+
+class AddPlayerWarningResponse(SuccessResponse):
+    """Response model for issuing an administrative warning."""
+
+    event: PlayerModerationEventInfo
+
+
+class GetPlayerModerationRequest(APIRequest):
+    """Request model for reading a player's moderation history."""
+
+    player_id: PlayerId
+    action: ModerationAction | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0)
+
+
+class GetPlayerModerationResponse(SuccessResponse):
+    """Response model for a player's moderation history."""
+
+    player_id: int
+    total: int = Field(ge=0)
+    events: list[PlayerModerationEventInfo] = Field(default_factory=list)
+
+
+class KickPlayersPayload(APIRequest):
+    """Request payload for kicking one or more online players from a server."""
+
+    players: list[NonEmptyStr] = Field(
+        ..., min_length=1, description="List of online player gamertags to kick."
+    )
+    reason: Annotated[str, Field(strict=True, max_length=255)] | None = None
+
+    @model_validator(mode="after")
+    def unique_names(self) -> Self:
+        _validate_unique_names(self.players)
+        return self
+
+
+class KickPlayersRequest(KickPlayersPayload):
+    server_name: ServerName
+    actor_user_id: int | None = None
+    actor_username: str | None = None
+
+
+class KickPlayersResponse(BatchOperationResponse):
+    """Batch response for kicking online players."""
+
+
+MessageDisplayMode = Literal["tell", "title", "actionbar"]
+
+
+class MessagePlayersPayload(APIRequest):
+    """Request payload for sending a private message/title to online players."""
+
+    players: list[NonEmptyStr] = Field(
+        ..., min_length=1, description="List of online player gamertags to message."
+    )
+    message: Annotated[str, Field(strict=True, min_length=1, max_length=500)]
+    mode: MessageDisplayMode = "tell"
+
+    @model_validator(mode="after")
+    def unique_names(self) -> Self:
+        _validate_unique_names(self.players)
+        return self
+
+
+class MessagePlayersRequest(MessagePlayersPayload):
+    server_name: ServerName
+
+
+class MessagePlayersResponse(BatchOperationResponse):
+    """Batch response for messaging online players."""
+
+
+class TransferPlayersPayload(APIRequest):
+    """Request payload for transferring online players to another server or host."""
+
+    players: list[NonEmptyStr] = Field(
+        ..., min_length=1, description="List of online player gamertags to transfer."
+    )
+    host: NonEmptyStr | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    target_server: ServerName | None = None
+
+    @model_validator(mode="after")
+    def validate_destination(self) -> Self:
+        _validate_unique_names(self.players)
+        if self.host is None and self.target_server is None:
+            raise ValueError("Provide either 'host' or 'target_server'.")
+        return self
+
+
+class TransferPlayersRequest(TransferPlayersPayload):
+    server_name: ServerName
+
+
+class TransferPlayersResponse(BatchOperationResponse):
+    """Batch response for transferring online players."""
+
+
 __all__ = [
     "PlayerAlias",
     "PlayerNotes",
@@ -331,4 +464,21 @@ __all__ = [
     "SetPlayerCustomValueResponse",
     "DeletePlayerCustomValueRequest",
     "DeletePlayerCustomValueResponse",
+    "ModerationAction",
+    "PlayerModerationEventInfo",
+    "AddPlayerWarningPayload",
+    "AddPlayerWarningRequest",
+    "AddPlayerWarningResponse",
+    "GetPlayerModerationRequest",
+    "GetPlayerModerationResponse",
+    "KickPlayersPayload",
+    "KickPlayersRequest",
+    "KickPlayersResponse",
+    "MessageDisplayMode",
+    "MessagePlayersPayload",
+    "MessagePlayersRequest",
+    "MessagePlayersResponse",
+    "TransferPlayersPayload",
+    "TransferPlayersRequest",
+    "TransferPlayersResponse",
 ]

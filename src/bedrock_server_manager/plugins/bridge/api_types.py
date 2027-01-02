@@ -4,8 +4,12 @@ from pathlib import Path
 from typing import Any, AsyncContextManager, Callable, Literal, Mapping, Protocol
 
 from bedrock_server_manager.models import (
+    AddGlobalBanRequest,
+    AddGlobalBanResponse,
     AddPlayersManuallyRequest,
     AddPlayersManuallyResponse,
+    AddPlayerWarningRequest,
+    AddPlayerWarningResponse,
     AddServerBanRequest,
     AddServerBanResponse,
     AddToAllowlistRequest,
@@ -77,6 +81,8 @@ from bedrock_server_manager.models import (
     GetDiagnosticTraceRequest,
     GetDiagnosticTraceResponse,
     GetExecutionGroupRequest,
+    GetGlobalBansRequest,
+    GetGlobalBansResponse,
     GetGlobalSettingRequest,
     GetGlobalSettingResponse,
     GetPacketLimitConfigRequest,
@@ -87,6 +93,8 @@ from bedrock_server_manager.models import (
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
     GetPlayerHistoryResponse,
+    GetPlayerModerationRequest,
+    GetPlayerModerationResponse,
     GetPlayerRequest,
     GetPlayerResponse,
     GetPluginCredentialsRequest,
@@ -131,6 +139,8 @@ from bedrock_server_manager.models import (
     InspectSnapshotResponse,
     InstallNewServerRequest,
     InstallNewServerResponse,
+    KickPlayersRequest,
+    KickPlayersResponse,
     ListAvailableAddonsRequest,
     ListAvailableAddonsResponse,
     ListAvailableWorldsRequest,
@@ -153,6 +163,8 @@ from bedrock_server_manager.models import (
     ListTargetOptionsResponse,
     ManageSnapshotRequest,
     ManageSnapshotResponse,
+    MessagePlayersRequest,
+    MessagePlayersResponse,
     PlanSnapshotRestoreRequest,
     PlanSnapshotRestoreResponse,
     PrepareBackupCopyRequest,
@@ -178,6 +190,8 @@ from bedrock_server_manager.models import (
     ReloadSinglePluginResponse,
     RemoveFromAllowlistRequest,
     RemoveFromAllowlistResponse,
+    RemoveGlobalBanRequest,
+    RemoveGlobalBanResponse,
     RemovePermissionsRequest,
     RemovePermissionsResponse,
     RemovePlayersRequest,
@@ -236,6 +250,8 @@ from bedrock_server_manager.models import (
     StopServerRequest,
     StopServerResponse,
     SuccessResponse,
+    TransferPlayersRequest,
+    TransferPlayersResponse,
     TriggerExternalAppEventRequest,
     TriggerExternalAppEventResponse,
     UninstallAddonRequest,
@@ -397,13 +413,25 @@ class BackupRestoreAPI(Protocol):
 
 
 class BanAPI(Protocol):
+    async def add_global_ban(
+        self, request: AddGlobalBanRequest | Mapping[str, object]
+    ) -> AddGlobalBanResponse: ...
+
     async def add_server_ban(
         self, request: AddServerBanRequest | Mapping[str, object]
     ) -> AddServerBanResponse: ...
 
+    async def get_global_bans(
+        self, request: GetGlobalBansRequest | Mapping[str, object]
+    ) -> GetGlobalBansResponse: ...
+
     async def get_server_bans(
         self, request: GetServerBansRequest | Mapping[str, object]
     ) -> GetServerBansResponse: ...
+
+    async def remove_global_ban(
+        self, request: RemoveGlobalBanRequest | Mapping[str, object]
+    ) -> RemoveGlobalBanResponse: ...
 
     async def remove_server_ban(
         self, request: RemoveServerBanRequest | Mapping[str, object]
@@ -529,6 +557,10 @@ class PermissionsAPI(Protocol):
 
 
 class PlayerAPI(Protocol):
+    async def add_player_warning(
+        self, request: AddPlayerWarningRequest | Mapping[str, object]
+    ) -> AddPlayerWarningResponse: ...
+
     async def add_players_manually(
         self, request: AddPlayersManuallyRequest | Mapping[str, object]
     ) -> AddPlayersManuallyResponse: ...
@@ -553,6 +585,18 @@ class PlayerAPI(Protocol):
         self, request: GetPlayerHistoryRequest | Mapping[str, object]
     ) -> GetPlayerHistoryResponse: ...
 
+    async def get_player_moderation(
+        self, request: GetPlayerModerationRequest | Mapping[str, object]
+    ) -> GetPlayerModerationResponse: ...
+
+    async def kick_players(
+        self, request: KickPlayersRequest | Mapping[str, object]
+    ) -> KickPlayersResponse: ...
+
+    async def message_players(
+        self, request: MessagePlayersRequest | Mapping[str, object]
+    ) -> MessagePlayersResponse: ...
+
     async def remove_players(
         self, request: RemovePlayersRequest | Mapping[str, object]
     ) -> RemovePlayersResponse: ...
@@ -564,6 +608,10 @@ class PlayerAPI(Protocol):
     async def set_player_custom_value(
         self, request: SetPlayerCustomValueRequest | Mapping[str, object]
     ) -> SetPlayerCustomValueResponse: ...
+
+    async def transfer_players(
+        self, request: TransferPlayersRequest | Mapping[str, object]
+    ) -> TransferPlayersResponse: ...
 
     async def update_player(
         self, request: UpdatePlayerRequest | Mapping[str, object]
@@ -970,8 +1018,11 @@ API_METHODS: dict[str, dict[str, str]] = {
         "restore_server_snapshot": "restore_server_snapshot",
     },
     "ban": {
+        "add_global_ban": "add_global_ban",
         "add_server_ban": "add_server_ban",
+        "get_global_bans": "get_global_bans",
         "get_server_bans": "get_server_bans",
+        "remove_global_ban": "remove_global_ban",
         "remove_server_ban": "remove_server_ban",
     },
     "credentials": {
@@ -1010,15 +1061,20 @@ API_METHODS: dict[str, dict[str, str]] = {
         "set_permissions": "set_permissions",
     },
     "player": {
+        "add_player_warning": "add_player_warning",
         "add_players_manually": "add_players_manually",
         "delete_player_custom_value": "delete_player_custom_value",
         "get_all_known_players": "get_all_known_players",
         "get_player": "get_player",
         "get_player_custom_value": "get_player_custom_value",
         "get_player_history": "get_player_history",
+        "get_player_moderation": "get_player_moderation",
+        "kick_players": "kick_players",
+        "message_players": "message_players",
         "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",
         "set_player_custom_value": "set_player_custom_value",
+        "transfer_players": "transfer_players",
         "update_player": "update_player",
     },
     "plugins": {
