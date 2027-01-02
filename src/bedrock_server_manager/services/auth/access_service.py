@@ -166,19 +166,23 @@ class AccessService:
         # Only JWT authentication supplies a server-loaded session. Public refreshes
         # always load it again; the result cannot outlive its request/handshake.
         async with self.context.storage.transaction() as session:
+            access_rev_subq = (
+                select(AccessRevision.revision)
+                .where(AccessRevision.id == 1)
+                .scalar_subquery()
+            )
             row = (
                 await session.execute(
                     select(
                         User,
                         AccountServerAccess.assigned_only,
-                        AccessRevision.revision,
+                        access_rev_subq.label("access_revision"),
                         AccountPermissions,
                     )
                     .outerjoin(
                         AccountServerAccess,
                         AccountServerAccess.owner_id == User.access_id,
                     )
-                    .outerjoin(AccessRevision, AccessRevision.id == 1)
                     .outerjoin(
                         AccountPermissions,
                         AccountPermissions.owner_id == User.access_id,
