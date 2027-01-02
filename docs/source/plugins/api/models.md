@@ -5423,7 +5423,111 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
-  "properties": {},
+  "description": "Request model for listing/searching/paginating known players.",
+  "properties": {
+    "group_id": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Group Id"
+    },
+    "limit": {
+      "anyOf": [
+        {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Limit"
+    },
+    "linked_only": {
+      "default": false,
+      "title": "Linked Only",
+      "type": "boolean"
+    },
+    "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "q": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Q"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "examples": [
+            "example"
+          ],
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "sort": {
+      "anyOf": [
+        {
+          "enum": [
+            "name",
+            "last_seen",
+            "first_seen",
+            "warnings"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sort"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "enum": [
+            "online",
+            "offline",
+            "pending"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status"
+    }
+  },
   "title": "GetAllKnownPlayersRequest",
   "type": "object"
 }
@@ -5459,6 +5563,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": "success",
       "title": "Status",
       "type": "string"
+    },
+    "total": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total",
+      "type": "integer"
     }
   },
   "required": [
@@ -10425,6 +10535,74 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "message"
   ],
   "title": "ManageSnapshotResponse",
+  "type": "object"
+}
+```
+
+## MergePlayerRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "source_player_id": {
+      "minimum": 1,
+      "title": "Source Player Id",
+      "type": "integer"
+    },
+    "target_player_id": {
+      "minimum": 1,
+      "title": "Target Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "target_player_id",
+    "source_player_id"
+  ],
+  "title": "MergePlayerRequest",
+  "type": "object"
+}
+```
+
+## MergePlayerResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for merging two duplicate player records.",
+  "properties": {
+    "merged_from_id": {
+      "title": "Merged From Id",
+      "type": "integer"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player": {
+      "$ref": "#/$defs/KnownPlayerInfo"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "merged_from_id",
+    "player"
+  ],
+  "title": "MergePlayerResponse",
   "type": "object"
 }
 ```
@@ -15780,7 +15958,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
-  "properties": {},
+  "properties": {
+    "include_allowlist": {
+      "default": true,
+      "title": "Include Allowlist",
+      "type": "boolean"
+    }
+  },
   "title": "ScanAndUpdatePlayerDbRequest",
   "type": "object"
 }

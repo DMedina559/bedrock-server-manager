@@ -704,6 +704,61 @@ def upgrade():
                     GROUP BY player_id, server_name
                     """))
 
+    if not inspector.has_table("player_name_history"):
+        op.create_table(
+            "player_name_history",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("player_id", sa.Integer(), nullable=False),
+            sa.Column("xuid", sa.String(length=20), nullable=True),
+            sa.Column("old_name", sa.String(length=80), nullable=False),
+            sa.Column("new_name", sa.String(length=80), nullable=False),
+            sa.Column("changed_at", sa.DateTime(timezone=True), nullable=False),
+            sa.Column(
+                "source",
+                sa.String(length=20),
+                nullable=False,
+                server_default="observed",
+            ),
+            sa.ForeignKeyConstraint(["player_id"], ["players.id"], ondelete="CASCADE"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+        op.create_index(
+            "ix_player_name_history_id",
+            "player_name_history",
+            ["id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_name_history_player_id",
+            "player_name_history",
+            ["player_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_name_history_xuid",
+            "player_name_history",
+            ["xuid"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_name_history_old_name",
+            "player_name_history",
+            ["old_name"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_name_history_changed_at",
+            "player_name_history",
+            ["changed_at"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_name_history_player_changed",
+            "player_name_history",
+            ["player_id", "changed_at"],
+            unique=False,
+        )
+
     # ------------------------------------------------------------------
     # 5. Multi-target scheduler: execution_groups & target_executions
     # ------------------------------------------------------------------
@@ -1157,6 +1212,9 @@ def downgrade():
     # ------------------------------------------------------------------
     # 2. Drop player_moderation_events, player_sessions, server activity, & player metadata
     # ------------------------------------------------------------------
+    if inspector.has_table("player_name_history"):
+        op.drop_table("player_name_history")
+
     if inspector.has_table("player_server_stats"):
         op.drop_table("player_server_stats")
 

@@ -9,7 +9,7 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -30,13 +30,13 @@ from ..state.changeset import ChangeSet
 from ..state.models import ServerConfigState, json_equal
 from ..state.settings import SettingsState
 from ..state.updates import UNSET, Unset
-from .player_name_history import PlayerNameHistoryStore
 from .protocols import StorageDiagnosticObserver, StorageDiagnostics
 from .repositories import (
     AuditLogRepository,
     MarketplaceRepository,
     ModerationRepository,
     PlayerGroupRepository,
+    PlayerNameHistoryRepository,
     PlayerRepository,
     PluginRepository,
     ServerBanRepository,
@@ -51,6 +51,54 @@ if TYPE_CHECKING:
 Record = TypeVar("Record", bound=BaseModel)
 
 logger = logging.getLogger(__name__)
+
+
+class _DBPlayerNameHistoryFacade:
+    """DB-backed facade exposing ``record_renames``, ``get_history``, and ``prune_history``."""
+
+    def __init__(self, storage: "Storage") -> None:
+        self._storage = storage
+
+    async def record_renames(
+        self, renames: Sequence[dict[str, Any]], *, source: str = "observed"
+    ) -> int:
+        if not renames:
+            return 0
+        async with self._storage.transaction() as session:
+            return await self._storage.player_name_history_repo.record_renames(
+                session, renames, source=source
+            )
+
+    async def get_history(
+        self, xuid: str | None, *, player_id: int | None = None, limit: int = 50
+    ) -> list[dict[str, str]]:
+        if not xuid and player_id is None:
+            return []
+        async with self._storage.transaction() as session:
+            return await self._storage.player_name_history_repo.get_history(
+                session, player_id=player_id, xuid=xuid, limit=limit
+            )
+
+    async def find_player_ids_matching_past_name(self, query: str) -> set[int]:
+        async with self._storage.transaction() as session:
+            return await self._storage.player_name_history_repo.find_player_ids_matching_past_name(
+                session, query
+            )
+
+    async def prune_history(
+        self,
+        *,
+        max_age_days: int = 0,
+        max_entries: int = 50,
+        dry_run: bool = False,
+    ) -> int:
+        async with self._storage.transaction() as session:
+            return await self._storage.player_name_history_repo.prune_history(
+                session,
+                max_age_days=max_age_days,
+                max_entries=max_entries,
+                dry_run=dry_run,
+            )
 
 
 class Storage:
@@ -74,7 +122,8 @@ class Storage:
         self.moderation_repo = ModerationRepository()
         self.player_repo = PlayerRepository()
         self.player_group_repo = PlayerGroupRepository()
-        self.player_name_history = PlayerNameHistoryStore(data_dir)
+        self.player_name_history_repo = PlayerNameHistoryRepository()
+        self.player_name_history = _DBPlayerNameHistoryFacade(self)
         self.on_player_renames: Any = None
         self.audit_log_repo = AuditLogRepository()
         self._flush_lock = asyncio.Lock()
@@ -457,8 +506,10 @@ class Storage:
         notes: str | None | Unset = UNSET,
     ) -> dict[str, Any]:
         """Update an existing player's gamertag, XUID, alias, and/or notes within a transaction."""
+        rename_event: dict[str, Any] | None = None
         async with self.transaction() as session:
-            return await self.player_repo.update_player(
+            before = await self.player_repo.get_player_by_id(session, player_id)
+            updated = await self.player_repo.update_player(
                 session,
                 player_id,
                 name=name,
@@ -466,6 +517,28 @@ class Storage:
                 alias=alias,
                 notes=notes,
             )
+            old_name = str(before.get("name") or "").strip()
+            new_name = str(updated.get("name") or "").strip()
+            if old_name and new_name and old_name != new_name:
+                rename_event = {
+                    "player_id": player_id,
+                    "xuid": updated.get("xuid") or before.get("xuid"),
+                    "old_name": old_name,
+                    "new_name": new_name,
+                    "changed_at": datetime.now(timezone.utc).isoformat(),
+                    "source": "manual",
+                }
+                await self.player_name_history_repo.record_renames(
+                    session, [rename_event], source="manual"
+                )
+        if rename_event is not None:
+            await self._dispatch_player_renames([rename_event])
+        return updated
+
+    async def merge_players(self, source_id: int, target_id: int) -> dict[str, Any]:
+        """Atomically merge ``source_id`` player into ``target_id`` within a transaction."""
+        async with self.transaction() as session:
+            return await self.player_repo.merge_players(session, source_id, target_id)
 
     async def set_player_user(
         self, player_id: int, user_id: int | None
@@ -569,7 +642,9 @@ class Storage:
                 until=until,
             )
         xuid = history.pop("xuid", None)
-        history["name_history"] = await self.player_name_history.get_history(xuid)
+        history["name_history"] = await self.player_name_history.get_history(
+            xuid, player_id=player_id
+        )
         return history
 
     async def get_player_leaderboard(

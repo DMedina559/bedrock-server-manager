@@ -48,11 +48,16 @@ from ...models import (
     LinkPlayerUserResponse,
     ListPlayerGroupsRequest,
     ListPlayerGroupsResponse,
+    MergePlayerPayload,
+    MergePlayerRequest,
+    MergePlayerResponse,
     MessagePlayersPayload,
     MessagePlayersRequest,
     MessagePlayersResponse,
     ModerationAction,
     PlayerCustomValuePayload,
+    PlayerSortField,
+    PlayerStatusFilter,
     RemovePlayersPayload,
     RemovePlayersRequest,
     RemovePlayersResponse,
@@ -96,16 +101,18 @@ router = APIRouter()
     response_model=ScanAndUpdatePlayerDbResponse,
 )
 async def put_scan_players(
+    include_allowlist: bool = Query(default=True),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PLAYERS_MANAGE]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> ScanAndUpdatePlayerDbResponse:
-    """Scans all server logs to discover and update the central player database."""
+    """Scans all server logs (and optionally allowlists) to discover and update the central player database."""
     identity = current_user.username
     logger.info("Request to scan logs for players by user '%s'.", identity)
     return await player_api.scan_and_update_player_db(
-        request=ScanAndUpdatePlayerDbRequest(), app_context=app_context
+        request=ScanAndUpdatePlayerDbRequest(include_allowlist=include_allowlist),
+        app_context=app_context,
     )
 
 
@@ -116,19 +123,57 @@ async def put_scan_players(
     response_model=GetAllKnownPlayersResponse,
 )
 async def get_all_players(
+    q: str | None = Query(default=None),
+    status: PlayerStatusFilter | None = Query(default=None),
+    group_id: int | None = Query(default=None, ge=1),
+    server_name: str | None = Query(default=None),
+    linked_only: bool = Query(default=False),
+    sort: PlayerSortField | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PLAYERS_READ]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> GetAllKnownPlayersResponse:
-    """Return the list of all known and pending players from the central database."""
-    identity = current_user.username
-    logger.debug("Request to retrieve all players by user '%s'.", identity)
-    result = await player_api.get_all_known_players(
-        request=GetAllKnownPlayersRequest(), app_context=app_context
+    """Return known and pending players with optional search, filtering, sorting, and pagination."""
+    return await player_api.get_all_known_players(
+        request=GetAllKnownPlayersRequest(
+            q=q,
+            status=status,
+            group_id=group_id,
+            server_name=server_name,
+            linked_only=linked_only,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        ),
+        app_context=app_context,
     )
-    logger.debug("Retrieved %d player(s).", len(result.players))
-    return result
+
+
+@router.post(
+    "/players/{player_id}/merge",
+    operation_id="merge_players",
+    tags=["Player Management"],
+    response_model=MergePlayerResponse,
+)
+async def post_merge_players(
+    player_id: int,
+    payload: MergePlayerPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> MergePlayerResponse:
+    """Atomically merge a duplicate source player into a target player record."""
+    return await player_api.merge_players(
+        request=MergePlayerRequest(
+            source_player_id=player_id,
+            target_player_id=payload.target_player_id,
+        ),
+        app_context=app_context,
+    )
 
 
 @router.post(

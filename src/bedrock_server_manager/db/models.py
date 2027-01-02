@@ -367,6 +367,52 @@ class PlayerServerStats(Base):
     player: Mapped["Player"] = relationship("Player", lazy="raise")
 
 
+class PlayerNameHistory(Base):
+    """DB-backed history of gamertag changes for known players.
+
+    :ivar id: The primary key.
+    :ivar player_id: Foreign key referencing ``players.id``.
+    :ivar xuid: Player XUID at the time of rename, when known.
+    :ivar old_name: Previous gamertag.
+    :ivar new_name: New gamertag that replaced ``old_name``.
+    :ivar changed_at: UTC timestamp when the rename was recorded.
+    :ivar source: Origin of the rename (``observed`` or ``manual``).
+    """
+
+    __tablename__ = "player_name_history"
+    __table_args__ = (
+        Index(
+            "ix_player_name_history_player_changed",
+            "player_id",
+            "changed_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer, nullable=False, primary_key=True, index=True
+    )
+    player_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("players.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    xuid: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    old_name: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    new_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="observed", server_default="observed"
+    )
+
+    player: Mapped["Player"] = relationship("Player", lazy="raise")
+
+
 class PlayerModerationEvent(Base):
     """Record moderation actions taken against a player (ban, unban, kick, warn).
 

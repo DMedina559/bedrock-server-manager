@@ -198,7 +198,7 @@ await self.api.player.get_all_known_players(request: bedrock_server_manager.mode
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Return all player data from the database enriched with live online status.
+- **Description:** Return player data enriched with live online status, supporting search, filtering, and pagination.
 
 - **Required Permission:** `players:read`
 
@@ -498,6 +498,37 @@ result = await self.api.player.list_player_groups(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.ListPlayerGroupsRequest` | `REQUIRED` |
+
+---
+
+
+## `player.merge_players`
+```python
+await self.api.player.merge_players(request: bedrock_server_manager.models.player.MergePlayerRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Atomically merge a duplicate source player record into a target player record.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `MergePlayerResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import MergePlayerRequest
+request = MergePlayerRequest(target_player_id=..., source_player_id=...)
+result = await self.api.player.merge_players(request)
+```
+- **Request schema:** [MergePlayerRequest](models.md#mergeplayerrequest)
+- **Response schema:** [MergePlayerResponse](models.md#mergeplayerresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.MergePlayerRequest` | `REQUIRED` |
 
 ---
 

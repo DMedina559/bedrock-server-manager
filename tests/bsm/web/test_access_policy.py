@@ -225,6 +225,7 @@ ROLE_BASELINE = {
     "update_player_moderation_event": ["admin"],
     "add_players": ["moderator", "admin"],
     "update_player": ["moderator", "admin"],
+    "merge_players": ["moderator", "admin"],
     "link_player_user": ["admin"],
     "remove_players": ["moderator", "admin"],
     "get_player_custom_value": ["moderator", "admin"],

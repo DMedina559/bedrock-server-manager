@@ -314,16 +314,47 @@ class GetPlayerActivityResponse(SuccessResponse):
     inactive_players: list[InactivePlayerInfo] = Field(default_factory=list)
 
 
+PlayerStatusFilter = Literal["online", "offline", "pending"]
+PlayerSortField = Literal["name", "last_seen", "first_seen", "warnings"]
+
+
 class GetAllKnownPlayersRequest(APIRequest):
-    pass
+    """Request model for listing/searching/paginating known players."""
+
+    q: str | None = None
+    status: PlayerStatusFilter | None = None
+    group_id: int | None = Field(default=None, ge=1)
+    server_name: ServerName | None = None
+    linked_only: bool = False
+    sort: PlayerSortField | None = None
+    limit: int | None = Field(default=None, ge=1, le=500)
+    offset: int = Field(default=0, ge=0)
 
 
 class GetAllKnownPlayersResponse(SuccessResponse):
     players: list[KnownPlayerInfo]
+    total: int = Field(default=0, ge=0)
+
+
+class MergePlayerPayload(APIRequest):
+    """Request payload for merging a source player record into a target player record."""
+
+    target_player_id: PlayerId
+
+
+class MergePlayerRequest(MergePlayerPayload):
+    source_player_id: PlayerId
+
+
+class MergePlayerResponse(SuccessResponse):
+    """Response model for merging two duplicate player records."""
+
+    merged_from_id: int
+    player: KnownPlayerInfo
 
 
 class ScanAndUpdatePlayerDbRequest(APIRequest):
-    pass
+    include_allowlist: bool = True
 
 
 class ScanAndUpdatePlayerDbResponse(PartialResponse):
@@ -789,6 +820,11 @@ __all__ = [
     "GetPlayerActivityResponse",
     "GetAllKnownPlayersRequest",
     "GetAllKnownPlayersResponse",
+    "PlayerStatusFilter",
+    "PlayerSortField",
+    "MergePlayerPayload",
+    "MergePlayerRequest",
+    "MergePlayerResponse",
     "ScanAndUpdatePlayerDbRequest",
     "ScanAndUpdatePlayerDbResponse",
     "GetPlayerCustomValueRequest",
