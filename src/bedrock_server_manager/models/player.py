@@ -307,7 +307,7 @@ class DeletePlayerCustomValueResponse(SuccessResponse):
     custom: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-ModerationAction = Literal["ban", "unban", "kick", "warn"]
+ModerationAction = Literal["ban", "unban", "kick", "warn", "dispute", "void", "restore"]
 ModerationStatus = Literal["active", "disputed", "voided"]
 
 
@@ -360,6 +360,7 @@ class UpdatePlayerModerationPayload(APIRequest):
 class UpdatePlayerModerationRequest(UpdatePlayerModerationPayload):
     player_id: PlayerId
     event_id: Annotated[int, Field(strict=True, ge=1)]
+    actor_user_id: int | None = None
     actor_username: str | None = None
 
 

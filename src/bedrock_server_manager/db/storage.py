@@ -613,6 +613,7 @@ class Storage:
         status: str,
         resolution_note: str | None = None,
         resolved_by: str | None = None,
+        resolved_by_user_id: int | None = None,
     ) -> dict[str, Any]:
         """Update the resolution status of a player's moderation event."""
         async with self.transaction() as session:
@@ -623,6 +624,7 @@ class Storage:
                 status=status,
                 resolution_note=resolution_note,
                 resolved_by=resolved_by,
+                resolved_by_user_id=resolved_by_user_id,
             )
 
     async def get_active_warning_counts(

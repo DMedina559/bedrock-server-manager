@@ -424,6 +424,7 @@ async def patch_update_player_moderation_event(
             event_id=event_id,
             status=payload.status,
             resolution_note=payload.resolution_note,
+            actor_user_id=current_user.id,
             actor_username=current_user.username,
         ),
         app_context=app_context,

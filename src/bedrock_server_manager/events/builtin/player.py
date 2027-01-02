@@ -80,7 +80,7 @@ for name in ("after_server_player_connected", "after_server_player_disconnected"
 class PlayerModerationEventPayload(EventModel):
     """Payload emitted for player moderation actions (ban, unban, kick, warn)."""
 
-    action: Literal["ban", "unban", "kick", "warn"]
+    action: Literal["ban", "unban", "kick", "warn", "dispute", "void", "restore"]
     player_name: str = Field(min_length=1)
     xuid: str | None = None
     player_id: int | None = None
@@ -114,7 +114,7 @@ class PlayerModerationUpdatedPayload(EventModel):
     player_id: int | None = None
     player_name: str = Field(min_length=1)
     xuid: str | None = None
-    action: Literal["ban", "unban", "kick", "warn"]
+    action: Literal["ban", "unban", "kick", "warn", "dispute", "void", "restore"]
     status: Literal["active", "disputed", "voided"]
     resolution_note: str | None = None
     resolved_by: str | None = None

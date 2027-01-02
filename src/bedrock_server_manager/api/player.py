@@ -507,6 +507,7 @@ async def update_player_moderation_event(
         status=request.status,
         resolution_note=request.resolution_note,
         resolved_by=request.actor_username,
+        resolved_by_user_id=request.actor_user_id,
     )
     events = getattr(app_context, "_events", None)
     if events is not None and events.accepting:

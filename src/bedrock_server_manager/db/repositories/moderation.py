@@ -8,7 +8,7 @@ from typing import Any, Optional
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...error import ResourceNotFoundError
+from ...error import ResourceNotFoundError, UserInputError
 from ..models import Player, PlayerModerationEvent, User
 
 
@@ -192,8 +192,15 @@ class ModerationRepository:
         status: str,
         resolution_note: str | None = None,
         resolved_by: str | None = None,
+        resolved_by_user_id: int | None = None,
     ) -> dict[str, Any]:
         """Update the resolution status (``active``, ``disputed``, ``voided``) of a moderation event."""
+        resolvable_actions = {"warn", "ban", "kick"}
+        transition_action = {
+            "disputed": "dispute",
+            "voided": "void",
+            "active": "restore",
+        }
         player_res = await session.execute(
             select(Player.id, Player.xuid).where(Player.id == player_id)
         )
@@ -221,6 +228,17 @@ class ModerationRepository:
                 f"Moderation event '{event_id}' not found for player '{player_id}'."
             )
         event, actor_username = row
+        if str(event.action) not in resolvable_actions:
+            raise UserInputError(
+                f"Moderation event #{event_id} ('{event.action}') is an audit log entry and cannot be modified."
+            )
+        current_status = str(event.status or "active")
+        if current_status == "voided":
+            raise UserInputError(
+                f"Moderation event #{event_id} is permanently voided and cannot be restored or modified."
+            )
+        if current_status == status:
+            raise UserInputError(f"Moderation event #{event_id} is already '{status}'.")
         clean_note = (
             resolution_note.strip()
             if isinstance(resolution_note, str) and resolution_note.strip()
@@ -231,17 +249,38 @@ class ModerationRepository:
             if isinstance(resolved_by, str) and resolved_by.strip()
             else None
         )
+        now = datetime.now(timezone.utc)
         event.status = status
         if status == "active":
             event.resolution_note = clean_note
             event.resolved_by = clean_resolver if clean_note is not None else None
-            event.resolved_at = (
-                datetime.now(timezone.utc) if clean_note is not None else None
-            )
+            event.resolved_at = now if clean_note is not None else None
         else:
             event.resolution_note = clean_note
             event.resolved_by = clean_resolver
-            event.resolved_at = datetime.now(timezone.utc)
+            event.resolved_at = now
+
+        audit_action = transition_action.get(status)
+        if audit_action is not None:
+            audit_reason = (
+                f"Event #{event.id}: {clean_note}"
+                if clean_note
+                else f"Event #{event.id} marked as {status}"
+            )
+            session.add(
+                PlayerModerationEvent(
+                    player_id=event.player_id,
+                    xuid=event.xuid,
+                    player_name=event.player_name,
+                    server_name=event.server_name,
+                    action=audit_action,
+                    reason=audit_reason[:500],
+                    actor_user_id=resolved_by_user_id,
+                    actor_username=clean_resolver,
+                    status="active",
+                    created_at=now,
+                )
+            )
         await session.flush()
         return _serialize_event(event, resolved_actor_username=actor_username)
 

@@ -291,7 +291,7 @@ async def test_warning_status_lifecycle_and_active_warning_counts(app_context):
     listed = next(p for p in all_after.players if p.id == player_id)
     assert listed.active_warnings == 0
 
-    # Restore w1 back to active
+    # Restore w1 back to active (disputed -> active is allowed)
     restored = await player_api.update_player_moderation_event(
         UpdatePlayerModerationRequest(
             player_id=player_id,
@@ -303,9 +303,42 @@ async def test_warning_status_lifecycle_and_active_warning_counts(app_context):
     )
     assert restored.event.status == "active"
 
+    # Voided events are permanent and cannot be restored or disputed
+    from bedrock_server_manager.error import UserInputError
+
+    with pytest.raises(UserInputError, match="permanently voided"):
+        await player_api.update_player_moderation_event(
+            UpdatePlayerModerationRequest(
+                player_id=player_id,
+                event_id=w2.event.id,
+                status="active",
+                actor_username="admin",
+            ),
+            app_context=app_context,
+        )
+
     mod = await player_api.get_player_moderation(
         GetPlayerModerationRequest(player_id=player_id), app_context=app_context
     )
     by_id = {e.id: e for e in mod.events}
     assert by_id[w1.event.id].status == "active"
     assert by_id[w2.event.id].status == "voided"
+
+    # Audit history entries for dispute, void, and restore are recorded
+    actions = [e.action for e in mod.events]
+    assert "dispute" in actions
+    assert "void" in actions
+    assert "restore" in actions
+
+    # Audit entries themselves cannot be modified
+    void_audit = next(e for e in mod.events if e.action == "void")
+    with pytest.raises(UserInputError, match="audit log entry"):
+        await player_api.update_player_moderation_event(
+            UpdatePlayerModerationRequest(
+                player_id=player_id,
+                event_id=void_audit.id,
+                status="voided",
+                actor_username="admin",
+            ),
+            app_context=app_context,
+        )

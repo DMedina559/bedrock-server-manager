@@ -386,7 +386,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -457,7 +457,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -479,7 +479,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Listener Signature:
 ```python
 @app_event("after_player_moderation_update")
-async def some_function(self, request, status, resolution_note, player_id, event_id, actor_username, result, **kwargs):
+async def some_function(self, request, status, resolution_note, player_id, event_id, actor_user_id, actor_username, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -490,6 +490,7 @@ async def some_function(self, request, status, resolution_note, player_id, event
 | `resolution_note` | `str | None` |
 | `player_id` | `int` |
 | `event_id` | `int` |
+| `actor_user_id` | `int | None` |
 | `actor_username` | `str | None` |
 | `result` | `UpdatePlayerModerationResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
@@ -515,7 +516,7 @@ async def some_function(self, event_id, player_id, player_name, xuid, action, st
 | `player_id` | `int | None` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `status` | `Literal['active', 'disputed', 'voided']` |
 | `resolution_note` | `str | None` |
 | `resolved_by` | `str | None` |
@@ -562,7 +563,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -639,7 +640,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -1811,7 +1812,7 @@ async def some_function(self, request, event, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("before_player_moderation_update")
-async def some_function(self, request, status, resolution_note, player_id, event_id, actor_username, event, **kwargs):
+async def some_function(self, request, status, resolution_note, player_id, event_id, actor_user_id, actor_username, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1822,6 +1823,7 @@ async def some_function(self, request, status, resolution_note, player_id, event
 | `resolution_note` | `str | None` |
 | `player_id` | `int` |
 | `event_id` | `int` |
+| `actor_user_id` | `int | None` |
 | `actor_username` | `str | None` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |

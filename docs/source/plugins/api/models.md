@@ -7416,7 +7416,10 @@ Schemas are listed once. Local `$defs` references identify other models on this 
             "ban",
             "unban",
             "kick",
-            "warn"
+            "warn",
+            "dispute",
+            "void",
+            "restore"
           ],
           "type": "string"
         },
@@ -11221,7 +11224,10 @@ Schemas are listed once. Local `$defs` references identify other models on this 
         "ban",
         "unban",
         "kick",
-        "warn"
+        "warn",
+        "dispute",
+        "void",
+        "restore"
       ],
       "title": "Action",
       "type": "string"
@@ -18233,6 +18239,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 {
   "additionalProperties": false,
   "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
     "actor_username": {
       "anyOf": [
         {
