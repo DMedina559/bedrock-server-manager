@@ -180,9 +180,12 @@ async def resolve_session_token(
     except JWTError:
         return None
     except Exception as error:
-
         if isinstance(error, DependencyUnavailableError):
             raise
+        logger.warning(
+            "Session token resolution failed due to backend error",
+            exc_info=True,
+        )
         raise DependencyUnavailableError(
             "Authentication infrastructure is unavailable."
         ) from error
