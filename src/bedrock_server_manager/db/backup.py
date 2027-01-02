@@ -24,6 +24,7 @@ MODELS_TO_MANAGE = [
     models.RegistrationToken,
     models.Player,
     models.PlayerSession,
+    models.PlayerServerStats,
     models.PlayerModerationEvent,
     models.PlayerGroup,
     models.PlayerGroupMember,
