@@ -36,6 +36,13 @@ env:
     tests/subsystems/scheduler/test_scheduler_reliability.py
     tests/subsystems/scheduler/test_multi_target_scheduler.py
     tests/subsystems/host_apps/test_synthetic_hosts.py
+  MULTI_DB_APP_TEST_TARGETS: >-
+    tests/bsm/web/routers/test_setup.py
+    tests/bsm/web/routers/test_auth.py
+    tests/bsm/web/routers/test_users.py
+    tests/bsm/web/routers/test_audit_log.py
+    tests/bsm/web/routers/test_bans.py
+    tests/bsm/web/routers/test_account.py
 
 concurrency:
   group: multi-db-${{ github.head_ref || github.ref }}
@@ -67,6 +74,9 @@ jobs:
 
       - name: Run DB, migration, state, and diagnostics subsystem suites against SQLite
         run: python -m pytest ${{ env.MULTI_DB_TEST_TARGETS }} --confcutdir=tests/subsystems -v
+
+      - name: Run core BSM web/API DB integration suites against SQLite
+        run: python -m pytest ${{ env.MULTI_DB_APP_TEST_TARGETS }} -v
 
   postgresql:
     name: Multi-DB (PostgreSQL 17)
@@ -110,6 +120,11 @@ jobs:
           BSM_TEST_DB_URL: postgresql+asyncpg://bsm:bsm@127.0.0.1:5432/postgres
         run: python -m pytest ${{ env.MULTI_DB_TEST_TARGETS }} --confcutdir=tests/subsystems -v
 
+      - name: Run core BSM web/API DB integration suites against PostgreSQL
+        env:
+          BSM_TEST_DB_URL: postgresql+asyncpg://bsm:bsm@127.0.0.1:5432/postgres
+        run: python -m pytest ${{ env.MULTI_DB_APP_TEST_TARGETS }} -v
+
   mariadb:
     name: Multi-DB (MariaDB 11)
     runs-on: ubuntu-latest
@@ -150,3 +165,8 @@ jobs:
         env:
           BSM_TEST_DB_URL: mariadb+aiomysql://root:bsm@127.0.0.1:3306/bsm_test
         run: python -m pytest ${{ env.MULTI_DB_TEST_TARGETS }} --confcutdir=tests/subsystems -v
+
+      - name: Run core BSM web/API DB integration suites against MariaDB
+        env:
+          BSM_TEST_DB_URL: mariadb+aiomysql://root:bsm@127.0.0.1:3306/bsm_test
+        run: python -m pytest ${{ env.MULTI_DB_APP_TEST_TARGETS }} -v

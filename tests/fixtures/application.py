@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from bsm_test_utils import PackSpec, create_mcworld, create_server_zip
+from bsm_test_utils.database import isolated_database_url
 from httpx2 import ASGITransport, AsyncClient
 from jose import jwt
 
@@ -98,7 +99,29 @@ def migrated_database(tmp_path_factory):
 
 @pytest_asyncio.fixture
 async def db(isolated_bcm_config, tmp_path, migrated_database):
-    """Give each test its own migrated database, engine and event-loop resources."""
+    """Give each test its own migrated database, engine and event-loop resources.
+
+    Honors ``BSM_TEST_DB_URL`` when set to a non-SQLite engine (PostgreSQL or
+    MariaDB in CI); otherwise clones the pre-migrated SQLite template.
+    """
+    configured = os.environ.get("BSM_TEST_DB_URL", "").strip()
+    if configured and not configured.startswith("sqlite"):
+        with isolated_database_url(configured, tmp_path, prefix="bsm_app") as target:
+            sync_db = Database(target.sync_url)
+            sync_db._run_alembic_upgrade()
+            config_path = Path(bcm_config.get_config_path())
+            cfg = json.loads(config_path.read_text(encoding="utf-8"))
+            cfg["db_url"] = target.async_url
+            config_path.write_text(json.dumps(cfg), encoding="utf-8")
+            database = Database(target.async_url)
+            database.initialize()
+            database._tables_created = True
+            try:
+                yield database
+            finally:
+                await database.shutdown()
+        return
+
     template_path, revision = migrated_database
     path = tmp_path / "test_data" / "test.db"
     path.parent.mkdir(parents=True, exist_ok=True)
