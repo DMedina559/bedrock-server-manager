@@ -378,6 +378,18 @@ class PlayerModerationEvent(Base):
         index=True,
     )
     actor_username: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="active",
+        server_default="active",
+        index=True,
+    )
+    resolution_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -387,6 +399,70 @@ class PlayerModerationEvent(Base):
 
     player: Mapped["Player | None"] = relationship("Player", lazy="raise")
     actor: Mapped["User | None"] = relationship("User", lazy="raise")
+
+
+class PlayerGroup(Base):
+    """Managed player group for organizing players and bulk access operations.
+
+    :ivar id: The primary key.
+    :ivar name: Unique group name (e.g. ``Staff``, ``VIP``, ``Builders``).
+    :ivar color: Optional hex color string (e.g. ``#3b82f6``).
+    :ivar description: Optional plain-text description of the group.
+    :ivar created_at: UTC timestamp when the group was created.
+    """
+
+    __tablename__ = "player_groups"
+
+    id: Mapped[int] = mapped_column(
+        Integer, nullable=False, primary_key=True, index=True
+    )
+    name: Mapped[str] = mapped_column(
+        String(80), nullable=False, unique=True, index=True
+    )
+    color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    members: Mapped[list["PlayerGroupMember"]] = relationship(
+        "PlayerGroupMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+
+
+class PlayerGroupMember(Base):
+    """Association row linking a :class:`Player` to a :class:`PlayerGroup`."""
+
+    __tablename__ = "player_group_members"
+
+    group_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("player_groups.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    player_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("players.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    group: Mapped["PlayerGroup"] = relationship(
+        "PlayerGroup", back_populates="members", lazy="raise"
+    )
+    player: Mapped["Player"] = relationship("Player", lazy="raise")
 
 
 class DiagnosticHistoryRow(Base):

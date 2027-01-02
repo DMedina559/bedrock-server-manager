@@ -692,6 +692,196 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## ApplyPlayerGroupRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "allowlist_add",
+        "allowlist_remove",
+        "permissions_set",
+        "permissions_remove",
+        "ban_add",
+        "ban_remove"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "duration_seconds": {
+      "anyOf": [
+        {
+          "maximum": 315360000,
+          "minimum": 60,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duration Seconds"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "group_id": {
+      "minimum": 1,
+      "title": "Group Id",
+      "type": "integer"
+    },
+    "ignores_player_limit": {
+      "default": false,
+      "title": "Ignores Player Limit",
+      "type": "boolean"
+    },
+    "permission": {
+      "anyOf": [
+        {
+          "enum": [
+            "visitor",
+            "member",
+            "operator"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Permission"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "maxLength": 255,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "servers": {
+      "items": {
+        "examples": [
+          "example"
+        ],
+        "minLength": 1,
+        "pattern": "^[a-zA-Z0-9_-]+$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Servers",
+      "type": "array"
+    }
+  },
+  "required": [
+    "servers",
+    "action",
+    "group_id"
+  ],
+  "title": "ApplyPlayerGroupRequest",
+  "type": "object"
+}
+```
+
+## ApplyPlayerGroupResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Aggregate response for bulk-applying a player group across servers.",
+  "properties": {
+    "action": {
+      "enum": [
+        "allowlist_add",
+        "allowlist_remove",
+        "permissions_set",
+        "permissions_remove",
+        "ban_add",
+        "ban_remove"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "group_id": {
+      "title": "Group Id",
+      "type": "integer"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/PlayerGroupApplyServerResult"
+      },
+      "title": "Results",
+      "type": "array"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group_id",
+    "action"
+  ],
+  "title": "ApplyPlayerGroupResponse",
+  "type": "object"
+}
+```
+
 ## BackupCopy
 
 ```json
@@ -2200,6 +2390,97 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## CreatePlayerGroupRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "color": {
+      "anyOf": [
+        {
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Color"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "player_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Player Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "CreatePlayerGroupRequest",
+  "type": "object"
+}
+```
+
+## CreatePlayerGroupResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "group": {
+      "$ref": "#/$defs/PlayerGroupInfo"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group"
+  ],
+  "title": "CreatePlayerGroupResponse",
+  "type": "object"
+}
+```
+
 ## CreateSnapshotRequest
 
 ```json
@@ -2533,6 +2814,63 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "deleted"
   ],
   "title": "DeletePlayerCustomValueResponse",
+  "type": "object"
+}
+```
+
+## DeletePlayerGroupRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "group_id": {
+      "minimum": 1,
+      "title": "Group Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "group_id"
+  ],
+  "title": "DeletePlayerGroupRequest",
+  "type": "object"
+}
+```
+
+## DeletePlayerGroupResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "group_id": {
+      "title": "Group Id",
+      "type": "integer"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group_id"
+  ],
+  "title": "DeletePlayerGroupResponse",
   "type": "object"
 }
 ```
@@ -6792,6 +7130,99 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetPlayerAccessRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player_id"
+  ],
+  "title": "GetPlayerAccessRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerAccessResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Cross-server access matrix for a single player.",
+  "properties": {
+    "global_ban": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BanInfo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "servers": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerAccessInfo"
+      },
+      "title": "Servers",
+      "type": "array"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
+    }
+  },
+  "required": [
+    "player_id",
+    "name"
+  ],
+  "title": "GetPlayerAccessResponse",
+  "type": "object"
+}
+```
+
 ## GetPlayerCustomValueRequest
 
 ```json
@@ -6985,7 +7416,10 @@ Schemas are listed once. Local `$defs` references identify other models on this 
             "ban",
             "unban",
             "kick",
-            "warn"
+            "warn",
+            "dispute",
+            "void",
+            "restore"
           ],
           "type": "string"
         },
@@ -8686,6 +9120,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   "additionalProperties": false,
   "description": "Full known or pending player directory record.",
   "properties": {
+    "active_warnings": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Active Warnings",
+      "type": "integer"
+    },
     "alias": {
       "anyOf": [
         {
@@ -8716,6 +9156,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "First Seen At"
+    },
+    "groups": {
+      "items": {
+        "$ref": "#/$defs/PlayerGroupBadge"
+      },
+      "title": "Groups",
+      "type": "array"
     },
     "id": {
       "title": "Id",
@@ -9067,6 +9514,54 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "addons"
   ],
   "title": "ListInstalledAddonsResponse",
+  "type": "object"
+}
+```
+
+## ListPlayerGroupsRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "title": "ListPlayerGroupsRequest",
+  "type": "object"
+}
+```
+
+## ListPlayerGroupsResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "groups": {
+      "items": {
+        "$ref": "#/$defs/PlayerGroupInfo"
+      },
+      "title": "Groups",
+      "type": "array"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "title": "ListPlayerGroupsResponse",
   "type": "object"
 }
 ```
@@ -10532,6 +11027,167 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## PlayerGroupApplyServerResult
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Per-server outcome of applying a player group.",
+  "properties": {
+    "applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied",
+      "type": "array"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    },
+    "skipped": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Skipped",
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "success",
+        "partial",
+        "skipped",
+        "error"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name",
+    "status"
+  ],
+  "title": "PlayerGroupApplyServerResult",
+  "type": "object"
+}
+```
+
+## PlayerGroupBadge
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Compact player group badge attached to player records.",
+  "properties": {
+    "color": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Color"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "PlayerGroupBadge",
+  "type": "object"
+}
+```
+
+## PlayerGroupInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Managed player group record with member IDs.",
+  "properties": {
+    "color": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Color"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "member_count": {
+      "minimum": 0,
+      "title": "Member Count",
+      "type": "integer"
+    },
+    "member_ids": {
+      "items": {
+        "type": "integer"
+      },
+      "title": "Member Ids",
+      "type": "array"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "created_at",
+    "member_count"
+  ],
+  "title": "PlayerGroupInfo",
+  "type": "object"
+}
+```
+
 ## PlayerInfo
 
 ```json
@@ -10568,7 +11224,10 @@ Schemas are listed once. Local `$defs` references identify other models on this 
         "ban",
         "unban",
         "kick",
-        "warn"
+        "warn",
+        "dispute",
+        "void",
+        "restore"
       ],
       "title": "Action",
       "type": "string"
@@ -10645,6 +11304,42 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Reason"
     },
+    "resolution_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolution Note"
+    },
+    "resolved_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved At"
+    },
+    "resolved_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved By"
+    },
     "server_name": {
       "anyOf": [
         {
@@ -10656,6 +11351,16 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Server Name"
+    },
+    "status": {
+      "default": "active",
+      "enum": [
+        "active",
+        "disputed",
+        "voided"
+      ],
+      "title": "Status",
+      "type": "string"
     },
     "xuid": {
       "anyOf": [
@@ -10926,6 +11631,210 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "error"
   ],
   "title": "PlayerScanError",
+  "type": "object"
+}
+```
+
+## PlayerServerAccessInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Allowlist, permission, and ban summary for one player on one server.",
+  "properties": {
+    "allowlisted": {
+      "default": false,
+      "title": "Allowlisted",
+      "type": "boolean"
+    },
+    "ban_expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Expires At"
+    },
+    "ban_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Reason"
+    },
+    "ban_unban_schedule_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Unban Schedule Id"
+    },
+    "banned": {
+      "default": false,
+      "title": "Banned",
+      "type": "boolean"
+    },
+    "ignores_player_limit": {
+      "default": false,
+      "title": "Ignores Player Limit",
+      "type": "boolean"
+    },
+    "permission_level": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Permission Level"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name"
+  ],
+  "title": "PlayerServerAccessInfo",
+  "type": "object"
+}
+```
+
+## PlayerServerAccessUpdate
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Per-server access mutation for a single player.",
+  "properties": {
+    "allowlisted": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Allowlisted"
+    },
+    "ban_duration_seconds": {
+      "anyOf": [
+        {
+          "maximum": 315360000,
+          "minimum": 60,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Duration Seconds"
+    },
+    "ban_expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Expires At"
+    },
+    "ban_reason": {
+      "anyOf": [
+        {
+          "maxLength": 255,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Reason"
+    },
+    "banned": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Banned"
+    },
+    "ignores_player_limit": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ignores Player Limit"
+    },
+    "permission_level": {
+      "anyOf": [
+        {
+          "enum": [
+            "visitor",
+            "member",
+            "operator"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Permission Level"
+    },
+    "server_name": {
+      "examples": [
+        "example"
+      ],
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name"
+  ],
+  "title": "PlayerServerAccessUpdate",
   "type": "object"
 }
 ```
@@ -15581,6 +16490,110 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## SetPlayerGroupMembersRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "add_player_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Add Player Ids"
+    },
+    "group_id": {
+      "minimum": 1,
+      "title": "Group Id",
+      "type": "integer"
+    },
+    "player_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Player Ids"
+    },
+    "remove_player_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Remove Player Ids"
+    }
+  },
+  "required": [
+    "group_id"
+  ],
+  "title": "SetPlayerGroupMembersRequest",
+  "type": "object"
+}
+```
+
+## SetPlayerGroupMembersResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "group": {
+      "$ref": "#/$defs/PlayerGroupInfo"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group"
+  ],
+  "title": "SetPlayerGroupMembersResponse",
+  "type": "object"
+}
+```
+
 ## SetPluginSettingRequest
 
 ```json
@@ -17008,6 +18021,324 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "topics"
   ],
   "title": "TransportDiagnostics",
+  "type": "object"
+}
+```
+
+## UpdatePlayerAccessRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "servers": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerAccessUpdate"
+      },
+      "minItems": 1,
+      "title": "Servers",
+      "type": "array"
+    }
+  },
+  "required": [
+    "servers",
+    "player_id"
+  ],
+  "title": "UpdatePlayerAccessRequest",
+  "type": "object"
+}
+```
+
+## UpdatePlayerAccessResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for updating one player's cross-server access matrix.",
+  "properties": {
+    "errors": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Errors",
+      "type": "object"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "servers": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerAccessInfo"
+      },
+      "title": "Servers",
+      "type": "array"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "updated_servers": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Updated Servers",
+      "type": "array"
+    }
+  },
+  "required": [
+    "player_id"
+  ],
+  "title": "UpdatePlayerAccessResponse",
+  "type": "object"
+}
+```
+
+## UpdatePlayerGroupRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "color": {
+      "anyOf": [
+        {
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Color"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "group_id": {
+      "minimum": 1,
+      "title": "Group Id",
+      "type": "integer"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Name"
+    }
+  },
+  "required": [
+    "group_id"
+  ],
+  "title": "UpdatePlayerGroupRequest",
+  "type": "object"
+}
+```
+
+## UpdatePlayerGroupResponse
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "group": {
+      "$ref": "#/$defs/PlayerGroupInfo"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "group"
+  ],
+  "title": "UpdatePlayerGroupResponse",
+  "type": "object"
+}
+```
+
+## UpdatePlayerModerationRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor User Id"
+    },
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "event_id": {
+      "minimum": 1,
+      "title": "Event Id",
+      "type": "integer"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "resolution_note": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolution Note"
+    },
+    "status": {
+      "enum": [
+        "active",
+        "disputed",
+        "voided"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "player_id",
+    "event_id"
+  ],
+  "title": "UpdatePlayerModerationRequest",
+  "type": "object"
+}
+```
+
+## UpdatePlayerModerationResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for updating a moderation event's resolution status.",
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/PlayerModerationEventInfo"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event"
+  ],
+  "title": "UpdatePlayerModerationResponse",
   "type": "object"
 }
 ```

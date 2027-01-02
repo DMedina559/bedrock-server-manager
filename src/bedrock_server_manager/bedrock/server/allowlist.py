@@ -64,6 +64,39 @@ class ServerAllowlist:
             )
         return allowlist_entries
 
+    async def sync_player_rename(self, xuid: str, new_name: str) -> bool:
+        """Update matching XUID entry in ``allowlist.json`` to ``new_name``.
+
+        Returns ``True`` if an entry was modified and persisted.
+        """
+        clean_xuid = xuid.strip()
+        clean_name = new_name.strip()
+        if not clean_xuid or not clean_name:
+            return False
+        if not await aiofiles.ospath.isfile(self.server.paths.allowlist_json_path):
+            return False
+        async with self.server.get_file_lock(self.server.paths.allowlist_json_path):
+            entries = await self.get_allowlist()
+            changed = False
+            for entry in entries:
+                if (
+                    isinstance(entry, dict)
+                    and str(entry.get("xuid") or "").strip() == clean_xuid
+                    and entry.get("name") != clean_name
+                ):
+                    entry["name"] = clean_name
+                    changed = True
+            if not changed:
+                return False
+            await save_json(entries, self.server.paths.allowlist_json_path)
+            self.logger.info(
+                "Server '%s': Synced allowlist gamertag for XUID %s to '%s'.",
+                self.server.server_name,
+                clean_xuid,
+                clean_name,
+            )
+            return True
+
     async def add_to_allowlist_batch(
         self, players_to_add: List[Dict[str, Any]]
     ) -> Tuple[List[str], List[str]]:

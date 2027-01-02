@@ -20,10 +20,18 @@ from ..models.player import (
     AddPlayersManuallyResponse,
     AddPlayerWarningRequest,
     AddPlayerWarningResponse,
+    ApplyPlayerGroupRequest,
+    ApplyPlayerGroupResponse,
+    CreatePlayerGroupRequest,
+    CreatePlayerGroupResponse,
     DeletePlayerCustomValueRequest,
     DeletePlayerCustomValueResponse,
+    DeletePlayerGroupRequest,
+    DeletePlayerGroupResponse,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    GetPlayerAccessRequest,
+    GetPlayerAccessResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
@@ -37,17 +45,30 @@ from ..models.player import (
     KnownPlayerInfo,
     LinkPlayerUserRequest,
     LinkPlayerUserResponse,
+    ListPlayerGroupsRequest,
+    ListPlayerGroupsResponse,
     MessagePlayersRequest,
     MessagePlayersResponse,
+    PlayerGroupApplyServerResult,
+    PlayerGroupInfo,
     PlayerModerationEventInfo,
+    PlayerServerAccessInfo,
     RemovePlayersRequest,
     RemovePlayersResponse,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
     SetPlayerCustomValueRequest,
     SetPlayerCustomValueResponse,
+    SetPlayerGroupMembersRequest,
+    SetPlayerGroupMembersResponse,
     TransferPlayersRequest,
     TransferPlayersResponse,
+    UpdatePlayerAccessRequest,
+    UpdatePlayerAccessResponse,
+    UpdatePlayerGroupRequest,
+    UpdatePlayerGroupResponse,
+    UpdatePlayerModerationRequest,
+    UpdatePlayerModerationResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
@@ -82,6 +103,8 @@ def _enrich_player(
     record: dict[str, Any],
     by_xuid: dict[str, list[str]],
     by_name: dict[str, list[str]],
+    groups_by_player_id: dict[int, list[dict[str, Any]]] | None = None,
+    warning_counts_by_player_id: dict[int, int] | None = None,
 ) -> KnownPlayerInfo:
     xuid = record.get("xuid")
     name = str(record.get("name") or "")
@@ -90,12 +113,25 @@ def _enrich_player(
     last_server = record.get("last_server") or (
         unique_servers[0] if unique_servers else None
     )
+    pid = record.get("id")
+    groups = (
+        groups_by_player_id.get(int(pid), [])
+        if groups_by_player_id is not None and pid is not None
+        else []
+    )
+    active_warnings = (
+        warning_counts_by_player_id.get(int(pid), 0)
+        if warning_counts_by_player_id is not None and pid is not None
+        else 0
+    )
     return KnownPlayerInfo.model_validate(
         {
             **record,
             "is_online": bool(unique_servers),
             "online_servers": unique_servers,
             "last_server": last_server,
+            "groups": groups,
+            "active_warnings": active_warnings,
         }
     )
 
@@ -272,9 +308,11 @@ async def get_player(
         raise BSMError("Storage is not initialized.")
     record = await storage.get_player_by_id(request.player_id)
     by_xuid, by_name = _build_online_servers_index(app_context)
+    groups_map = await storage.get_groups_by_player_ids([request.player_id])
+    warnings_map = await storage.get_active_warning_counts([request.player_id])
     return GetPlayerResponse(
         status="success",
-        player=_enrich_player(record, by_xuid, by_name),
+        player=_enrich_player(record, by_xuid, by_name, groups_map, warnings_map),
     )
 
 
@@ -301,7 +339,12 @@ async def get_all_known_players(
         raise BSMError("Storage is not initialized.")
     raw_players = list(await storage.get_all_players())
     by_xuid, by_name = _build_online_servers_index(app_context)
-    players = [_enrich_player(record, by_xuid, by_name) for record in raw_players]
+    groups_map = await storage.get_groups_by_player_ids()
+    warnings_map = await storage.get_active_warning_counts()
+    players = [
+        _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
+        for record in raw_players
+    ]
     return GetAllKnownPlayersResponse(status="success", players=players)
 
 
@@ -442,6 +485,124 @@ async def add_player_warning(
         status="success",
         message=f"Recorded warning for player '{player['name']}'.",
         event=PlayerModerationEventInfo.model_validate(recorded),
+    )
+
+
+@api_method("update_player_moderation_event", required_scope=PluginScope.BANS_MANAGE)
+@trigger_event(
+    before="before_player_moderation_update",
+    after="after_player_moderation_update",
+    identity_keys=("player_id", "event_id"),
+)
+async def update_player_moderation_event(
+    request: UpdatePlayerModerationRequest, *, app_context: AppContext
+) -> UpdatePlayerModerationResponse:
+    """Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    updated = await storage.update_player_moderation_status(
+        request.player_id,
+        request.event_id,
+        status=request.status,
+        resolution_note=request.resolution_note,
+        resolved_by=request.actor_username,
+        resolved_by_user_id=request.actor_user_id,
+    )
+    events = getattr(app_context, "_events", None)
+
+    # Voiding a ban event also lifts the active global or per-server ban so the
+    # player is no longer banned while preserving the voided event & timeline.
+    if (
+        str(updated.get("action") or "") == "ban"
+        and str(updated.get("status") or "") == "voided"
+        and updated.get("xuid")
+    ):
+        ban_xuid = str(updated["xuid"])
+        ban_server = updated.get("server_name")
+        removed_details: list[dict[str, str | None]] = []
+        try:
+            if ban_server is None:
+                await app_context.server_service.remove_global_bans(
+                    xuids=[ban_xuid],
+                    removed_details_out=removed_details,
+                )
+            else:
+                await app_context.server_service.remove_server_bans(
+                    server_name=str(ban_server),
+                    xuids=[ban_xuid],
+                    removed_details_out=removed_details,
+                )
+            scheduler = getattr(app_context, "_scheduler", None)
+            if scheduler is not None:
+                for item in removed_details:
+                    sid = item.get("unban_schedule_id")
+                    if sid:
+                        try:
+                            await scheduler.delete(str(sid))
+                        except Exception as sched_err:
+                            logger.debug(
+                                "Ignoring schedule cleanup error for '%s': %s",
+                                sid,
+                                sched_err,
+                            )
+            if removed_details and events is not None and events.accepting:
+                for item in removed_details:
+                    try:
+                        await events.emit(
+                            "after_player_unbanned",
+                            {
+                                "action": "unban",
+                                "player_name": str(
+                                    item.get("player_name")
+                                    or updated.get("player_name")
+                                    or ban_xuid
+                                ),
+                                "xuid": ban_xuid,
+                                "player_id": updated.get("player_id"),
+                                "server_name": ban_server,
+                                "is_global": ban_server is None,
+                                "reason": updated.get("resolution_note")
+                                or f"Ban event #{updated['id']} voided",
+                                "expires_at": None,
+                                "actor_username": updated.get("resolved_by"),
+                            },
+                        )
+                    except Exception as emit_err:
+                        logger.warning(
+                            "Failed to emit 'after_player_unbanned' on ban void: %s",
+                            emit_err,
+                        )
+        except Exception as lift_err:
+            logger.warning(
+                "Failed to lift active ban while voiding moderation event #%s: %s",
+                updated["id"],
+                lift_err,
+            )
+
+    if events is not None and events.accepting:
+        try:
+            await events.emit(
+                "after_player_moderation_updated",
+                {
+                    "event_id": int(updated["id"]),
+                    "player_id": updated.get("player_id"),
+                    "player_name": str(updated.get("player_name") or ""),
+                    "xuid": updated.get("xuid"),
+                    "action": str(updated.get("action") or "warn"),
+                    "status": str(updated.get("status") or request.status),
+                    "resolution_note": updated.get("resolution_note"),
+                    "resolved_by": updated.get("resolved_by"),
+                },
+            )
+        except Exception as error:
+            logger.warning(
+                "Failed to emit 'after_player_moderation_updated' event: %s", error
+            )
+    return UpdatePlayerModerationResponse(
+        status="success",
+        message=f"Updated moderation event #{updated['id']} status to '{updated['status']}'.",
+        event=PlayerModerationEventInfo.model_validate(updated),
     )
 
 
@@ -659,4 +820,649 @@ async def transfer_players(
             "skipped": [],
             "failed": failed,
         }
+    )
+
+
+async def _emit_group_event(
+    app_context: AppContext,
+    *,
+    action: str,
+    group_id: int,
+    group_name: str,
+    member_ids: list[int],
+) -> None:
+    events = getattr(app_context, "_events", None)
+    if events is not None and events.accepting:
+        try:
+            await events.emit(
+                "after_player_group_changed",
+                {
+                    "action": action,
+                    "group_id": group_id,
+                    "group_name": group_name,
+                    "member_ids": member_ids,
+                },
+            )
+        except Exception as error:
+            logger.warning("Failed to emit 'after_player_group_changed': %s", error)
+
+
+@api_method("list_player_groups", required_scope=PluginScope.PLAYERS_READ)
+async def list_player_groups(
+    request: ListPlayerGroupsRequest, *, app_context: AppContext
+) -> ListPlayerGroupsResponse:
+    """Return all managed player groups with member IDs."""
+    del request
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    rows = await storage.list_player_groups()
+    return ListPlayerGroupsResponse(
+        status="success",
+        groups=[PlayerGroupInfo.model_validate(row) for row in rows],
+    )
+
+
+@api_method("create_player_group", required_scope=PluginScope.PLAYERS_MANAGE)
+async def create_player_group(
+    request: CreatePlayerGroupRequest, *, app_context: AppContext
+) -> CreatePlayerGroupResponse:
+    """Create a managed player group with optional initial members."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    created = await storage.create_player_group(
+        name=request.name,
+        color=request.color,
+        description=request.description,
+        player_ids=list(request.player_ids),
+    )
+    info = PlayerGroupInfo.model_validate(created)
+    await _emit_group_event(
+        app_context,
+        action="created",
+        group_id=info.id,
+        group_name=info.name,
+        member_ids=list(info.member_ids),
+    )
+    return CreatePlayerGroupResponse(
+        status="success",
+        message=f"Created player group '{info.name}'.",
+        group=info,
+    )
+
+
+@api_method("update_player_group", required_scope=PluginScope.PLAYERS_MANAGE)
+async def update_player_group(
+    request: UpdatePlayerGroupRequest, *, app_context: AppContext
+) -> UpdatePlayerGroupResponse:
+    """Update a managed player group's name, color, or description."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    updated = await storage.update_player_group(
+        request.group_id,
+        name=(
+            request.name
+            if "name" in request.model_fields_set and request.name is not None
+            else UNSET
+        ),
+        color=request.color if "color" in request.model_fields_set else UNSET,
+        description=(
+            request.description if "description" in request.model_fields_set else UNSET
+        ),
+    )
+    info = PlayerGroupInfo.model_validate(updated)
+    await _emit_group_event(
+        app_context,
+        action="updated",
+        group_id=info.id,
+        group_name=info.name,
+        member_ids=list(info.member_ids),
+    )
+    return UpdatePlayerGroupResponse(
+        status="success",
+        message=f"Updated player group '{info.name}'.",
+        group=info,
+    )
+
+
+@api_method("delete_player_group", required_scope=PluginScope.PLAYERS_MANAGE)
+async def delete_player_group(
+    request: DeletePlayerGroupRequest, *, app_context: AppContext
+) -> DeletePlayerGroupResponse:
+    """Delete a managed player group by ID."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    deleted = await storage.delete_player_group(request.group_id)
+    await _emit_group_event(
+        app_context,
+        action="deleted",
+        group_id=int(deleted["id"]),
+        group_name=str(deleted["name"]),
+        member_ids=list(deleted.get("member_ids", [])),
+    )
+    return DeletePlayerGroupResponse(
+        status="success",
+        message=f"Deleted player group '{deleted['name']}'.",
+        group_id=request.group_id,
+    )
+
+
+@api_method("set_player_group_members", required_scope=PluginScope.PLAYERS_MANAGE)
+async def set_player_group_members(
+    request: SetPlayerGroupMembersRequest, *, app_context: AppContext
+) -> SetPlayerGroupMembersResponse:
+    """Replace, add, or remove members on a managed player group."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    updated = await storage.set_player_group_members(
+        request.group_id,
+        player_ids=request.player_ids,
+        add_player_ids=request.add_player_ids,
+        remove_player_ids=request.remove_player_ids,
+    )
+    info = PlayerGroupInfo.model_validate(updated)
+    await _emit_group_event(
+        app_context,
+        action="members_changed",
+        group_id=info.id,
+        group_name=info.name,
+        member_ids=list(info.member_ids),
+    )
+    return SetPlayerGroupMembersResponse(
+        status="success",
+        message=f"Updated membership for player group '{info.name}' ({info.member_count} member(s)).",
+        group=info,
+    )
+
+
+@api_method("apply_player_group", required_scope=PluginScope.PLAYERS_MANAGE)
+async def apply_player_group(
+    request: ApplyPlayerGroupRequest, *, app_context: AppContext
+) -> ApplyPlayerGroupResponse:
+    """Bulk-apply a player group's members to allowlists, permissions, or bans across servers."""
+    from ..models.allowlist import (
+        AddToAllowlistRequest,
+        AllowlistPlayerPayload,
+        RemoveFromAllowlistRequest,
+    )
+    from ..models.ban import (
+        AddServerBanRequest,
+        BanPlayerPayload,
+        RemoveServerBanRequest,
+    )
+    from ..models.permissions import (
+        PlayerPermissionPayload,
+        RemovePermissionsRequest,
+        SetPermissionsRequest,
+    )
+    from . import allowlist as allowlist_api
+    from . import ban as ban_api
+    from . import permissions as permissions_api
+
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    group_dict, members = await storage.get_player_group_members_records(
+        request.group_id
+    )
+    results: list[PlayerGroupApplyServerResult] = []
+    for srv_name in request.servers:
+        if not members:
+            results.append(
+                PlayerGroupApplyServerResult(
+                    server_name=srv_name, status="skipped", applied=[], skipped=[]
+                )
+            )
+            continue
+        try:
+            if request.action == "allowlist_add":
+                res = await allowlist_api.add_to_allowlist(
+                    AddToAllowlistRequest(
+                        server_name=srv_name,
+                        players=[
+                            AllowlistPlayerPayload(
+                                name=m["name"],
+                                xuid=m.get("xuid"),
+                                ignoresPlayerLimit=request.ignores_player_limit,
+                            )
+                            for m in members
+                            if m.get("name")
+                        ],
+                    ),
+                    app_context=app_context,
+                )
+                results.append(
+                    PlayerGroupApplyServerResult(
+                        server_name=srv_name,
+                        status="success",
+                        applied=list(res.applied),
+                        skipped=list(res.skipped),
+                    )
+                )
+            elif request.action == "allowlist_remove":
+                res_rm = await allowlist_api.remove_from_allowlist(
+                    RemoveFromAllowlistRequest(
+                        server_name=srv_name,
+                        players=[m["name"] for m in members if m.get("name")],
+                    ),
+                    app_context=app_context,
+                )
+                results.append(
+                    PlayerGroupApplyServerResult(
+                        server_name=srv_name,
+                        status="success",
+                        applied=list(res_rm.applied),
+                        skipped=list(res_rm.skipped),
+                    )
+                )
+            elif request.action == "permissions_set":
+                verified = [m for m in members if m.get("xuid")]
+                skipped_names = [m["name"] for m in members if not m.get("xuid")]
+                if not verified:
+                    results.append(
+                        PlayerGroupApplyServerResult(
+                            server_name=srv_name,
+                            status="skipped",
+                            applied=[],
+                            skipped=skipped_names,
+                        )
+                    )
+                    continue
+                assert request.permission is not None
+                res_perm = await permissions_api.set_permissions(
+                    SetPermissionsRequest(
+                        server_name=srv_name,
+                        players=[
+                            PlayerPermissionPayload(
+                                xuid=m["xuid"],
+                                name=m["name"],
+                                permission=request.permission,
+                            )
+                            for m in verified
+                        ],
+                    ),
+                    app_context=app_context,
+                )
+                results.append(
+                    PlayerGroupApplyServerResult(
+                        server_name=srv_name,
+                        status="partial" if skipped_names else "success",
+                        applied=list(res_perm.applied),
+                        skipped=list(res_perm.skipped) + skipped_names,
+                    )
+                )
+            elif request.action == "permissions_remove":
+                verified_xuids = [m["xuid"] for m in members if m.get("xuid")]
+                skipped_names = [m["name"] for m in members if not m.get("xuid")]
+                if not verified_xuids:
+                    results.append(
+                        PlayerGroupApplyServerResult(
+                            server_name=srv_name,
+                            status="skipped",
+                            applied=[],
+                            skipped=skipped_names,
+                        )
+                    )
+                    continue
+                res_pr = await permissions_api.remove_permissions(
+                    RemovePermissionsRequest(
+                        server_name=srv_name, players=verified_xuids
+                    ),
+                    app_context=app_context,
+                )
+                results.append(
+                    PlayerGroupApplyServerResult(
+                        server_name=srv_name,
+                        status="partial" if skipped_names else "success",
+                        applied=list(res_pr.applied),
+                        skipped=list(res_pr.skipped) + skipped_names,
+                    )
+                )
+            elif request.action == "ban_add":
+                verified = [m for m in members if m.get("xuid")]
+                skipped_names = [m["name"] for m in members if not m.get("xuid")]
+                if not verified:
+                    results.append(
+                        PlayerGroupApplyServerResult(
+                            server_name=srv_name,
+                            status="skipped",
+                            applied=[],
+                            skipped=skipped_names,
+                        )
+                    )
+                    continue
+                res_ban = await ban_api.add_server_ban(
+                    AddServerBanRequest(
+                        server_name=srv_name,
+                        players=[
+                            BanPlayerPayload(
+                                xuid=m["xuid"],
+                                name=m["name"],
+                                reason=request.reason,
+                                duration_seconds=request.duration_seconds,
+                                expires_at=request.expires_at,
+                            )
+                            for m in verified
+                        ],
+                        actor_user_id=request.actor_user_id,
+                        actor_username=request.actor_username,
+                    ),
+                    app_context=app_context,
+                )
+                results.append(
+                    PlayerGroupApplyServerResult(
+                        server_name=srv_name,
+                        status="partial" if skipped_names else "success",
+                        applied=list(res_ban.applied),
+                        skipped=list(res_ban.skipped) + skipped_names,
+                    )
+                )
+            elif request.action == "ban_remove":
+                verified_xuids = [m["xuid"] for m in members if m.get("xuid")]
+                skipped_names = [m["name"] for m in members if not m.get("xuid")]
+                if not verified_xuids:
+                    results.append(
+                        PlayerGroupApplyServerResult(
+                            server_name=srv_name,
+                            status="skipped",
+                            applied=[],
+                            skipped=skipped_names,
+                        )
+                    )
+                    continue
+                res_unban = await ban_api.remove_server_ban(
+                    RemoveServerBanRequest(
+                        server_name=srv_name,
+                        players=verified_xuids,
+                        reason=request.reason,
+                        actor_user_id=request.actor_user_id,
+                        actor_username=request.actor_username,
+                    ),
+                    app_context=app_context,
+                )
+                results.append(
+                    PlayerGroupApplyServerResult(
+                        server_name=srv_name,
+                        status="partial" if skipped_names else "success",
+                        applied=list(res_unban.applied),
+                        skipped=list(res_unban.skipped) + skipped_names,
+                    )
+                )
+        except Exception as error:
+            results.append(
+                PlayerGroupApplyServerResult(
+                    server_name=srv_name,
+                    status="error",
+                    applied=[],
+                    skipped=[],
+                    error=str(error),
+                )
+            )
+
+    await _emit_group_event(
+        app_context,
+        action="applied",
+        group_id=int(group_dict["id"]),
+        group_name=str(group_dict["name"]),
+        member_ids=list(group_dict.get("member_ids", [])),
+    )
+    return ApplyPlayerGroupResponse(
+        status="success",
+        message=f"Applied group '{group_dict['name']}' ({request.action}) across {len(results)} server(s).",
+        group_id=request.group_id,
+        action=request.action,
+        results=results,
+    )
+
+
+async def _collect_player_access_matrix(
+    app_context: AppContext, player: dict[str, Any]
+) -> tuple[Any, list[PlayerServerAccessInfo]]:
+    from ..models.ban import BanInfo
+
+    name_lower = str(player.get("name") or "").strip().lower()
+    xuid = str(player["xuid"]).strip() if player.get("xuid") else None
+
+    global_ban: BanInfo | None = None
+    if xuid:
+        global_bans = await app_context.server_service.get_global_bans(
+            include_expired=False
+        )
+        for gb in global_bans:
+            if gb.xuid == xuid:
+                global_ban = BanInfo.model_validate(gb.model_dump())
+                break
+
+    state = getattr(app_context, "_state", None)
+    server_names = sorted(state.servers.servers.keys()) if state is not None else []
+    server_rows: list[PlayerServerAccessInfo] = []
+
+    for srv_name in server_names:
+        allowlisted = False
+        ignores_limit = False
+        permission_level: str | None = None
+        banned = False
+        ban_reason: str | None = None
+        ban_expires_at: str | None = None
+        ban_schedule_id: str | None = None
+
+        try:
+            srv = app_context.prepare_server(srv_name)
+            try:
+                allowlist = await srv.allowlist.get_allowlist()
+                for entry in allowlist:
+                    if not isinstance(entry, dict):
+                        continue
+                    e_xuid = str(entry.get("xuid") or "").strip()
+                    e_name = str(entry.get("name") or "").strip().lower()
+                    if (xuid and e_xuid == xuid) or (
+                        name_lower and e_name == name_lower
+                    ):
+                        allowlisted = True
+                        ignores_limit = bool(entry.get("ignoresPlayerLimit", False))
+                        break
+            except Exception:
+                pass
+
+            if xuid:
+                try:
+                    perms = await srv.permissions.get_formatted_permissions({})
+                    for entry in perms:
+                        if str(entry.get("xuid") or "").strip() == xuid:
+                            permission_level = str(entry.get("permission_level") or "")
+                            break
+                except Exception:
+                    pass
+
+                try:
+                    bans = await app_context.server_service.get_server_bans(
+                        server_name=srv_name,
+                        include_global=False,
+                        include_expired=False,
+                    )
+                    for b in bans:
+                        if b.xuid == xuid:
+                            banned = True
+                            ban_reason = b.reason
+                            ban_expires_at = b.expires_at
+                            ban_schedule_id = b.unban_schedule_id
+                            break
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        server_rows.append(
+            PlayerServerAccessInfo(
+                server_name=srv_name,
+                allowlisted=allowlisted,
+                ignores_player_limit=ignores_limit,
+                permission_level=permission_level or None,
+                banned=banned,
+                ban_reason=ban_reason,
+                ban_expires_at=ban_expires_at,
+                ban_unban_schedule_id=ban_schedule_id,
+            )
+        )
+
+    return global_ban, server_rows
+
+
+@api_method("get_player_access", required_scope=PluginScope.PLAYERS_READ)
+async def get_player_access(
+    request: GetPlayerAccessRequest, *, app_context: AppContext
+) -> GetPlayerAccessResponse:
+    """Return a player's allowlist, permission, and ban status across all servers."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    player = await storage.get_player_by_id(request.player_id)
+    global_ban, server_rows = await _collect_player_access_matrix(app_context, player)
+    return GetPlayerAccessResponse(
+        status="success",
+        player_id=int(player["id"]),
+        name=str(player["name"]),
+        xuid=player.get("xuid"),
+        global_ban=global_ban,
+        servers=server_rows,
+    )
+
+
+@api_method("update_player_access", required_scope=PluginScope.PLAYERS_MANAGE)
+async def update_player_access(
+    request: UpdatePlayerAccessRequest, *, app_context: AppContext
+) -> UpdatePlayerAccessResponse:
+    """Update a player's allowlist, permission level, or ban status across multiple servers."""
+    from ..models.allowlist import (
+        AddToAllowlistRequest,
+        AllowlistPlayerPayload,
+        RemoveFromAllowlistRequest,
+    )
+    from ..models.ban import (
+        AddServerBanRequest,
+        BanPlayerPayload,
+        RemoveServerBanRequest,
+    )
+    from ..models.permissions import (
+        PlayerPermissionPayload,
+        RemovePermissionsRequest,
+        SetPermissionsRequest,
+    )
+    from . import allowlist as allowlist_api
+    from . import ban as ban_api
+    from . import permissions as permissions_api
+
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    player = await storage.get_player_by_id(request.player_id)
+    player_name = str(player["name"])
+    player_xuid = str(player["xuid"]).strip() if player.get("xuid") else None
+
+    updated_servers: list[str] = []
+    errors: dict[str, str] = {}
+
+    for item in request.servers:
+        srv_name = item.server_name
+        try:
+            if item.allowlisted is True:
+                await allowlist_api.add_to_allowlist(
+                    AddToAllowlistRequest(
+                        server_name=srv_name,
+                        players=[
+                            AllowlistPlayerPayload(
+                                name=player_name,
+                                xuid=player_xuid,
+                                ignoresPlayerLimit=bool(item.ignores_player_limit),
+                            )
+                        ],
+                    ),
+                    app_context=app_context,
+                )
+            elif item.allowlisted is False:
+                await allowlist_api.remove_from_allowlist(
+                    RemoveFromAllowlistRequest(
+                        server_name=srv_name, players=[player_name]
+                    ),
+                    app_context=app_context,
+                )
+
+            if item.permission_level is not None:
+                if not player_xuid:
+                    raise BSMError(
+                        "Verified XUID is required to modify server permissions."
+                    )
+                if item.permission_level == "none":
+                    await permissions_api.remove_permissions(
+                        RemovePermissionsRequest(
+                            server_name=srv_name, players=[player_xuid]
+                        ),
+                        app_context=app_context,
+                    )
+                else:
+                    await permissions_api.set_permissions(
+                        SetPermissionsRequest(
+                            server_name=srv_name,
+                            players=[
+                                PlayerPermissionPayload(
+                                    xuid=player_xuid,
+                                    name=player_name,
+                                    permission=item.permission_level,
+                                )
+                            ],
+                        ),
+                        app_context=app_context,
+                    )
+
+            if item.banned is True:
+                if not player_xuid:
+                    raise BSMError("Verified XUID is required to ban a player.")
+                await ban_api.add_server_ban(
+                    AddServerBanRequest(
+                        server_name=srv_name,
+                        players=[
+                            BanPlayerPayload(
+                                xuid=player_xuid,
+                                name=player_name,
+                                reason=item.ban_reason,
+                                duration_seconds=item.ban_duration_seconds,
+                                expires_at=item.ban_expires_at,
+                            )
+                        ],
+                        actor_user_id=request.actor_user_id,
+                        actor_username=request.actor_username,
+                    ),
+                    app_context=app_context,
+                )
+            elif item.banned is False:
+                if not player_xuid:
+                    raise BSMError("Verified XUID is required to unban a player.")
+                await ban_api.remove_server_ban(
+                    RemoveServerBanRequest(
+                        server_name=srv_name,
+                        players=[player_xuid],
+                        reason=item.ban_reason,
+                        actor_user_id=request.actor_user_id,
+                        actor_username=request.actor_username,
+                    ),
+                    app_context=app_context,
+                )
+
+            updated_servers.append(srv_name)
+        except Exception as error:
+            errors[srv_name] = str(error)
+
+    _, refreshed_rows = await _collect_player_access_matrix(app_context, player)
+    return UpdatePlayerAccessResponse(
+        status="success",
+        message=f"Updated access for '{player_name}' on {len(updated_servers)} server(s)"
+        + (f" ({len(errors)} failed)." if errors else "."),
+        player_id=int(player["id"]),
+        updated_servers=updated_servers,
+        errors=errors,
+        servers=refreshed_rows,
     )

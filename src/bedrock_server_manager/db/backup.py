@@ -25,6 +25,8 @@ MODELS_TO_MANAGE = [
     models.Player,
     models.PlayerSession,
     models.PlayerModerationEvent,
+    models.PlayerGroup,
+    models.PlayerGroupMember,
     models.AuditLog,
     models.DiagnosticHistoryRow,
     models.Schedule,

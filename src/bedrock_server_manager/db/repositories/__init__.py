@@ -7,6 +7,7 @@ from .ban import ServerBanRepository
 from .marketplace import MarketplaceRepository
 from .moderation import ModerationRepository
 from .player import PlayerRepository
+from .player_group import PlayerGroupRepository
 from .plugin import PluginRepository
 from .plugin_settings import PluginSettingsRepository
 from .server import ServerRepository
@@ -23,5 +24,6 @@ __all__ = [
     "UserRepository",
     "ServerBanRepository",
     "PlayerRepository",
+    "PlayerGroupRepository",
     "AuditLogRepository",
 ]

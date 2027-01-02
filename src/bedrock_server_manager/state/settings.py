@@ -57,6 +57,10 @@ class GeneralSettings(SettingsRecord):
         le=32,
         description="Concurrent worker threads for bulk file I/O (backups, restores, and archive extractions). 0 auto-selects based on CPU cores (up to 8); set to 1 for sequential I/O on HDDs.",
     )
+    auto_sync_allowlist_on_rename: bool = Field(
+        default=True,
+        description="Automatically update matching XUID entries in server allowlist.json files when a player's gamertag changes.",
+    )
 
     @field_validator("timezone")
     @classmethod

@@ -386,7 +386,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -420,6 +420,29 @@ async def some_function(self, request, result, **kwargs):
 ---
 
 
+## `after_player_group_changed`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `group_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_group_changed")
+async def some_function(self, action, group_id, group_name, member_ids, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `action` | `Literal['created', 'updated', 'deleted', 'members_changed', 'applied']` |
+| `group_id` | `int` |
+| `group_name` | `str` |
+| `member_ids` | `list[int]` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_player_kicked`
 **Description:** Application lifecycle notification.
 - **Cancellable:** No
@@ -434,7 +457,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -443,6 +466,84 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 | `reason` | `str | None` |
 | `expires_at` | `str | None` |
 | `actor_username` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_moderation_update`
+**Description:** Triggered after 'update_player_moderation_event'. Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `player_id, event_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_moderation_update")
+async def some_function(self, request, status, resolution_note, player_id, event_id, actor_user_id, actor_username, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `UpdatePlayerModerationRequest` |
+| `status` | `Literal['active', 'disputed', 'voided']` |
+| `resolution_note` | `str | None` |
+| `player_id` | `int` |
+| `event_id` | `int` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `result` | `UpdatePlayerModerationResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_moderation_updated`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `player_id, event_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_moderation_updated")
+async def some_function(self, event_id, player_id, player_name, xuid, action, status, resolution_note, resolved_by, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `event_id` | `int` |
+| `player_id` | `int | None` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
+| `status` | `Literal['active', 'disputed', 'voided']` |
+| `resolution_note` | `str | None` |
+| `resolved_by` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_renamed`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `xuid`
+
+### Listener Signature:
+```python
+@app_event("after_player_renamed")
+async def some_function(self, xuid, old_name, new_name, changed_at, synced_servers, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `xuid` | `str` |
+| `old_name` | `str` |
+| `new_name` | `str` |
+| `changed_at` | `str` |
+| `synced_servers` | `list[str]` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -462,7 +563,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -539,7 +640,7 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
-| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn', 'dispute', 'void', 'restore']` |
 | `player_name` | `str` |
 | `xuid` | `str | None` |
 | `player_id` | `int | None` |
@@ -1697,6 +1798,33 @@ async def some_function(self, request, event, **kwargs):
 | Key Name | Type |
 |----------|------|
 | `request` | `ScanAndUpdatePlayerDbRequest` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_player_moderation_update`
+**Description:** Triggered before 'update_player_moderation_event'. Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `player_id, event_id`
+
+### Listener Signature:
+```python
+@app_event("before_player_moderation_update")
+async def some_function(self, request, status, resolution_note, player_id, event_id, actor_user_id, actor_username, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `UpdatePlayerModerationRequest` |
+| `status` | `Literal['active', 'disputed', 'voided']` |
+| `resolution_note` | `str | None` |
+| `player_id` | `int` |
+| `event_id` | `int` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 

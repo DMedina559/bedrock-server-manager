@@ -68,6 +68,68 @@ result = await self.api.player.add_players_manually(request)
 ---
 
 
+## `player.apply_player_group`
+```python
+await self.api.player.apply_player_group(request: bedrock_server_manager.models.player.ApplyPlayerGroupRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Bulk-apply a player group's members to allowlists, permissions, or bans across servers.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `ApplyPlayerGroupResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import ApplyPlayerGroupRequest
+request = ApplyPlayerGroupRequest(servers=..., action=..., group_id=...)
+result = await self.api.player.apply_player_group(request)
+```
+- **Request schema:** [ApplyPlayerGroupRequest](models.md#applyplayergrouprequest)
+- **Response schema:** [ApplyPlayerGroupResponse](models.md#applyplayergroupresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.ApplyPlayerGroupRequest` | `REQUIRED` |
+
+---
+
+
+## `player.create_player_group`
+```python
+await self.api.player.create_player_group(request: bedrock_server_manager.models.player.CreatePlayerGroupRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Create a managed player group with optional initial members.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `CreatePlayerGroupResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import CreatePlayerGroupRequest
+request = CreatePlayerGroupRequest(name=...)
+result = await self.api.player.create_player_group(request)
+```
+- **Request schema:** [CreatePlayerGroupRequest](models.md#createplayergrouprequest)
+- **Response schema:** [CreatePlayerGroupResponse](models.md#createplayergroupresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.CreatePlayerGroupRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.delete_player_custom_value`
 ```python
 await self.api.player.delete_player_custom_value(request: bedrock_server_manager.models.player.DeletePlayerCustomValueRequest)
@@ -95,6 +157,37 @@ result = await self.api.player.delete_player_custom_value(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.DeletePlayerCustomValueRequest` | `REQUIRED` |
+
+---
+
+
+## `player.delete_player_group`
+```python
+await self.api.player.delete_player_group(request: bedrock_server_manager.models.player.DeletePlayerGroupRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Delete a managed player group by ID.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `DeletePlayerGroupResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import DeletePlayerGroupRequest
+request = DeletePlayerGroupRequest(group_id=...)
+result = await self.api.player.delete_player_group(request)
+```
+- **Request schema:** [DeletePlayerGroupRequest](models.md#deleteplayergrouprequest)
+- **Response schema:** [DeletePlayerGroupResponse](models.md#deleteplayergroupresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.DeletePlayerGroupRequest` | `REQUIRED` |
 
 ---
 
@@ -157,6 +250,37 @@ result = await self.api.player.get_player(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.GetPlayerRequest` | `REQUIRED` |
+
+---
+
+
+## `player.get_player_access`
+```python
+await self.api.player.get_player_access(request: bedrock_server_manager.models.player.GetPlayerAccessRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return a player's allowlist, permission, and ban status across all servers.
+
+- **Required Permission:** `players:read`
+
+- **Returns:** `GetPlayerAccessResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetPlayerAccessRequest
+request = GetPlayerAccessRequest(player_id=...)
+result = await self.api.player.get_player_access(request)
+```
+- **Request schema:** [GetPlayerAccessRequest](models.md#getplayeraccessrequest)
+- **Response schema:** [GetPlayerAccessResponse](models.md#getplayeraccessresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.GetPlayerAccessRequest` | `REQUIRED` |
 
 ---
 
@@ -285,6 +409,37 @@ result = await self.api.player.kick_players(request)
 ---
 
 
+## `player.list_player_groups`
+```python
+await self.api.player.list_player_groups(request: bedrock_server_manager.models.player.ListPlayerGroupsRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return all managed player groups with member IDs.
+
+- **Required Permission:** `players:read`
+
+- **Returns:** `ListPlayerGroupsResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import ListPlayerGroupsRequest
+request = ListPlayerGroupsRequest()
+result = await self.api.player.list_player_groups(request)
+```
+- **Request schema:** [ListPlayerGroupsRequest](models.md#listplayergroupsrequest)
+- **Response schema:** [ListPlayerGroupsResponse](models.md#listplayergroupsresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.ListPlayerGroupsRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.message_players`
 ```python
 await self.api.player.message_players(request: bedrock_server_manager.models.player.MessagePlayersRequest)
@@ -409,6 +564,37 @@ result = await self.api.player.set_player_custom_value(request)
 ---
 
 
+## `player.set_player_group_members`
+```python
+await self.api.player.set_player_group_members(request: bedrock_server_manager.models.player.SetPlayerGroupMembersRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Replace, add, or remove members on a managed player group.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `SetPlayerGroupMembersResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import SetPlayerGroupMembersRequest
+request = SetPlayerGroupMembersRequest(group_id=...)
+result = await self.api.player.set_player_group_members(request)
+```
+- **Request schema:** [SetPlayerGroupMembersRequest](models.md#setplayergroupmembersrequest)
+- **Response schema:** [SetPlayerGroupMembersResponse](models.md#setplayergroupmembersresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.SetPlayerGroupMembersRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.transfer_players`
 ```python
 await self.api.player.transfer_players(request: bedrock_server_manager.models.player.TransferPlayersRequest)
@@ -467,3 +653,96 @@ result = await self.api.player.update_player(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.UpdatePlayerRequest` | `REQUIRED` |
+
+---
+
+
+## `player.update_player_access`
+```python
+await self.api.player.update_player_access(request: bedrock_server_manager.models.player.UpdatePlayerAccessRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Update a player's allowlist, permission level, or ban status across multiple servers.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `UpdatePlayerAccessResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import UpdatePlayerAccessRequest
+request = UpdatePlayerAccessRequest(servers=..., player_id=...)
+result = await self.api.player.update_player_access(request)
+```
+- **Request schema:** [UpdatePlayerAccessRequest](models.md#updateplayeraccessrequest)
+- **Response schema:** [UpdatePlayerAccessResponse](models.md#updateplayeraccessresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.UpdatePlayerAccessRequest` | `REQUIRED` |
+
+---
+
+
+## `player.update_player_group`
+```python
+await self.api.player.update_player_group(request: bedrock_server_manager.models.player.UpdatePlayerGroupRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Update a managed player group's name, color, or description.
+
+- **Required Permission:** `players:manage`
+
+- **Returns:** `UpdatePlayerGroupResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import UpdatePlayerGroupRequest
+request = UpdatePlayerGroupRequest(group_id=...)
+result = await self.api.player.update_player_group(request)
+```
+- **Request schema:** [UpdatePlayerGroupRequest](models.md#updateplayergrouprequest)
+- **Response schema:** [UpdatePlayerGroupResponse](models.md#updateplayergroupresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.UpdatePlayerGroupRequest` | `REQUIRED` |
+
+---
+
+
+## `player.update_player_moderation_event`
+```python
+await self.api.player.update_player_moderation_event(request: bedrock_server_manager.models.player.UpdatePlayerModerationRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event.
+
+- **Required Permission:** `bans:manage`
+
+- **Returns:** `UpdatePlayerModerationResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import UpdatePlayerModerationRequest
+request = UpdatePlayerModerationRequest(status=..., player_id=..., event_id=...)
+result = await self.api.player.update_player_moderation_event(request)
+```
+- **Request schema:** [UpdatePlayerModerationRequest](models.md#updateplayermoderationrequest)
+- **Response schema:** [UpdatePlayerModerationResponse](models.md#updateplayermoderationresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.UpdatePlayerModerationRequest` | `REQUIRED` |

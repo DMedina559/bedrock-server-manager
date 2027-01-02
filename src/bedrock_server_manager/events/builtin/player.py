@@ -80,7 +80,7 @@ for name in ("after_server_player_connected", "after_server_player_disconnected"
 class PlayerModerationEventPayload(EventModel):
     """Payload emitted for player moderation actions (ban, unban, kick, warn)."""
 
-    action: Literal["ban", "unban", "kick", "warn"]
+    action: Literal["ban", "unban", "kick", "warn", "dispute", "void", "restore"]
     player_name: str = Field(min_length=1)
     xuid: str | None = None
     player_id: int | None = None
@@ -105,3 +105,65 @@ for name in (
         ),
         PlayerModerationEventPayload,
     )
+
+
+class PlayerModerationUpdatedPayload(EventModel):
+    """Payload emitted when a moderation event status is changed (active/disputed/voided)."""
+
+    event_id: int
+    player_id: int | None = None
+    player_name: str = Field(min_length=1)
+    xuid: str | None = None
+    action: Literal["ban", "unban", "kick", "warn", "dispute", "void", "restore"]
+    status: Literal["active", "disputed", "voided"]
+    resolution_note: str | None = None
+    resolved_by: str | None = None
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_player_moderation_updated",
+        phase="after",
+        identity_keys=("player_id", "event_id"),
+    ),
+    PlayerModerationUpdatedPayload,
+)
+
+
+class PlayerGroupChangePayload(EventModel):
+    """Payload emitted when a player group is created, updated, deleted, or has members changed."""
+
+    action: Literal["created", "updated", "deleted", "members_changed", "applied"]
+    group_id: int
+    group_name: str
+    member_ids: list[int] = Field(default_factory=list)
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_player_group_changed",
+        phase="after",
+        identity_keys=("group_id",),
+    ),
+    PlayerGroupChangePayload,
+)
+
+
+class PlayerRenamedPayload(EventModel):
+    """Payload emitted when an observed gamertag rename is recorded for a known XUID."""
+
+    xuid: str = Field(min_length=1)
+    old_name: str = Field(min_length=1)
+    new_name: str = Field(min_length=1)
+    changed_at: str
+    synced_servers: list[str] = Field(default_factory=list)
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_player_renamed",
+        phase="after",
+        identity_keys=("xuid",),
+    ),
+    PlayerRenamedPayload,
+)
