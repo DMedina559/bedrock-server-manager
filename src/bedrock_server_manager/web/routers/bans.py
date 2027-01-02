@@ -32,12 +32,13 @@ from ..schemas import UserResponse
 from ..security.access_policy import Permission
 
 logger = logging.getLogger(__name__)
-router = APIRouter(tags=["Server Access"])
+router = APIRouter()
 
 
 @router.get(
     "/server/{server_name}/bans/get",
     operation_id="get_server_bans",
+    tags=["Server Access"],
     response_model=GetServerBansResponse,
 )
 async def get_server_bans(
@@ -61,6 +62,7 @@ async def get_server_bans(
 @router.post(
     "/server/{server_name}/bans/add",
     operation_id="add_server_ban",
+    tags=["Server Access"],
     response_model=AddServerBanResponse,
 )
 async def post_add_server_ban(
@@ -91,6 +93,7 @@ async def post_add_server_ban(
 @router.delete(
     "/server/{server_name}/bans/remove",
     operation_id="remove_server_ban",
+    tags=["Server Access"],
     response_model=RemoveServerBanResponse,
 )
 async def delete_remove_server_ban(
