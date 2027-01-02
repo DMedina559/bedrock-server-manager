@@ -56,36 +56,36 @@ def test_schedule_lease_helpers_and_storage_diagnostics() -> None:
 
 
 async def test_database_respects_injected_removed_revisions_and_sentinel(
-    tmp_path,
+    ephemeral_db_target,
 ) -> None:
     import pytest
     from sqlalchemy import text
 
     from bedrock_server_manager.error import ConfigurationError
 
-    db_path = tmp_path / "custom.db"
-    db = Database(
-        f"sqlite:///{db_path}",
-        migration_config=MigrationConfig(
-            removed_revisions=frozenset({"legacy_rev_1"}),
-            sentinel_table="custom_items",
-        ),
-    )
-    db.initialize()
-    try:
-        assert db.engine is not None
-        async with db.engine.begin() as conn:
-            await conn.execute(
-                text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
-            )
-            await conn.execute(
-                text(
-                    "INSERT INTO alembic_version (version_num) VALUES ('legacy_rev_1')"
+    with ephemeral_db_target("bsm_iso") as target:
+        db = Database(
+            target.async_url,
+            migration_config=MigrationConfig(
+                removed_revisions=frozenset({"legacy_rev_1"}),
+                sentinel_table="custom_items",
+            ),
+        )
+        db.initialize()
+        try:
+            assert db.engine is not None
+            async with db.engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
+                    )
                 )
-            )
-        with pytest.raises(ConfigurationError, match="legacy_rev_1"):
-            await db._ensure_tables_created()
-    finally:
-        if db.engine is not None:
-            await db.engine.dispose()
-        db.close()
+                await conn.execute(
+                    text(
+                        "INSERT INTO alembic_version (version_num) VALUES ('legacy_rev_1')"
+                    )
+                )
+            with pytest.raises(ConfigurationError, match="legacy_rev_1"):
+                await db._ensure_tables_created()
+        finally:
+            await db.shutdown()

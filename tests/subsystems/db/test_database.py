@@ -60,34 +60,35 @@ async def test_real_migrations_are_idempotent_and_persist_on_reopen(tmp_path):
 
 
 async def test_unreadable_migration_head_does_not_mark_schema_ready(
-    tmp_path, monkeypatch
+    ephemeral_db_target, monkeypatch
 ):
     import pytest
     from alembic.script import ScriptDirectory
 
     from bedrock_server_manager.error import ConfigurationError
 
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'head.db'}")
-    database.initialize()
-    try:
-        async with database.session_manager():
-            pass
-        database._tables_created = False
+    with ephemeral_db_target("bsm_head") as target:
+        database = Database(target.async_url)
+        database.initialize()
+        try:
+            async with database.session_manager():
+                pass
+            database._tables_created = False
 
-        def missing(*args, **kwargs):
-            raise FileNotFoundError("migration resources missing")
+            def missing(*args, **kwargs):
+                raise FileNotFoundError("migration resources missing")
 
-        with monkeypatch.context() as fault:
-            fault.setattr(ScriptDirectory, "from_config", missing)
-            with pytest.raises(ConfigurationError):
-                async with database.session_manager():
-                    pass
-            assert not database._tables_created
-        async with database.session_manager():
-            pass
-        assert database._tables_created
-    finally:
-        await database.shutdown()
+            with monkeypatch.context() as fault:
+                fault.setattr(ScriptDirectory, "from_config", missing)
+                with pytest.raises(ConfigurationError):
+                    async with database.session_manager():
+                        pass
+                assert not database._tables_created
+            async with database.session_manager():
+                pass
+            assert database._tables_created
+        finally:
+            await database.shutdown()
 
 
 def test_migration_urls_select_declared_sync_drivers():
@@ -379,8 +380,9 @@ def test_baseline_4_0_to_head_and_base_round_trip(tmp_path):
         engine.dispose()
 
 
-def test_h94d823f5ab1_preserves_existing_marketplace_sources(tmp_path):
+def test_h94d823f5ab1_preserves_existing_marketplace_sources(ephemeral_db_target):
     """An existing source table gains the nullable marker without losing records."""
+    from datetime import datetime, timezone
     from pathlib import Path
 
     from alembic import command
@@ -390,166 +392,249 @@ def test_h94d823f5ab1_preserves_existing_marketplace_sources(tmp_path):
     import bedrock_server_manager.db.database as database_module
     from bedrock_server_manager.db.models import Base
 
-    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
-    config.set_main_option("skip_logging_config", "true")
-    engine = create_engine(f"sqlite:///{tmp_path / 'marketplace-upgrade.db'}")
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "g83c712e49a0")
+    with ephemeral_db_target("bsm_mp_upg") as target:
+        config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+        config.set_main_option("skip_logging_config", "true")
+        config.set_main_option("sqlalchemy.url", target.sync_url.replace("%", "%%"))
+        engine = create_engine(target.sync_url)
+        try:
+            with engine.begin() as connection:
+                config.attributes["connection"] = connection
+                command.upgrade(config, "g83c712e49a0")
 
-            Base.metadata.tables["marketplace_sources"].create(connection)
-            connection.execute(
-                text("ALTER TABLE marketplace_sources DROP COLUMN credential_revision")
-            )
-            connection.execute(text("""
-                INSERT INTO marketplace_sources
-                    (id, name, source_type, mode, location, enabled, allow_insecure,
-                     has_credentials, created_at, updated_at)
-                VALUES ('existing', 'Existing', 'github', 'catalog', 'example/repo',
-                        1, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            """))
-
-            command.upgrade(config, "head")
-            record = connection.execute(text("""
-                SELECT name, has_credentials, credential_revision
-                FROM marketplace_sources WHERE id = 'existing'
-            """)).one()
-            assert tuple(record) == ("Existing", 1, None)
-            assert (
+                Base.metadata.tables["marketplace_sources"].create(connection)
                 connection.execute(
-                    text("SELECT version_num FROM alembic_version")
-                ).scalar_one()
-                == "h94d823f5ab1"
-            )
-    finally:
-        engine.dispose()
+                    text(
+                        "ALTER TABLE marketplace_sources DROP COLUMN credential_revision"
+                    )
+                )
+                mp_tbl = sa.table(
+                    "marketplace_sources",
+                    sa.column("id", sa.String(36)),
+                    sa.column("name", sa.String(120)),
+                    sa.column("source_type", sa.String(32)),
+                    sa.column("mode", sa.String(32)),
+                    sa.column("location", sa.String(1024)),
+                    sa.column("enabled", sa.Boolean()),
+                    sa.column("allow_insecure", sa.Boolean()),
+                    sa.column("has_credentials", sa.Boolean()),
+                    sa.column("created_at", sa.DateTime(timezone=True)),
+                    sa.column("updated_at", sa.DateTime(timezone=True)),
+                )
+                now = datetime.now(timezone.utc)
+                connection.execute(
+                    mp_tbl.insert().values(
+                        id="existing",
+                        name="Existing",
+                        source_type="github",
+                        mode="catalog",
+                        location="example/repo",
+                        enabled=True,
+                        allow_insecure=False,
+                        has_credentials=True,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+
+                command.upgrade(config, "head")
+                record = connection.execute(text("""
+                    SELECT name, has_credentials, credential_revision
+                    FROM marketplace_sources WHERE id = 'existing'
+                """)).one()
+                assert (record[0], bool(record[1]), record[2]) == (
+                    "Existing",
+                    True,
+                    None,
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT version_num FROM alembic_version")
+                    ).scalar_one()
+                    == "h94d823f5ab1"
+                )
+        finally:
+            engine.dispose()
 
 
-def test_h94d823f5ab1_reconciles_4_1_passkey_drift_and_duplicate_bans(tmp_path):
+def test_h94d823f5ab1_reconciles_4_1_passkey_drift_and_duplicate_bans(
+    ephemeral_db_target,
+):
     """Existing 4.1.x DBs with credential_id(1400), duplicate UQ, and duplicate bans upgrade cleanly."""
     from pathlib import Path
 
+    import pytest
     from alembic import command
     from alembic.config import Config
     from sqlalchemy import create_engine
 
     import bedrock_server_manager.db.database as database_module
 
-    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
-    config.set_main_option("skip_logging_config", "true")
-    engine = create_engine(f"sqlite:///{tmp_path / 'reconcile-4-1.db'}")
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "g83c712e49a0")
-            # Simulate 4.1.x passkey_credentials table with String(1400) + inline UNIQUE
-            connection.execute(text("DROP TABLE passkey_credentials"))
-            connection.execute(text("""
-                    CREATE TABLE passkey_credentials (
-                        id VARCHAR(32) PRIMARY KEY,
-                        owner_id VARCHAR(32) NOT NULL,
-                        credential_id VARCHAR(1400) NOT NULL UNIQUE,
-                        public_key TEXT NOT NULL,
-                        sign_count INTEGER NOT NULL DEFAULT 0,
-                        name VARCHAR(100) NOT NULL,
-                        transports JSON NOT NULL,
-                        aaguid VARCHAR(64),
-                        user_verified BOOLEAN NOT NULL DEFAULT 0,
-                        backup_eligible BOOLEAN NOT NULL DEFAULT 0,
-                        backup_state BOOLEAN NOT NULL DEFAULT 0,
-                        created_at INTEGER NOT NULL,
-                        last_used_at INTEGER,
-                        revoked_at INTEGER
+    with ephemeral_db_target("bsm_rec41") as target:
+        if target.dialect in ("mysql", "mariadb"):
+            pytest.skip(
+                "MariaDB/MySQL utf8mb4 index limit (3072B) prevents creating a 4.1 VARCHAR(1400) UNIQUE column"
+            )
+        config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+        config.set_main_option("skip_logging_config", "true")
+        config.set_main_option("sqlalchemy.url", target.sync_url.replace("%", "%%"))
+        engine = create_engine(target.sync_url)
+        try:
+            with engine.begin() as connection:
+                config.attributes["connection"] = connection
+                command.upgrade(config, "g83c712e49a0")
+                # Simulate 4.1.x passkey_credentials table with String(1400) + inline UNIQUE
+                connection.execute(text("DROP TABLE passkey_credentials"))
+                legacy_meta = sa.MetaData()
+                sa.Table(
+                    "passkey_credentials",
+                    legacy_meta,
+                    sa.Column("id", sa.String(32), primary_key=True),
+                    sa.Column("owner_id", sa.String(32), nullable=False),
+                    sa.Column(
+                        "credential_id", sa.String(1400), nullable=False, unique=True
+                    ),
+                    sa.Column("public_key", sa.Text(), nullable=False),
+                    sa.Column(
+                        "sign_count", sa.Integer(), nullable=False, server_default="0"
+                    ),
+                    sa.Column("name", sa.String(100), nullable=False),
+                    sa.Column("transports", sa.JSON(), nullable=False),
+                    sa.Column("aaguid", sa.String(64), nullable=True),
+                    sa.Column(
+                        "user_verified",
+                        sa.Boolean(),
+                        nullable=False,
+                        server_default=sa.false(),
+                    ),
+                    sa.Column(
+                        "backup_eligible",
+                        sa.Boolean(),
+                        nullable=False,
+                        server_default=sa.false(),
+                    ),
+                    sa.Column(
+                        "backup_state",
+                        sa.Boolean(),
+                        nullable=False,
+                        server_default=sa.false(),
+                    ),
+                    sa.Column("created_at", sa.Integer(), nullable=False),
+                    sa.Column("last_used_at", sa.Integer(), nullable=True),
+                    sa.Column("revoked_at", sa.Integer(), nullable=True),
+                )
+                legacy_meta.create_all(connection)
+                connection.execute(
+                    text(
+                        "CREATE UNIQUE INDEX ix_passkey_credentials_credential_id "
+                        "ON passkey_credentials (credential_id)"
                     )
-                    """))
-            connection.execute(
-                text(
-                    "CREATE UNIQUE INDEX ix_passkey_credentials_credential_id "
-                    "ON passkey_credentials (credential_id)"
                 )
-            )
-            # Insert duplicate (server_id, xuid) bans
-            connection.execute(
-                text(
-                    "INSERT INTO servers (id, server_name, access_id) VALUES (1, 'srv', 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4')"
+                # Insert duplicate (server_id, xuid) bans
+                connection.execute(
+                    text(
+                        "INSERT INTO servers (id, server_name, access_id) VALUES (1, 'srv', 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4')"
+                    )
                 )
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO server_bans (id, server_id, player_name, xuid) VALUES (1, 1, 'p1', 'x1'), (2, 1, 'p1_new', 'x1')"
+                connection.execute(
+                    text(
+                        "INSERT INTO server_bans (id, server_id, player_name, xuid) VALUES (1, 1, 'p1', 'x1'), (2, 1, 'p1_new', 'x1')"
+                    )
                 )
-            )
 
-            command.upgrade(config, "head")
-            insp = inspect(connection)
+                command.upgrade(config, "head")
+                insp = inspect(connection)
 
-            # Duplicate ban deduplicated, keeping latest id=2
-            remaining_bans = connection.execute(
-                text("SELECT id, player_name FROM server_bans")
-            ).fetchall()
-            assert remaining_bans == [(2, "p1_new")]
+                # Duplicate ban deduplicated, keeping latest id=2
+                remaining_bans = connection.execute(
+                    text("SELECT id, player_name FROM server_bans")
+                ).fetchall()
+                assert remaining_bans == [(2, "p1_new")]
 
-            # passkey_credentials.credential_id narrowed to 768 with no duplicate UQ constraint
-            cred_col = next(
-                c
-                for c in insp.get_columns("passkey_credentials")
-                if c["name"] == "credential_id"
-            )
-            assert cred_col["type"].length == 768
-            assert not any(
-                uq["column_names"] == ["credential_id"]
-                for uq in insp.get_unique_constraints("passkey_credentials")
-            )
-    finally:
-        engine.dispose()
+                # passkey_credentials.credential_id narrowed to 768 with no duplicate UQ constraint
+                cred_col = next(
+                    c
+                    for c in insp.get_columns("passkey_credentials")
+                    if c["name"] == "credential_id"
+                )
+                assert cred_col["type"].length == 768
+                assert not any(
+                    uq["column_names"] == ["credential_id"]
+                    for uq in insp.get_unique_constraints("passkey_credentials")
+                )
+        finally:
+            engine.dispose()
 
 
 async def test_ensure_tables_created_before_initialize_and_rejects_unstamped_db(
-    tmp_path,
+    ephemeral_db_target,
 ):
-    import sqlite3
-
     import pytest
+    from sqlalchemy import create_engine
 
     from bedrock_server_manager.error import ConfigurationError
 
     # 1. Calling _ensure_tables_created() directly before initialize() must not raise AttributeError
-    fresh_db = Database(f"sqlite+aiosqlite:///{tmp_path / 'fresh.db'}")
-    try:
-        await fresh_db._ensure_tables_created()
-        assert fresh_db._tables_created is True
-    finally:
-        await fresh_db.shutdown()
-        assert fresh_db._tables_created is False
+    with ephemeral_db_target("bsm_fresh") as target:
+        fresh_db = Database(target.async_url)
+        try:
+            await fresh_db._ensure_tables_created()
+            assert fresh_db._tables_created is True
+        finally:
+            await fresh_db.shutdown()
+            assert fresh_db._tables_created is False
 
     # 2. Existing unstamped DB with users table must raise ConfigurationError instead of crashing in Alembic
-    unstamped_path = tmp_path / "unstamped.db"
-    with sqlite3.connect(unstamped_path) as conn:
-        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
-    unstamped_db = Database(f"sqlite+aiosqlite:///{unstamped_path}")
-    unstamped_db.initialize()
-    try:
-        with pytest.raises(ConfigurationError, match="missing Alembic revision"):
-            await unstamped_db._ensure_tables_created()
-    finally:
-        await unstamped_db.shutdown()
+    with ephemeral_db_target("bsm_unstamped") as target:
+        sync_engine = create_engine(target.sync_url)
+        try:
+            with sync_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "CREATE TABLE users (id INTEGER PRIMARY KEY, username VARCHAR(80))"
+                    )
+                )
+        finally:
+            sync_engine.dispose()
+        unstamped_db = Database(target.async_url)
+        unstamped_db.initialize()
+        try:
+            with pytest.raises(ConfigurationError, match="missing Alembic revision"):
+                await unstamped_db._ensure_tables_created()
+        finally:
+            await unstamped_db.shutdown()
 
     # 3. Existing DB stamped at a removed pre-4.0 revision must raise clear ConfigurationError
-    pre40_path = tmp_path / "pre40.db"
-    with sqlite3.connect(pre40_path) as conn:
-        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
-        conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
-        conn.execute(
-            "INSERT INTO alembic_version (version_num) VALUES ('7fedd71b1a1a')"
-        )
-    pre40_db = Database(f"sqlite+aiosqlite:///{pre40_path}")
-    pre40_db.initialize()
-    try:
-        with pytest.raises(ConfigurationError, match="pre-4.0 revision '7fedd71b1a1a'"):
-            await pre40_db._ensure_tables_created()
-    finally:
-        await pre40_db.shutdown()
+    with ephemeral_db_target("bsm_pre40") as target:
+        sync_engine = create_engine(target.sync_url)
+        try:
+            with sync_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "CREATE TABLE users (id INTEGER PRIMARY KEY, username VARCHAR(80))"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO alembic_version (version_num) VALUES ('7fedd71b1a1a')"
+                    )
+                )
+        finally:
+            sync_engine.dispose()
+        pre40_db = Database(target.async_url)
+        pre40_db.initialize()
+        try:
+            with pytest.raises(
+                ConfigurationError, match="pre-4.0 revision '7fedd71b1a1a'"
+            ):
+                await pre40_db._ensure_tables_created()
+        finally:
+            await pre40_db.shutdown()
 
 
 def test_migrated_schema_matches_orm_metadata_with_zero_drift(tmp_path):
@@ -636,7 +721,7 @@ def test_schema_convergence_across_fresh_4_0_and_4_1_upgrades(tmp_path):
     assert fingerprints["fresh"] == fingerprints["from_4_1"]
 
 
-def test_h94d823f5ab1_rejects_oversized_passkey_credentials(tmp_path):
+def test_h94d823f5ab1_rejects_oversized_passkey_credentials(ephemeral_db_target):
     """Narrowing credential_id to 768 must fail clearly if an existing 4.1 row exceeds 768 chars."""
     from pathlib import Path
 
@@ -647,48 +732,81 @@ def test_h94d823f5ab1_rejects_oversized_passkey_credentials(tmp_path):
 
     import bedrock_server_manager.db.database as database_module
 
-    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
-    config.set_main_option("skip_logging_config", "true")
-    engine = create_engine(f"sqlite:///{tmp_path / 'oversized-passkey.db'}")
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "g83c712e49a0")
-            connection.execute(text("DROP TABLE passkey_credentials"))
-            connection.execute(text("""
-                    CREATE TABLE passkey_credentials (
-                        id VARCHAR(32) PRIMARY KEY,
-                        owner_id VARCHAR(32) NOT NULL,
-                        credential_id VARCHAR(1400) NOT NULL UNIQUE,
-                        public_key TEXT NOT NULL,
-                        sign_count INTEGER NOT NULL DEFAULT 0,
-                        name VARCHAR(100) NOT NULL,
-                        transports JSON NOT NULL,
-                        aaguid VARCHAR(64),
-                        user_verified BOOLEAN NOT NULL DEFAULT 0,
-                        backup_eligible BOOLEAN NOT NULL DEFAULT 0,
-                        backup_state BOOLEAN NOT NULL DEFAULT 0,
-                        created_at INTEGER NOT NULL,
-                        last_used_at INTEGER,
-                        revoked_at INTEGER
-                    )
-                    """))
-            connection.execute(
-                text(
-                    "INSERT INTO passkey_credentials "
-                    "(id, owner_id, credential_id, public_key, sign_count, name, transports, created_at) "
-                    "VALUES ('pk1', 'owner1', :cid, 'pub', 0, 'huge', '[]', 1)"
-                ),
-                {"cid": "x" * 800},
+    with ephemeral_db_target("bsm_bigpk") as target:
+        if target.dialect in ("mysql", "mariadb"):
+            pytest.skip(
+                "MariaDB/MySQL utf8mb4 index limit (3072B) prevents creating a 4.1 VARCHAR(1400) UNIQUE column"
             )
-            with pytest.raises(RuntimeError, match="exceed 768 characters"):
-                command.upgrade(config, "head")
-            insp = inspect(connection)
-            assert "legacy_server" in {c["name"] for c in insp.get_columns("schedules")}
-            assert "last_seen" in {c["name"] for c in insp.get_columns("users")}
-            assert "description" in {c["name"] for c in insp.get_columns("plugins")}
-    finally:
-        engine.dispose()
+        config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+        config.set_main_option("skip_logging_config", "true")
+        config.set_main_option("sqlalchemy.url", target.sync_url.replace("%", "%%"))
+        engine = create_engine(target.sync_url)
+        try:
+            with engine.begin() as connection:
+                config.attributes["connection"] = connection
+                command.upgrade(config, "g83c712e49a0")
+                connection.execute(text("DROP TABLE passkey_credentials"))
+                legacy_meta = sa.MetaData()
+                pk_tbl = sa.Table(
+                    "passkey_credentials",
+                    legacy_meta,
+                    sa.Column("id", sa.String(32), primary_key=True),
+                    sa.Column("owner_id", sa.String(32), nullable=False),
+                    sa.Column(
+                        "credential_id", sa.String(1400), nullable=False, unique=True
+                    ),
+                    sa.Column("public_key", sa.Text(), nullable=False),
+                    sa.Column(
+                        "sign_count", sa.Integer(), nullable=False, server_default="0"
+                    ),
+                    sa.Column("name", sa.String(100), nullable=False),
+                    sa.Column("transports", sa.JSON(), nullable=False),
+                    sa.Column("aaguid", sa.String(64), nullable=True),
+                    sa.Column(
+                        "user_verified",
+                        sa.Boolean(),
+                        nullable=False,
+                        server_default=sa.false(),
+                    ),
+                    sa.Column(
+                        "backup_eligible",
+                        sa.Boolean(),
+                        nullable=False,
+                        server_default=sa.false(),
+                    ),
+                    sa.Column(
+                        "backup_state",
+                        sa.Boolean(),
+                        nullable=False,
+                        server_default=sa.false(),
+                    ),
+                    sa.Column("created_at", sa.Integer(), nullable=False),
+                    sa.Column("last_used_at", sa.Integer(), nullable=True),
+                    sa.Column("revoked_at", sa.Integer(), nullable=True),
+                )
+                legacy_meta.create_all(connection)
+                connection.execute(
+                    pk_tbl.insert().values(
+                        id="pk1",
+                        owner_id="owner1",
+                        credential_id="x" * 800,
+                        public_key="pub",
+                        sign_count=0,
+                        name="huge",
+                        transports=[],
+                        created_at=1,
+                    )
+                )
+                with pytest.raises(RuntimeError, match="exceed 768 characters"):
+                    command.upgrade(config, "head")
+                insp = inspect(connection)
+                assert "legacy_server" in {
+                    c["name"] for c in insp.get_columns("schedules")
+                }
+                assert "last_seen" in {c["name"] for c in insp.get_columns("users")}
+                assert "description" in {c["name"] for c in insp.get_columns("plugins")}
+        finally:
+            engine.dispose()
 
 
 def test_h94d823f5ab1_preserves_canonical_passkey_unique_index_when_exposed_as_uq(

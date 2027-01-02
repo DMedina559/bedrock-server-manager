@@ -92,47 +92,60 @@ async def test_get_current_db_revision_no_engine():
     assert res is None
 
 
-async def test_backup_database_does_not_auto_migrate_older_schema(tmp_path):
+async def test_backup_database_does_not_auto_migrate_older_schema(
+    tmp_path, ephemeral_db_target
+):
     """backup_database must read existing tables without auto-upgrading a 4.0 DB."""
     from pathlib import Path
 
+    import sqlalchemy as sa
     from alembic import command
     from alembic.config import Config
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import create_engine
 
     import bedrock_server_manager.db.database as database_module
     from bedrock_server_manager.db.database import Database
 
-    db_path = tmp_path / "v40.db"
-    config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
-    config.set_main_option("skip_logging_config", "true")
-    sync_engine = create_engine(f"sqlite:///{db_path}")
-    try:
-        with sync_engine.begin() as conn:
-            config.attributes["connection"] = conn
-            command.upgrade(config, "e4d63b721a90")
-            conn.execute(
-                text(
-                    "INSERT INTO users (username, hashed_password, role, is_active) "
-                    "VALUES ('v40_admin', 'hash', 'admin', 1)"
+    with ephemeral_db_target("bsm_v40_bak") as target:
+        config = Config(str(Path(database_module.__file__).parent / "alembic.ini"))
+        config.set_main_option("skip_logging_config", "true")
+        config.set_main_option("sqlalchemy.url", target.sync_url.replace("%", "%%"))
+        sync_engine = create_engine(target.sync_url)
+        try:
+            with sync_engine.begin() as conn:
+                config.attributes["connection"] = conn
+                command.upgrade(config, "e4d63b721a90")
+                legacy_users = sa.table(
+                    "users",
+                    sa.column("username", sa.String(80)),
+                    sa.column("hashed_password", sa.String(255)),
+                    sa.column("role", sa.String(50)),
+                    sa.column("is_active", sa.Boolean()),
                 )
-            )
-    finally:
-        sync_engine.dispose()
+                conn.execute(
+                    legacy_users.insert().values(
+                        username="v40_admin",
+                        hashed_password="hash",
+                        role="admin",
+                        is_active=True,
+                    )
+                )
+        finally:
+            sync_engine.dispose()
 
-    db = Database(f"sqlite+aiosqlite:///{db_path}")
-    db.initialize()
-    try:
-        out_path = tmp_path / "v40_backup.json"
-        await backup_database(db, str(out_path))
-        assert await get_current_db_revision(db.engine) == "e4d63b721a90"
-        payload = json.loads(out_path.read_text())
-        assert payload["_metadata"]["alembic_version"] == "e4d63b721a90"
-        assert len(payload["User"]) == 1
-        assert payload["User"][0]["username"] == "v40_admin"
-        assert "PasskeyCredential" not in payload
-    finally:
-        await db.shutdown()
+        db = Database(target.async_url)
+        db.initialize()
+        try:
+            out_path = tmp_path / "v40_backup.json"
+            await backup_database(db, str(out_path))
+            assert await get_current_db_revision(db.engine) == "e4d63b721a90"
+            payload = json.loads(out_path.read_text())
+            assert payload["_metadata"]["alembic_version"] == "e4d63b721a90"
+            assert len(payload["User"]) == 1
+            assert payload["User"][0]["username"] == "v40_admin"
+            assert "PasskeyCredential" not in payload
+        finally:
+            await db.shutdown()
 
 
 async def test_restore_database_ignores_dropped_columns(db):
