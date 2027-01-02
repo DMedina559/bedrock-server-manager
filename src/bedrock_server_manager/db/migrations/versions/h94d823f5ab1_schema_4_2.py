@@ -158,6 +158,8 @@ def upgrade():
     if dup_ids:
         connection.execute(server_bans.delete().where(server_bans.c.id.in_(dup_ids)))
 
+    ban_cols = {col["name"] for col in inspector.get_columns("server_bans")}
+    ban_indexes = {idx["name"] for idx in inspector.get_indexes("server_bans")}
     ban_fk_names = [
         fk["name"] or "fk_server_bans_server_id_servers"
         for fk in inspector.get_foreign_keys("server_bans")
@@ -182,6 +184,35 @@ def upgrade():
             existing_nullable=True,
             postgresql_using="banned_at AT TIME ZONE 'UTC'",
         )
+        if "expires_at" not in ban_cols:
+            batch_op.add_column(
+                sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True)
+            )
+        if "banned_by_user_id" not in ban_cols:
+            batch_op.add_column(
+                sa.Column("banned_by_user_id", sa.Integer(), nullable=True)
+            )
+            batch_op.create_foreign_key(
+                "fk_server_bans_banned_by_user_id_users",
+                "users",
+                ["banned_by_user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+        if "unban_schedule_id" not in ban_cols:
+            batch_op.add_column(
+                sa.Column("unban_schedule_id", sa.String(length=100), nullable=True)
+            )
+        if "ix_server_bans_expires_at" not in ban_indexes:
+            batch_op.create_index("ix_server_bans_expires_at", ["expires_at"])
+        if "ix_server_bans_banned_by_user_id" not in ban_indexes:
+            batch_op.create_index(
+                "ix_server_bans_banned_by_user_id", ["banned_by_user_id"]
+            )
+        if "ix_server_bans_unban_schedule_id" not in ban_indexes:
+            batch_op.create_index(
+                "ix_server_bans_unban_schedule_id", ["unban_schedule_id"]
+            )
         batch_op.create_unique_constraint(
             "uq_server_bans_server_xuid", ["server_id", "xuid"]
         )
@@ -467,6 +498,87 @@ def upgrade():
             "ix_player_sessions_server_open",
             "player_sessions",
             ["server_name", "disconnected_at"],
+            unique=False,
+        )
+
+    if not inspector.has_table("player_moderation_events"):
+        op.create_table(
+            "player_moderation_events",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("player_id", sa.Integer(), nullable=True),
+            sa.Column("xuid", sa.String(length=20), nullable=True),
+            sa.Column("player_name", sa.String(length=80), nullable=False),
+            sa.Column("server_name", sa.String(length=255), nullable=True),
+            sa.Column("action", sa.String(length=32), nullable=False),
+            sa.Column("reason", sa.String(length=500), nullable=True),
+            sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("actor_user_id", sa.Integer(), nullable=True),
+            sa.Column("actor_username", sa.String(length=100), nullable=True),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.ForeignKeyConstraint(["player_id"], ["players.id"], ondelete="SET NULL"),
+            sa.ForeignKeyConstraint(
+                ["actor_user_id"], ["users.id"], ondelete="SET NULL"
+            ),
+            sa.PrimaryKeyConstraint("id"),
+        )
+        op.create_index(
+            "ix_player_moderation_events_id",
+            "player_moderation_events",
+            ["id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_player_id",
+            "player_moderation_events",
+            ["player_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_xuid",
+            "player_moderation_events",
+            ["xuid"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_player_name",
+            "player_moderation_events",
+            ["player_name"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_server_name",
+            "player_moderation_events",
+            ["server_name"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_action",
+            "player_moderation_events",
+            ["action"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_actor_user_id",
+            "player_moderation_events",
+            ["actor_user_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_created_at",
+            "player_moderation_events",
+            ["created_at"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_player_created",
+            "player_moderation_events",
+            ["player_id", "created_at"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_moderation_events_xuid_created",
+            "player_moderation_events",
+            ["xuid", "created_at"],
             unique=False,
         )
 
@@ -921,8 +1033,11 @@ def downgrade():
         op.drop_table("execution_groups")
 
     # ------------------------------------------------------------------
-    # 2. Drop player_sessions, server activity, & player metadata columns
+    # 2. Drop player_moderation_events, player_sessions, server activity, & player metadata
     # ------------------------------------------------------------------
+    if inspector.has_table("player_moderation_events"):
+        op.drop_table("player_moderation_events")
+
     if inspector.has_table("player_sessions"):
         op.drop_table("player_sessions")
 
@@ -1018,15 +1133,34 @@ def downgrade():
             ["id"],
         )
 
+    ban_cols = {col["name"] for col in inspector.get_columns("server_bans")}
+    ban_indexes = {idx["name"] for idx in inspector.get_indexes("server_bans")}
     ban_fk_names = [
         fk["name"] or "fk_server_bans_server_id_servers"
         for fk in inspector.get_foreign_keys("server_bans")
         if fk["constrained_columns"] == ["server_id"]
     ]
+    ban_actor_fk_names = [
+        fk["name"] or "fk_server_bans_banned_by_user_id_users"
+        for fk in inspector.get_foreign_keys("server_bans")
+        if fk["constrained_columns"] == ["banned_by_user_id"]
+    ]
     with op.batch_alter_table(
         "server_bans", naming_convention=_NAMING_CONVENTION
     ) as batch_op:
         batch_op.drop_constraint("uq_server_bans_server_xuid", type_="unique")
+        for idx_name in (
+            "ix_server_bans_unban_schedule_id",
+            "ix_server_bans_banned_by_user_id",
+            "ix_server_bans_expires_at",
+        ):
+            if idx_name in ban_indexes:
+                batch_op.drop_index(idx_name)
+        for fk_name in ban_actor_fk_names:
+            batch_op.drop_constraint(fk_name, type_="foreignkey")
+        for col_name in ("unban_schedule_id", "banned_by_user_id", "expires_at"):
+            if col_name in ban_cols:
+                batch_op.drop_column(col_name)
         batch_op.alter_column(
             "banned_at",
             existing_type=sa.DateTime(timezone=True),
