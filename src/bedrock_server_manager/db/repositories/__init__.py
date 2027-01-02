@@ -5,6 +5,7 @@ Database repositories package.
 from .audit_log import AuditLogRepository
 from .ban import ServerBanRepository
 from .marketplace import MarketplaceRepository
+from .moderation import ModerationRepository
 from .player import PlayerRepository
 from .plugin import PluginRepository
 from .plugin_settings import PluginSettingsRepository
@@ -18,6 +19,7 @@ __all__ = [
     "PluginRepository",
     "PluginSettingsRepository",
     "MarketplaceRepository",
+    "ModerationRepository",
     "UserRepository",
     "ServerBanRepository",
     "PlayerRepository",

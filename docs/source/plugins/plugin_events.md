@@ -7,6 +7,29 @@ This list contains all core application events available to plugins.
 You can listen to these events using the `@app_event("event_name")` decorator.
 If an event is **Cancellable**, you can access `kwargs['event']` (which is a `CancellableEvent` object) and call `event.cancel(reason)` to halt the core operation.
 
+## `after_add_global_ban`
+**Description:** Triggered after 'add_global_ban'. Adds or updates a batch of players on the global (all-server) ban list.
+- **Cancellable:** No
+
+### Listener Signature:
+```python
+@app_event("after_add_global_ban")
+async def some_function(self, request, players, actor_user_id, actor_username, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `AddGlobalBanRequest` |
+| `players` | `list[bedrock_server_manager.models.ban.BanPlayerPayload]` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `result` | `AddGlobalBanResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_add_server_ban`
 **Description:** Triggered after 'add_server_ban'. Adds or updates a batch of players on the server ban list.
 - **Cancellable:** No
@@ -15,7 +38,7 @@ If an event is **Cancellable**, you can access `kwargs['event']` (which is a `Ca
 ### Listener Signature:
 ```python
 @app_event("after_add_server_ban")
-async def some_function(self, request, players, server_name, result, **kwargs):
+async def some_function(self, request, players, server_name, actor_user_id, actor_username, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -24,6 +47,8 @@ async def some_function(self, request, players, server_name, result, **kwargs):
 | `request` | `AddServerBanRequest` |
 | `players` | `list[bedrock_server_manager.models.ban.BanPlayerPayload]` |
 | `server_name` | `str` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
 | `result` | `AddServerBanResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -347,6 +372,34 @@ async def some_function(self, request, players, server_name, result, **kwargs):
 ---
 
 
+## `after_player_banned`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name, xuid, player_name`
+
+### Listener Signature:
+```python
+@app_event("after_player_banned")
+async def some_function(self, action, player_name, xuid, player_id, server_name, is_global, reason, expires_at, actor_username, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `player_id` | `int | None` |
+| `server_name` | `str | None` |
+| `is_global` | `bool` |
+| `reason` | `str | None` |
+| `expires_at` | `str | None` |
+| `actor_username` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_player_db_scan`
 **Description:** Triggered after 'scan_and_update_player_db'. Scans all server logs to discover and save player data.
 - **Cancellable:** No
@@ -362,6 +415,62 @@ async def some_function(self, request, result, **kwargs):
 |----------|------|
 | `request` | `ScanAndUpdatePlayerDbRequest` |
 | `result` | `ScanAndUpdatePlayerDbResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_kicked`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name, xuid, player_name`
+
+### Listener Signature:
+```python
+@app_event("after_player_kicked")
+async def some_function(self, action, player_name, xuid, player_id, server_name, is_global, reason, expires_at, actor_username, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `player_id` | `int | None` |
+| `server_name` | `str | None` |
+| `is_global` | `bool` |
+| `reason` | `str | None` |
+| `expires_at` | `str | None` |
+| `actor_username` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_unbanned`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name, xuid, player_name`
+
+### Listener Signature:
+```python
+@app_event("after_player_unbanned")
+async def some_function(self, action, player_name, xuid, player_id, server_name, is_global, reason, expires_at, actor_username, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `player_id` | `int | None` |
+| `server_name` | `str | None` |
+| `is_global` | `bool` |
+| `reason` | `str | None` |
+| `expires_at` | `str | None` |
+| `actor_username` | `str | None` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -416,6 +525,60 @@ async def some_function(self, request, user_id, player_id, result, **kwargs):
 ---
 
 
+## `after_player_warned`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name, xuid, player_name`
+
+### Listener Signature:
+```python
+@app_event("after_player_warned")
+async def some_function(self, action, player_name, xuid, player_id, server_name, is_global, reason, expires_at, actor_username, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `player_id` | `int | None` |
+| `server_name` | `str | None` |
+| `is_global` | `bool` |
+| `reason` | `str | None` |
+| `expires_at` | `str | None` |
+| `actor_username` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_warning_add`
+**Description:** Triggered after 'add_player_warning'. Record an administrative warning/strike against a known player.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `player_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_warning_add")
+async def some_function(self, request, reason, server_name, player_id, actor_user_id, actor_username, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `AddPlayerWarningRequest` |
+| `reason` | `str` |
+| `server_name` | `str | None` |
+| `player_id` | `int` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `result` | `AddPlayerWarningResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_players_add`
 **Description:** Triggered after 'add_players_manually'. Adds or updates player data in the database.
 - **Cancellable:** No
@@ -437,6 +600,57 @@ async def some_function(self, request, players, result, **kwargs):
 ---
 
 
+## `after_players_kick`
+**Description:** Triggered after 'kick_players'. Kick one or more online players from a running server and log moderation events.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("after_players_kick")
+async def some_function(self, request, players, reason, server_name, actor_user_id, actor_username, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `KickPlayersRequest` |
+| `players` | `list[str]` |
+| `reason` | `str | None` |
+| `server_name` | `str` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `result` | `KickPlayersResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_players_message`
+**Description:** Triggered after 'message_players'. Send a private whisper, title, or actionbar message to online players.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("after_players_message")
+async def some_function(self, request, players, message, mode, server_name, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `MessagePlayersRequest` |
+| `players` | `list[str]` |
+| `message` | `str` |
+| `mode` | `Literal['tell', 'title', 'actionbar']` |
+| `server_name` | `str` |
+| `result` | `MessagePlayersResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_players_remove`
 **Description:** Triggered after 'remove_players'. Removes one or more players from the central player database by ID.
 - **Cancellable:** No
@@ -453,6 +667,32 @@ async def some_function(self, request, player_ids, result, **kwargs):
 | `request` | `RemovePlayersRequest` |
 | `player_ids` | `list[int]` |
 | `result` | `RemovePlayersResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_players_transfer`
+**Description:** Triggered after 'transfer_players'. Transfer one or more online players to another Bedrock server or host:port.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("after_players_transfer")
+async def some_function(self, request, players, host, port, target_server, server_name, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `TransferPlayersRequest` |
+| `players` | `list[str]` |
+| `host` | `str | None` |
+| `port` | `int | None` |
+| `target_server` | `str | None` |
+| `server_name` | `str` |
+| `result` | `TransferPlayersResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -575,6 +815,30 @@ async def some_function(self, request, download_dir, keep_count, result, **kwarg
 ---
 
 
+## `after_remove_global_ban`
+**Description:** Triggered after 'remove_global_ban'. Remove a batch of players from the global ban list by XUID.
+- **Cancellable:** No
+
+### Listener Signature:
+```python
+@app_event("after_remove_global_ban")
+async def some_function(self, request, players, reason, actor_user_id, actor_username, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `RemoveGlobalBanRequest` |
+| `players` | `list[str]` |
+| `reason` | `str | None` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `result` | `RemoveGlobalBanResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_remove_server_ban`
 **Description:** Triggered after 'remove_server_ban'. Remove a batch of players from the server ban list by XUID.
 - **Cancellable:** No
@@ -583,7 +847,7 @@ async def some_function(self, request, download_dir, keep_count, result, **kwarg
 ### Listener Signature:
 ```python
 @app_event("after_remove_server_ban")
-async def some_function(self, request, players, server_name, result, **kwargs):
+async def some_function(self, request, players, reason, server_name, actor_user_id, actor_username, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -591,7 +855,10 @@ async def some_function(self, request, players, server_name, result, **kwargs):
 |----------|------|
 | `request` | `RemoveServerBanRequest` |
 | `players` | `list[str]` |
+| `reason` | `str | None` |
 | `server_name` | `str` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
 | `result` | `RemoveServerBanResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1051,6 +1318,29 @@ async def some_function(self, server_name, alert_id, message, **kwargs):
 ---
 
 
+## `before_add_global_ban`
+**Description:** Triggered before 'add_global_ban'. Adds or updates a batch of players on the global (all-server) ban list.
+- **Cancellable:** Yes (`event.cancel()`)
+
+### Listener Signature:
+```python
+@app_event("before_add_global_ban")
+async def some_function(self, request, players, actor_user_id, actor_username, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `AddGlobalBanRequest` |
+| `players` | `list[bedrock_server_manager.models.ban.BanPlayerPayload]` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `before_add_server_ban`
 **Description:** Triggered before 'add_server_ban'. Adds or updates a batch of players on the server ban list.
 - **Cancellable:** Yes (`event.cancel()`)
@@ -1059,7 +1349,7 @@ async def some_function(self, server_name, alert_id, message, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("before_add_server_ban")
-async def some_function(self, request, players, server_name, event, **kwargs):
+async def some_function(self, request, players, server_name, actor_user_id, actor_username, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1068,6 +1358,8 @@ async def some_function(self, request, players, server_name, event, **kwargs):
 | `request` | `AddServerBanRequest` |
 | `players` | `list[bedrock_server_manager.models.ban.BanPlayerPayload]` |
 | `server_name` | `str` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1460,6 +1752,32 @@ async def some_function(self, request, user_id, player_id, event, **kwargs):
 ---
 
 
+## `before_player_warning_add`
+**Description:** Triggered before 'add_player_warning'. Record an administrative warning/strike against a known player.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `player_id`
+
+### Listener Signature:
+```python
+@app_event("before_player_warning_add")
+async def some_function(self, request, reason, server_name, player_id, actor_user_id, actor_username, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `AddPlayerWarningRequest` |
+| `reason` | `str` |
+| `server_name` | `str | None` |
+| `player_id` | `int` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `before_players_add`
 **Description:** Triggered before 'add_players_manually'. Adds or updates player data in the database.
 - **Cancellable:** Yes (`event.cancel()`)
@@ -1481,6 +1799,57 @@ async def some_function(self, request, players, event, **kwargs):
 ---
 
 
+## `before_players_kick`
+**Description:** Triggered before 'kick_players'. Kick one or more online players from a running server and log moderation events.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("before_players_kick")
+async def some_function(self, request, players, reason, server_name, actor_user_id, actor_username, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `KickPlayersRequest` |
+| `players` | `list[str]` |
+| `reason` | `str | None` |
+| `server_name` | `str` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_players_message`
+**Description:** Triggered before 'message_players'. Send a private whisper, title, or actionbar message to online players.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("before_players_message")
+async def some_function(self, request, players, message, mode, server_name, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `MessagePlayersRequest` |
+| `players` | `list[str]` |
+| `message` | `str` |
+| `mode` | `Literal['tell', 'title', 'actionbar']` |
+| `server_name` | `str` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `before_players_remove`
 **Description:** Triggered before 'remove_players'. Removes one or more players from the central player database by ID.
 - **Cancellable:** Yes (`event.cancel()`)
@@ -1496,6 +1865,32 @@ async def some_function(self, request, player_ids, event, **kwargs):
 |----------|------|
 | `request` | `RemovePlayersRequest` |
 | `player_ids` | `list[int]` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_players_transfer`
+**Description:** Triggered before 'transfer_players'. Transfer one or more online players to another Bedrock server or host:port.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `server_name`
+
+### Listener Signature:
+```python
+@app_event("before_players_transfer")
+async def some_function(self, request, players, host, port, target_server, server_name, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `TransferPlayersRequest` |
+| `players` | `list[str]` |
+| `host` | `str | None` |
+| `port` | `int | None` |
+| `target_server` | `str | None` |
+| `server_name` | `str` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1571,6 +1966,30 @@ async def some_function(self, request, download_dir, keep_count, event, **kwargs
 ---
 
 
+## `before_remove_global_ban`
+**Description:** Triggered before 'remove_global_ban'. Remove a batch of players from the global ban list by XUID.
+- **Cancellable:** Yes (`event.cancel()`)
+
+### Listener Signature:
+```python
+@app_event("before_remove_global_ban")
+async def some_function(self, request, players, reason, actor_user_id, actor_username, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `RemoveGlobalBanRequest` |
+| `players` | `list[str]` |
+| `reason` | `str | None` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `before_remove_server_ban`
 **Description:** Triggered before 'remove_server_ban'. Remove a batch of players from the server ban list by XUID.
 - **Cancellable:** Yes (`event.cancel()`)
@@ -1579,7 +1998,7 @@ async def some_function(self, request, download_dir, keep_count, event, **kwargs
 ### Listener Signature:
 ```python
 @app_event("before_remove_server_ban")
-async def some_function(self, request, players, server_name, event, **kwargs):
+async def some_function(self, request, players, reason, server_name, actor_user_id, actor_username, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
@@ -1587,7 +2006,10 @@ async def some_function(self, request, players, server_name, event, **kwargs):
 |----------|------|
 | `request` | `RemoveServerBanRequest` |
 | `players` | `list[str]` |
+| `reason` | `str | None` |
 | `server_name` | `str` |
+| `actor_user_id` | `int | None` |
+| `actor_username` | `str | None` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 

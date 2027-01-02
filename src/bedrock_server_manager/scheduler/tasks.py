@@ -77,6 +77,64 @@ class EmptyScheduleOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class PlayerReasonScheduleOptions(BaseModel):
+    """Options model for scheduled player unban or kick tasks."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    reason: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Optional administrative reason recorded in moderation history.",
+    )
+
+
+class PlayerBanScheduleOptions(BaseModel):
+    """Options model for scheduled player ban tasks."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    reason: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Optional ban reason shown to the player.",
+    )
+    duration_seconds: int | None = Field(
+        default=None,
+        ge=60,
+        le=315360000,
+        description="Optional temporary ban duration in seconds.",
+    )
+
+
+class PlayerAllowlistAddScheduleOptions(BaseModel):
+    """Options model for scheduled allowlist additions."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ignores_player_limit: bool = Field(
+        default=False,
+        description="Allow the player to join even when the server is full.",
+    )
+
+
+class PlayerMessageScheduleOptions(BaseModel):
+    """Options model for scheduled player messages."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    message: str = Field(
+        min_length=1,
+        max_length=500,
+        description="Message text delivered to the targeted player.",
+    )
+    mode: str = Field(
+        default="tell",
+        pattern=r"^(tell|title|actionbar)$",
+        description="Delivery mode: 'tell' (whisper), 'title', or 'actionbar'.",
+    )
+
+
 @dataclass(frozen=True)
 class TaskDefinition:
     """Unified registration entry for built-in and plugin scheduled tasks."""

@@ -24,7 +24,7 @@ class ServerService:
         self,
         state: "AppState",
         storage: "Storage",
-        ban_changed: Callable[[str], None] | None = None,
+        ban_changed: Callable[[str | None], None] | None = None,
     ):
         self.state = state
         self.storage = storage
@@ -155,30 +155,100 @@ class ServerService:
     async def add_server_bans(
         self,
         server_name: str,
-        players: list[tuple[str, str, Optional[str]]],
+        players: list,
+        *,
+        banned_by_user_id: Optional[int] = None,
+        removed_schedule_ids_out: Optional[list[str]] = None,
     ) -> tuple[list[str], list[str]]:
         """Add or update multiple server ban records in one transaction."""
         async with self.storage.transaction() as session:
             applied, skipped = await self.storage.ban_repo.add_or_update_bans_batch(
-                session, server_name, players
+                session,
+                server_name,
+                players,
+                banned_by_user_id=banned_by_user_id,
+                removed_schedule_ids_out=removed_schedule_ids_out,
             )
         if applied and self._ban_changed is not None:
             self._ban_changed(server_name)
         return applied, skipped
 
     async def remove_server_bans(
-        self, server_name: str, xuids: list[str]
+        self,
+        server_name: str,
+        xuids: list[str],
+        *,
+        removed_details_out: Optional[list[dict[str, Optional[str]]]] = None,
     ) -> tuple[list[str], list[str]]:
         """Remove multiple server ban records by XUID in one transaction."""
         async with self.storage.transaction() as session:
             applied, skipped = await self.storage.ban_repo.remove_bans_batch(
-                session, server_name, xuids
+                session,
+                server_name,
+                xuids,
+                removed_details_out=removed_details_out,
             )
         if applied and self._ban_changed is not None:
             self._ban_changed(server_name)
         return applied, skipped
 
-    async def get_server_bans(self, server_name: str) -> list[BanItem]:
-        """Return all bans for a specific server."""
+    async def get_server_bans(
+        self,
+        server_name: str,
+        *,
+        include_global: bool = False,
+        include_expired: bool = True,
+    ) -> list[BanItem]:
+        """Return bans for a specific server."""
         async with self.storage.transaction() as session:
-            return await self.storage.ban_repo.get_bans(session, server_name)
+            return await self.storage.ban_repo.get_bans(
+                session,
+                server_name,
+                include_global=include_global,
+                include_expired=include_expired,
+            )
+
+    async def add_global_bans(
+        self,
+        players: list,
+        *,
+        banned_by_user_id: Optional[int] = None,
+        removed_schedule_ids_out: Optional[list[str]] = None,
+    ) -> tuple[list[str], list[str]]:
+        """Add or update multiple global ban records in one transaction."""
+        async with self.storage.transaction() as session:
+            applied, skipped = (
+                await self.storage.ban_repo.add_or_update_global_bans_batch(
+                    session,
+                    players,
+                    banned_by_user_id=banned_by_user_id,
+                    removed_schedule_ids_out=removed_schedule_ids_out,
+                )
+            )
+        if applied and self._ban_changed is not None:
+            self._ban_changed(None)
+        return applied, skipped
+
+    async def remove_global_bans(
+        self,
+        xuids: list[str],
+        *,
+        removed_details_out: Optional[list[dict[str, Optional[str]]]] = None,
+    ) -> tuple[list[str], list[str]]:
+        """Remove multiple global ban records by XUID in one transaction."""
+        async with self.storage.transaction() as session:
+            applied, skipped = await self.storage.ban_repo.remove_global_bans_batch(
+                session,
+                xuids,
+                removed_details_out=removed_details_out,
+            )
+        if applied and self._ban_changed is not None:
+            self._ban_changed(None)
+        return applied, skipped
+
+    async def get_global_bans(self, *, include_expired: bool = True) -> list[BanItem]:
+        """Return all global bans."""
+        async with self.storage.transaction() as session:
+            return await self.storage.ban_repo.get_global_bans(
+                session, include_expired=include_expired
+            )

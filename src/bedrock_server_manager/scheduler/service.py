@@ -865,10 +865,11 @@ class Scheduler:
                     await self.repository.mutate(schedule_id, _clear_prep)
 
                 activated = _parse_iso(record.get("activated_at")) or now
+                is_once = config.get("schedule_kind") == "once"
                 due = [
                     slot
                     for slot in occurrences(config, now)
-                    if activated <= slot <= now
+                    if (slot <= now if is_once else activated <= slot <= now)
                 ]
                 if not due:
                     continue

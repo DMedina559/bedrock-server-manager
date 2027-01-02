@@ -22,6 +22,7 @@ from ..db.models import (
     ExecutionGroup,
     LoginSession,
     Player,
+    PlayerModerationEvent,
     PlayerSession,
     Server,
     TargetExecution,
@@ -294,6 +295,7 @@ async def _collect_database_storage(app_context: AppContext) -> DatabaseStorageI
                     ("login_sessions", LoginSession),
                     ("auth_security_events", AuthSecurityEvent),
                     ("player_sessions", PlayerSession),
+                    ("player_moderation_events", PlayerModerationEvent),
                     ("players", Player),
                     ("servers", Server),
                 ):

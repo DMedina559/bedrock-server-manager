@@ -5,13 +5,21 @@ import logging
 from typing import Any
 
 from ..bedrock.player import discover_and_store_players
+from ..bedrock.server.runtime.commands import (
+    kick_command,
+    tell_command,
+    title_command,
+    transfer_command,
+)
 from ..context import AppContext
-from ..error import BSMError
+from ..error import BSMError, ServerNotRunningError
 from ..events import trigger_event
 from ..models.common import FailureInfo
 from ..models.player import (
     AddPlayersManuallyRequest,
     AddPlayersManuallyResponse,
+    AddPlayerWarningRequest,
+    AddPlayerWarningResponse,
     DeletePlayerCustomValueRequest,
     DeletePlayerCustomValueResponse,
     GetAllKnownPlayersRequest,
@@ -20,17 +28,26 @@ from ..models.player import (
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
     GetPlayerHistoryResponse,
+    GetPlayerModerationRequest,
+    GetPlayerModerationResponse,
     GetPlayerRequest,
     GetPlayerResponse,
+    KickPlayersRequest,
+    KickPlayersResponse,
     KnownPlayerInfo,
     LinkPlayerUserRequest,
     LinkPlayerUserResponse,
+    MessagePlayersRequest,
+    MessagePlayersResponse,
+    PlayerModerationEventInfo,
     RemovePlayersRequest,
     RemovePlayersResponse,
     ScanAndUpdatePlayerDbRequest,
     ScanAndUpdatePlayerDbResponse,
     SetPlayerCustomValueRequest,
     SetPlayerCustomValueResponse,
+    TransferPlayersRequest,
+    TransferPlayersResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
@@ -375,4 +392,271 @@ async def delete_player_custom_value(
         key=key,
         deleted=deleted,
         custom=custom,
+    )
+
+
+@api_method("add_player_warning", required_scope=PluginScope.BANS_MANAGE)
+@trigger_event(
+    before="before_player_warning_add",
+    after="after_player_warning_add",
+    identity_keys=("player_id",),
+)
+async def add_player_warning(
+    request: AddPlayerWarningRequest, *, app_context: AppContext
+) -> AddPlayerWarningResponse:
+    """Record an administrative warning/strike against a known player."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    player = await storage.get_player_by_id(request.player_id)
+    recorded = await storage.record_moderation_event(
+        action="warn",
+        player_name=str(player["name"]),
+        xuid=player.get("xuid"),
+        player_id=int(player["id"]),
+        server_name=request.server_name,
+        reason=request.reason.strip(),
+        actor_user_id=request.actor_user_id,
+        actor_username=request.actor_username,
+    )
+    events = getattr(app_context, "_events", None)
+    if events is not None and events.accepting:
+        try:
+            await events.emit(
+                "after_player_warned",
+                {
+                    "action": "warn",
+                    "player_name": str(player["name"]),
+                    "xuid": player.get("xuid"),
+                    "player_id": int(player["id"]),
+                    "server_name": request.server_name,
+                    "is_global": request.server_name is None,
+                    "reason": request.reason.strip(),
+                    "expires_at": None,
+                    "actor_username": recorded.get("actor_username"),
+                },
+            )
+        except Exception as error:
+            logger.warning("Failed to emit 'after_player_warned' event: %s", error)
+    return AddPlayerWarningResponse(
+        status="success",
+        message=f"Recorded warning for player '{player['name']}'.",
+        event=PlayerModerationEventInfo.model_validate(recorded),
+    )
+
+
+@api_method("get_player_moderation", required_scope=PluginScope.BANS_READ)
+async def get_player_moderation(
+    request: GetPlayerModerationRequest, *, app_context: AppContext
+) -> GetPlayerModerationResponse:
+    """Return recorded moderation events (bans, unbans, kicks, warnings) for a player."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    total, raw_events = await storage.get_player_moderation_events(
+        request.player_id,
+        action=request.action,
+        limit=request.limit,
+        offset=request.offset,
+    )
+    return GetPlayerModerationResponse(
+        status="success",
+        player_id=request.player_id,
+        total=total,
+        events=[PlayerModerationEventInfo.model_validate(item) for item in raw_events],
+    )
+
+
+def _online_xuid_for_server(
+    app_context: AppContext, server_name: str, player_name: str
+) -> str | None:
+    state = getattr(app_context, "_state", None)
+    if state is None:
+        return None
+    runtime = state.runtime.servers.get(server_name)
+    if runtime is None or not runtime.running:
+        return None
+    needle = player_name.strip().lower()
+    for p in runtime.players:
+        if p.name and p.name.strip().lower() == needle:
+            return p.xuid or None
+    return None
+
+
+@api_method("kick_players", required_scope=PluginScope.BANS_MANAGE)
+@trigger_event(
+    before="before_players_kick",
+    after="after_players_kick",
+    identity_keys=("server_name",),
+)
+async def kick_players(
+    request: KickPlayersRequest, *, app_context: AppContext
+) -> KickPlayersResponse:
+    """Kick one or more online players from a running server and log moderation events."""
+    server_name = request.server_name
+    server = app_context.get_server(server_name)
+    if not await server.is_running():
+        raise ServerNotRunningError(f"Server '{server_name}' is not running.")
+    reason = (
+        request.reason.strip()
+        if isinstance(request.reason, str) and request.reason.strip()
+        else None
+    )
+    applied: list[str] = []
+    skipped: list[str] = []
+    failed: dict[str, FailureInfo] = {}
+    storage = getattr(app_context, "_storage", None)
+    events = getattr(app_context, "_events", None)
+
+    for raw_name in request.players:
+        name = raw_name.strip()
+        cmd = kick_command(name, reason or "")
+        try:
+            await server.send_command(cmd)
+        except Exception as error:
+            failed[name] = FailureInfo(code="server_error", message=str(error))
+            continue
+        applied.append(name)
+        xuid = _online_xuid_for_server(app_context, server_name, name)
+        recorded: dict[str, Any] | None = None
+        if storage is not None:
+            try:
+                recorded = await storage.record_moderation_event(
+                    action="kick",
+                    player_name=name,
+                    xuid=xuid,
+                    server_name=server_name,
+                    reason=reason,
+                    actor_user_id=request.actor_user_id,
+                    actor_username=request.actor_username,
+                )
+            except Exception as error:
+                logger.warning("Failed to record kick moderation event: %s", error)
+        if events is not None and events.accepting:
+            try:
+                await events.emit(
+                    "after_player_kicked",
+                    {
+                        "action": "kick",
+                        "player_name": name,
+                        "xuid": xuid,
+                        "player_id": recorded.get("player_id") if recorded else None,
+                        "server_name": server_name,
+                        "is_global": False,
+                        "reason": reason,
+                        "expires_at": None,
+                        "actor_username": (
+                            recorded.get("actor_username")
+                            if recorded
+                            else request.actor_username
+                        ),
+                    },
+                )
+            except Exception as error:
+                logger.warning("Failed to emit 'after_player_kicked' event: %s", error)
+
+    return KickPlayersResponse.model_validate(
+        {
+            "server_name": server_name,
+            "message": f"Kicked {len(applied)} player(s)"
+            + (f" ({len(failed)} failed)." if failed else "."),
+            "applied": applied,
+            "skipped": skipped,
+            "failed": failed,
+        }
+    )
+
+
+@api_method("message_players", required_scope=PluginScope.SERVERS_COMMAND)
+@trigger_event(
+    before="before_players_message",
+    after="after_players_message",
+    identity_keys=("server_name",),
+)
+async def message_players(
+    request: MessagePlayersRequest, *, app_context: AppContext
+) -> MessagePlayersResponse:
+    """Send a private whisper, title, or actionbar message to online players."""
+    server_name = request.server_name
+    server = app_context.get_server(server_name)
+    if not await server.is_running():
+        raise ServerNotRunningError(f"Server '{server_name}' is not running.")
+    text = request.message.strip()
+    applied: list[str] = []
+    failed: dict[str, FailureInfo] = {}
+    for raw_name in request.players:
+        name = raw_name.strip()
+        if request.mode == "tell":
+            cmd = tell_command(name, text)
+        else:
+            cmd = title_command(name, text, mode=request.mode)
+        try:
+            await server.send_command(cmd)
+        except Exception as error:
+            failed[name] = FailureInfo(code="server_error", message=str(error))
+            continue
+        applied.append(name)
+    return MessagePlayersResponse.model_validate(
+        {
+            "server_name": server_name,
+            "message": f"Messaged {len(applied)} player(s)"
+            + (f" ({len(failed)} failed)." if failed else "."),
+            "applied": applied,
+            "skipped": [],
+            "failed": failed,
+        }
+    )
+
+
+@api_method("transfer_players", required_scope=PluginScope.SERVERS_COMMAND)
+@trigger_event(
+    before="before_players_transfer",
+    after="after_players_transfer",
+    identity_keys=("server_name",),
+)
+async def transfer_players(
+    request: TransferPlayersRequest, *, app_context: AppContext
+) -> TransferPlayersResponse:
+    """Transfer one or more online players to another Bedrock server or host:port."""
+    server_name = request.server_name
+    server = app_context.get_server(server_name)
+    if not await server.is_running():
+        raise ServerNotRunningError(f"Server '{server_name}' is not running.")
+
+    host = request.host.strip() if request.host else None
+    port = request.port
+    if request.target_server is not None:
+        target = app_context.get_server(request.target_server)
+        if port is None:
+            props = await target.properties.get_server_properties()
+            raw_port = props.get("server-port") if isinstance(props, dict) else None
+            try:
+                port = int(str(raw_port)) if raw_port is not None else 19132
+            except ValueError:
+                port = 19132
+        if not host:
+            host = "127.0.0.1"
+    resolved_port = int(port) if port is not None else 19132
+    assert host is not None
+
+    applied: list[str] = []
+    failed: dict[str, FailureInfo] = {}
+    for raw_name in request.players:
+        name = raw_name.strip()
+        cmd = transfer_command(name, host, resolved_port)
+        try:
+            await server.send_command(cmd)
+        except Exception as error:
+            failed[name] = FailureInfo(code="server_error", message=str(error))
+            continue
+        applied.append(name)
+    return TransferPlayersResponse.model_validate(
+        {
+            "server_name": server_name,
+            "message": f"Transferred {len(applied)} player(s) to {host}:{resolved_port}"
+            + (f" ({len(failed)} failed)." if failed else "."),
+            "applied": applied,
+            "skipped": [],
+            "failed": failed,
+        }
     )

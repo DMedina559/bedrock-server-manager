@@ -157,10 +157,23 @@ class ServerBan(Base):
         nullable=True,
         default=lambda: datetime.now(timezone.utc),
     )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    banned_by_user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    unban_schedule_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
 
-    server: Mapped["Server"] = relationship(
+    server: Mapped["Server | None"] = relationship(
         "Server", back_populates="bans", lazy="raise"
     )
+    banned_by: Mapped["User | None"] = relationship("User", lazy="raise")
 
 
 class Plugin(Base):
@@ -307,6 +320,73 @@ class PlayerSession(Base):
     player: Mapped["Player"] = relationship(
         "Player", back_populates="sessions", lazy="raise"
     )
+
+
+class PlayerModerationEvent(Base):
+    """Record moderation actions taken against a player (ban, unban, kick, warn).
+
+    :ivar id: The primary key.
+    :ivar player_id: Optional foreign key referencing ``players.id``.
+    :ivar xuid: Player XUID when known.
+    :ivar player_name: Gamertag snapshot at the time of the moderation event.
+    :ivar server_name: Target server name, or ``None`` for global moderation actions.
+    :ivar action: Moderation action type (``ban``, ``unban``, ``kick``, ``warn``).
+    :ivar reason: Optional administrative reason for the action.
+    :ivar expires_at: Optional UTC expiration timestamp for temporary bans.
+    :ivar actor_user_id: Optional BSM user ID who issued the action.
+    :ivar actor_username: Denormalized username or system label of the actor.
+    :ivar created_at: UTC timestamp when the event was recorded.
+    """
+
+    __tablename__ = "player_moderation_events"
+    __table_args__ = (
+        Index(
+            "ix_player_moderation_events_player_created",
+            "player_id",
+            "created_at",
+        ),
+        Index(
+            "ix_player_moderation_events_xuid_created",
+            "xuid",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer, nullable=False, primary_key=True, index=True
+    )
+    player_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("players.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    xuid: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    player_name: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    server_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
+    action: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    actor_user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    actor_username: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    player: Mapped["Player | None"] = relationship("Player", lazy="raise")
+    actor: Mapped["User | None"] = relationship("User", lazy="raise")
 
 
 class DiagnosticHistoryRow(Base):

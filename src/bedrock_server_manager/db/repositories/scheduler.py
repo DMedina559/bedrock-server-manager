@@ -971,6 +971,11 @@ class SchedulerRepository:
                     if group.slot not in completed_slots:
                         completed_slots.append(group.slot)
                     st["completed_slots"] = completed_slots[-32:]
+                    if sched.configuration.get("schedule_kind") == "once":
+                        cfg = dict(sched.configuration)
+                        cfg["enabled"] = False
+                        sched.configuration = cfg
+                        st["status"] = "completed"
                 elif group.status in ("partial", "failed", "interrupted"):
                     st["attempts"] = max(
                         (int(t.attempts or 0) for t in all_targets), default=1

@@ -147,10 +147,16 @@ class SchedulerState:
 
 
 class BanItem(PersistentRecord):
+    id: Optional[int] = None
+    server_name: Optional[str] = None
+    is_global: bool = False
     player_name: str
     xuid: str
     reason: Optional[str] = None
     banned_at: Optional[str] = None
+    expires_at: Optional[str] = None
+    banned_by: Optional[str] = None
+    unban_schedule_id: Optional[str] = None
 
 
 class RuntimePlayer(PersistentRecord):

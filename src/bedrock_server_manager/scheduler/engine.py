@@ -13,12 +13,25 @@ def signature(config):
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def _parse_run_at(value: object) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Missing run_at timestamp for one-shot schedule")
+    raw = value.strip()
+    normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def occurrences(config, name_or_moment=None, moment=None):
     """Compute UTC scheduled occurrence instants around ``moment``.
 
     Supports both ``occurrences(config, moment)`` and the legacy 3-argument
     ``occurrences(config, name, moment)`` calling shape.
     """
+    if config.get("schedule_kind") == "once":
+        return [_parse_run_at(config.get("run_at"))]
     if moment is None:
         if isinstance(name_or_moment, datetime):
             moment = name_or_moment

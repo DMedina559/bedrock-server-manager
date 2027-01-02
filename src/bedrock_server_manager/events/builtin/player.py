@@ -75,3 +75,33 @@ for name in ("after_server_player_connected", "after_server_player_disconnected"
         ),
         PlayerTransition,
     )
+
+
+class PlayerModerationEventPayload(EventModel):
+    """Payload emitted for player moderation actions (ban, unban, kick, warn)."""
+
+    action: Literal["ban", "unban", "kick", "warn"]
+    player_name: str = Field(min_length=1)
+    xuid: str | None = None
+    player_id: int | None = None
+    server_name: str | None = None
+    is_global: bool = False
+    reason: str | None = None
+    expires_at: str | None = None
+    actor_username: str | None = None
+
+
+for name in (
+    "after_player_banned",
+    "after_player_unbanned",
+    "after_player_kicked",
+    "after_player_warned",
+):
+    builtin_events.register(
+        EventDefinition(
+            name=name,
+            phase="after",
+            identity_keys=("server_name", "xuid", "player_name"),
+        ),
+        PlayerModerationEventPayload,
+    )
