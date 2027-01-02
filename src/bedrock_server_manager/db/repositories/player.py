@@ -863,9 +863,45 @@ class PlayerRepository:
                 "total_playtime_seconds": int(stat.total_playtime_seconds or 0),
                 "last_seen_at": _format_utc(stat.last_seen_at),
             }
+        stats_servers = set(per_server_map.keys())
 
-        # 2. Add currently active sessions (and any completed sessions for servers
-        #    that have no rollup row yet, e.g. direct fixture inserts)
+        # 2. Fallback: include completed sessions for any server lacking a rollup row
+        fallback_q = select(PlayerSession).where(
+            PlayerSession.player_id == player_id,
+            PlayerSession.disconnected_at.is_not(None),
+        )
+        if stats_servers:
+            fallback_q = fallback_q.where(
+                PlayerSession.server_name.not_in(stats_servers)
+            )
+        fallback_res = await session.execute(fallback_q)
+        for row in fallback_res.scalars().all():
+            connected = _normalize_utc(row.connected_at) or now
+            disconnected = _normalize_utc(row.disconnected_at) or connected
+            dur = (
+                max(0, int(row.duration_seconds))
+                if row.duration_seconds is not None
+                else max(0, int((disconnected - connected).total_seconds()))
+            )
+            srv = row.server_name
+            entry = per_server_map.get(srv)
+            if entry is None:
+                per_server_map[srv] = {
+                    "server_name": srv,
+                    "session_count": 1,
+                    "total_playtime_seconds": dur,
+                    "last_seen_at": disconnected.isoformat(),
+                }
+            else:
+                entry["session_count"] += 1
+                entry["total_playtime_seconds"] += dur
+                if (
+                    entry["last_seen_at"] is None
+                    or disconnected.isoformat() > entry["last_seen_at"]
+                ):
+                    entry["last_seen_at"] = disconnected.isoformat()
+
+        # 3. Add currently active sessions
         active_res = await session.execute(
             select(PlayerSession).where(
                 PlayerSession.player_id == player_id,
@@ -888,39 +924,6 @@ class PlayerRepository:
                 entry["session_count"] += 1
                 entry["total_playtime_seconds"] += duration
                 entry["last_seen_at"] = now.isoformat()
-
-        if not per_server_map:
-            fallback_res = await session.execute(
-                select(PlayerSession).where(
-                    PlayerSession.player_id == player_id,
-                    PlayerSession.disconnected_at.is_not(None),
-                )
-            )
-            for row in fallback_res.scalars().all():
-                connected = _normalize_utc(row.connected_at) or now
-                disconnected = _normalize_utc(row.disconnected_at) or connected
-                dur = (
-                    max(0, int(row.duration_seconds))
-                    if row.duration_seconds is not None
-                    else max(0, int((disconnected - connected).total_seconds()))
-                )
-                srv = row.server_name
-                entry = per_server_map.get(srv)
-                if entry is None:
-                    per_server_map[srv] = {
-                        "server_name": srv,
-                        "session_count": 1,
-                        "total_playtime_seconds": dur,
-                        "last_seen_at": disconnected.isoformat(),
-                    }
-                else:
-                    entry["session_count"] += 1
-                    entry["total_playtime_seconds"] += dur
-                    if (
-                        entry["last_seen_at"] is None
-                        or disconnected.isoformat() > entry["last_seen_at"]
-                    ):
-                        entry["last_seen_at"] = disconnected.isoformat()
 
         per_server = sorted(
             per_server_map.values(),
