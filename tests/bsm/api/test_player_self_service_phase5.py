@@ -13,6 +13,7 @@ from bedrock_server_manager.models.player import (
     GetPlayerModerationRequest,
     LinkPlayerUserRequest,
     PrunePlayerModerationRequest,
+    SetPlayerCustomValueRequest,
     UpdatePlayerModerationRequest,
 )
 
@@ -34,7 +35,14 @@ async def test_get_my_player_profile_and_first_join_event(app_context):
         user_id = int(user.id)
     await player_api.add_players_manually(
         AddPlayersManuallyRequest(
-            players=[{"name": "LinkedGamer", "xuid": "2535400000005001"}]
+            players=[
+                {
+                    "name": "LinkedGamer",
+                    "xuid": "2535400000005001",
+                    "alias": "InternalStaffAlias",
+                    "notes": "Confidential staff note",
+                }
+            ]
         ),
         app_context=app_context,
     )
@@ -42,6 +50,38 @@ async def test_get_my_player_profile_and_first_join_event(app_context):
         GetAllKnownPlayersRequest(), app_context=app_context
     )
     pid = next(p.id for p in all_p.players if p.name == "LinkedGamer")
+
+    # Set both public and private plugin metadata
+    await player_api.set_player_custom_value(
+        SetPlayerCustomValueRequest(
+            player_id=pid, key="public.economy.coins", value=250
+        ),
+        app_context=app_context,
+    )
+    await player_api.set_player_custom_value(
+        SetPlayerCustomValueRequest(
+            player_id=pid, key="anticheat.internal_score", value=99
+        ),
+        app_context=app_context,
+    )
+
+    # Record a warning and void it with an internal resolution note
+    warn = await player_api.add_player_warning(
+        AddPlayerWarningRequest(
+            player_id=pid, reason="Test warning", actor_username="mod_alice"
+        ),
+        app_context=app_context,
+    )
+    await player_api.update_player_moderation_event(
+        UpdatePlayerModerationRequest(
+            player_id=pid,
+            event_id=warn.event.id,
+            status="voided",
+            resolution_note="Internal staff discussion note",
+            actor_username="admin_bob",
+        ),
+        app_context=app_context,
+    )
 
     await player_api.link_player_user(
         LinkPlayerUserRequest(player_id=pid, user_id=user_id),
@@ -114,6 +154,24 @@ async def test_get_my_player_profile_and_first_join_event(app_context):
     assert prof.player.name == "LinkedGamer"
     assert prof.total_sessions == 2
     assert prof.total_playtime_seconds >= 600
+
+    # Verify administrative/private fields are excluded from /players/me
+    dumped = prof.model_dump()
+    assert "alias" not in dumped["player"]
+    assert "notes" not in dumped["player"]
+    assert "custom" not in dumped["player"]
+    assert dumped["player"]["public_custom"] == {"economy": {"coins": 250}}
+    assert "anticheat" not in dumped["player"]["public_custom"]
+
+    # Moderation history excludes internal audit actions, staff usernames, and resolution notes
+    assert len(dumped["moderation_events"]) == 1
+    ev = dumped["moderation_events"][0]
+    assert ev["action"] == "warn"
+    assert ev["status"] == "voided"
+    assert "actor_username" not in ev
+    assert "actor_user_id" not in ev
+    assert "resolved_by" not in ev
+    assert "resolution_note" not in ev
 
 
 @pytest.mark.asyncio

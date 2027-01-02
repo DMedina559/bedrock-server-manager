@@ -1650,26 +1650,82 @@ async def get_my_player_profile(
     warnings_map = await storage.get_active_warning_counts(player_ids)
 
     profiles: list[MyPlayerProfile] = []
+    internal_audit_actions = {"dispute", "void", "restore"}
     for record in linked_records:
         pid = int(record["id"])
         enriched = _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
+        raw_custom = enriched.custom
+        raw_public = raw_custom.get("public") if isinstance(raw_custom, dict) else None
+        public_custom = dict(raw_public) if isinstance(raw_public, dict) else {}
+        safe_player = {
+            "id": enriched.id,
+            "name": enriched.name,
+            "xuid": enriched.xuid,
+            "user_id": enriched.user_id,
+            "linked_username": enriched.linked_username,
+            "is_online": enriched.is_online,
+            "online_servers": enriched.online_servers,
+            "last_server": enriched.last_server,
+            "last_seen_at": enriched.last_seen_at,
+            "first_seen_at": enriched.first_seen_at,
+            "public_custom": public_custom,
+            "groups": enriched.groups,
+            "active_warnings": enriched.active_warnings,
+        }
         hist = await storage.get_player_history(pid, limit=20)
         global_ban, access_rows = await _collect_player_access_matrix(
             app_context, record
         )
+        safe_global_ban = (
+            {
+                "is_global": global_ban.is_global,
+                "server_name": global_ban.server_name,
+                "reason": global_ban.reason,
+                "banned_at": global_ban.banned_at,
+                "expires_at": global_ban.expires_at,
+            }
+            if global_ban is not None
+            else None
+        )
+        safe_access_rows = [
+            {
+                "server_name": row.server_name,
+                "allowlisted": row.allowlisted,
+                "ignores_player_limit": row.ignores_player_limit,
+                "permission_level": row.permission_level,
+                "banned": row.banned,
+                "ban_reason": row.ban_reason,
+                "ban_expires_at": row.ban_expires_at,
+            }
+            for row in access_rows
+        ]
         _, mod_events = await storage.get_player_moderation_events(pid, limit=50)
+        safe_mod_events = [
+            {
+                "id": ev["id"],
+                "server_name": ev.get("server_name"),
+                "action": ev["action"],
+                "reason": ev.get("reason"),
+                "expires_at": ev.get("expires_at"),
+                "status": ev.get("status", "active"),
+                "resolved_at": ev.get("resolved_at"),
+                "created_at": ev["created_at"],
+            }
+            for ev in mod_events
+            if ev.get("action") not in internal_audit_actions
+        ]
         profiles.append(
             MyPlayerProfile.model_validate(
                 {
-                    "player": enriched,
+                    "player": safe_player,
                     "total_sessions": hist["total_sessions"],
                     "total_playtime_seconds": hist["total_playtime_seconds"],
                     "per_server": hist["per_server"],
                     "recent_sessions": hist["sessions"],
                     "name_history": hist["name_history"],
-                    "global_ban": global_ban,
-                    "server_access": access_rows,
-                    "moderation_events": mod_events,
+                    "global_ban": safe_global_ban,
+                    "server_access": safe_access_rows,
+                    "moderation_events": safe_mod_events,
                 }
             )
         )
