@@ -108,6 +108,13 @@ class RetentionSettings(SettingsRecord):
         title="Max gamertag history entries per player",
         description="Maximum number of previous gamertags retained per player XUID.",
     )
+    player_moderation_events_days: int = Field(
+        default=0,
+        ge=0,
+        le=3650,
+        title="Player moderation log retention (days)",
+        description="Days to retain player moderation log entries before maintenance pruning. Set to 0 to keep indefinitely.",
+    )
     audit_logs_days: int = Field(
         default=90,
         ge=0,

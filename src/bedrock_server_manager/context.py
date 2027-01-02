@@ -185,6 +185,7 @@ class AppContext:
 
         self._storage = Storage(db=self.db, data_dir=self.data_dir)
         self._storage.on_player_renames = self._handle_player_renames
+        self._storage.on_player_first_joins = self._handle_player_first_joins
         self._state = AppState()
         self._settings_service = None
         self._server_service = None
@@ -1251,6 +1252,28 @@ class AppContext:
         server = self._servers.get(server_name)
         if server is not None and server.process.run is not None:
             server.process.run.invalidate_bans()
+
+    async def _handle_player_first_joins(self, first_joins: list[dict]) -> None:
+        """Emit ``after_server_player_first_join`` when a player joins a server for the first time."""
+        events = getattr(self, "_events", None)
+        if events is None or not events.accepting:
+            return
+        for item in first_joins:
+            try:
+                await events.emit(
+                    "after_server_player_first_join",
+                    {
+                        "server_name": str(item["server_name"]),
+                        "player_id": int(item["player_id"]),
+                        "player_name": str(item["player_name"]),
+                        "xuid": item.get("xuid"),
+                        "connected_at": str(item["connected_at"]),
+                    },
+                )
+            except Exception as error:
+                logger.warning(
+                    "Failed to emit 'after_server_player_first_join': %s", error
+                )
 
     async def _handle_player_renames(self, renames: list[dict]) -> None:
         """Auto-sync allowlist.json entries across servers and emit rename events."""

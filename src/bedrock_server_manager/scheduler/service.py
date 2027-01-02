@@ -1133,6 +1133,9 @@ class Scheduler:
                         settings.get("retention.player_name_history_max_entries", 50)
                         or 50
                     ),
+                    player_moderation_events_days=int(
+                        settings.get("retention.player_moderation_events_days", 0) or 0
+                    ),
                     audit_logs_days=int(
                         settings.get("retention.audit_logs_days", 90) or 0
                     ),

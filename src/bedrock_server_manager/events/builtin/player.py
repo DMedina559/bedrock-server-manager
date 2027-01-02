@@ -77,6 +77,26 @@ for name in ("after_server_player_connected", "after_server_player_disconnected"
     )
 
 
+class PlayerFirstJoinPayload(EventModel):
+    """Payload emitted when a player connects to a server for the very first time."""
+
+    server_name: str = Field(min_length=1)
+    player_id: int
+    player_name: str = Field(min_length=1)
+    xuid: str | None = None
+    connected_at: str
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_server_player_first_join",
+        phase="after",
+        identity_keys=("server_name", "player_id"),
+    ),
+    PlayerFirstJoinPayload,
+)
+
+
 class PlayerModerationEventPayload(EventModel):
     """Payload emitted for player moderation actions (ban, unban, kick, warn)."""
 

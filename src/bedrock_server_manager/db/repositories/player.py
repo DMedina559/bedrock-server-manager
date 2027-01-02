@@ -703,7 +703,7 @@ class PlayerRepository:
         action: str,
         timestamp: datetime,
         reason: str | None = None,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """Record a player connect or disconnect session transition."""
         ts = _normalize_utc(timestamp) or datetime.now(timezone.utc)
         res = await session.execute(select(Player).where(Player.xuid == xuid))
@@ -717,7 +717,7 @@ class PlayerRepository:
             )
             player = res.scalar_one_or_none()
         if player is None:
-            return
+            return None
 
         open_res = await session.execute(
             select(PlayerSession)
@@ -731,6 +731,32 @@ class PlayerRepository:
         open_sessions = list(open_res.scalars().all())
 
         if action == "connected":
+            first_join_payload: dict[str, Any] | None = None
+            prior_stat = await session.scalar(
+                select(func.count())
+                .select_from(PlayerServerStats)
+                .where(
+                    PlayerServerStats.player_id == player.id,
+                    PlayerServerStats.server_name == server_name,
+                )
+            )
+            if not prior_stat:
+                prior_sess = await session.scalar(
+                    select(func.count())
+                    .select_from(PlayerSession)
+                    .where(
+                        PlayerSession.player_id == player.id,
+                        PlayerSession.server_name == server_name,
+                    )
+                )
+                if not prior_sess:
+                    first_join_payload = {
+                        "server_name": server_name,
+                        "player_id": int(player.id),
+                        "player_name": str(player.player_name),
+                        "xuid": str(player.xuid) if player.xuid else None,
+                        "connected_at": ts.isoformat(),
+                    }
             for stale in open_sessions:
                 started = _normalize_utc(stale.connected_at) or ts
                 dur = max(0, int((ts - started).total_seconds()))
@@ -762,6 +788,7 @@ class PlayerRepository:
             )
             for old_row in overflow_res.scalars().all():
                 await session.delete(old_row)
+            return first_join_payload
         elif action == "disconnected":
             if open_sessions:
                 latest = open_sessions[0]
@@ -792,6 +819,7 @@ class PlayerRepository:
                         disconnected_at=ts,
                         duration_seconds=dur_extra,
                     )
+        return None
 
     async def _accumulate_server_stats(
         self,
@@ -1264,6 +1292,21 @@ class PlayerRepository:
         if not dry_run and count > 0:
             await session.execute(delete(PlayerSession).where(cond))
         return count
+
+    async def get_players_by_user_id(
+        self, session: AsyncSession, user_id: int
+    ) -> list[dict[str, Any]]:
+        """Return all player records linked to ``user_id``."""
+        res = await session.execute(
+            select(Player, User.username)
+            .outerjoin(User, Player.user_id == User.id)
+            .where(Player.user_id == user_id)
+            .order_by(Player.id.asc())
+        )
+        return [
+            _serialize_player(player, linked_username=username)
+            for player, username in res.all()
+        ]
 
     async def merge_players(
         self,
