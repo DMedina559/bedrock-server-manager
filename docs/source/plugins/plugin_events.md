@@ -420,6 +420,29 @@ async def some_function(self, request, result, **kwargs):
 ---
 
 
+## `after_player_group_changed`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `group_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_group_changed")
+async def some_function(self, action, group_id, group_name, member_ids, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `action` | `Literal['created', 'updated', 'deleted', 'members_changed', 'applied']` |
+| `group_id` | `int` |
+| `group_name` | `str` |
+| `member_ids` | `list[int]` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_player_kicked`
 **Description:** Application lifecycle notification.
 - **Cancellable:** No
@@ -443,6 +466,30 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 | `reason` | `str | None` |
 | `expires_at` | `str | None` |
 | `actor_username` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_renamed`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `xuid`
+
+### Listener Signature:
+```python
+@app_event("after_player_renamed")
+async def some_function(self, xuid, old_name, new_name, changed_at, synced_servers, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `xuid` | `str` |
+| `old_name` | `str` |
+| `new_name` | `str` |
+| `changed_at` | `str` |
+| `synced_servers` | `list[str]` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---

@@ -13,10 +13,20 @@ from ...models import (
     AddPlayerWarningPayload,
     AddPlayerWarningRequest,
     AddPlayerWarningResponse,
+    ApplyPlayerGroupPayload,
+    ApplyPlayerGroupRequest,
+    ApplyPlayerGroupResponse,
+    CreatePlayerGroupPayload,
+    CreatePlayerGroupRequest,
+    CreatePlayerGroupResponse,
     DeletePlayerCustomValueRequest,
     DeletePlayerCustomValueResponse,
+    DeletePlayerGroupRequest,
+    DeletePlayerGroupResponse,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    GetPlayerAccessRequest,
+    GetPlayerAccessResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
@@ -31,6 +41,8 @@ from ...models import (
     LinkPlayerUserPayload,
     LinkPlayerUserRequest,
     LinkPlayerUserResponse,
+    ListPlayerGroupsRequest,
+    ListPlayerGroupsResponse,
     MessagePlayersPayload,
     MessagePlayersRequest,
     MessagePlayersResponse,
@@ -43,9 +55,18 @@ from ...models import (
     ScanAndUpdatePlayerDbResponse,
     SetPlayerCustomValueRequest,
     SetPlayerCustomValueResponse,
+    SetPlayerGroupMembersPayload,
+    SetPlayerGroupMembersRequest,
+    SetPlayerGroupMembersResponse,
     TransferPlayersPayload,
     TransferPlayersRequest,
     TransferPlayersResponse,
+    UpdatePlayerAccessPayload,
+    UpdatePlayerAccessRequest,
+    UpdatePlayerAccessResponse,
+    UpdatePlayerGroupPayload,
+    UpdatePlayerGroupRequest,
+    UpdatePlayerGroupResponse,
     UpdatePlayerPayload,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
@@ -453,6 +474,202 @@ async def post_transfer_server_players(
             host=payload.host,
             port=payload.port,
             target_server=payload.target_server,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/player-groups",
+    operation_id="list_player_groups",
+    tags=["Player Management"],
+    response_model=ListPlayerGroupsResponse,
+)
+async def get_player_groups(
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> ListPlayerGroupsResponse:
+    """List all managed player groups with their member IDs."""
+    del current_user
+    return await player_api.list_player_groups(
+        request=ListPlayerGroupsRequest(), app_context=app_context
+    )
+
+
+@router.post(
+    "/player-groups",
+    operation_id="create_player_group",
+    tags=["Player Management"],
+    response_model=CreatePlayerGroupResponse,
+)
+async def post_create_player_group(
+    payload: CreatePlayerGroupPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> CreatePlayerGroupResponse:
+    """Create a managed player group."""
+    del current_user
+    return await player_api.create_player_group(
+        request=CreatePlayerGroupRequest(
+            name=payload.name,
+            color=payload.color,
+            description=payload.description,
+            player_ids=payload.player_ids,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.put(
+    "/player-groups/{group_id}",
+    operation_id="update_player_group",
+    tags=["Player Management"],
+    response_model=UpdatePlayerGroupResponse,
+)
+async def put_update_player_group(
+    group_id: int,
+    payload: UpdatePlayerGroupPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> UpdatePlayerGroupResponse:
+    """Update a managed player group's metadata."""
+    del current_user
+    req_data = payload.model_dump(exclude_unset=True)
+    req_data["group_id"] = group_id
+    return await player_api.update_player_group(
+        request=UpdatePlayerGroupRequest.model_validate(req_data),
+        app_context=app_context,
+    )
+
+
+@router.delete(
+    "/player-groups/{group_id}",
+    operation_id="delete_player_group",
+    tags=["Player Management"],
+    response_model=DeletePlayerGroupResponse,
+)
+async def delete_single_player_group(
+    group_id: int,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> DeletePlayerGroupResponse:
+    """Delete a managed player group by ID."""
+    del current_user
+    return await player_api.delete_player_group(
+        request=DeletePlayerGroupRequest(group_id=group_id),
+        app_context=app_context,
+    )
+
+
+@router.put(
+    "/player-groups/{group_id}/members",
+    operation_id="set_player_group_members",
+    tags=["Player Management"],
+    response_model=SetPlayerGroupMembersResponse,
+)
+async def put_player_group_members(
+    group_id: int,
+    payload: SetPlayerGroupMembersPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> SetPlayerGroupMembersResponse:
+    """Replace, add, or remove members on a managed player group."""
+    del current_user
+    return await player_api.set_player_group_members(
+        request=SetPlayerGroupMembersRequest(
+            group_id=group_id,
+            player_ids=payload.player_ids,
+            add_player_ids=payload.add_player_ids,
+            remove_player_ids=payload.remove_player_ids,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/player-groups/{group_id}/apply",
+    operation_id="apply_player_group",
+    tags=["Player Management"],
+    response_model=ApplyPlayerGroupResponse,
+)
+async def post_apply_player_group(
+    group_id: int,
+    payload: ApplyPlayerGroupPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> ApplyPlayerGroupResponse:
+    """Bulk-apply a player group to selected servers (allowlist, permissions, or bans)."""
+    return await player_api.apply_player_group(
+        request=ApplyPlayerGroupRequest(
+            group_id=group_id,
+            servers=payload.servers,
+            action=payload.action,
+            ignores_player_limit=payload.ignores_player_limit,
+            permission=payload.permission,
+            reason=payload.reason,
+            duration_seconds=payload.duration_seconds,
+            expires_at=payload.expires_at,
+            actor_user_id=current_user.id,
+            actor_username=current_user.username,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/players/{player_id}/access",
+    operation_id="get_player_access",
+    tags=["Player Management"],
+    response_model=GetPlayerAccessResponse,
+)
+async def get_single_player_access(
+    player_id: int,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetPlayerAccessResponse:
+    """Return a player's allowlist, permission, and ban matrix across all servers."""
+    del current_user
+    return await player_api.get_player_access(
+        request=GetPlayerAccessRequest(player_id=player_id),
+        app_context=app_context,
+    )
+
+
+@router.put(
+    "/players/{player_id}/access",
+    operation_id="update_player_access",
+    tags=["Player Management"],
+    response_model=UpdatePlayerAccessResponse,
+)
+async def put_single_player_access(
+    player_id: int,
+    payload: UpdatePlayerAccessPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> UpdatePlayerAccessResponse:
+    """Update a player's allowlist, permission level, or ban status across multiple servers."""
+    return await player_api.update_player_access(
+        request=UpdatePlayerAccessRequest(
+            player_id=player_id,
+            servers=payload.servers,
+            actor_user_id=current_user.id,
+            actor_username=current_user.username,
         ),
         app_context=app_context,
     )

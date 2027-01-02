@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
 
+from .ban import BanInfo
 from .common import (
     APIRequest,
     APIResponse,
@@ -11,6 +12,7 @@ from .common import (
     BatchResultResponse,
     NonEmptyStr,
     PartialResponse,
+    PermissionLevel,
     PlayerScanDetails,
     PlayerScanError,
     ServerName,
@@ -62,6 +64,14 @@ def _validate_unique_player_ids(player_ids: list[int]) -> None:
         )
 
 
+class PlayerGroupBadge(APIResponse):
+    """Compact player group badge attached to player records."""
+
+    id: int
+    name: str
+    color: str | None = None
+
+
 class KnownPlayerInfo(APIResponse):
     """Full known or pending player directory record."""
 
@@ -78,6 +88,7 @@ class KnownPlayerInfo(APIResponse):
     last_seen_at: str | None = None
     first_seen_at: str | None = None
     custom: dict[str, JsonValue] = Field(default_factory=dict)
+    groups: list[PlayerGroupBadge] = Field(default_factory=list)
 
 
 class PlayerPayload(APIRequest):
@@ -426,6 +437,222 @@ class TransferPlayersResponse(BatchOperationResponse):
     """Batch response for transferring online players."""
 
 
+PlayerGroupId = Annotated[int, Field(strict=True, ge=1)]
+PlayerGroupName = Annotated[str, Field(strict=True, min_length=1, max_length=80)]
+PlayerGroupColor = Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")]
+PlayerGroupDescription = Annotated[str, Field(strict=True, max_length=500)]
+PlayerGroupApplyAction = Literal[
+    "allowlist_add",
+    "allowlist_remove",
+    "permissions_set",
+    "permissions_remove",
+    "ban_add",
+    "ban_remove",
+]
+
+
+class PlayerGroupInfo(APIResponse):
+    """Managed player group record with member IDs."""
+
+    id: int
+    name: str
+    color: str | None = None
+    description: str | None = None
+    created_at: str
+    member_count: int = Field(ge=0)
+    member_ids: list[int] = Field(default_factory=list)
+
+
+class ListPlayerGroupsRequest(APIRequest):
+    pass
+
+
+class ListPlayerGroupsResponse(SuccessResponse):
+    groups: list[PlayerGroupInfo] = Field(default_factory=list)
+
+
+class CreatePlayerGroupPayload(APIRequest):
+    """Request payload for creating a managed player group."""
+
+    name: PlayerGroupName
+    color: PlayerGroupColor | None = None
+    description: PlayerGroupDescription | None = None
+    player_ids: list[PlayerId] = Field(default_factory=list)
+
+
+class CreatePlayerGroupRequest(CreatePlayerGroupPayload):
+    pass
+
+
+class CreatePlayerGroupResponse(SuccessResponse):
+    group: PlayerGroupInfo
+
+
+class UpdatePlayerGroupPayload(APIRequest):
+    """Request payload for updating a managed player group."""
+
+    name: PlayerGroupName | None = None
+    color: PlayerGroupColor | None = None
+    description: PlayerGroupDescription | None = None
+
+
+class UpdatePlayerGroupRequest(UpdatePlayerGroupPayload):
+    group_id: PlayerGroupId
+
+
+class UpdatePlayerGroupResponse(SuccessResponse):
+    group: PlayerGroupInfo
+
+
+class DeletePlayerGroupRequest(APIRequest):
+    group_id: PlayerGroupId
+
+
+class DeletePlayerGroupResponse(SuccessResponse):
+    group_id: int
+
+
+class SetPlayerGroupMembersPayload(APIRequest):
+    """Request payload for replacing, adding, or removing members on a player group."""
+
+    player_ids: list[PlayerId] | None = None
+    add_player_ids: list[PlayerId] | None = None
+    remove_player_ids: list[PlayerId] | None = None
+
+    @model_validator(mode="after")
+    def validate_mode(self) -> Self:
+        has_replace = self.player_ids is not None
+        has_delta = (
+            self.add_player_ids is not None or self.remove_player_ids is not None
+        )
+        if has_replace and has_delta:
+            raise ValueError(
+                "Provide either 'player_ids' or 'add_player_ids'/'remove_player_ids', not both."
+            )
+        if not has_replace and not has_delta:
+            raise ValueError(
+                "Provide 'player_ids' or at least one of 'add_player_ids' / 'remove_player_ids'."
+            )
+        return self
+
+
+class SetPlayerGroupMembersRequest(SetPlayerGroupMembersPayload):
+    group_id: PlayerGroupId
+
+
+class SetPlayerGroupMembersResponse(SuccessResponse):
+    group: PlayerGroupInfo
+
+
+class ApplyPlayerGroupPayload(APIRequest):
+    """Request payload for bulk-applying a player group to one or more servers."""
+
+    servers: list[ServerName] = Field(..., min_length=1)
+    action: PlayerGroupApplyAction
+    ignores_player_limit: bool = False
+    permission: PermissionLevel | None = None
+    reason: Annotated[str, Field(strict=True, max_length=255)] | None = None
+    duration_seconds: int | None = Field(default=None, ge=60, le=315360000)
+    expires_at: str | None = None
+
+    @model_validator(mode="after")
+    def validate_action_fields(self) -> Self:
+        if self.action == "permissions_set" and self.permission is None:
+            raise ValueError(
+                "'permission' is required when action is 'permissions_set'."
+            )
+        if self.expires_at is not None and self.duration_seconds is not None:
+            raise ValueError(
+                "Provide either 'expires_at' or 'duration_seconds', not both."
+            )
+        return self
+
+
+class ApplyPlayerGroupRequest(ApplyPlayerGroupPayload):
+    group_id: PlayerGroupId
+    actor_user_id: int | None = None
+    actor_username: str | None = None
+
+
+class PlayerGroupApplyServerResult(APIResponse):
+    """Per-server outcome of applying a player group."""
+
+    server_name: str
+    status: Literal["success", "partial", "skipped", "error"]
+    applied: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class ApplyPlayerGroupResponse(SuccessResponse):
+    """Aggregate response for bulk-applying a player group across servers."""
+
+    group_id: int
+    action: PlayerGroupApplyAction
+    results: list[PlayerGroupApplyServerResult] = Field(default_factory=list)
+
+
+class PlayerServerAccessInfo(APIResponse):
+    """Allowlist, permission, and ban summary for one player on one server."""
+
+    server_name: str
+    allowlisted: bool = False
+    ignores_player_limit: bool = False
+    permission_level: str | None = None
+    banned: bool = False
+    ban_reason: str | None = None
+    ban_expires_at: str | None = None
+    ban_unban_schedule_id: str | None = None
+
+
+class GetPlayerAccessRequest(APIRequest):
+    player_id: PlayerId
+
+
+class GetPlayerAccessResponse(SuccessResponse):
+    """Cross-server access matrix for a single player."""
+
+    player_id: int
+    name: str
+    xuid: str | None = None
+    global_ban: BanInfo | None = None
+    servers: list[PlayerServerAccessInfo] = Field(default_factory=list)
+
+
+class PlayerServerAccessUpdate(APIRequest):
+    """Per-server access mutation for a single player."""
+
+    server_name: ServerName
+    allowlisted: bool | None = None
+    ignores_player_limit: bool | None = None
+    permission_level: PermissionLevel | Literal["none"] | None = None
+    banned: bool | None = None
+    ban_reason: Annotated[str, Field(strict=True, max_length=255)] | None = None
+    ban_duration_seconds: int | None = Field(default=None, ge=60, le=315360000)
+    ban_expires_at: str | None = None
+
+
+class UpdatePlayerAccessPayload(APIRequest):
+    """Request payload for updating one player's access across multiple servers."""
+
+    servers: list[PlayerServerAccessUpdate] = Field(..., min_length=1)
+
+
+class UpdatePlayerAccessRequest(UpdatePlayerAccessPayload):
+    player_id: PlayerId
+    actor_user_id: int | None = None
+    actor_username: str | None = None
+
+
+class UpdatePlayerAccessResponse(SuccessResponse):
+    """Response model for updating one player's cross-server access matrix."""
+
+    player_id: int
+    updated_servers: list[str] = Field(default_factory=list)
+    errors: dict[str, str] = Field(default_factory=dict)
+    servers: list[PlayerServerAccessInfo] = Field(default_factory=list)
+
+
 __all__ = [
     "PlayerAlias",
     "PlayerNotes",
@@ -481,4 +708,35 @@ __all__ = [
     "TransferPlayersPayload",
     "TransferPlayersRequest",
     "TransferPlayersResponse",
+    "PlayerGroupBadge",
+    "PlayerGroupId",
+    "PlayerGroupName",
+    "PlayerGroupColor",
+    "PlayerGroupDescription",
+    "PlayerGroupApplyAction",
+    "PlayerGroupInfo",
+    "ListPlayerGroupsRequest",
+    "ListPlayerGroupsResponse",
+    "CreatePlayerGroupPayload",
+    "CreatePlayerGroupRequest",
+    "CreatePlayerGroupResponse",
+    "UpdatePlayerGroupPayload",
+    "UpdatePlayerGroupRequest",
+    "UpdatePlayerGroupResponse",
+    "DeletePlayerGroupRequest",
+    "DeletePlayerGroupResponse",
+    "SetPlayerGroupMembersPayload",
+    "SetPlayerGroupMembersRequest",
+    "SetPlayerGroupMembersResponse",
+    "ApplyPlayerGroupPayload",
+    "ApplyPlayerGroupRequest",
+    "PlayerGroupApplyServerResult",
+    "ApplyPlayerGroupResponse",
+    "PlayerServerAccessInfo",
+    "GetPlayerAccessRequest",
+    "GetPlayerAccessResponse",
+    "PlayerServerAccessUpdate",
+    "UpdatePlayerAccessPayload",
+    "UpdatePlayerAccessRequest",
+    "UpdatePlayerAccessResponse",
 ]

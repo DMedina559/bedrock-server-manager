@@ -1,0 +1,208 @@
+"""Integration tests for Phase 2 player groups, cross-server access matrix, and rename sync."""
+
+from __future__ import annotations
+
+import pytest
+
+from bedrock_server_manager.api import allowlist as allowlist_api
+from bedrock_server_manager.api import ban as ban_api
+from bedrock_server_manager.api import player as player_api
+from bedrock_server_manager.error import OperationConflictError
+from bedrock_server_manager.models.allowlist import (
+    AddToAllowlistRequest,
+    AllowlistPlayerPayload,
+    GetAllowlistRequest,
+)
+from bedrock_server_manager.models.ban import AddGlobalBanRequest, BanPlayerPayload
+from bedrock_server_manager.models.player import (
+    AddPlayersManuallyRequest,
+    ApplyPlayerGroupRequest,
+    CreatePlayerGroupRequest,
+    DeletePlayerGroupRequest,
+    GetAllKnownPlayersRequest,
+    GetPlayerAccessRequest,
+    ListPlayerGroupsRequest,
+    PlayerPayload,
+    PlayerServerAccessUpdate,
+    SetPlayerGroupMembersRequest,
+    UpdatePlayerAccessRequest,
+    UpdatePlayerGroupRequest,
+)
+
+
+@pytest.mark.asyncio
+async def test_player_groups_crud_members_and_bulk_apply(
+    app_context, real_bedrock_server
+):
+    server_name = real_bedrock_server.server_name
+    xuid1 = "2535413537907001"
+    xuid2 = "2535413537907002"
+    await player_api.add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[
+                PlayerPayload(name="StaffOne", xuid=xuid1),
+                PlayerPayload(name="StaffTwo", xuid=xuid2),
+            ]
+        ),
+        app_context=app_context,
+    )
+    known = (
+        await player_api.get_all_known_players(
+            GetAllKnownPlayersRequest(), app_context=app_context
+        )
+    ).players
+    id_by_name = {p.name: p.id for p in known}
+
+    # Create group
+    created = await player_api.create_player_group(
+        CreatePlayerGroupRequest(
+            name="Staff",
+            color="#3b82f6",
+            description="Server moderators",
+            player_ids=[id_by_name["StaffOne"]],
+        ),
+        app_context=app_context,
+    )
+    gid = created.group.id
+    assert created.group.member_ids == [id_by_name["StaffOne"]]
+
+    # Duplicate name conflict
+    with pytest.raises(OperationConflictError):
+        await player_api.create_player_group(
+            CreatePlayerGroupRequest(name="staff"),
+            app_context=app_context,
+        )
+
+    # Update metadata & add second member
+    updated = await player_api.update_player_group(
+        UpdatePlayerGroupRequest(group_id=gid, description="Core staff team"),
+        app_context=app_context,
+    )
+    assert updated.group.description == "Core staff team"
+
+    members_res = await player_api.set_player_group_members(
+        SetPlayerGroupMembersRequest(
+            group_id=gid, add_player_ids=[id_by_name["StaffTwo"]]
+        ),
+        app_context=app_context,
+    )
+    assert set(members_res.group.member_ids) == {
+        id_by_name["StaffOne"],
+        id_by_name["StaffTwo"],
+    }
+
+    # Player list carries group badges
+    known_after = (
+        await player_api.get_all_known_players(
+            GetAllKnownPlayersRequest(), app_context=app_context
+        )
+    ).players
+    staff_one = next(p for p in known_after if p.name == "StaffOne")
+    assert [g.name for g in staff_one.groups] == ["Staff"]
+
+    # Scheduler target adapter enumerates player_groups
+    group_targets = await app_context.scheduler.list_targets("player_groups")
+    assert any(opt.id == str(gid) for opt in group_targets.options)
+
+    # Bulk apply: allowlist_add + permissions_set
+    apply_al = await player_api.apply_player_group(
+        ApplyPlayerGroupRequest(
+            group_id=gid,
+            servers=[server_name],
+            action="allowlist_add",
+            ignores_player_limit=True,
+        ),
+        app_context=app_context,
+    )
+    assert apply_al.results[0].status == "success"
+    assert set(apply_al.results[0].applied) == {"StaffOne", "StaffTwo"}
+
+    apply_perm = await player_api.apply_player_group(
+        ApplyPlayerGroupRequest(
+            group_id=gid,
+            servers=[server_name],
+            action="permissions_set",
+            permission="operator",
+        ),
+        app_context=app_context,
+    )
+    assert apply_perm.results[0].status == "success"
+
+    # Delete group
+    del_res = await player_api.delete_player_group(
+        DeletePlayerGroupRequest(group_id=gid), app_context=app_context
+    )
+    assert del_res.group_id == gid
+    remaining = await player_api.list_player_groups(
+        ListPlayerGroupsRequest(), app_context=app_context
+    )
+    assert remaining.groups == []
+
+
+@pytest.mark.asyncio
+async def test_cross_server_player_access_matrix_and_rename_sync(
+    app_context, real_bedrock_server
+):
+    server_name = real_bedrock_server.server_name
+    xuid = "2535413537907999"
+    await player_api.add_players_manually(
+        AddPlayersManuallyRequest(players=[PlayerPayload(name="OldTag", xuid=xuid)]),
+        app_context=app_context,
+    )
+    all_players = await app_context.storage.get_all_players()
+    player_id = next(p["id"] for p in all_players if p["xuid"] == xuid)
+
+    # Update access matrix: allowlist + operator + server ban
+    upd = await player_api.update_player_access(
+        UpdatePlayerAccessRequest(
+            player_id=player_id,
+            servers=[
+                PlayerServerAccessUpdate(
+                    server_name=server_name,
+                    allowlisted=True,
+                    ignores_player_limit=True,
+                    permission_level="operator",
+                    banned=True,
+                    ban_reason="Matrix test",
+                )
+            ],
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+    assert upd.updated_servers == [server_name]
+    assert upd.errors == {}
+    row = next(s for s in upd.servers if s.server_name == server_name)
+    assert row.allowlisted is True
+    assert row.ignores_player_limit is True
+    assert row.permission_level == "operator"
+    assert row.banned is True
+    assert row.ban_reason == "Matrix test"
+
+    # Add global ban and verify get_player_access surfaces it
+    await ban_api.add_global_ban(
+        AddGlobalBanRequest(
+            players=[BanPlayerPayload(name="OldTag", xuid=xuid, reason="Global test")],
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+    matrix = await player_api.get_player_access(
+        GetPlayerAccessRequest(player_id=player_id), app_context=app_context
+    )
+    assert matrix.global_ban is not None
+    assert matrix.global_ban.reason == "Global test"
+
+    # Rename observed for same XUID -> auto-syncs allowlist.json to NewTag
+    await allowlist_api.add_to_allowlist(
+        AddToAllowlistRequest(
+            server_name=server_name,
+            players=[AllowlistPlayerPayload(name="OldTag", xuid=xuid)],
+        ),
+        app_context=app_context,
+    )
+    await app_context.storage.save_players([{"name": "NewTag", "xuid": xuid}])
+    al = await allowlist_api.get_allowlist(
+        GetAllowlistRequest(server_name=server_name), app_context=app_context
+    )
+    assert any(p.xuid == xuid and p.name == "NewTag" for p in al.players)

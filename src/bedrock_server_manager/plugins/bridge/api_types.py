@@ -14,6 +14,8 @@ from bedrock_server_manager.models import (
     AddServerBanResponse,
     AddToAllowlistRequest,
     AddToAllowlistResponse,
+    ApplyPlayerGroupRequest,
+    ApplyPlayerGroupResponse,
     BackupHealthResponse,
     BroadcastRequest,
     BroadcastResponse,
@@ -23,12 +25,16 @@ from bedrock_server_manager.models import (
     CompareDiagnosticSnapshotsResponse,
     ControlExecutionGroupRequest,
     ControlScheduleRequest,
+    CreatePlayerGroupRequest,
+    CreatePlayerGroupResponse,
     CreateSnapshotRequest,
     CreateSnapshotResponse,
     DatabaseMaintenanceRequest,
     DatabaseMaintenanceResponse,
     DeletePlayerCustomValueRequest,
     DeletePlayerCustomValueResponse,
+    DeletePlayerGroupRequest,
+    DeletePlayerGroupResponse,
     DeletePluginCredentialsRequest,
     DeletePluginCredentialsResponse,
     DeleteScheduleRequest,
@@ -89,6 +95,8 @@ from bedrock_server_manager.models import (
     GetPacketLimitConfigResponse,
     GetPermissionsRequest,
     GetPermissionsResponse,
+    GetPlayerAccessRequest,
+    GetPlayerAccessResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
@@ -151,6 +159,8 @@ from bedrock_server_manager.models import (
     ListHostCredentialsResponse,
     ListInstalledAddonsRequest,
     ListInstalledAddonsResponse,
+    ListPlayerGroupsRequest,
+    ListPlayerGroupsResponse,
     ListPluginCredentialsRequest,
     ListPluginCredentialsResponse,
     ListSchedulesRequest,
@@ -231,6 +241,8 @@ from bedrock_server_manager.models import (
     SetPermissionsResponse,
     SetPlayerCustomValueRequest,
     SetPlayerCustomValueResponse,
+    SetPlayerGroupMembersRequest,
+    SetPlayerGroupMembersResponse,
     SetPluginSettingRequest,
     SetPluginSettingResponse,
     SetPluginStatusRequest,
@@ -256,6 +268,10 @@ from bedrock_server_manager.models import (
     TriggerExternalAppEventResponse,
     UninstallAddonRequest,
     UninstallAddonResponse,
+    UpdatePlayerAccessRequest,
+    UpdatePlayerAccessResponse,
+    UpdatePlayerGroupRequest,
+    UpdatePlayerGroupResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
     UpdatePluginCredentialsRequest,
@@ -565,9 +581,21 @@ class PlayerAPI(Protocol):
         self, request: AddPlayersManuallyRequest | Mapping[str, object]
     ) -> AddPlayersManuallyResponse: ...
 
+    async def apply_player_group(
+        self, request: ApplyPlayerGroupRequest | Mapping[str, object]
+    ) -> ApplyPlayerGroupResponse: ...
+
+    async def create_player_group(
+        self, request: CreatePlayerGroupRequest | Mapping[str, object]
+    ) -> CreatePlayerGroupResponse: ...
+
     async def delete_player_custom_value(
         self, request: DeletePlayerCustomValueRequest | Mapping[str, object]
     ) -> DeletePlayerCustomValueResponse: ...
+
+    async def delete_player_group(
+        self, request: DeletePlayerGroupRequest | Mapping[str, object]
+    ) -> DeletePlayerGroupResponse: ...
 
     async def get_all_known_players(
         self, request: GetAllKnownPlayersRequest | Mapping[str, object]
@@ -576,6 +604,10 @@ class PlayerAPI(Protocol):
     async def get_player(
         self, request: GetPlayerRequest | Mapping[str, object]
     ) -> GetPlayerResponse: ...
+
+    async def get_player_access(
+        self, request: GetPlayerAccessRequest | Mapping[str, object]
+    ) -> GetPlayerAccessResponse: ...
 
     async def get_player_custom_value(
         self, request: GetPlayerCustomValueRequest | Mapping[str, object]
@@ -593,6 +625,10 @@ class PlayerAPI(Protocol):
         self, request: KickPlayersRequest | Mapping[str, object]
     ) -> KickPlayersResponse: ...
 
+    async def list_player_groups(
+        self, request: ListPlayerGroupsRequest | Mapping[str, object]
+    ) -> ListPlayerGroupsResponse: ...
+
     async def message_players(
         self, request: MessagePlayersRequest | Mapping[str, object]
     ) -> MessagePlayersResponse: ...
@@ -609,6 +645,10 @@ class PlayerAPI(Protocol):
         self, request: SetPlayerCustomValueRequest | Mapping[str, object]
     ) -> SetPlayerCustomValueResponse: ...
 
+    async def set_player_group_members(
+        self, request: SetPlayerGroupMembersRequest | Mapping[str, object]
+    ) -> SetPlayerGroupMembersResponse: ...
+
     async def transfer_players(
         self, request: TransferPlayersRequest | Mapping[str, object]
     ) -> TransferPlayersResponse: ...
@@ -616,6 +656,14 @@ class PlayerAPI(Protocol):
     async def update_player(
         self, request: UpdatePlayerRequest | Mapping[str, object]
     ) -> UpdatePlayerResponse: ...
+
+    async def update_player_access(
+        self, request: UpdatePlayerAccessRequest | Mapping[str, object]
+    ) -> UpdatePlayerAccessResponse: ...
+
+    async def update_player_group(
+        self, request: UpdatePlayerGroupRequest | Mapping[str, object]
+    ) -> UpdatePlayerGroupResponse: ...
 
 
 class PluginsAPI(Protocol):
@@ -1063,19 +1111,27 @@ API_METHODS: dict[str, dict[str, str]] = {
     "player": {
         "add_player_warning": "add_player_warning",
         "add_players_manually": "add_players_manually",
+        "apply_player_group": "apply_player_group",
+        "create_player_group": "create_player_group",
         "delete_player_custom_value": "delete_player_custom_value",
+        "delete_player_group": "delete_player_group",
         "get_all_known_players": "get_all_known_players",
         "get_player": "get_player",
+        "get_player_access": "get_player_access",
         "get_player_custom_value": "get_player_custom_value",
         "get_player_history": "get_player_history",
         "get_player_moderation": "get_player_moderation",
         "kick_players": "kick_players",
+        "list_player_groups": "list_player_groups",
         "message_players": "message_players",
         "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",
         "set_player_custom_value": "set_player_custom_value",
+        "set_player_group_members": "set_player_group_members",
         "transfer_players": "transfer_players",
         "update_player": "update_player",
+        "update_player_access": "update_player_access",
+        "update_player_group": "update_player_group",
     },
     "plugins": {
         "get_plugin_setting": "get_plugin_setting",
