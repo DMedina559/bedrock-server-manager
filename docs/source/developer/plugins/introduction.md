@@ -49,6 +49,7 @@ Import decorators and `PluginBase` directly from `bedrock_server_manager`. BSM a
 | Scheduled API tasks | `scheduled_apis = [...]` | Expose existing `@api_method` APIs or dotted API paths in the scheduler |
 | Diagnostic providers | `@diagnostic_provider(...)` | Contribute bounded async numeric/boolean telemetry to `plugin:<plugin_name>:<name>` |
 | WebSocket data providers | `@data_provider("topic")` | Handle WebSocket `request` messages for `topic` (use `"<plugin_name>:..."` by convention) |
+| Player profile providers | `@player_profile_provider(...)` | Contribute titled player-facing stat sections to `GET /api/v1/players/me` |
 | FastAPI routes | `self.router = self.create_router(...)` or `routers = [...]` | Mount custom authenticated HTTP/UI routes under `/api/v1/ext/<plugin_id>/...` |
 | Static asset mounts | `static_mounts = [(prefix, path, name)]` | Mount static directories under the plugin web namespace |
 | Capability permissions | `permissions = ["path:servers", "servers:read", ...]` | Declare required API and filesystem capability scopes |
@@ -113,6 +114,39 @@ class MyStatsPlugin(PluginBase):
     async def get_status(self, data: dict | None = None, user=None):
         server = (data or {}).get("server_name", "unknown")
         return {"server": server, "healthy": True}
+```
+
+### Player profile providers (`@player_profile_provider`)
+
+Decorate an `async def` method on `PluginBase` with `@player_profile_provider("name", title="...")` (or `@player_profile_provider()` to default the name and title from the method name) to contribute a titled section to a linked user's self-service profile (`GET /api/v1/players/me`).
+
+- Providers **must be asynchronous** (`async def`). Synchronous functions raise a `ValueError` during registration.
+- Each provider receives the sanitized `MyPlayerInfo` instance for the linked player (`id`, `name`, `xuid`, `is_online`, `online_servers`, public `groups`, etc.) and returns a bounded JSON-serializable `dict[str, JsonValue]` (at most **50 keys**) to render on the player's profile, or `None` / `{}` to omit the section for that player.
+- Raw `player.custom` metadata is never exposed on `/api/v1/players/me`. Store plugin data under your plugin's normal namespace via `self.set_player_custom_value(...)` (or your own storage) and explicitly choose what to return from your `@player_profile_provider` method.
+- Each provider runs with timeout isolation (`timeout_seconds`, default `5.0`) and error isolation so a slow or failing plugin never breaks `/api/v1/players/me`. Providers are automatically unregistered when the plugin unloads or reloads.
+
+```python
+from bedrock_server_manager import PluginBase, player_profile_provider
+
+
+class EconomyPlugin(PluginBase):
+    """Display player-facing economy stats on /my-player."""
+
+    version = "1.0.0"
+    plugin_api_version = ">=1.0,<2.0"
+    permissions = ["players:read"]
+
+    @player_profile_provider(
+        "economy_stats",
+        title="Economy",
+        description="Wallet balance and leaderboard standing.",
+    )
+    async def economy_stats(self, player) -> dict[str, object] | None:
+        coins = await self.get_player_custom_value(player.id, "coins", default=0)
+        return {
+            "Balance": f"{coins:,} coins",
+            "Status": "Online" if player.is_online else "Offline",
+        }
 ```
 
 ### Capability permissions (`permissions = [...]`)

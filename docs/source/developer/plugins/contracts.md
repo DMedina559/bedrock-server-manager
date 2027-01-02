@@ -158,7 +158,7 @@ async with self.api.runtime.server_lifecycle_manager(
     await perform_operation()
 ```
 
-Declare WebSocket data providers, diagnostic providers, and custom scheduled task methods with the `@data_provider`, `@diagnostic_provider`, and `@scheduled_task` decorators on `PluginBase`. Await server start, stop, and restart directly. Use background tasks for operations whose progress must outlive an HTTP request. See [Scheduled tasks](scheduled_tasks.md) and [Background tasks](task_manager.md). Use `get_plugin_setting` and `set_plugin_setting` for persistent plugin settings, and `read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` for plugin-owned files on disk; see [Plugin settings and storage](settings.md).
+Declare WebSocket data providers, diagnostic providers, player profile providers, and custom scheduled task methods with the `@data_provider`, `@diagnostic_provider`, `@player_profile_provider`, and `@scheduled_task` decorators on `PluginBase`. Await server start, stop, and restart directly. Use background tasks for operations whose progress must outlive an HTTP request. See [Scheduled tasks](scheduled_tasks.md) and [Background tasks](task_manager.md). Use `get_plugin_setting` and `set_plugin_setting` for persistent plugin settings, and `read_plugin_file` / `write_plugin_file` / `get_plugin_data_path` for plugin-owned files on disk; see [Plugin settings and storage](settings.md).
 
 ## Operation context
 
@@ -235,6 +235,6 @@ class PluginSettings(BaseModel):
     components: BackupComponents = Field(default_factory=lambda: list(DEFAULT_COMPONENTS))
 ```
 
-Prefer top-level `from bedrock_server_manager import ...` exports (`PluginBase`, `PluginContext`, `PLUGIN_API_VERSION`, `PLUGIN_EXT_API_PREFIX`, `PluginScope`, `Permission`, `BackupComponents`, `DEFAULT_COMPONENTS`, `app_event`, `scheduled_task`, `diagnostic_provider`, `data_provider`, `task_loop`, `ExistingServerName`) over internal submodule paths (`plugins.sdk.*`, `backups.kernel.*`, `web.security.*`) so plugins remain insulated from backend subpackage reorganizations.
+Prefer top-level `from bedrock_server_manager import ...` exports (`PluginBase`, `PluginContext`, `PLUGIN_API_VERSION`, `PLUGIN_EXT_API_PREFIX`, `PluginScope`, `Permission`, `BackupComponents`, `DEFAULT_COMPONENTS`, `app_event`, `scheduled_task`, `diagnostic_provider`, `data_provider`, `player_profile_provider`, `task_loop`, `ExistingServerName`) over internal submodule paths (`plugins.sdk.*`, `backups.kernel.*`, `web.security.*`) so plugins remain insulated from backend subpackage reorganizations.
 
 `BackupComponents` rejects empty lists, duplicates and unsupported names. Its JSON Schema carries labels and defaults for checkbox editors. The same type is used by backup creation requests and global settings. `BackupContentSelection` provides a standalone Pydantic model with `mode` and `components` for validating selected-content preferences. Full-directory creation uses `mode="full"`; `server_directory` is only an archive/restore component.

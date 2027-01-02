@@ -71,7 +71,8 @@ class PluginBase(GenericPluginBase[AppAPI]):
 
     Declare event handlers with ``@app_event``, periodic tasks with ``@task_loop``,
     scheduled tasks with ``@scheduled_task``, diagnostic providers with
-    ``@diagnostic_provider``, and WebSocket data providers with ``@data_provider``.
+    ``@diagnostic_provider``, WebSocket data providers with ``@data_provider``, and
+    self-service player profile sections with ``@player_profile_provider``.
 
     Declarative extension attributes (``router``, ``routers``, ``static_mounts``,
     ``http_permissions``, ``scheduled_apis``) are discovered and registered

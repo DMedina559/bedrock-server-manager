@@ -789,7 +789,7 @@ class UpdatePlayerAccessResponse(SuccessResponse):
 
 
 class MyPlayerInfo(APIResponse):
-    """Player-facing profile summary excluding administrative alias, notes, and private plugin data."""
+    """Player-facing profile summary excluding administrative alias, notes, and plugin custom metadata."""
 
     id: int
     name: str
@@ -801,9 +801,18 @@ class MyPlayerInfo(APIResponse):
     last_server: str | None = None
     last_seen_at: str | None = None
     first_seen_at: str | None = None
-    public_custom: dict[str, JsonValue] = Field(default_factory=dict)
     groups: list[PlayerGroupBadge] = Field(default_factory=list)
     active_warnings: int = Field(default=0, ge=0)
+
+
+class PlayerProfilePluginSection(APIResponse):
+    """Player-facing profile section contributed by an enabled plugin via ``@player_profile_provider``."""
+
+    plugin_name: str
+    provider_name: str
+    title: str
+    description: str | None = None
+    data: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class MyPlayerBanInfo(APIResponse):
@@ -853,6 +862,7 @@ class MyPlayerProfile(APIResponse):
     global_ban: MyPlayerBanInfo | None = None
     server_access: list[MyPlayerServerAccessInfo] = Field(default_factory=list)
     moderation_events: list[MyPlayerModerationEventInfo] = Field(default_factory=list)
+    plugin_sections: list[PlayerProfilePluginSection] = Field(default_factory=list)
 
 
 class GetMyPlayerProfileRequest(APIRequest):
@@ -985,6 +995,7 @@ __all__ = [
     "UpdatePlayerAccessRequest",
     "UpdatePlayerAccessResponse",
     "MyPlayerInfo",
+    "PlayerProfilePluginSection",
     "MyPlayerBanInfo",
     "MyPlayerServerAccessInfo",
     "MyPlayerModerationEventInfo",
