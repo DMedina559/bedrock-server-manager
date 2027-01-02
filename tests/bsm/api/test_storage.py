@@ -125,7 +125,11 @@ async def test_server_and_application_storage_breakdown_and_cache(
     assert app_storage.downloads_files_count >= 1
     assert app_storage.plugins_bytes >= 600
     assert app_storage.plugin_data_bytes >= 900
-    assert app_storage.database.dialect == "sqlite"
+    engine_dialect = app_context.db.engine.dialect.name
+    if engine_dialect == "mysql":
+        assert app_storage.database.dialect in {"mysql", "mariadb"}
+    else:
+        assert app_storage.database.dialect == engine_dialect
     assert len(app_storage.database.tables) >= 1
     assert any(
         p.plugin_name == "sample_plugin" and p.is_orphaned and p.data_bytes >= 900
@@ -163,6 +167,7 @@ async def test_storage_maintenance_dry_run_and_execute(
     )
     assert db_exec.dry_run is False
     assert db_exec.rows_affected["audit_logs"] >= 1
+    assert db_exec.vacuumed is True
 
     # 2. Log pruning dry-run & execute in canonical server log directory
     server_logs = Path(real_bedrock_server.paths.server_log_dir)

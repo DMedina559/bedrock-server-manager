@@ -43,6 +43,7 @@ env:
     tests/bsm/web/routers/test_audit_log.py
     tests/bsm/web/routers/test_bans.py
     tests/bsm/web/routers/test_account.py
+    tests/bsm/api/test_storage.py
 
 concurrency:
   group: multi-db-${{ github.head_ref || github.ref }}
