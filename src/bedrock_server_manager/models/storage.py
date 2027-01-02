@@ -146,6 +146,8 @@ class DatabaseMaintenancePayload(APIRequest):
     purge_auth_events: bool = False
     purge_player_sessions: bool = False
     purge_player_name_history: bool = False
+    purge_player_moderation_events: bool = False
+    purge_player_moderation_voided_only: bool = False
     vacuum: bool = False
 
 

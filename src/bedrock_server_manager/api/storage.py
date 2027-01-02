@@ -30,6 +30,7 @@ from ..db.models import (
     Server,
     TargetExecution,
 )
+from ..db.repositories.moderation import ModerationRepository
 from ..db.repositories.player import PlayerRepository
 from ..db.repositories.scheduler import SchedulerRepository
 from ..error import UserInputError
@@ -770,6 +771,7 @@ async def maintain_database_storage(
         or request.purge_auth_events
         or request.purge_player_sessions
         or request.purge_player_name_history
+        or request.purge_player_moderation_events
         or request.vacuum
     ):
         raise UserInputError(
@@ -867,6 +869,15 @@ async def maintain_database_storage(
                     cutoff_dt=cutoff_dt,
                     dry_run=request.dry_run,
                 )
+            )
+
+        if request.purge_player_moderation_events:
+            mod_repo = ModerationRepository()
+            rows_affected["player_moderation_events"] = await mod_repo.prune_events(
+                session,
+                older_than_days=request.older_than_days,
+                voided_only=request.purge_player_moderation_voided_only,
+                dry_run=request.dry_run,
             )
 
         if not request.dry_run:
