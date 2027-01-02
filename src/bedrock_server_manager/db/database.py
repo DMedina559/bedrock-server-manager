@@ -257,7 +257,9 @@ class Database:
                 cursor = dbapi_connection.cursor()
                 try:
                     cursor.execute("PRAGMA busy_timeout=20000")
-                    cursor.execute("PRAGMA foreign_keys=ON")
+                    # SQLite requires foreign_keys=OFF during batch_alter_table
+                    # table recreations when child tables reference the rebuilt table.
+                    cursor.execute("PRAGMA foreign_keys=OFF")
                 finally:
                     cursor.close()
 
@@ -282,6 +284,13 @@ class Database:
                 with sync_engine.connect().execution_options(
                     isolation_level="AUTOCOMMIT"
                 ) as connection:
+                    fk_violations = connection.exec_driver_sql(
+                        "PRAGMA foreign_key_check"
+                    ).fetchall()
+                    if fk_violations:
+                        raise RuntimeError(
+                            f"SQLite foreign key integrity check failed after migration: {fk_violations}"
+                        )
                     connection.exec_driver_sql("PRAGMA journal_mode=WAL")
         finally:
             sync_engine.dispose()
