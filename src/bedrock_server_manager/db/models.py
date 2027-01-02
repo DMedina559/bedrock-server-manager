@@ -12,6 +12,7 @@ from uuid import uuid4
 from pydantic import JsonValue
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -212,7 +213,7 @@ class RegistrationToken(Base):
     role: Mapped[str | None] = mapped_column(String(50), nullable=True)
     permission_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     permissions: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
-    expires: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class Player(Base):
@@ -355,7 +356,7 @@ class PlayerServerStats(Base):
     server_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     total_sessions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_playtime_seconds: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
+        BigInteger, nullable=False, default=0
     )
     first_seen_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -748,10 +749,10 @@ class IntegrationToken(Base):
     digest: Mapped[str] = mapped_column(String(64), nullable=False)
     permissions: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     server_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    expires_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    last_used_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    revoked_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_used_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    revoked_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class LoginSession(Base):
@@ -763,10 +764,10 @@ class LoginSession(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     user_agent: Mapped[str] = mapped_column(String(512), nullable=False)
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
-    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    last_seen_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    verified_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_seen_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    verified_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     verified_device_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     authentication_method: Mapped[str] = mapped_column(
         String(32), nullable=False, default="unknown"
@@ -774,7 +775,7 @@ class LoginSession(Base):
     factor_verified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
-    revoked_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    revoked_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class AccountSecurity(Base):
@@ -784,7 +785,7 @@ class AccountSecurity(Base):
     owner_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     totp_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
     pending_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
-    pending_until: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pending_until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     last_counter: Mapped[int] = mapped_column(Integer, nullable=False, default=-1)
     recovery_hashes: Mapped[list[str]] = mapped_column(
         JSON, nullable=False, default=list
@@ -797,7 +798,7 @@ class AuthThrottle(Base):
 
     __tablename__ = "auth_throttle"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
-    window: Mapped[int] = mapped_column(Integer, nullable=False)
+    window: Mapped[int] = mapped_column(BigInteger, nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
@@ -806,7 +807,7 @@ class AuthSecurityEvent(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
-    timestamp: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    timestamp: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     details: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
@@ -821,10 +822,10 @@ class TrustedDevice(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     user_agent: Mapped[str] = mapped_column(String(512), nullable=False)
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
-    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    last_used_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    revoked_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_used_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    revoked_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class PasskeyCredential(Base):
@@ -837,7 +838,7 @@ class PasskeyCredential(Base):
         String(768), nullable=False, unique=True, index=True
     )
     public_key: Mapped[str] = mapped_column(Text, nullable=False)
-    sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sign_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     transports: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     aaguid: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -846,9 +847,9 @@ class PasskeyCredential(Base):
         Boolean, nullable=False, default=False
     )
     backup_state: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    last_used_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    revoked_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_used_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    revoked_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class PasskeyChallenge(Base):
@@ -860,8 +861,8 @@ class PasskeyChallenge(Base):
     purpose: Mapped[str] = mapped_column(String(32), nullable=False)
     challenge: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     rp_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
-    expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
 
 
 class MarketplaceSource(Base):
