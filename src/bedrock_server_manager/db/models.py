@@ -322,6 +322,51 @@ class PlayerSession(Base):
     )
 
 
+class PlayerServerStats(Base):
+    """Materialized lifetime per-server playtime and session rollups per player.
+
+    :ivar id: The primary key.
+    :ivar player_id: Foreign key referencing ``players.id``.
+    :ivar server_name: Name of the server.
+    :ivar total_sessions: Cumulative completed sessions on this server.
+    :ivar total_playtime_seconds: Cumulative completed playtime in seconds.
+    :ivar first_seen_at: Earliest recorded session start on this server.
+    :ivar last_seen_at: Latest recorded session end on this server.
+    """
+
+    __tablename__ = "player_server_stats"
+    __table_args__ = (
+        UniqueConstraint(
+            "player_id",
+            "server_name",
+            name="uq_player_server_stats_player_server",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer, nullable=False, primary_key=True, index=True
+    )
+    player_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("players.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    server_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    total_sessions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_playtime_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    first_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    player: Mapped["Player"] = relationship("Player", lazy="raise")
+
+
 class PlayerModerationEvent(Base):
     """Record moderation actions taken against a player (ban, unban, kick, warn).
 

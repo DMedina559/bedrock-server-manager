@@ -285,6 +285,37 @@ result = await self.api.player.get_player_access(request)
 ---
 
 
+## `player.get_player_activity`
+```python
+await self.api.player.get_player_activity(request: bedrock_server_manager.models.player.GetPlayerActivityRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return active player counts, peak concurrency, and inactive player candidates.
+
+- **Required Permission:** `players:read`
+
+- **Returns:** `GetPlayerActivityResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetPlayerActivityRequest
+request = GetPlayerActivityRequest()
+result = await self.api.player.get_player_activity(request)
+```
+- **Request schema:** [GetPlayerActivityRequest](models.md#getplayeractivityrequest)
+- **Response schema:** [GetPlayerActivityResponse](models.md#getplayeractivityresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.GetPlayerActivityRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.get_player_custom_value`
 ```python
 await self.api.player.get_player_custom_value(request: bedrock_server_manager.models.player.GetPlayerCustomValueRequest)
@@ -322,7 +353,7 @@ await self.api.player.get_player_history(request: bedrock_server_manager.models.
 ```
 - **Async (Requires await):** Yes
 
-- **Description:** Return session history and per-server playtime totals for a player.
+- **Description:** Return lifetime playtime totals and paginated/filtered session history for a player.
 
 - **Required Permission:** `players:read`
 
@@ -343,6 +374,37 @@ result = await self.api.player.get_player_history(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.GetPlayerHistoryRequest` | `REQUIRED` |
+
+---
+
+
+## `player.get_player_leaderboard`
+```python
+await self.api.player.get_player_leaderboard(request: bedrock_server_manager.models.player.GetPlayerLeaderboardRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return top players ranked by playtime or session count.
+
+- **Required Permission:** `players:read`
+
+- **Returns:** `GetPlayerLeaderboardResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetPlayerLeaderboardRequest
+request = GetPlayerLeaderboardRequest()
+result = await self.api.player.get_player_leaderboard(request)
+```
+- **Request schema:** [GetPlayerLeaderboardRequest](models.md#getplayerleaderboardrequest)
+- **Response schema:** [GetPlayerLeaderboardResponse](models.md#getplayerleaderboardresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.GetPlayerLeaderboardRequest` | `REQUIRED` |
 
 ---
 

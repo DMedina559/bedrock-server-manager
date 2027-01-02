@@ -636,6 +636,74 @@ def upgrade():
             unique=False,
         )
 
+    if not inspector.has_table("player_server_stats"):
+        op.create_table(
+            "player_server_stats",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("player_id", sa.Integer(), nullable=False),
+            sa.Column("server_name", sa.String(length=255), nullable=False),
+            sa.Column(
+                "total_sessions",
+                sa.Integer(),
+                nullable=False,
+                server_default="0",
+            ),
+            sa.Column(
+                "total_playtime_seconds",
+                sa.Integer(),
+                nullable=False,
+                server_default="0",
+            ),
+            sa.Column("first_seen_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True),
+            sa.ForeignKeyConstraint(["player_id"], ["players.id"], ondelete="CASCADE"),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint(
+                "player_id",
+                "server_name",
+                name="uq_player_server_stats_player_server",
+            ),
+        )
+        op.create_index(
+            "ix_player_server_stats_id",
+            "player_server_stats",
+            ["id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_server_stats_player_id",
+            "player_server_stats",
+            ["player_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_player_server_stats_server_name",
+            "player_server_stats",
+            ["server_name"],
+            unique=False,
+        )
+        if inspector.has_table("player_sessions"):
+            op.execute(sa.text("""
+                    INSERT INTO player_server_stats (
+                        player_id,
+                        server_name,
+                        total_sessions,
+                        total_playtime_seconds,
+                        first_seen_at,
+                        last_seen_at
+                    )
+                    SELECT
+                        player_id,
+                        server_name,
+                        COUNT(*) AS total_sessions,
+                        COALESCE(SUM(COALESCE(duration_seconds, 0)), 0) AS total_playtime_seconds,
+                        MIN(connected_at) AS first_seen_at,
+                        MAX(disconnected_at) AS last_seen_at
+                    FROM player_sessions
+                    WHERE disconnected_at IS NOT NULL
+                    GROUP BY player_id, server_name
+                    """))
+
     # ------------------------------------------------------------------
     # 5. Multi-target scheduler: execution_groups & target_executions
     # ------------------------------------------------------------------
@@ -1089,6 +1157,9 @@ def downgrade():
     # ------------------------------------------------------------------
     # 2. Drop player_moderation_events, player_sessions, server activity, & player metadata
     # ------------------------------------------------------------------
+    if inspector.has_table("player_server_stats"):
+        op.drop_table("player_server_stats")
+
     if inspector.has_table("player_group_members"):
         op.drop_table("player_group_members")
 

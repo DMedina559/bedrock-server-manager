@@ -227,6 +227,10 @@ class GetPlayerHistoryRequest(APIRequest):
 
     player_id: PlayerId
     limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0)
+    server_name: ServerName | None = None
+    since: str | None = None
+    until: str | None = None
 
 
 class GetPlayerHistoryResponse(SuccessResponse):
@@ -235,9 +239,79 @@ class GetPlayerHistoryResponse(SuccessResponse):
     player_id: int
     total_sessions: int = Field(ge=0)
     total_playtime_seconds: int = Field(ge=0)
+    filtered_total: int = Field(default=0, ge=0)
     per_server: list[PlayerServerPlaytime] = Field(default_factory=list)
     sessions: list[PlayerSessionInfo] = Field(default_factory=list)
     name_history: list[PlayerNameHistoryEntry] = Field(default_factory=list)
+
+
+LeaderboardMetric = Literal["playtime", "sessions"]
+
+
+class PlayerLeaderboardEntry(APIResponse):
+    """Ranked player entry for playtime or session count leaderboards."""
+
+    rank: int = Field(ge=1)
+    player_id: int
+    name: str
+    xuid: str | None = None
+    alias: str | None = None
+    total_playtime_seconds: int = Field(ge=0)
+    total_sessions: int = Field(ge=0)
+    last_seen_at: str | None = None
+
+
+class GetPlayerLeaderboardRequest(APIRequest):
+    """Request model for player playtime/sessions leaderboard."""
+
+    metric: LeaderboardMetric = "playtime"
+    server_name: ServerName | None = None
+    window_days: int | None = Field(default=None, ge=1, le=3650)
+    limit: int = Field(default=25, ge=1, le=100)
+
+
+class GetPlayerLeaderboardResponse(SuccessResponse):
+    """Response model for player playtime/sessions leaderboard."""
+
+    metric: LeaderboardMetric
+    server_name: str | None = None
+    window_days: int | None = None
+    entries: list[PlayerLeaderboardEntry] = Field(default_factory=list)
+
+
+class InactivePlayerInfo(APIResponse):
+    """Summary of an inactive player candidate."""
+
+    player_id: int
+    name: str
+    xuid: str | None = None
+    alias: str | None = None
+    last_server: str | None = None
+    last_seen_at: str | None = None
+    days_inactive: int = Field(ge=0)
+
+
+class GetPlayerActivityRequest(APIRequest):
+    """Request model for fleet-wide or per-server player activity analytics."""
+
+    server_name: ServerName | None = None
+    inactive_days: int = Field(default=30, ge=1, le=3650)
+    inactive_limit: int = Field(default=50, ge=1, le=200)
+
+
+class GetPlayerActivityResponse(SuccessResponse):
+    """Response model for player activity analytics, peak concurrency, and inactive players."""
+
+    server_name: str | None = None
+    total_known_players: int = Field(ge=0)
+    active_7d: int = Field(ge=0)
+    active_30d: int = Field(ge=0)
+    total_playtime_seconds: int = Field(ge=0)
+    total_sessions: int = Field(ge=0)
+    peak_concurrent_30d: int = Field(ge=0)
+    peak_concurrent_at: str | None = None
+    inactive_days: int = Field(ge=1)
+    inactive_players: list[InactivePlayerInfo] = Field(default_factory=list)
 
 
 class GetAllKnownPlayersRequest(APIRequest):
@@ -706,6 +780,13 @@ __all__ = [
     "PlayerNameHistoryEntry",
     "GetPlayerHistoryRequest",
     "GetPlayerHistoryResponse",
+    "LeaderboardMetric",
+    "PlayerLeaderboardEntry",
+    "GetPlayerLeaderboardRequest",
+    "GetPlayerLeaderboardResponse",
+    "InactivePlayerInfo",
+    "GetPlayerActivityRequest",
+    "GetPlayerActivityResponse",
     "GetAllKnownPlayersRequest",
     "GetAllKnownPlayersResponse",
     "ScanAndUpdatePlayerDbRequest",

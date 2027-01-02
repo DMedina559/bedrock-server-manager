@@ -2,6 +2,7 @@
 """Provide API functions for managing the central player database."""
 
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from ..bedrock.player import discover_and_store_players
@@ -12,7 +13,7 @@ from ..bedrock.server.runtime.commands import (
     transfer_command,
 )
 from ..context import AppContext
-from ..error import BSMError, ServerNotRunningError
+from ..error import BSMError, ServerNotRunningError, UserInputError
 from ..events import trigger_event
 from ..models.common import FailureInfo
 from ..models.player import (
@@ -32,10 +33,14 @@ from ..models.player import (
     GetAllKnownPlayersResponse,
     GetPlayerAccessRequest,
     GetPlayerAccessResponse,
+    GetPlayerActivityRequest,
+    GetPlayerActivityResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
     GetPlayerHistoryResponse,
+    GetPlayerLeaderboardRequest,
+    GetPlayerLeaderboardResponse,
     GetPlayerModerationRequest,
     GetPlayerModerationResponse,
     GetPlayerRequest,
@@ -316,16 +321,83 @@ async def get_player(
     )
 
 
+def _parse_iso_datetime(value: str | None, field_name: str) -> datetime | None:
+    if value is None or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError as error:
+        raise UserInputError(
+            f"Invalid ISO-8601 timestamp for '{field_name}': {value!r}"
+        ) from error
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 @api_method("get_player_history", required_scope=PluginScope.PLAYERS_READ)
 async def get_player_history(
     request: GetPlayerHistoryRequest, *, app_context: AppContext
 ) -> GetPlayerHistoryResponse:
-    """Return session history and per-server playtime totals for a player."""
+    """Return lifetime playtime totals and paginated/filtered session history for a player."""
     storage = app_context.storage
     if storage is None:
         raise BSMError("Storage is not initialized.")
-    history = await storage.get_player_history(request.player_id, limit=request.limit)
+    since_dt = _parse_iso_datetime(request.since, "since")
+    until_dt = _parse_iso_datetime(request.until, "until")
+    history = await storage.get_player_history(
+        request.player_id,
+        limit=request.limit,
+        offset=request.offset,
+        server_name=request.server_name,
+        since=since_dt,
+        until=until_dt,
+    )
     return GetPlayerHistoryResponse.model_validate({"status": "success", **history})
+
+
+@api_method("get_player_leaderboard", required_scope=PluginScope.PLAYERS_READ)
+async def get_player_leaderboard(
+    request: GetPlayerLeaderboardRequest, *, app_context: AppContext
+) -> GetPlayerLeaderboardResponse:
+    """Return top players ranked by playtime or session count."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    entries = await storage.get_player_leaderboard(
+        metric=request.metric,
+        server_name=request.server_name,
+        window_days=request.window_days,
+        limit=request.limit,
+    )
+    return GetPlayerLeaderboardResponse.model_validate(
+        {
+            "status": "success",
+            "metric": request.metric,
+            "server_name": request.server_name,
+            "window_days": request.window_days,
+            "entries": entries,
+        }
+    )
+
+
+@api_method("get_player_activity", required_scope=PluginScope.PLAYERS_READ)
+async def get_player_activity(
+    request: GetPlayerActivityRequest, *, app_context: AppContext
+) -> GetPlayerActivityResponse:
+    """Return active player counts, peak concurrency, and inactive player candidates."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    summary = await storage.get_player_activity_summary(
+        server_name=request.server_name,
+        inactive_days=request.inactive_days,
+        inactive_limit=request.inactive_limit,
+    )
+    return GetPlayerActivityResponse.model_validate({"status": "success", **summary})
 
 
 @api_method("get_all_known_players", required_scope=PluginScope.PLAYERS_READ)

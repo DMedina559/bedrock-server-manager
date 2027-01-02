@@ -210,6 +210,8 @@ ROLE_BASELINE = {
     "list_players": ["moderator", "admin"],
     "get_player": ["moderator", "admin"],
     "get_player_history": ["moderator", "admin"],
+    "get_player_leaderboard": ["moderator", "admin"],
+    "get_player_activity": ["moderator", "admin"],
     "get_player_access": ["moderator", "admin"],
     "update_player_access": ["moderator", "admin"],
     "list_player_groups": ["moderator", "admin"],
