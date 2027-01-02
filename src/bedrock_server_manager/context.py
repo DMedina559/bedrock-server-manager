@@ -1241,7 +1241,12 @@ class AppContext:
             self._player_identity_writer = writer
         return writer
 
-    def _ban_changed(self, server_name: str) -> None:
+    def _ban_changed(self, server_name: str | None) -> None:
+        if server_name is None:
+            for srv in self._servers.values():
+                if srv.process.run is not None:
+                    srv.process.run.invalidate_bans()
+            return
         server = self._servers.get(server_name)
         if server is not None and server.process.run is not None:
             server.process.run.invalidate_bans()

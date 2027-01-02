@@ -35,6 +35,7 @@ from .protocols import StorageDiagnosticObserver, StorageDiagnostics
 from .repositories import (
     AuditLogRepository,
     MarketplaceRepository,
+    ModerationRepository,
     PlayerRepository,
     PluginRepository,
     ServerBanRepository,
@@ -69,6 +70,7 @@ class Storage:
         self.marketplace_repo = MarketplaceRepository()
         self.user_repo = UserRepository()
         self.ban_repo = ServerBanRepository()
+        self.moderation_repo = ModerationRepository()
         self.player_repo = PlayerRepository()
         self.player_name_history = PlayerNameHistoryStore(data_dir)
         self.audit_log_repo = AuditLogRepository()
@@ -541,6 +543,52 @@ class Storage:
         xuid = history.pop("xuid", None)
         history["name_history"] = await self.player_name_history.get_history(xuid)
         return history
+
+    async def record_moderation_event(
+        self,
+        *,
+        action: str,
+        player_name: str,
+        xuid: str | None = None,
+        player_id: int | None = None,
+        server_name: str | None = None,
+        reason: str | None = None,
+        expires_at: datetime | None = None,
+        actor_user_id: int | None = None,
+        actor_username: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a player moderation event within a transaction."""
+        async with self.transaction() as session:
+            return await self.moderation_repo.record_event(
+                session,
+                action=action,
+                player_name=player_name,
+                xuid=xuid,
+                player_id=player_id,
+                server_name=server_name,
+                reason=reason,
+                expires_at=expires_at,
+                actor_user_id=actor_user_id,
+                actor_username=actor_username,
+            )
+
+    async def get_player_moderation_events(
+        self,
+        player_id: int,
+        *,
+        action: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Return ``(total, events)`` moderation history for one player."""
+        async with self.transaction() as session:
+            return await self.moderation_repo.get_player_events(
+                session,
+                player_id,
+                action=action,
+                limit=limit,
+                offset=offset,
+            )
 
     async def prune_player_sessions(
         self, *, older_than_days: int, dry_run: bool = False

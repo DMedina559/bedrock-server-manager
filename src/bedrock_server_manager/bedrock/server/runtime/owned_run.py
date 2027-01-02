@@ -595,19 +595,38 @@ class OwnedBDSRun:
                 if revision != self._ban_revision:
                     expected = self._ban_revision
                     async with storage.transaction() as session:
-                        records = await storage.ban_repo.get_bans(
-                            session, self.server.server_name
+                        fetch_bans = getattr(
+                            storage.ban_repo,
+                            "get_effective_bans",
+                            storage.ban_repo.get_bans,
                         )
+                        records = await fetch_bans(session, self.server.server_name)
                     bans = {record.xuid: record for record in records}
                     revision = expected
                     self.ban_available = True
                     self.ban_error = None
                     self.publish()
+                now_utc = datetime.now(timezone.utc)
                 for xuid, name in list(self.players.items()):
                     session_id = self.sessions.get(xuid, 0)
                     key = (xuid, session_id)
                     if xuid not in bans or attempts.get(key, 0) >= 3:
                         continue
+                    ban_rec = bans[xuid]
+                    exp_raw = getattr(ban_rec, "expires_at", None)
+                    if exp_raw:
+                        try:
+                            exp_dt = datetime.fromisoformat(
+                                exp_raw[:-1] + "+00:00"
+                                if exp_raw.endswith("Z")
+                                else exp_raw
+                            )
+                            if exp_dt.tzinfo is None:
+                                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                            if exp_dt <= now_utc:
+                                continue
+                        except ValueError:
+                            pass
                     if (
                         not self.current()
                         or self.sessions.get(xuid) != session_id
