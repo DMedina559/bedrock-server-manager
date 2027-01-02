@@ -706,7 +706,6 @@ async def test_pending_player_auto_populates_xuid_on_first_server_join(
 async def test_stdout_gamertag_rename_updates_db_and_records_json_history(
     app_context, real_bedrock_server, tmp_path
 ):
-    import json
     from unittest.mock import MagicMock
 
     from bedrock_server_manager.bedrock.server.runtime.owned_run import OwnedBDSRun
@@ -783,16 +782,15 @@ async def test_stdout_gamertag_rename_updates_db_and_records_json_history(
     assert fetched.alias == "Taylor"
     assert fetched.notes == "Longtime player"
 
-    # Verify separate JSON file on disk (not DB-backed)
-    history_path = app_context.storage.player_name_history.path
-    with open(history_path, "r", encoding="utf-8") as fh:
-        raw_json = json.load(fh)
-    assert "2535412345670001" in raw_json
-    assert [e["name"] for e in raw_json["2535412345670001"]] == [
+    # Verify stored in DB-backed player_name_history table
+    db_history = await app_context.storage.player_name_history.get_history(
+        "2535412345670001", player_id=original_id
+    )
+    assert [e["name"] for e in db_history] == [
         "renamedtagone",
         "OriginalTag",
     ]
-    assert [e["replaced_by"] for e in raw_json["2535412345670001"]] == [
+    assert [e["replaced_by"] for e in db_history] == [
         "FinalGamertag",
         "RenamedTagOne",
     ]

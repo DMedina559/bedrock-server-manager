@@ -407,13 +407,14 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ### Listener Signature:
 ```python
 @app_event("after_player_db_scan")
-async def some_function(self, request, result, **kwargs):
+async def some_function(self, request, include_allowlist, result, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `ScanAndUpdatePlayerDbRequest` |
+| `include_allowlist` | `bool` |
 | `result` | `ScanAndUpdatePlayerDbResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -722,6 +723,29 @@ async def some_function(self, request, players, reason, server_name, actor_user_
 | `actor_user_id` | `int | None` |
 | `actor_username` | `str | None` |
 | `result` | `KickPlayersResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_players_merge`
+**Description:** Triggered after 'merge_players'. Atomically merge a duplicate source player record into a target player record.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `source_player_id, target_player_id`
+
+### Listener Signature:
+```python
+@app_event("after_players_merge")
+async def some_function(self, request, target_player_id, source_player_id, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `MergePlayerRequest` |
+| `target_player_id` | `int` |
+| `source_player_id` | `int` |
+| `result` | `MergePlayerResponse` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
 ---
@@ -1791,13 +1815,14 @@ async def some_function(self, request, players, server_name, event, **kwargs):
 ### Listener Signature:
 ```python
 @app_event("before_player_db_scan")
-async def some_function(self, request, event, **kwargs):
+async def some_function(self, request, include_allowlist, event, **kwargs):
     pass
 ```
 ### Available `kwargs`:
 | Key Name | Type |
 |----------|------|
 | `request` | `ScanAndUpdatePlayerDbRequest` |
+| `include_allowlist` | `bool` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 
@@ -1947,6 +1972,29 @@ async def some_function(self, request, players, reason, server_name, actor_user_
 | `server_name` | `str` |
 | `actor_user_id` | `int | None` |
 | `actor_username` | `str | None` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_players_merge`
+**Description:** Triggered before 'merge_players'. Atomically merge a duplicate source player record into a target player record.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `source_player_id, target_player_id`
+
+### Listener Signature:
+```python
+@app_event("before_players_merge")
+async def some_function(self, request, target_player_id, source_player_id, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `MergePlayerRequest` |
+| `target_player_id` | `int` |
+| `source_player_id` | `int` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 

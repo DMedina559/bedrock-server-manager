@@ -46,8 +46,9 @@ async def discover_and_store_players(  # noqa: C901
     *,
     server_provider: Callable[[str], "BedrockServer"],
     storage: "Storage",
+    include_allowlist: bool = True,
 ) -> PlayerScanDetails:
-    """Scans all server logs for player data and updates the central player database asynchronously."""
+    """Scans all server logs (and optionally allowlists) for player data and updates the central player database."""
 
     if not base_dir or not await aiofiles.ospath.isdir(base_dir):
         raise AppFileNotFoundError(str(base_dir), "Server base directory")
@@ -93,6 +94,30 @@ async def discover_and_store_players(  # noqa: C901
                     len(players_in_log),
                     server_name_candidate,
                 )
+
+            if include_allowlist:
+                try:
+                    allowlist_entries = await server_instance.allowlist.get_allowlist()
+                    for entry in allowlist_entries or []:
+                        if not isinstance(entry, dict):
+                            continue
+                        a_name = str(entry.get("name") or "").strip()
+                        a_xuid = str(entry.get("xuid") or "").strip() or None
+                        if a_name and a_xuid:
+                            all_discovered_from_logs.append(
+                                {
+                                    "name": a_name,
+                                    "xuid": a_xuid,
+                                    "server_name": server_name_candidate,
+                                    "backfill_server_only": True,
+                                }
+                            )
+                except Exception as allow_err:
+                    logger.debug(
+                        "Skipping allowlist scan for server '%s': %s",
+                        server_name_candidate,
+                        allow_err,
+                    )
 
         except FileOperationError as e:
             logger.warning(

@@ -177,6 +177,8 @@ from bedrock_server_manager.models import (
     ListTargetOptionsResponse,
     ManageSnapshotRequest,
     ManageSnapshotResponse,
+    MergePlayerRequest,
+    MergePlayerResponse,
     MessagePlayersRequest,
     MessagePlayersResponse,
     PlanSnapshotRestoreRequest,
@@ -642,6 +644,10 @@ class PlayerAPI(Protocol):
     async def list_player_groups(
         self, request: ListPlayerGroupsRequest | Mapping[str, object]
     ) -> ListPlayerGroupsResponse: ...
+
+    async def merge_players(
+        self, request: MergePlayerRequest | Mapping[str, object]
+    ) -> MergePlayerResponse: ...
 
     async def message_players(
         self, request: MessagePlayersRequest | Mapping[str, object]
@@ -1143,6 +1149,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "get_player_moderation": "get_player_moderation",
         "kick_players": "kick_players",
         "list_player_groups": "list_player_groups",
+        "merge_players": "merge_players",
         "message_players": "message_players",
         "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",

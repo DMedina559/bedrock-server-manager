@@ -9,13 +9,21 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from pydantic import JsonValue
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from ...error import OperationConflictError, ResourceNotFoundError, UserInputError
 from ...state.updates import UNSET, Unset
-from ..models import Player, PlayerServerStats, PlayerSession, User
+from ..models import (
+    Player,
+    PlayerGroupMember,
+    PlayerModerationEvent,
+    PlayerNameHistory,
+    PlayerServerStats,
+    PlayerSession,
+    User,
+)
 
 MAX_PLAYER_CUSTOM_BYTES = 16 * 1024
 MAX_RETAINED_SESSIONS_PER_PLAYER = 200
@@ -1256,3 +1264,178 @@ class PlayerRepository:
         if not dry_run and count > 0:
             await session.execute(delete(PlayerSession).where(cond))
         return count
+
+    async def merge_players(
+        self,
+        session: AsyncSession,
+        source_id: int,
+        target_id: int,
+    ) -> dict[str, Any]:
+        """Atomically merge ``source_id`` player into ``target_id`` and delete ``source_id``."""
+        if source_id == target_id:
+            raise UserInputError("Cannot merge a player into themselves.")
+
+        src_res = await session.execute(select(Player).where(Player.id == source_id))
+        source = src_res.scalar_one_or_none()
+        if source is None:
+            raise ResourceNotFoundError(
+                f"Source player with ID '{source_id}' not found."
+            )
+
+        tgt_res = await session.execute(select(Player).where(Player.id == target_id))
+        target = tgt_res.scalar_one_or_none()
+        if target is None:
+            raise ResourceNotFoundError(
+                f"Target player with ID '{target_id}' not found."
+            )
+
+        # 1. Reassign sessions
+        await session.execute(
+            update(PlayerSession)
+            .where(PlayerSession.player_id == source_id)
+            .values(player_id=target_id)
+        )
+
+        # 2. Merge player_server_stats (summing per-server totals on collision)
+        src_stats = list(
+            (
+                await session.execute(
+                    select(PlayerServerStats).where(
+                        PlayerServerStats.player_id == source_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        tgt_stats_map = {
+            st.server_name: st
+            for st in (
+                await session.execute(
+                    select(PlayerServerStats).where(
+                        PlayerServerStats.player_id == target_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        for s_stat in src_stats:
+            t_stat = tgt_stats_map.get(s_stat.server_name)
+            if t_stat is None:
+                s_stat.player_id = target_id
+            else:
+                t_stat.total_sessions = int(t_stat.total_sessions or 0) + int(
+                    s_stat.total_sessions or 0
+                )
+                t_stat.total_playtime_seconds = int(
+                    t_stat.total_playtime_seconds or 0
+                ) + int(s_stat.total_playtime_seconds or 0)
+                s_first = _normalize_utc(s_stat.first_seen_at)
+                t_first = _normalize_utc(t_stat.first_seen_at)
+                if s_first is not None and (t_first is None or s_first < t_first):
+                    t_stat.first_seen_at = s_first
+                s_last = _normalize_utc(s_stat.last_seen_at)
+                t_last = _normalize_utc(t_stat.last_seen_at)
+                if s_last is not None and (t_last is None or s_last > t_last):
+                    t_stat.last_seen_at = s_last
+                await session.delete(s_stat)
+
+        # 3. Reassign moderation events
+        await session.execute(
+            update(PlayerModerationEvent)
+            .where(PlayerModerationEvent.player_id == source_id)
+            .values(player_id=target_id)
+        )
+
+        # 4. Merge group memberships without violating PK(group_id, player_id)
+        src_groups = list(
+            (
+                await session.execute(
+                    select(PlayerGroupMember).where(
+                        PlayerGroupMember.player_id == source_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        tgt_group_ids = {
+            int(gid)
+            for gid in (
+                await session.execute(
+                    select(PlayerGroupMember.group_id).where(
+                        PlayerGroupMember.player_id == target_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        for gm in src_groups:
+            if int(gm.group_id) in tgt_group_ids:
+                await session.delete(gm)
+            else:
+                gm.player_id = target_id
+
+        # 5. Transfer name history & record source's gamertag if different
+        await session.execute(
+            update(PlayerNameHistory)
+            .where(PlayerNameHistory.player_id == source_id)
+            .values(player_id=target_id)
+        )
+        if (
+            source.player_name
+            and target.player_name
+            and source.player_name != target.player_name
+        ):
+            session.add(
+                PlayerNameHistory(
+                    player_id=target_id,
+                    xuid=target.xuid or source.xuid,
+                    old_name=source.player_name,
+                    new_name=target.player_name,
+                    changed_at=datetime.now(timezone.utc),
+                    source="manual",
+                )
+            )
+
+        # 6. Fill blank metadata on target from source (target wins on conflicts)
+        source_xuid = source.xuid
+        if not target.xuid and source_xuid:
+            # Clear source.xuid before assigning to target to avoid UNIQUE conflict
+            source.xuid = None
+            await session.flush()
+            target.xuid = source_xuid
+        if not target.alias and source.alias:
+            target.alias = source.alias
+        if not target.notes and source.notes:
+            target.notes = source.notes
+        if target.user_id is None and source.user_id is not None:
+            target.user_id = source.user_id
+        if not target.last_server and source.last_server:
+            target.last_server = source.last_server
+
+        src_first = _normalize_utc(source.first_seen_at)
+        tgt_first = _normalize_utc(target.first_seen_at)
+        if src_first is not None and (tgt_first is None or src_first < tgt_first):
+            target.first_seen_at = src_first
+
+        src_last = _normalize_utc(source.last_seen_at)
+        tgt_last = _normalize_utc(target.last_seen_at)
+        if src_last is not None and (tgt_last is None or src_last > tgt_last):
+            target.last_seen_at = src_last
+            if source.last_server:
+                target.last_server = source.last_server
+
+        merged_custom: dict[str, Any] = {}
+        if isinstance(source.custom, dict):
+            merged_custom.update(deepcopy(source.custom))
+        if isinstance(target.custom, dict):
+            merged_custom.update(deepcopy(target.custom))
+        target.custom = merged_custom
+        flag_modified(target, "custom")
+
+        await session.delete(source)
+        await session.flush()
+        return await self.get_player_by_id(session, target_id)

@@ -52,6 +52,8 @@ from ..models.player import (
     LinkPlayerUserResponse,
     ListPlayerGroupsRequest,
     ListPlayerGroupsResponse,
+    MergePlayerRequest,
+    MergePlayerResponse,
     MessagePlayersRequest,
     MessagePlayersResponse,
     PlayerGroupApplyServerResult,
@@ -404,7 +406,7 @@ async def get_player_activity(
 async def get_all_known_players(
     request: GetAllKnownPlayersRequest, *, app_context: AppContext
 ) -> GetAllKnownPlayersResponse:
-    """Return all player data from the database enriched with live online status."""
+    """Return player data enriched with live online status, supporting search, filtering, and pagination."""
     logger.debug("Request to get all known players.")
     storage = app_context.storage
     if storage is None:
@@ -417,7 +419,91 @@ async def get_all_known_players(
         _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
         for record in raw_players
     ]
-    return GetAllKnownPlayersResponse(status="success", players=players)
+
+    if request.q and request.q.strip():
+        needle = request.q.strip().lower()
+        past_match_ids = (
+            await storage.player_name_history.find_player_ids_matching_past_name(needle)
+        )
+        players = [
+            p
+            for p in players
+            if needle in (p.name or "").lower()
+            or needle in (p.alias or "").lower()
+            or needle in (p.xuid or "").lower()
+            or needle in (p.linked_username or "").lower()
+            or needle in (p.notes or "").lower()
+            or p.id in past_match_ids
+        ]
+
+    if request.status == "online":
+        players = [p for p in players if p.is_online]
+    elif request.status == "offline":
+        players = [p for p in players if not p.is_online and p.xuid]
+    elif request.status == "pending":
+        players = [p for p in players if not p.xuid]
+
+    if request.group_id is not None:
+        gid = int(request.group_id)
+        players = [p for p in players if any(g.id == gid for g in p.groups)]
+
+    if request.server_name:
+        srv = request.server_name
+        players = [
+            p for p in players if srv in p.online_servers or p.last_server == srv
+        ]
+
+    if request.linked_only:
+        players = [p for p in players if p.user_id is not None]
+
+    if request.sort == "name":
+        players.sort(key=lambda p: (p.name or "").lower())
+    elif request.sort == "last_seen":
+        players.sort(key=lambda p: p.last_seen_at or "", reverse=True)
+    elif request.sort == "first_seen":
+        players.sort(key=lambda p: p.first_seen_at or "", reverse=True)
+    elif request.sort == "warnings":
+        players.sort(key=lambda p: (-p.active_warnings, (p.name or "").lower()))
+
+    total = len(players)
+    if request.offset > 0 or request.limit is not None:
+        start = max(0, int(request.offset))
+        end = start + int(request.limit) if request.limit is not None else None
+        players = players[start:end]
+
+    return GetAllKnownPlayersResponse(status="success", players=players, total=total)
+
+
+@api_method("merge_players", required_scope=PluginScope.PLAYERS_MANAGE)
+@trigger_event(
+    before="before_players_merge",
+    after="after_players_merge",
+    identity_keys=("source_player_id", "target_player_id"),
+)
+async def merge_players(
+    request: MergePlayerRequest, *, app_context: AppContext
+) -> MergePlayerResponse:
+    """Atomically merge a duplicate source player record into a target player record."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    merged_record = await storage.merge_players(
+        request.source_player_id, request.target_player_id
+    )
+    by_xuid, by_name = _build_online_servers_index(app_context)
+    groups_map = await storage.get_groups_by_player_ids([request.target_player_id])
+    warnings_map = await storage.get_active_warning_counts([request.target_player_id])
+    return MergePlayerResponse(
+        status="success",
+        message=(
+            f"Merged player #{request.source_player_id} into "
+            f"'{merged_record['name']}' (#{request.target_player_id})."
+        ),
+        merged_from_id=request.source_player_id,
+        player=_enrich_player(
+            merged_record, by_xuid, by_name, groups_map, warnings_map
+        ),
+    )
 
 
 @api_method("scan_and_update_player_db", required_scope=PluginScope.PLAYERS_MANAGE)
@@ -437,6 +523,7 @@ async def scan_and_update_player_db(
         base_dir,
         server_provider=app_context.prepare_server,
         storage=app_context.storage,
+        include_allowlist=request.include_allowlist,
     )
     return ScanAndUpdatePlayerDbResponse(
         status="partial" if scan_result.scan_errors else "success",
