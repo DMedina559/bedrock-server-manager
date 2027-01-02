@@ -27,10 +27,14 @@ from ...models import (
     GetAllKnownPlayersResponse,
     GetPlayerAccessRequest,
     GetPlayerAccessResponse,
+    GetPlayerActivityRequest,
+    GetPlayerActivityResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
     GetPlayerHistoryResponse,
+    GetPlayerLeaderboardRequest,
+    GetPlayerLeaderboardResponse,
     GetPlayerModerationRequest,
     GetPlayerModerationResponse,
     GetPlayerRequest,
@@ -38,6 +42,7 @@ from ...models import (
     KickPlayersPayload,
     KickPlayersRequest,
     KickPlayersResponse,
+    LeaderboardMetric,
     LinkPlayerUserPayload,
     LinkPlayerUserRequest,
     LinkPlayerUserResponse,
@@ -203,6 +208,60 @@ async def get_single_player(
 
 
 @router.get(
+    "/players/analytics/leaderboard",
+    operation_id="get_player_leaderboard",
+    tags=["Player Management"],
+    response_model=GetPlayerLeaderboardResponse,
+)
+async def get_players_leaderboard(
+    metric: LeaderboardMetric = Query(default="playtime"),
+    server_name: str | None = Query(default=None),
+    window_days: int | None = Query(default=None, ge=1, le=3650),
+    limit: int = Query(default=25, ge=1, le=100),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetPlayerLeaderboardResponse:
+    """Return top players ranked by playtime or session count."""
+    return await player_api.get_player_leaderboard(
+        request=GetPlayerLeaderboardRequest(
+            metric=metric,
+            server_name=server_name,
+            window_days=window_days,
+            limit=limit,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/players/analytics/activity",
+    operation_id="get_player_activity",
+    tags=["Player Management"],
+    response_model=GetPlayerActivityResponse,
+)
+async def get_players_activity(
+    server_name: str | None = Query(default=None),
+    inactive_days: int = Query(default=30, ge=1, le=3650),
+    inactive_limit: int = Query(default=50, ge=1, le=200),
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.PLAYERS_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetPlayerActivityResponse:
+    """Return active unique player counts, peak concurrency, and inactive player candidates."""
+    return await player_api.get_player_activity(
+        request=GetPlayerActivityRequest(
+            server_name=server_name,
+            inactive_days=inactive_days,
+            inactive_limit=inactive_limit,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.get(
     "/players/{player_id}/history",
     operation_id="get_player_history",
     tags=["Player Management"],
@@ -211,20 +270,32 @@ async def get_single_player(
 async def get_single_player_history(
     player_id: int,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server_name: str | None = Query(default=None),
+    since: str | None = Query(default=None),
+    until: str | None = Query(default=None),
     current_user: UserResponse = Security(
         require_permissions, scopes=[Permission.PLAYERS_READ]
     ),
     app_context: AppContext = Depends(get_app_context),
 ) -> GetPlayerHistoryResponse:
-    """Return session history and per-server playtime totals for a player."""
+    """Return lifetime playtime totals and paginated/filtered session history for a player."""
     logger.debug(
-        "Player history requested by user '%s' for player ID %s (limit=%s).",
+        "Player history requested by user '%s' for player ID %s (limit=%s, offset=%s).",
         current_user.username,
         player_id,
         limit,
+        offset,
     )
     return await player_api.get_player_history(
-        request=GetPlayerHistoryRequest(player_id=player_id, limit=limit),
+        request=GetPlayerHistoryRequest(
+            player_id=player_id,
+            limit=limit,
+            offset=offset,
+            server_name=server_name,
+            since=since,
+            until=until,
+        ),
         app_context=app_context,
     )
 

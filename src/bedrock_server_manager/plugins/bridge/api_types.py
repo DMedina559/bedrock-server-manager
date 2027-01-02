@@ -97,10 +97,14 @@ from bedrock_server_manager.models import (
     GetPermissionsResponse,
     GetPlayerAccessRequest,
     GetPlayerAccessResponse,
+    GetPlayerActivityRequest,
+    GetPlayerActivityResponse,
     GetPlayerCustomValueRequest,
     GetPlayerCustomValueResponse,
     GetPlayerHistoryRequest,
     GetPlayerHistoryResponse,
+    GetPlayerLeaderboardRequest,
+    GetPlayerLeaderboardResponse,
     GetPlayerModerationRequest,
     GetPlayerModerationResponse,
     GetPlayerRequest,
@@ -611,6 +615,10 @@ class PlayerAPI(Protocol):
         self, request: GetPlayerAccessRequest | Mapping[str, object]
     ) -> GetPlayerAccessResponse: ...
 
+    async def get_player_activity(
+        self, request: GetPlayerActivityRequest | Mapping[str, object]
+    ) -> GetPlayerActivityResponse: ...
+
     async def get_player_custom_value(
         self, request: GetPlayerCustomValueRequest | Mapping[str, object]
     ) -> GetPlayerCustomValueResponse: ...
@@ -618,6 +626,10 @@ class PlayerAPI(Protocol):
     async def get_player_history(
         self, request: GetPlayerHistoryRequest | Mapping[str, object]
     ) -> GetPlayerHistoryResponse: ...
+
+    async def get_player_leaderboard(
+        self, request: GetPlayerLeaderboardRequest | Mapping[str, object]
+    ) -> GetPlayerLeaderboardResponse: ...
 
     async def get_player_moderation(
         self, request: GetPlayerModerationRequest | Mapping[str, object]
@@ -1124,8 +1136,10 @@ API_METHODS: dict[str, dict[str, str]] = {
         "get_all_known_players": "get_all_known_players",
         "get_player": "get_player",
         "get_player_access": "get_player_access",
+        "get_player_activity": "get_player_activity",
         "get_player_custom_value": "get_player_custom_value",
         "get_player_history": "get_player_history",
+        "get_player_leaderboard": "get_player_leaderboard",
         "get_player_moderation": "get_player_moderation",
         "kick_players": "kick_players",
         "list_player_groups": "list_player_groups",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from pydantic import JsonValue
@@ -15,7 +15,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from ...error import OperationConflictError, ResourceNotFoundError, UserInputError
 from ...state.updates import UNSET, Unset
-from ..models import Player, PlayerSession, User
+from ..models import Player, PlayerServerStats, PlayerSession, User
 
 MAX_PLAYER_CUSTOM_BYTES = 16 * 1024
 MAX_RETAINED_SESSIONS_PER_PLAYER = 200
@@ -725,9 +725,18 @@ class PlayerRepository:
         if action == "connected":
             for stale in open_sessions:
                 started = _normalize_utc(stale.connected_at) or ts
+                dur = max(0, int((ts - started).total_seconds()))
                 stale.disconnected_at = ts
-                stale.duration_seconds = max(0, int((ts - started).total_seconds()))
+                stale.duration_seconds = dur
                 stale.disconnect_reason = "reconnected"
+                await self._accumulate_server_stats(
+                    session,
+                    player_id=player.id,
+                    server_name=server_name,
+                    connected_at=started,
+                    disconnected_at=ts,
+                    duration_seconds=dur,
+                )
             session.add(
                 PlayerSession(
                     player_id=player.id,
@@ -749,16 +758,74 @@ class PlayerRepository:
             if open_sessions:
                 latest = open_sessions[0]
                 started = _normalize_utc(latest.connected_at) or ts
+                dur = max(0, int((ts - started).total_seconds()))
                 latest.disconnected_at = ts
-                latest.duration_seconds = max(0, int((ts - started).total_seconds()))
+                latest.duration_seconds = dur
                 latest.disconnect_reason = reason or "observed"
+                await self._accumulate_server_stats(
+                    session,
+                    player_id=player.id,
+                    server_name=server_name,
+                    connected_at=started,
+                    disconnected_at=ts,
+                    duration_seconds=dur,
+                )
                 for extra in open_sessions[1:]:
                     started_extra = _normalize_utc(extra.connected_at) or ts
+                    dur_extra = max(0, int((ts - started_extra).total_seconds()))
                     extra.disconnected_at = ts
-                    extra.duration_seconds = max(
-                        0, int((ts - started_extra).total_seconds())
-                    )
+                    extra.duration_seconds = dur_extra
                     extra.disconnect_reason = reason or "observed"
+                    await self._accumulate_server_stats(
+                        session,
+                        player_id=player.id,
+                        server_name=server_name,
+                        connected_at=started_extra,
+                        disconnected_at=ts,
+                        duration_seconds=dur_extra,
+                    )
+
+    async def _accumulate_server_stats(
+        self,
+        session: AsyncSession,
+        *,
+        player_id: int,
+        server_name: str,
+        connected_at: datetime,
+        disconnected_at: datetime,
+        duration_seconds: int,
+    ) -> None:
+        """Incrementally update ``player_server_stats`` when a session closes."""
+        res = await session.execute(
+            select(PlayerServerStats).where(
+                PlayerServerStats.player_id == player_id,
+                PlayerServerStats.server_name == server_name,
+            )
+        )
+        stat = res.scalar_one_or_none()
+        norm_start = _normalize_utc(connected_at) or datetime.now(timezone.utc)
+        norm_end = _normalize_utc(disconnected_at) or norm_start
+        dur = max(0, int(duration_seconds))
+        if stat is None:
+            session.add(
+                PlayerServerStats(
+                    player_id=player_id,
+                    server_name=server_name,
+                    total_sessions=1,
+                    total_playtime_seconds=dur,
+                    first_seen_at=norm_start,
+                    last_seen_at=norm_end,
+                )
+            )
+        else:
+            stat.total_sessions = int(stat.total_sessions or 0) + 1
+            stat.total_playtime_seconds = int(stat.total_playtime_seconds or 0) + dur
+            existing_first = _normalize_utc(stat.first_seen_at)
+            existing_last = _normalize_utc(stat.last_seen_at)
+            if existing_first is None or norm_start < existing_first:
+                stat.first_seen_at = norm_start
+            if existing_last is None or norm_end > existing_last:
+                stat.last_seen_at = norm_end
 
     async def get_player_history(
         self,
@@ -766,8 +833,12 @@ class PlayerRepository:
         player_id: int,
         *,
         limit: int = 50,
+        offset: int = 0,
+        server_name: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> Dict[str, Any]:
-        """Return session history and per-server playtime totals for one player.
+        """Return lifetime playtime rollups and paginated/filtered session history.
 
         :raises ResourceNotFoundError: If no player matches ``player_id``.
         """
@@ -778,71 +849,385 @@ class PlayerRepository:
         if player_row is None:
             raise ResourceNotFoundError(f"Player with ID '{player_id}' not found.")
         player_xuid = str(player_row.xuid) if player_row.xuid else None
-
-        rows_res = await session.execute(
-            select(PlayerSession)
-            .where(PlayerSession.player_id == player_id)
-            .order_by(PlayerSession.connected_at.desc(), PlayerSession.id.desc())
-        )
-        rows = list(rows_res.scalars().all())
         now = datetime.now(timezone.utc)
 
-        total_playtime_seconds = 0
+        # 1. Read materialized lifetime stats per server
+        stats_res = await session.execute(
+            select(PlayerServerStats).where(PlayerServerStats.player_id == player_id)
+        )
         per_server_map: Dict[str, Dict[str, Any]] = {}
-        serialized_sessions: List[Dict[str, Any]] = []
+        for stat in stats_res.scalars().all():
+            per_server_map[stat.server_name] = {
+                "server_name": stat.server_name,
+                "session_count": int(stat.total_sessions or 0),
+                "total_playtime_seconds": int(stat.total_playtime_seconds or 0),
+                "last_seen_at": _format_utc(stat.last_seen_at),
+            }
 
-        for row in rows:
-            connected = _normalize_utc(row.connected_at) or now
-            disconnected = _normalize_utc(row.disconnected_at)
-            is_active = disconnected is None
-            if disconnected is None:
-                duration = max(0, int((now - connected).total_seconds()))
-            elif row.duration_seconds is not None:
-                duration = max(0, int(row.duration_seconds))
-            else:
-                duration = max(0, int((disconnected - connected).total_seconds()))
-
-            total_playtime_seconds += duration
-            srv = row.server_name
-            srv_entry = per_server_map.get(srv)
-            last_activity = disconnected or now
-            if srv_entry is None:
+        # 2. Add currently active sessions (and any completed sessions for servers
+        #    that have no rollup row yet, e.g. direct fixture inserts)
+        active_res = await session.execute(
+            select(PlayerSession).where(
+                PlayerSession.player_id == player_id,
+                PlayerSession.disconnected_at.is_(None),
+            )
+        )
+        for active_row in active_res.scalars().all():
+            connected = _normalize_utc(active_row.connected_at) or now
+            duration = max(0, int((now - connected).total_seconds()))
+            srv = active_row.server_name
+            entry = per_server_map.get(srv)
+            if entry is None:
                 per_server_map[srv] = {
                     "server_name": srv,
                     "session_count": 1,
                     "total_playtime_seconds": duration,
-                    "last_seen_at": last_activity.isoformat(),
+                    "last_seen_at": now.isoformat(),
                 }
             else:
-                srv_entry["session_count"] += 1
-                srv_entry["total_playtime_seconds"] += duration
+                entry["session_count"] += 1
+                entry["total_playtime_seconds"] += duration
+                entry["last_seen_at"] = now.isoformat()
 
-            if len(serialized_sessions) < limit:
-                serialized_sessions.append(
-                    {
-                        "id": int(row.id),
-                        "server_name": srv,
-                        "connected_at": connected.isoformat(),
-                        "disconnected_at": (
-                            disconnected.isoformat() if disconnected else None
-                        ),
-                        "duration_seconds": duration,
-                        "is_active": is_active,
-                        "disconnect_reason": row.disconnect_reason,
-                    }
+        if not per_server_map:
+            fallback_res = await session.execute(
+                select(PlayerSession).where(
+                    PlayerSession.player_id == player_id,
+                    PlayerSession.disconnected_at.is_not(None),
                 )
+            )
+            for row in fallback_res.scalars().all():
+                connected = _normalize_utc(row.connected_at) or now
+                disconnected = _normalize_utc(row.disconnected_at) or connected
+                dur = (
+                    max(0, int(row.duration_seconds))
+                    if row.duration_seconds is not None
+                    else max(0, int((disconnected - connected).total_seconds()))
+                )
+                srv = row.server_name
+                entry = per_server_map.get(srv)
+                if entry is None:
+                    per_server_map[srv] = {
+                        "server_name": srv,
+                        "session_count": 1,
+                        "total_playtime_seconds": dur,
+                        "last_seen_at": disconnected.isoformat(),
+                    }
+                else:
+                    entry["session_count"] += 1
+                    entry["total_playtime_seconds"] += dur
+                    if (
+                        entry["last_seen_at"] is None
+                        or disconnected.isoformat() > entry["last_seen_at"]
+                    ):
+                        entry["last_seen_at"] = disconnected.isoformat()
 
         per_server = sorted(
             per_server_map.values(),
             key=lambda item: (-item["total_playtime_seconds"], item["server_name"]),
         )
+        total_sessions = sum(item["session_count"] for item in per_server)
+        total_playtime_seconds = sum(
+            item["total_playtime_seconds"] for item in per_server
+        )
+
+        # 3. Query paginated & filtered session rows
+        conditions: list[Any] = [PlayerSession.player_id == player_id]
+        if server_name:
+            conditions.append(PlayerSession.server_name == server_name)
+        norm_since = _normalize_utc(since)
+        if norm_since is not None:
+            conditions.append(PlayerSession.connected_at >= norm_since)
+        norm_until = _normalize_utc(until)
+        if norm_until is not None:
+            conditions.append(PlayerSession.connected_at <= norm_until)
+
+        filtered_total = int(
+            (
+                await session.scalar(
+                    select(func.count()).select_from(PlayerSession).where(*conditions)
+                )
+            )
+            or 0
+        )
+
+        rows_res = await session.execute(
+            select(PlayerSession)
+            .where(*conditions)
+            .order_by(PlayerSession.connected_at.desc(), PlayerSession.id.desc())
+            .offset(max(0, int(offset)))
+            .limit(max(1, int(limit)))
+        )
+        serialized_sessions: List[Dict[str, Any]] = []
+        for row in rows_res.scalars().all():
+            connected = _normalize_utc(row.connected_at) or now
+            disconnected_at = _normalize_utc(row.disconnected_at)
+            is_active = disconnected_at is None
+            if disconnected_at is None:
+                duration = max(0, int((now - connected).total_seconds()))
+            elif row.duration_seconds is not None:
+                duration = max(0, int(row.duration_seconds))
+            else:
+                duration = max(0, int((disconnected_at - connected).total_seconds()))
+            serialized_sessions.append(
+                {
+                    "id": int(row.id),
+                    "server_name": row.server_name,
+                    "connected_at": connected.isoformat(),
+                    "disconnected_at": (
+                        disconnected_at.isoformat() if disconnected_at else None
+                    ),
+                    "duration_seconds": duration,
+                    "is_active": is_active,
+                    "disconnect_reason": row.disconnect_reason,
+                }
+            )
+
         return {
             "player_id": player_id,
             "xuid": player_xuid,
-            "total_sessions": len(rows),
+            "total_sessions": total_sessions,
             "total_playtime_seconds": total_playtime_seconds,
+            "filtered_total": filtered_total,
             "per_server": per_server,
             "sessions": serialized_sessions,
+        }
+
+    async def get_player_leaderboard(
+        self,
+        session: AsyncSession,
+        *,
+        metric: str = "playtime",
+        server_name: str | None = None,
+        window_days: int | None = None,
+        limit: int = 25,
+    ) -> List[Dict[str, Any]]:
+        """Return ranked players by playtime or session count."""
+        now = datetime.now(timezone.utc)
+        totals: Dict[int, Dict[str, Any]] = {}
+
+        if window_days is None:
+            # All-time from materialized player_server_stats + active sessions
+            stats_q = select(PlayerServerStats)
+            if server_name:
+                stats_q = stats_q.where(PlayerServerStats.server_name == server_name)
+            for stat in (await session.execute(stats_q)).scalars().all():
+                pid = int(stat.player_id)
+                bucket = totals.setdefault(
+                    pid, {"playtime": 0, "sessions": 0, "last_seen": None}
+                )
+                bucket["playtime"] += int(stat.total_playtime_seconds or 0)
+                bucket["sessions"] += int(stat.total_sessions or 0)
+                ls = _normalize_utc(stat.last_seen_at)
+                if ls is not None and (
+                    bucket["last_seen"] is None or ls > bucket["last_seen"]
+                ):
+                    bucket["last_seen"] = ls
+
+            active_q = select(PlayerSession).where(
+                PlayerSession.disconnected_at.is_(None)
+            )
+            if server_name:
+                active_q = active_q.where(PlayerSession.server_name == server_name)
+            for row in (await session.execute(active_q)).scalars().all():
+                pid = int(row.player_id)
+                connected = _normalize_utc(row.connected_at) or now
+                dur = max(0, int((now - connected).total_seconds()))
+                bucket = totals.setdefault(
+                    pid, {"playtime": 0, "sessions": 0, "last_seen": None}
+                )
+                bucket["playtime"] += dur
+                bucket["sessions"] += 1
+                bucket["last_seen"] = now
+        else:
+            cutoff = now - timedelta(days=int(window_days))
+            sess_q = select(PlayerSession).where(PlayerSession.connected_at >= cutoff)
+            if server_name:
+                sess_q = sess_q.where(PlayerSession.server_name == server_name)
+            for row in (await session.execute(sess_q)).scalars().all():
+                pid = int(row.player_id)
+                connected = _normalize_utc(row.connected_at) or now
+                disconnected = _normalize_utc(row.disconnected_at)
+                if disconnected is None:
+                    dur = max(0, int((now - connected).total_seconds()))
+                    ls_row = now
+                elif row.duration_seconds is not None:
+                    dur = max(0, int(row.duration_seconds))
+                    ls_row = disconnected
+                else:
+                    dur = max(0, int((disconnected - connected).total_seconds()))
+                    ls_row = disconnected
+                bucket = totals.setdefault(
+                    pid, {"playtime": 0, "sessions": 0, "last_seen": None}
+                )
+                bucket["playtime"] += dur
+                bucket["sessions"] += 1
+                if bucket["last_seen"] is None or ls_row > bucket["last_seen"]:
+                    bucket["last_seen"] = ls_row
+
+        if not totals:
+            return []
+
+        players_res = await session.execute(
+            select(Player).where(Player.id.in_(list(totals.keys())))
+        )
+        player_map = {int(p.id): p for p in players_res.scalars().all()}
+
+        ranked_rows: List[Dict[str, Any]] = []
+        for pid, agg in totals.items():
+            player = player_map.get(pid)
+            if player is None:
+                continue
+            ls_dt = agg["last_seen"] or _normalize_utc(player.last_seen_at)
+            ranked_rows.append(
+                {
+                    "player_id": pid,
+                    "name": str(player.player_name),
+                    "xuid": str(player.xuid) if player.xuid else None,
+                    "alias": player.alias,
+                    "total_playtime_seconds": int(agg["playtime"]),
+                    "total_sessions": int(agg["sessions"]),
+                    "last_seen_at": _format_utc(ls_dt),
+                }
+            )
+
+        if metric == "sessions":
+            ranked_rows.sort(
+                key=lambda r: (
+                    -r["total_sessions"],
+                    -r["total_playtime_seconds"],
+                    r["name"].lower(),
+                )
+            )
+        else:
+            ranked_rows.sort(
+                key=lambda r: (
+                    -r["total_playtime_seconds"],
+                    -r["total_sessions"],
+                    r["name"].lower(),
+                )
+            )
+
+        entries: List[Dict[str, Any]] = []
+        for idx, item in enumerate(ranked_rows[: max(1, int(limit))], start=1):
+            entries.append({"rank": idx, **item})
+        return entries
+
+    async def get_player_activity_summary(
+        self,
+        session: AsyncSession,
+        *,
+        server_name: str | None = None,
+        inactive_days: int = 30,
+        inactive_limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Return fleet-wide or per-server player activity, peak concurrency, and inactive candidates."""
+        now = datetime.now(timezone.utc)
+        cutoff_7d = now - timedelta(days=7)
+        cutoff_30d = now - timedelta(days=30)
+        inactive_cutoff = now - timedelta(days=max(1, int(inactive_days)))
+
+        total_known_players = int(
+            (await session.scalar(select(func.count()).select_from(Player))) or 0
+        )
+
+        # Lifetime totals from player_server_stats + active sessions
+        stats_q = select(
+            func.coalesce(func.sum(PlayerServerStats.total_playtime_seconds), 0),
+            func.coalesce(func.sum(PlayerServerStats.total_sessions), 0),
+        )
+        if server_name:
+            stats_q = stats_q.where(PlayerServerStats.server_name == server_name)
+        stat_sums = (await session.execute(stats_q)).first()
+        total_playtime_seconds = int(stat_sums[0] or 0) if stat_sums else 0
+        total_sessions = int(stat_sums[1] or 0) if stat_sums else 0
+
+        active_q = select(PlayerSession).where(PlayerSession.disconnected_at.is_(None))
+        if server_name:
+            active_q = active_q.where(PlayerSession.server_name == server_name)
+        for row in (await session.execute(active_q)).scalars().all():
+            connected = _normalize_utc(row.connected_at) or now
+            total_playtime_seconds += max(0, int((now - connected).total_seconds()))
+            total_sessions += 1
+
+        # Sessions over last 30d for unique active counts & peak concurrency sweep-line
+        recent_q = select(PlayerSession).where(
+            (PlayerSession.connected_at >= cutoff_30d)
+            | (PlayerSession.disconnected_at.is_(None))
+            | (PlayerSession.disconnected_at >= cutoff_30d)
+        )
+        if server_name:
+            recent_q = recent_q.where(PlayerSession.server_name == server_name)
+        recent_sessions = list((await session.execute(recent_q)).scalars().all())
+
+        active_7d_ids: set[int] = set()
+        active_30d_ids: set[int] = set()
+        events_sweep: list[tuple[datetime, int]] = []
+
+        for row in recent_sessions:
+            pid = int(row.player_id)
+            start = _normalize_utc(row.connected_at) or now
+            end = _normalize_utc(row.disconnected_at) or now
+            if end < start:
+                end = start
+            active_30d_ids.add(pid)
+            if end >= cutoff_7d:
+                active_7d_ids.add(pid)
+            clamped_start = max(start, cutoff_30d)
+            events_sweep.append((clamped_start, 1))
+            events_sweep.append((end, -1))
+
+        # Sort sweep events: starts (+1) before ends (-1) at identical timestamps?
+        # Ends (-1) before starts (+1) avoids double-counting reconnects at exact same ts.
+        events_sweep.sort(key=lambda item: (item[0], item[1]))
+        current_conc = 0
+        peak_conc = 0
+        peak_at: datetime | None = None
+        for ts_ev, delta in events_sweep:
+            current_conc += delta
+            if current_conc > peak_conc:
+                peak_conc = current_conc
+                peak_at = ts_ev
+
+        # Inactive players (last_seen_at older than inactive_cutoff)
+        inactive_q = (
+            select(Player)
+            .where(
+                Player.last_seen_at.is_not(None),
+                Player.last_seen_at < inactive_cutoff,
+            )
+            .order_by(Player.last_seen_at.asc(), Player.id.asc())
+            .limit(max(1, int(inactive_limit)))
+        )
+        if server_name:
+            inactive_q = inactive_q.where(Player.last_server == server_name)
+        inactive_players: List[Dict[str, Any]] = []
+        for p in (await session.execute(inactive_q)).scalars().all():
+            ls = _normalize_utc(p.last_seen_at)
+            days_old = max(0, int((now - ls).total_seconds() // 86400)) if ls else 0
+            inactive_players.append(
+                {
+                    "player_id": int(p.id),
+                    "name": str(p.player_name),
+                    "xuid": str(p.xuid) if p.xuid else None,
+                    "alias": p.alias,
+                    "last_server": p.last_server,
+                    "last_seen_at": _format_utc(ls),
+                    "days_inactive": days_old,
+                }
+            )
+
+        return {
+            "server_name": server_name,
+            "total_known_players": total_known_players,
+            "active_7d": len(active_7d_ids),
+            "active_30d": len(active_30d_ids),
+            "total_playtime_seconds": total_playtime_seconds,
+            "total_sessions": total_sessions,
+            "peak_concurrent_30d": peak_conc,
+            "peak_concurrent_at": _format_utc(peak_at),
+            "inactive_days": int(inactive_days),
+            "inactive_players": inactive_players,
         }
 
     async def prune_completed_sessions(

@@ -7223,6 +7223,156 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetPlayerActivityRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for fleet-wide or per-server player activity analytics.",
+  "properties": {
+    "inactive_days": {
+      "default": 30,
+      "maximum": 3650,
+      "minimum": 1,
+      "title": "Inactive Days",
+      "type": "integer"
+    },
+    "inactive_limit": {
+      "default": 50,
+      "maximum": 200,
+      "minimum": 1,
+      "title": "Inactive Limit",
+      "type": "integer"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "examples": [
+            "example"
+          ],
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    }
+  },
+  "title": "GetPlayerActivityRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerActivityResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for player activity analytics, peak concurrency, and inactive players.",
+  "properties": {
+    "active_30d": {
+      "minimum": 0,
+      "title": "Active 30D",
+      "type": "integer"
+    },
+    "active_7d": {
+      "minimum": 0,
+      "title": "Active 7D",
+      "type": "integer"
+    },
+    "inactive_days": {
+      "minimum": 1,
+      "title": "Inactive Days",
+      "type": "integer"
+    },
+    "inactive_players": {
+      "items": {
+        "$ref": "#/$defs/InactivePlayerInfo"
+      },
+      "title": "Inactive Players",
+      "type": "array"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "peak_concurrent_30d": {
+      "minimum": 0,
+      "title": "Peak Concurrent 30D",
+      "type": "integer"
+    },
+    "peak_concurrent_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Peak Concurrent At"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "total_known_players": {
+      "minimum": 0,
+      "title": "Total Known Players",
+      "type": "integer"
+    },
+    "total_playtime_seconds": {
+      "minimum": 0,
+      "title": "Total Playtime Seconds",
+      "type": "integer"
+    },
+    "total_sessions": {
+      "minimum": 0,
+      "title": "Total Sessions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "total_known_players",
+    "active_7d",
+    "active_30d",
+    "total_playtime_seconds",
+    "total_sessions",
+    "peak_concurrent_30d",
+    "inactive_days"
+  ],
+  "title": "GetPlayerActivityResponse",
+  "type": "object"
+}
+```
+
 ## GetPlayerCustomValueRequest
 
 ```json
@@ -7317,10 +7467,57 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Limit",
       "type": "integer"
     },
+    "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
     "player_id": {
       "minimum": 1,
       "title": "Player Id",
       "type": "integer"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "examples": [
+            "example"
+          ],
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "since": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Since"
+    },
+    "until": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Until"
     }
   },
   "required": [
@@ -7338,6 +7535,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   "additionalProperties": false,
   "description": "Response model for a player's session history, playtime totals, and past gamertags.",
   "properties": {
+    "filtered_total": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Filtered Total",
+      "type": "integer"
+    },
     "message": {
       "anyOf": [
         {
@@ -7398,6 +7601,139 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "total_playtime_seconds"
   ],
   "title": "GetPlayerHistoryResponse",
+  "type": "object"
+}
+```
+
+## GetPlayerLeaderboardRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for player playtime/sessions leaderboard.",
+  "properties": {
+    "limit": {
+      "default": 25,
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "metric": {
+      "default": "playtime",
+      "enum": [
+        "playtime",
+        "sessions"
+      ],
+      "title": "Metric",
+      "type": "string"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "examples": [
+            "example"
+          ],
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "window_days": {
+      "anyOf": [
+        {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Window Days"
+    }
+  },
+  "title": "GetPlayerLeaderboardRequest",
+  "type": "object"
+}
+```
+
+## GetPlayerLeaderboardResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for player playtime/sessions leaderboard.",
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/PlayerLeaderboardEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "metric": {
+      "enum": [
+        "playtime",
+        "sessions"
+      ],
+      "title": "Metric",
+      "type": "string"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    },
+    "window_days": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Window Days"
+    }
+  },
+  "required": [
+    "metric"
+  ],
+  "title": "GetPlayerLeaderboardResponse",
   "type": "object"
 }
 ```
@@ -8646,6 +8982,85 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "ImportWorldResponse",
+  "type": "object"
+}
+```
+
+## InactivePlayerInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Summary of an inactive player candidate.",
+  "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
+    "days_inactive": {
+      "minimum": 0,
+      "title": "Days Inactive",
+      "type": "integer"
+    },
+    "last_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Seen At"
+    },
+    "last_server": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Server"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
+    }
+  },
+  "required": [
+    "player_id",
+    "name",
+    "days_inactive"
+  ],
+  "title": "InactivePlayerInfo",
   "type": "object"
 }
 ```
@@ -11208,6 +11623,85 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "xuid"
   ],
   "title": "PlayerInfo",
+  "type": "object"
+}
+```
+
+## PlayerLeaderboardEntry
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Ranked player entry for playtime or session count leaderboards.",
+  "properties": {
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alias"
+    },
+    "last_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Seen At"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "player_id": {
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "rank": {
+      "minimum": 1,
+      "title": "Rank",
+      "type": "integer"
+    },
+    "total_playtime_seconds": {
+      "minimum": 0,
+      "title": "Total Playtime Seconds",
+      "type": "integer"
+    },
+    "total_sessions": {
+      "minimum": 0,
+      "title": "Total Sessions",
+      "type": "integer"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
+    }
+  },
+  "required": [
+    "rank",
+    "player_id",
+    "name",
+    "total_playtime_seconds",
+    "total_sessions"
+  ],
+  "title": "PlayerLeaderboardEntry",
   "type": "object"
 }
 ```

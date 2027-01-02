@@ -548,16 +548,63 @@ class Storage:
             logger.warning("Player rename callback failed: %s", error)
 
     async def get_player_history(
-        self, player_id: int, *, limit: int = 50
+        self,
+        player_id: int,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        server_name: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> dict[str, Any]:
         """Return session history, playtime aggregates, and previous gamertags for a player."""
         async with self.transaction() as session:
             history = await self.player_repo.get_player_history(
-                session, player_id, limit=limit
+                session,
+                player_id,
+                limit=limit,
+                offset=offset,
+                server_name=server_name,
+                since=since,
+                until=until,
             )
         xuid = history.pop("xuid", None)
         history["name_history"] = await self.player_name_history.get_history(xuid)
         return history
+
+    async def get_player_leaderboard(
+        self,
+        *,
+        metric: str = "playtime",
+        server_name: str | None = None,
+        window_days: int | None = None,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        """Return ranked players by playtime or session count."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_player_leaderboard(
+                session,
+                metric=metric,
+                server_name=server_name,
+                window_days=window_days,
+                limit=limit,
+            )
+
+    async def get_player_activity_summary(
+        self,
+        *,
+        server_name: str | None = None,
+        inactive_days: int = 30,
+        inactive_limit: int = 50,
+    ) -> dict[str, Any]:
+        """Return fleet-wide or per-server player activity, peak concurrency, and inactive players."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_player_activity_summary(
+                session,
+                server_name=server_name,
+                inactive_days=inactive_days,
+                inactive_limit=inactive_limit,
+            )
 
     async def record_moderation_event(
         self,
