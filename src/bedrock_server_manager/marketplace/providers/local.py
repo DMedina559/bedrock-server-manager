@@ -227,6 +227,8 @@ def _extract_ast_plugin_metadata(py_path: Path) -> dict[str, Any]:
                         detected_categories.add("diagnostics")
                     elif dec_name == "data_provider":
                         detected_categories.add("data-provider")
+                    elif dec_name == "player_profile_provider":
+                        detected_categories.add("player-profile")
 
         explicit_cats = meta.get("categories")
         if isinstance(explicit_cats, list):

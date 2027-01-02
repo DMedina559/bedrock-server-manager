@@ -170,17 +170,86 @@ async def test_get_my_player_profile_and_first_join_event(app_context):
     assert prof.total_sessions == 2
     assert prof.total_playtime_seconds >= 600
 
-    # Verify administrative/private fields are excluded from /players/me
+    # Verify administrative/private fields and raw custom metadata are excluded from /players/me
     dumped = prof.model_dump()
     assert "alias" not in dumped["player"]
     assert "notes" not in dumped["player"]
     assert "custom" not in dumped["player"]
-    assert dumped["player"]["public_custom"] == {"economy": {"coins": 250}}
-    assert "anticheat" not in dumped["player"]["public_custom"]
+    assert "public_custom" not in dumped["player"]
+    assert dumped["plugin_sections"] == []
 
     # Only groups marked is_public=True are exposed on /players/me
     group_names = [g["name"] for g in dumped["player"]["groups"]]
     assert group_names == ["VIP"]
+
+    # Register @player_profile_provider handlers (valid, failing, None-returning)
+    from bedrock_server_manager import player_profile_provider
+
+    @player_profile_provider(
+        "economy_stats",
+        title="Economy",
+        description="Player wallet balance.",
+    )
+    async def _economy_provider(player_info):
+        return {"Coins": 250, "Player": player_info.name}
+
+    async def _failing_provider(_player_info):
+        raise RuntimeError("boom")
+
+    async def _empty_provider(_player_info):
+        return None
+
+    configs = getattr(_economy_provider, "_player_profile_provider_configs", ())
+    assert len(configs) == 1
+    assert configs[0]["name"] == "economy_stats"
+    assert configs[0]["title"] == "Economy"
+
+    pm = app_context.plugin_manager
+    pm.register_player_profile_provider(
+        plugin_name="economy_plugin",
+        provider_name=configs[0]["name"],
+        handler=_economy_provider,
+        title=configs[0]["title"],
+        description=configs[0]["description"],
+    )
+    pm.register_player_profile_provider(
+        plugin_name="broken_plugin",
+        provider_name="broken",
+        handler=_failing_provider,
+    )
+    pm.register_player_profile_provider(
+        plugin_name="empty_plugin",
+        provider_name="empty",
+        handler=_empty_provider,
+    )
+    try:
+        # Synchronous handlers must be rejected
+        with pytest.raises(ValueError, match="async function"):
+            pm.register_player_profile_provider(
+                plugin_name="sync_plugin",
+                provider_name="sync_bad",
+                handler=lambda _p: {"x": 1},
+            )
+
+        me_with_plugins = await player_api.get_my_player_profile(
+            GetMyPlayerProfileRequest(user_id=user_id), app_context=app_context
+        )
+        sections = me_with_plugins.players[0].plugin_sections
+        assert len(sections) == 1
+        assert sections[0].plugin_name == "economy_plugin"
+        assert sections[0].provider_name == "economy_stats"
+        assert sections[0].title == "Economy"
+        assert sections[0].description == "Player wallet balance."
+        assert sections[0].data == {"Coins": 250, "Player": "LinkedGamer"}
+    finally:
+        pm.unregister_player_profile_providers("economy_plugin")
+        pm.unregister_player_profile_providers("broken_plugin")
+        pm.unregister_player_profile_providers("empty_plugin")
+
+    me_after_unload = await player_api.get_my_player_profile(
+        GetMyPlayerProfileRequest(user_id=user_id), app_context=app_context
+    )
+    assert me_after_unload.players[0].plugin_sections == []
 
     # Moderation history excludes internal audit actions, staff usernames, and resolution notes
     assert len(dumped["moderation_events"]) == 1

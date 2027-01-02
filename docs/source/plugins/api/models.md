@@ -11254,7 +11254,7 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 ```json
 {
   "additionalProperties": false,
-  "description": "Player-facing profile summary excluding administrative alias, notes, and private plugin data.",
+  "description": "Player-facing profile summary excluding administrative alias, notes, and plugin custom metadata.",
   "properties": {
     "active_warnings": {
       "default": 0,
@@ -11336,13 +11336,6 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       },
       "title": "Online Servers",
       "type": "array"
-    },
-    "public_custom": {
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "title": "Public Custom",
-      "type": "object"
     },
     "user_id": {
       "anyOf": [
@@ -11516,6 +11509,13 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     },
     "player": {
       "$ref": "#/$defs/MyPlayerInfo"
+    },
+    "plugin_sections": {
+      "items": {
+        "$ref": "#/$defs/PlayerProfilePluginSection"
+      },
+      "title": "Plugin Sections",
+      "type": "array"
     },
     "recent_sessions": {
       "items": {
@@ -12755,6 +12755,55 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "permission"
   ],
   "title": "PlayerPermissionPayload",
+  "type": "object"
+}
+```
+
+## PlayerProfilePluginSection
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Player-facing profile section contributed by an enabled plugin via ``@player_profile_provider``.",
+  "properties": {
+    "data": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Data",
+      "type": "object"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "plugin_name": {
+      "title": "Plugin Name",
+      "type": "string"
+    },
+    "provider_name": {
+      "title": "Provider Name",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "plugin_name",
+    "provider_name",
+    "title"
+  ],
+  "title": "PlayerProfilePluginSection",
   "type": "object"
 }
 ```

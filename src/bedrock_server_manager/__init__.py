@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from .plugins.sdk.app_event import app_event as app_event
     from .plugins.sdk.decorators import data_provider as data_provider
     from .plugins.sdk.decorators import diagnostic_provider as diagnostic_provider
+    from .plugins.sdk.decorators import (
+        player_profile_provider as player_profile_provider,
+    )
     from .plugins.sdk.decorators import scheduled_task as scheduled_task
     from .plugins.sdk.decorators import target_adapter as target_adapter
     from .plugins.sdk.scopes import PluginScope as PluginScope
@@ -88,6 +91,7 @@ _EXPORTS = {
     "resource_ids_field": ("scheduler.targets", "resource_ids_field"),
     "diagnostic_provider": ("plugins", "diagnostic_provider"),
     "data_provider": ("plugins", "data_provider"),
+    "player_profile_provider": ("plugins", "player_profile_provider"),
     "task_loop": ("plugins", "task_loop"),
     "ExistingServerName": ("plugins.sdk.settings", "ExistingServerName"),
     # Event & Operation types for plugins
@@ -155,6 +159,7 @@ __all__ = [
     "resource_ids_field",
     "diagnostic_provider",
     "data_provider",
+    "player_profile_provider",
     "task_loop",
     "ExistingServerName",
     "CancellableEvent",

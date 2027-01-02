@@ -120,3 +120,37 @@ def data_provider(topic: str | None = None) -> Callable[[F], F]:
         return func
 
     return decorator
+
+
+def player_profile_provider(
+    name: str | None = None,
+    *,
+    title: str = "",
+    description: str = "",
+    timeout_seconds: float = 5.0,
+) -> Callable[[F], F]:
+    """Declare an asynchronous player profile section provider on a plugin method.
+
+    Decorated ``async def`` methods are invoked when building ``GET /api/v1/players/me``
+    for an authenticated user's linked player. Each provider receives the sanitized
+    :class:`~bedrock_server_manager.models.player.MyPlayerInfo` and returns a bounded
+    JSON-serializable ``dict[str, JsonValue]`` (at most 50 keys) to display under a
+    titled section on the player's profile, or ``None`` / ``{}`` to omit the section.
+    """
+
+    def decorator(func: F) -> F:
+        provider_name = name if name is not None else getattr(func, "__name__", "")
+        configs = list(getattr(func, "_player_profile_provider_configs", ()))
+        configs.append(
+            {
+                "name": provider_name,
+                "title": title,
+                "description": description
+                or (getattr(func, "__doc__", "") or "").strip(),
+                "timeout_seconds": max(0.1, float(timeout_seconds)),
+            }
+        )
+        setattr(func, "_player_profile_provider_configs", tuple(configs))
+        return func
+
+    return decorator

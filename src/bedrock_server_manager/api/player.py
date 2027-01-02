@@ -58,6 +58,7 @@ from ..models.player import (
     MergePlayerResponse,
     MessagePlayersRequest,
     MessagePlayersResponse,
+    MyPlayerInfo,
     MyPlayerProfile,
     PlayerGroupApplyServerResult,
     PlayerGroupInfo,
@@ -1660,24 +1661,26 @@ async def get_my_player_profile(
     for record in linked_records:
         pid = int(record["id"])
         enriched = _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
-        raw_custom = enriched.custom
-        raw_public = raw_custom.get("public") if isinstance(raw_custom, dict) else None
-        public_custom = dict(raw_public) if isinstance(raw_public, dict) else {}
-        safe_player = {
-            "id": enriched.id,
-            "name": enriched.name,
-            "xuid": enriched.xuid,
-            "user_id": enriched.user_id,
-            "linked_username": enriched.linked_username,
-            "is_online": enriched.is_online,
-            "online_servers": enriched.online_servers,
-            "last_server": enriched.last_server,
-            "last_seen_at": enriched.last_seen_at,
-            "first_seen_at": enriched.first_seen_at,
-            "public_custom": public_custom,
-            "groups": [grp for grp in enriched.groups if grp.is_public],
-            "active_warnings": enriched.active_warnings,
-        }
+        safe_player = MyPlayerInfo.model_validate(
+            {
+                "id": enriched.id,
+                "name": enriched.name,
+                "xuid": enriched.xuid,
+                "user_id": enriched.user_id,
+                "linked_username": enriched.linked_username,
+                "is_online": enriched.is_online,
+                "online_servers": enriched.online_servers,
+                "last_server": enriched.last_server,
+                "last_seen_at": enriched.last_seen_at,
+                "first_seen_at": enriched.first_seen_at,
+                "groups": [grp for grp in enriched.groups if grp.is_public],
+                "active_warnings": enriched.active_warnings,
+            }
+        )
+        plugin_sections: list[dict[str, Any]] = []
+        pm = app_context.plugin_manager
+        if pm is not None and hasattr(pm, "collect_player_profile_sections"):
+            plugin_sections = await pm.collect_player_profile_sections(safe_player)
         hist = await storage.get_player_history(pid, limit=20)
         global_ban, access_rows = await _collect_player_access_matrix(
             app_context, record
@@ -1732,6 +1735,7 @@ async def get_my_player_profile(
                     "global_ban": safe_global_ban,
                     "server_access": safe_access_rows,
                     "moderation_events": safe_mod_events,
+                    "plugin_sections": plugin_sections,
                 }
             )
         )

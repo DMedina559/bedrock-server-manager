@@ -219,6 +219,7 @@ class PluginManager:
         self.ui_render_tags = {"json": "plugin-json-ui"}
         self.plugin_static_mounts: List[Tuple[str, Path, str]] = []
         self.plugin_tasks: Dict[str, List[asyncio.Task[Any]]] = {}
+        self._player_profile_providers: Dict[str, Dict[str, Any]] = {}
 
         # Cache of discovered plugin classes to avoid executing modules twice on startup
         self._discovered_classes: Dict[str, Type[PluginBase]] = {}
@@ -1680,6 +1681,15 @@ class PluginManager:
                         handler=method,
                         plugin_name=plugin_name,
                     )
+            for profile_cfg in getattr(method, "_player_profile_provider_configs", ()):
+                self.register_player_profile_provider(
+                    plugin_name=plugin_name,
+                    provider_name=str(profile_cfg["name"]),
+                    handler=method,
+                    title=str(profile_cfg.get("title") or ""),
+                    description=str(profile_cfg.get("description") or ""),
+                    timeout_seconds=float(profile_cfg.get("timeout_seconds", 5.0)),
+                )
 
         # 3. Declarative scheduled_apis attribute
         scheduled_apis = getattr(instance, "scheduled_apis", None)
@@ -2158,6 +2168,9 @@ class PluginManager:
                 cm.unregister_plugin_providers(plugin_key)
                 cm.unregister_plugin_providers(target_instance.name)
                 cm.unregister_plugin_providers(plugin_name)
+            self.unregister_player_profile_providers(plugin_key)
+            self.unregister_player_profile_providers(target_instance.name)
+            self.unregister_player_profile_providers(plugin_name)
 
             self._granted_permissions.pop(plugin_key, None)
             self._loader.purge_plugin_modules(plugin_key)
@@ -2174,6 +2187,104 @@ class PluginManager:
                 return False
             logger.debug("Plugin '%s' unloaded successfully.", plugin_key)
             return True
+
+    def register_player_profile_provider(
+        self,
+        *,
+        plugin_name: str,
+        provider_name: str,
+        handler: Callable[..., Any],
+        title: str = "",
+        description: str = "",
+        timeout_seconds: float = 5.0,
+    ) -> None:
+        """Register an asynchronous player profile section provider for a plugin."""
+        if not inspect.iscoroutinefunction(handler):
+            raise ValueError(
+                f"Player profile provider '{plugin_name}:{provider_name}' must be an async function."
+            )
+        clean_name = provider_name.strip()
+        if not clean_name:
+            raise ValueError("Player profile provider name cannot be empty.")
+        key = f"{plugin_name}:{clean_name}"
+        self._player_profile_providers[key] = {
+            "plugin_name": plugin_name,
+            "provider_name": clean_name,
+            "title": title.strip() or clean_name.replace("_", " ").title(),
+            "description": description.strip() or None,
+            "timeout_seconds": max(0.1, float(timeout_seconds)),
+            "handler": handler,
+        }
+
+    def unregister_player_profile_providers(self, plugin_name: str) -> None:
+        """Remove all player profile providers owned by ``plugin_name``."""
+        to_remove = [
+            key
+            for key, entry in self._player_profile_providers.items()
+            if entry.get("plugin_name") == plugin_name
+        ]
+        for key in to_remove:
+            self._player_profile_providers.pop(key, None)
+
+    async def collect_player_profile_sections(
+        self, player: Any
+    ) -> list[dict[str, Any]]:
+        """Invoke registered player profile providers with timeout and error isolation."""
+        sections: list[dict[str, Any]] = []
+        providers = list(self._player_profile_providers.values())
+        for entry in providers:
+            handler = entry["handler"]
+            timeout = float(entry.get("timeout_seconds", 5.0))
+            plugin_name = str(entry["plugin_name"])
+            provider_name = str(entry["provider_name"])
+            try:
+                raw = await asyncio.wait_for(handler(player), timeout=timeout)
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Player profile provider '%s:%s' timed out after %.1fs.",
+                    plugin_name,
+                    provider_name,
+                    timeout,
+                )
+                continue
+            except Exception as exc:
+                logger.warning(
+                    "Player profile provider '%s:%s' failed: %s",
+                    plugin_name,
+                    provider_name,
+                    exc,
+                )
+                continue
+            if raw is None:
+                continue
+            if not isinstance(raw, dict):
+                logger.warning(
+                    "Player profile provider '%s:%s' returned %s instead of dict; skipping.",
+                    plugin_name,
+                    provider_name,
+                    type(raw).__name__,
+                )
+                continue
+            if not raw:
+                continue
+            if len(raw) > 50:
+                logger.warning(
+                    "Player profile provider '%s:%s' returned %d keys (max 50); truncating.",
+                    plugin_name,
+                    provider_name,
+                    len(raw),
+                )
+                raw = dict(list(raw.items())[:50])
+            sections.append(
+                {
+                    "plugin_name": plugin_name,
+                    "provider_name": provider_name,
+                    "title": entry["title"],
+                    "description": entry["description"],
+                    "data": raw,
+                }
+            )
+        return sections
 
     def _can_replace_plugin(self, plugin_name: str) -> bool:
         owners = self._draining_plugins.get(plugin_name, set())

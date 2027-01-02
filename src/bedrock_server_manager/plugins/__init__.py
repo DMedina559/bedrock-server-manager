@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .sdk.app_event import app_event as app_event
     from .sdk.decorators import data_provider as data_provider
     from .sdk.decorators import diagnostic_provider as diagnostic_provider
+    from .sdk.decorators import player_profile_provider as player_profile_provider
     from .sdk.decorators import scheduled_task as scheduled_task
     from .sdk.decorators import target_adapter as target_adapter
     from .sdk.plugin_base import PluginBase as PluginBase
@@ -35,6 +36,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "app_event": (".sdk.app_event", "app_event"),
     "data_provider": (".sdk.decorators", "data_provider"),
     "diagnostic_provider": (".sdk.decorators", "diagnostic_provider"),
+    "player_profile_provider": (".sdk.decorators", "player_profile_provider"),
     "scheduled_task": (".sdk.decorators", "scheduled_task"),
     "target_adapter": (".sdk.decorators", "target_adapter"),
     "PluginBase": (".sdk.plugin_base", "PluginBase"),
@@ -72,6 +74,7 @@ __all__ = [
     "target_adapter",
     "diagnostic_provider",
     "data_provider",
+    "player_profile_provider",
     "CancellableEvent",
     "GeneratedSecret",
     "generated_secret",
