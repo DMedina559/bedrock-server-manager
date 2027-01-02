@@ -36,6 +36,7 @@ from .repositories import (
     AuditLogRepository,
     MarketplaceRepository,
     ModerationRepository,
+    PlayerGroupRepository,
     PlayerRepository,
     PluginRepository,
     ServerBanRepository,
@@ -72,7 +73,9 @@ class Storage:
         self.ban_repo = ServerBanRepository()
         self.moderation_repo = ModerationRepository()
         self.player_repo = PlayerRepository()
+        self.player_group_repo = PlayerGroupRepository()
         self.player_name_history = PlayerNameHistoryStore(data_dir)
+        self.on_player_renames: Any = None
         self.audit_log_repo = AuditLogRepository()
         self._flush_lock = asyncio.Lock()
         self.diagnostics: StorageDiagnosticObserver | None = None
@@ -441,6 +444,7 @@ class Storage:
             )
         if renames:
             await self.player_name_history.record_renames(renames)
+            await self._dispatch_player_renames(renames)
         return result
 
     async def update_player(
@@ -495,6 +499,7 @@ class Storage:
             )
         if renames:
             await self.player_name_history.record_renames(renames)
+            await self._dispatch_player_renames(renames)
         return int(res)
 
     async def record_player_activity_batch(
@@ -530,7 +535,17 @@ class Storage:
                     updated_servers[server_name] = recorded
         if renames:
             await self.player_name_history.record_renames(renames)
+            await self._dispatch_player_renames(renames)
         return updated_servers
+
+    async def _dispatch_player_renames(self, renames: list[dict[str, Any]]) -> None:
+        callback = getattr(self, "on_player_renames", None)
+        if callback is None:
+            return
+        try:
+            await callback(renames)
+        except Exception as error:
+            logger.warning("Player rename callback failed: %s", error)
 
     async def get_player_history(
         self, player_id: int, *, limit: int = 50
@@ -588,6 +603,93 @@ class Storage:
                 action=action,
                 limit=limit,
                 offset=offset,
+            )
+
+    async def list_player_groups(self) -> list[dict[str, Any]]:
+        """Return all managed player groups with their member IDs."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.list_groups(session)
+
+    async def get_player_group(self, group_id: int) -> dict[str, Any]:
+        """Return a single managed player group by ID."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.get_group(session, group_id)
+
+    async def get_player_group_members_records(
+        self, group_id: int
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Return ``(group_dict, member_players)`` for one player group."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.get_group_members_records(
+                session, group_id
+            )
+
+    async def create_player_group(
+        self,
+        *,
+        name: str,
+        color: str | None = None,
+        description: str | None = None,
+        player_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Create a managed player group."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.create_group(
+                session,
+                name=name,
+                color=color,
+                description=description,
+                player_ids=player_ids,
+            )
+
+    async def update_player_group(
+        self,
+        group_id: int,
+        *,
+        name: str | Unset = UNSET,
+        color: str | None | Unset = UNSET,
+        description: str | None | Unset = UNSET,
+    ) -> dict[str, Any]:
+        """Update a managed player group."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.update_group(
+                session,
+                group_id,
+                name=name,
+                color=color,
+                description=description,
+            )
+
+    async def delete_player_group(self, group_id: int) -> dict[str, Any]:
+        """Delete a managed player group by ID."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.delete_group(session, group_id)
+
+    async def set_player_group_members(
+        self,
+        group_id: int,
+        *,
+        player_ids: list[int] | None = None,
+        add_player_ids: list[int] | None = None,
+        remove_player_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Replace, add, or remove members on a managed player group."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.set_members(
+                session,
+                group_id,
+                player_ids=player_ids,
+                add_player_ids=add_player_ids,
+                remove_player_ids=remove_player_ids,
+            )
+
+    async def get_groups_by_player_ids(
+        self, player_ids: list[int] | None = None
+    ) -> dict[int, list[dict[str, Any]]]:
+        """Return group badges keyed by player ID."""
+        async with self.transaction() as session:
+            return await self.player_group_repo.get_groups_by_player_ids(
+                session, player_ids=player_ids
             )
 
     async def prune_player_sessions(

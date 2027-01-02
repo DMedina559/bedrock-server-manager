@@ -184,6 +184,7 @@ class AppContext:
         self.db.initialize()
 
         self._storage = Storage(db=self.db, data_dir=self.data_dir)
+        self._storage.on_player_renames = self._handle_player_renames
         self._state = AppState()
         self._settings_service = None
         self._server_service = None
@@ -1250,6 +1251,65 @@ class AppContext:
         server = self._servers.get(server_name)
         if server is not None and server.process.run is not None:
             server.process.run.invalidate_bans()
+
+    async def _handle_player_renames(self, renames: list[dict]) -> None:
+        """Auto-sync allowlist.json entries across servers and emit rename events."""
+        from datetime import datetime, timezone
+
+        auto_sync = bool(
+            self.settings.get("general.auto_sync_allowlist_on_rename", True)
+        )
+        state = getattr(self, "_state", None)
+        server_names = sorted(state.servers.servers.keys()) if state is not None else []
+        events = getattr(self, "_events", None)
+
+        for item in renames:
+            xuid = str(item.get("xuid") or "").strip()
+            old_name = str(item.get("old_name") or "").strip()
+            new_name = str(item.get("new_name") or "").strip()
+            if not xuid or not old_name or not new_name:
+                continue
+            raw_changed = item.get("changed_at")
+            if isinstance(raw_changed, datetime):
+                changed_at = (
+                    raw_changed.replace(tzinfo=timezone.utc)
+                    if raw_changed.tzinfo is None
+                    else raw_changed.astimezone(timezone.utc)
+                ).isoformat()
+            elif isinstance(raw_changed, str) and raw_changed.strip():
+                changed_at = raw_changed.strip()
+            else:
+                changed_at = datetime.now(timezone.utc).isoformat()
+
+            synced_servers: list[str] = []
+            if auto_sync:
+                for srv_name in server_names:
+                    try:
+                        srv = self.prepare_server(srv_name)
+                        if await srv.allowlist.sync_player_rename(xuid, new_name):
+                            synced_servers.append(srv_name)
+                    except Exception as error:
+                        logger.warning(
+                            "Failed to sync allowlist rename for XUID %s on '%s': %s",
+                            xuid,
+                            srv_name,
+                            error,
+                        )
+
+            if events is not None and events.accepting:
+                try:
+                    await events.emit(
+                        "after_player_renamed",
+                        {
+                            "xuid": xuid,
+                            "old_name": old_name,
+                            "new_name": new_name,
+                            "changed_at": changed_at,
+                            "synced_servers": synced_servers,
+                        },
+                    )
+                except Exception as error:
+                    logger.warning("Failed to emit 'after_player_renamed': %s", error)
 
     def prepare_server(self, server_name: str) -> "BedrockServer":
         """

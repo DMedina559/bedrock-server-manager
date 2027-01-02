@@ -105,3 +105,42 @@ for name in (
         ),
         PlayerModerationEventPayload,
     )
+
+
+class PlayerGroupChangePayload(EventModel):
+    """Payload emitted when a player group is created, updated, deleted, or has members changed."""
+
+    action: Literal["created", "updated", "deleted", "members_changed", "applied"]
+    group_id: int
+    group_name: str
+    member_ids: list[int] = Field(default_factory=list)
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_player_group_changed",
+        phase="after",
+        identity_keys=("group_id",),
+    ),
+    PlayerGroupChangePayload,
+)
+
+
+class PlayerRenamedPayload(EventModel):
+    """Payload emitted when an observed gamertag rename is recorded for a known XUID."""
+
+    xuid: str = Field(min_length=1)
+    old_name: str = Field(min_length=1)
+    new_name: str = Field(min_length=1)
+    changed_at: str
+    synced_servers: list[str] = Field(default_factory=list)
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_player_renamed",
+        phase="after",
+        identity_keys=("xuid",),
+    ),
+    PlayerRenamedPayload,
+)

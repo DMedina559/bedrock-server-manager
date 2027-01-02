@@ -564,6 +564,53 @@ def register_builtin_target_adapters(
         owner="application",
     )
 
+    async def _enumerate_player_groups(context: Any) -> list[TargetOption]:
+        if context is None or getattr(context, "storage", None) is None:
+            return []
+        groups = await context.storage.list_player_groups()
+        options: list[TargetOption] = []
+        for g in groups:
+            if not isinstance(g, dict) or g.get("id") is None:
+                continue
+            gid = str(g["id"])
+            name = str(g.get("name") or gid)
+            count = int(g.get("member_count") or 0)
+            options.append(
+                TargetOption(
+                    id=gid,
+                    label=f"{name} ({count} member{'s' if count != 1 else ''})",
+                    metadata={
+                        "id": g["id"],
+                        "name": name,
+                        "color": g.get("color"),
+                        "member_count": count,
+                    },
+                )
+            )
+        options.sort(key=lambda item: (item.label.lower(), item.id))
+        return options
+
+    async def _resolve_player_group(context: Any, target_id: str) -> dict[str, Any]:
+        if context is None or getattr(context, "storage", None) is None:
+            raise LookupError(f"Player group '{target_id}' cannot be resolved")
+        groups = await context.storage.list_player_groups()
+        for g in groups:
+            if (
+                str(g.get("id")) == target_id
+                or str(g.get("name", "")).lower() == target_id.lower()
+            ):
+                return dict(g)
+        raise LookupError(f"Player group '{target_id}' not found")
+
+    registry.register(
+        "player_groups",
+        _enumerate_player_groups,
+        resolve_fn=_resolve_player_group,
+        label="Player Groups",
+        description="Managed player groups tracked in the BSM player database.",
+        owner="application",
+    )
+
     async def _enumerate_marketplace_sources(context: Any) -> list[TargetOption]:
         if context is None or getattr(context, "marketplace", None) is None:
             return []
