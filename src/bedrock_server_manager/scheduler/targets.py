@@ -530,6 +530,29 @@ def register_builtin_target_adapters(
             }
             if target_id in candidates:
                 return dict(row)
+        # Fallback: allow resolving players that exist on ban lists even if not in players table.
+        from sqlalchemy import func, or_, select
+
+        from ..db.models import ServerBan
+
+        async with context.storage.transaction() as session:
+            ban_res = await session.execute(
+                select(ServerBan)
+                .where(
+                    or_(
+                        ServerBan.xuid == target_id,
+                        func.lower(ServerBan.player_name) == target_id.lower(),
+                    )
+                )
+                .limit(1)
+            )
+            ban_row = ban_res.scalar_one_or_none()
+            if ban_row is not None:
+                return {
+                    "id": None,
+                    "name": str(ban_row.player_name or target_id),
+                    "xuid": str(ban_row.xuid) if ban_row.xuid else None,
+                }
         raise LookupError(f"Player '{target_id}' not found")
 
     registry.register(

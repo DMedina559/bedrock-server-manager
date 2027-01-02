@@ -8,6 +8,7 @@ import copy
 import logging
 import os
 import time
+from datetime import datetime
 from typing import Any, Dict, Literal, Optional, Set
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -20,6 +21,7 @@ from pydantic import (
     PrivateAttr,
     TypeAdapter,
     field_validator,
+    model_validator,
 )
 
 from ..backups.kernel.contents import (
@@ -312,11 +314,41 @@ class BackupSchedule(SettingsRecord):
         return value
 
 
+ScheduleKind = Literal["recurring", "once"]
+
+
 class ScheduledTask(BackupSchedule):
+    schedule_kind: ScheduleKind = "recurring"
+    run_at: str | None = None
     task: str = Field(pattern=r"^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$", max_length=160)
     targets: dict[str, JsonValue] | None = None
     execution: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     options: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_schedule_kind(self) -> "ScheduledTask":
+        if self.schedule_kind == "once":
+            if (
+                not self.run_at
+                or not isinstance(self.run_at, str)
+                or not self.run_at.strip()
+            ):
+                raise ValueError("run_at is required when schedule_kind is 'once'")
+            raw = self.run_at.strip()
+            normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+            try:
+                parsed = datetime.fromisoformat(normalized)
+            except ValueError as exc:
+                raise ValueError(
+                    "run_at must be a valid ISO-8601 timestamp with timezone offset"
+                ) from exc
+            if parsed.tzinfo is None:
+                raise ValueError(
+                    "run_at must include a timezone offset or trailing 'Z'"
+                )
+        elif self.run_at is not None:
+            raise ValueError("run_at is only allowed when schedule_kind is 'once'")
+        return self
 
 
 class BackupSettings(SettingsRecord):

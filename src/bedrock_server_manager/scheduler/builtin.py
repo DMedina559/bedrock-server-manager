@@ -14,9 +14,14 @@ from ..backups.server.assurance import parsed_time
 from ..error import BackupRestoreError, UserInputError
 from ..foundation.concurrency import run_in_thread
 from .runner import DeferredRun
-from .targets import ServerTargetModel
+from .targets import PlayerTargetModel, ServerPlayerTargetModel, ServerTargetModel
 from .tasks import (
     BackupScheduleOptions,
+    EmptyScheduleOptions,
+    PlayerAllowlistAddScheduleOptions,
+    PlayerBanScheduleOptions,
+    PlayerMessageScheduleOptions,
+    PlayerReasonScheduleOptions,
     PruneDownloadsScheduleOptions,
     SyncMarketplaceSourcesScheduleOptions,
     VerifyScheduleOptions,
@@ -291,4 +296,280 @@ def register_builtin_tasks(scheduler: Scheduler) -> None:
         manage_server_lock=False,
         exclude_unset_options=True,
         description="Sync all enabled BSM Marketplace sources and check for updates.",
+    )
+
+    async def _resolve_player_identity(player_ref: str) -> tuple[str, str | None]:
+        resolved = await scheduler.targets.resolve("players", str(player_ref))
+        if isinstance(resolved, dict):
+            name = str(resolved.get("name") or player_ref)
+            xuid = resolved.get("xuid")
+            return name, str(xuid) if xuid else None
+        return str(player_ref), None
+
+    async def _player_unban_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.ban import remove_server_ban
+        from ..models.ban import RemoveServerBanRequest
+
+        server_name = str(target["servers"])
+        player_ref = str(target["players"])
+        _, xuid = await _resolve_player_identity(player_ref)
+        target_xuid = xuid or player_ref
+        await remove_server_ban(
+            RemoveServerBanRequest(
+                server_name=server_name,
+                players=[target_xuid],
+                reason=options.get("reason") or "Scheduled unban",
+                actor_username="scheduler",
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:unban",
+        _player_unban_handler,
+        owner="application",
+        options_model=PlayerReasonScheduleOptions,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Remove one or more players from a server's ban list.",
+    )
+
+    async def _player_global_unban_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.ban import remove_global_ban
+        from ..models.ban import RemoveGlobalBanRequest
+
+        player_ref = str(target["players"])
+        _, xuid = await _resolve_player_identity(player_ref)
+        target_xuid = xuid or player_ref
+        await remove_global_ban(
+            RemoveGlobalBanRequest(
+                players=[target_xuid],
+                reason=options.get("reason") or "Scheduled global unban",
+                actor_username="scheduler",
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:global_unban",
+        _player_global_unban_handler,
+        owner="application",
+        options_model=PlayerReasonScheduleOptions,
+        target_model=PlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Remove one or more players from the global ban list.",
+    )
+
+    async def _player_ban_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.ban import add_server_ban
+        from ..models.ban import AddServerBanRequest, BanPlayerPayload
+
+        server_name = str(target["servers"])
+        player_ref = str(target["players"])
+        name, xuid = await _resolve_player_identity(player_ref)
+        if not xuid:
+            raise UserInputError(
+                f"Cannot ban player '{name}': verified XUID is required."
+            )
+        await add_server_ban(
+            AddServerBanRequest(
+                server_name=server_name,
+                players=[
+                    BanPlayerPayload(
+                        name=name,
+                        xuid=xuid,
+                        reason=options.get("reason"),
+                        duration_seconds=options.get("duration_seconds"),
+                    )
+                ],
+                actor_username="scheduler",
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:ban",
+        _player_ban_handler,
+        owner="application",
+        options_model=PlayerBanScheduleOptions,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Ban one or more players on targeted servers.",
+    )
+
+    async def _player_global_ban_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.ban import add_global_ban
+        from ..models.ban import AddGlobalBanRequest, BanPlayerPayload
+
+        player_ref = str(target["players"])
+        name, xuid = await _resolve_player_identity(player_ref)
+        if not xuid:
+            raise UserInputError(
+                f"Cannot globally ban player '{name}': verified XUID is required."
+            )
+        await add_global_ban(
+            AddGlobalBanRequest(
+                players=[
+                    BanPlayerPayload(
+                        name=name,
+                        xuid=xuid,
+                        reason=options.get("reason"),
+                        duration_seconds=options.get("duration_seconds"),
+                    )
+                ],
+                actor_username="scheduler",
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:global_ban",
+        _player_global_ban_handler,
+        owner="application",
+        options_model=PlayerBanScheduleOptions,
+        target_model=PlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Globally ban one or more players across all servers.",
+    )
+
+    async def _player_allowlist_add_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.allowlist import add_to_allowlist
+        from ..models.allowlist import AddToAllowlistRequest, AllowlistPlayerPayload
+
+        server_name = str(target["servers"])
+        player_ref = str(target["players"])
+        name, xuid = await _resolve_player_identity(player_ref)
+        await add_to_allowlist(
+            AddToAllowlistRequest(
+                server_name=server_name,
+                players=[
+                    AllowlistPlayerPayload(
+                        name=name,
+                        xuid=xuid,
+                        ignoresPlayerLimit=bool(
+                            options.get("ignores_player_limit", False)
+                        ),
+                    )
+                ],
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:allowlist_add",
+        _player_allowlist_add_handler,
+        owner="application",
+        options_model=PlayerAllowlistAddScheduleOptions,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Add one or more players to a server's allowlist.",
+    )
+
+    async def _player_allowlist_remove_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.allowlist import remove_from_allowlist
+        from ..models.allowlist import RemoveFromAllowlistRequest
+
+        del options
+        server_name = str(target["servers"])
+        player_ref = str(target["players"])
+        name, _ = await _resolve_player_identity(player_ref)
+        await remove_from_allowlist(
+            RemoveFromAllowlistRequest(server_name=server_name, players=[name]),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:allowlist_remove",
+        _player_allowlist_remove_handler,
+        owner="application",
+        options_model=EmptyScheduleOptions,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Remove one or more players from a server's allowlist.",
+    )
+
+    async def _player_kick_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.player import kick_players
+        from ..models.player import KickPlayersRequest
+
+        server_name = str(target["servers"])
+        player_ref = str(target["players"])
+        name, _ = await _resolve_player_identity(player_ref)
+        await kick_players(
+            KickPlayersRequest(
+                server_name=server_name,
+                players=[name],
+                reason=options.get("reason"),
+                actor_username="scheduler",
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:kick",
+        _player_kick_handler,
+        owner="application",
+        options_model=PlayerReasonScheduleOptions,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Kick one or more online players from a running server.",
+    )
+
+    async def _player_message_handler(
+        *, target: dict[str, Any], options: dict[str, Any]
+    ) -> None:
+        from ..api.player import message_players
+        from ..models.player import MessagePlayersRequest
+
+        server_name = str(target["servers"])
+        player_ref = str(target["players"])
+        name, _ = await _resolve_player_identity(player_ref)
+        await message_players(
+            MessagePlayersRequest(
+                server_name=server_name,
+                players=[name],
+                message=str(options["message"]),
+                mode=options.get("mode", "tell"),
+            ),
+            app_context=scheduler.context,
+        )
+
+    scheduler.tasks.register(
+        "player:message",
+        _player_message_handler,
+        owner="application",
+        options_model=PlayerMessageScheduleOptions,
+        target_model=ServerPlayerTargetModel,
+        requires_server_lock=False,
+        manage_server_lock=False,
+        exclude_unset_options=True,
+        description="Send a whisper, title, or actionbar message to online players.",
     )
