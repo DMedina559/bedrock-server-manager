@@ -784,6 +784,51 @@ class UpdatePlayerAccessResponse(SuccessResponse):
     servers: list[PlayerServerAccessInfo] = Field(default_factory=list)
 
 
+class MyPlayerProfile(APIResponse):
+    """Self-service player profile view for an authenticated user's linked player."""
+
+    player: KnownPlayerInfo
+    total_sessions: int = Field(default=0, ge=0)
+    total_playtime_seconds: int = Field(default=0, ge=0)
+    per_server: list[PlayerServerPlaytime] = Field(default_factory=list)
+    recent_sessions: list[PlayerSessionInfo] = Field(default_factory=list)
+    name_history: list[PlayerNameHistoryEntry] = Field(default_factory=list)
+    global_ban: BanInfo | None = None
+    server_access: list[PlayerServerAccessInfo] = Field(default_factory=list)
+    moderation_events: list[PlayerModerationEventInfo] = Field(default_factory=list)
+
+
+class GetMyPlayerProfileRequest(APIRequest):
+    """Request model for reading the current user's linked player profile(s)."""
+
+    user_id: int = Field(..., ge=1)
+
+
+class GetMyPlayerProfileResponse(SuccessResponse):
+    """Response model for the authenticated user's linked player profile(s)."""
+
+    players: list[MyPlayerProfile] = Field(default_factory=list)
+
+
+class PrunePlayerModerationPayload(APIRequest):
+    """Request payload for pruning old or voided player moderation events."""
+
+    older_than_days: int = Field(default=0, ge=0, le=3650)
+    voided_only: bool = False
+    dry_run: bool = False
+
+
+class PrunePlayerModerationRequest(PrunePlayerModerationPayload):
+    pass
+
+
+class PrunePlayerModerationResponse(SuccessResponse):
+    """Response model for pruning player moderation events."""
+
+    pruned_count: int = Field(default=0, ge=0)
+    dry_run: bool = False
+
+
 __all__ = [
     "PlayerAlias",
     "PlayerNotes",
@@ -882,4 +927,10 @@ __all__ = [
     "UpdatePlayerAccessPayload",
     "UpdatePlayerAccessRequest",
     "UpdatePlayerAccessResponse",
+    "MyPlayerProfile",
+    "GetMyPlayerProfileRequest",
+    "GetMyPlayerProfileResponse",
+    "PrunePlayerModerationPayload",
+    "PrunePlayerModerationRequest",
+    "PrunePlayerModerationResponse",
 ]

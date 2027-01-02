@@ -7094,6 +7094,65 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetMyPlayerProfileRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for reading the current user's linked player profile(s).",
+  "properties": {
+    "user_id": {
+      "minimum": 1,
+      "title": "User Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "user_id"
+  ],
+  "title": "GetMyPlayerProfileRequest",
+  "type": "object"
+}
+```
+
+## GetMyPlayerProfileResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for the authenticated user's linked player profile(s).",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "players": {
+      "items": {
+        "$ref": "#/$defs/MyPlayerProfile"
+      },
+      "title": "Players",
+      "type": "array"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "title": "GetMyPlayerProfileResponse",
+  "type": "object"
+}
+```
+
 ## GetPacketLimitConfigRequest
 
 ```json
@@ -11119,6 +11178,83 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## MyPlayerProfile
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Self-service player profile view for an authenticated user's linked player.",
+  "properties": {
+    "global_ban": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BanInfo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "moderation_events": {
+      "items": {
+        "$ref": "#/$defs/PlayerModerationEventInfo"
+      },
+      "title": "Moderation Events",
+      "type": "array"
+    },
+    "name_history": {
+      "items": {
+        "$ref": "#/$defs/PlayerNameHistoryEntry"
+      },
+      "title": "Name History",
+      "type": "array"
+    },
+    "per_server": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerPlaytime"
+      },
+      "title": "Per Server",
+      "type": "array"
+    },
+    "player": {
+      "$ref": "#/$defs/KnownPlayerInfo"
+    },
+    "recent_sessions": {
+      "items": {
+        "$ref": "#/$defs/PlayerSessionInfo"
+      },
+      "title": "Recent Sessions",
+      "type": "array"
+    },
+    "server_access": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerAccessInfo"
+      },
+      "title": "Server Access",
+      "type": "array"
+    },
+    "total_playtime_seconds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Playtime Seconds",
+      "type": "integer"
+    },
+    "total_sessions": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Sessions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player"
+  ],
+  "title": "MyPlayerProfile",
+  "type": "object"
+}
+```
+
 ## OperationActivity
 
 ```json
@@ -13702,6 +13838,77 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "PruneOldBackupsResponse",
+  "type": "object"
+}
+```
+
+## PrunePlayerModerationRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+    },
+    "older_than_days": {
+      "default": 0,
+      "maximum": 3650,
+      "minimum": 0,
+      "title": "Older Than Days",
+      "type": "integer"
+    },
+    "voided_only": {
+      "default": false,
+      "title": "Voided Only",
+      "type": "boolean"
+    }
+  },
+  "title": "PrunePlayerModerationRequest",
+  "type": "object"
+}
+```
+
+## PrunePlayerModerationResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for pruning player moderation events.",
+  "properties": {
+    "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "pruned_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Pruned Count",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "title": "PrunePlayerModerationResponse",
   "type": "object"
 }
 ```

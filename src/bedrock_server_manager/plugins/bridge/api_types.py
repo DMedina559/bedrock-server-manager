@@ -91,6 +91,8 @@ from bedrock_server_manager.models import (
     GetGlobalBansResponse,
     GetGlobalSettingRequest,
     GetGlobalSettingResponse,
+    GetMyPlayerProfileRequest,
+    GetMyPlayerProfileResponse,
     GetPacketLimitConfigRequest,
     GetPacketLimitConfigResponse,
     GetPermissionsRequest,
@@ -191,6 +193,8 @@ from bedrock_server_manager.models import (
     PruneLogsResponse,
     PruneOldBackupsRequest,
     PruneOldBackupsResponse,
+    PrunePlayerModerationRequest,
+    PrunePlayerModerationResponse,
     PublishWsEventRequest,
     PublishWsEventResponse,
     PurgePluginDataRequest,
@@ -609,6 +613,10 @@ class PlayerAPI(Protocol):
         self, request: GetAllKnownPlayersRequest | Mapping[str, object]
     ) -> GetAllKnownPlayersResponse: ...
 
+    async def get_my_player_profile(
+        self, request: GetMyPlayerProfileRequest | Mapping[str, object]
+    ) -> GetMyPlayerProfileResponse: ...
+
     async def get_player(
         self, request: GetPlayerRequest | Mapping[str, object]
     ) -> GetPlayerResponse: ...
@@ -652,6 +660,10 @@ class PlayerAPI(Protocol):
     async def message_players(
         self, request: MessagePlayersRequest | Mapping[str, object]
     ) -> MessagePlayersResponse: ...
+
+    async def prune_player_moderation_events(
+        self, request: PrunePlayerModerationRequest | Mapping[str, object]
+    ) -> PrunePlayerModerationResponse: ...
 
     async def remove_players(
         self, request: RemovePlayersRequest | Mapping[str, object]
@@ -1140,6 +1152,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "delete_player_custom_value": "delete_player_custom_value",
         "delete_player_group": "delete_player_group",
         "get_all_known_players": "get_all_known_players",
+        "get_my_player_profile": "get_my_player_profile",
         "get_player": "get_player",
         "get_player_access": "get_player_access",
         "get_player_activity": "get_player_activity",
@@ -1151,6 +1164,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "list_player_groups": "list_player_groups",
         "merge_players": "merge_players",
         "message_players": "message_players",
+        "prune_player_moderation_events": "prune_player_moderation_events",
         "remove_players": "remove_players",
         "scan_and_update_player_db": "scan_and_update_player_db",
         "set_player_custom_value": "set_player_custom_value",

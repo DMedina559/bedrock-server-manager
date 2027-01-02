@@ -25,6 +25,8 @@ from ...models import (
     DeletePlayerGroupResponse,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    GetMyPlayerProfileRequest,
+    GetMyPlayerProfileResponse,
     GetPlayerAccessRequest,
     GetPlayerAccessResponse,
     GetPlayerActivityRequest,
@@ -58,6 +60,9 @@ from ...models import (
     PlayerCustomValuePayload,
     PlayerSortField,
     PlayerStatusFilter,
+    PrunePlayerModerationPayload,
+    PrunePlayerModerationRequest,
+    PrunePlayerModerationResponse,
     RemovePlayersPayload,
     RemovePlayersRequest,
     RemovePlayersResponse,
@@ -112,6 +117,49 @@ async def put_scan_players(
     logger.info("Request to scan logs for players by user '%s'.", identity)
     return await player_api.scan_and_update_player_db(
         request=ScanAndUpdatePlayerDbRequest(include_allowlist=include_allowlist),
+        app_context=app_context,
+    )
+
+
+@router.get(
+    "/players/me",
+    operation_id="get_my_player_profile",
+    tags=["Player Management"],
+    response_model=GetMyPlayerProfileResponse,
+)
+async def get_my_player_profile_endpoint(
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.ACCOUNT_READ]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> GetMyPlayerProfileResponse:
+    """Return the authenticated user's linked player profile(s), stats, server access, and moderation log."""
+    return await player_api.get_my_player_profile(
+        request=GetMyPlayerProfileRequest(user_id=current_user.id),
+        app_context=app_context,
+    )
+
+
+@router.post(
+    "/players/moderation/prune",
+    operation_id="prune_player_moderation_events",
+    tags=["Player Management"],
+    response_model=PrunePlayerModerationResponse,
+)
+async def post_prune_player_moderation_events(
+    payload: PrunePlayerModerationPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.BANS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> PrunePlayerModerationResponse:
+    """Preview or prune old/voided player moderation log entries."""
+    return await player_api.prune_player_moderation_events(
+        request=PrunePlayerModerationRequest(
+            older_than_days=payload.older_than_days,
+            voided_only=payload.voided_only,
+            dry_run=payload.dry_run,
+        ),
         app_context=app_context,
     )
 

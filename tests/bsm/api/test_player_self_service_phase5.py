@@ -1,0 +1,175 @@
+"""Integration tests for Phase 5: /players/me self-service, first-join events, and moderation pruning."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from bedrock_server_manager.api import player as player_api
+from bedrock_server_manager.models.player import (
+    AddPlayersManuallyRequest,
+    AddPlayerWarningRequest,
+    GetAllKnownPlayersRequest,
+    GetMyPlayerProfileRequest,
+    GetPlayerModerationRequest,
+    LinkPlayerUserRequest,
+    PrunePlayerModerationRequest,
+    UpdatePlayerModerationRequest,
+)
+
+
+@pytest.mark.asyncio
+async def test_get_my_player_profile_and_first_join_event(app_context):
+    """GET /players/me returns linked player stats/access/moderation, and first join emits once per server."""
+    # Create a BSM user to link
+    from bedrock_server_manager.db.models import User
+
+    async with app_context.storage.transaction() as session:
+        user = User(
+            username="selfservice_user",
+            hashed_password="test_hashed_password",
+            role="user",
+        )
+        session.add(user)
+        await session.flush()
+        user_id = int(user.id)
+    await player_api.add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[{"name": "LinkedGamer", "xuid": "2535400000005001"}]
+        ),
+        app_context=app_context,
+    )
+    all_p = await player_api.get_all_known_players(
+        GetAllKnownPlayersRequest(), app_context=app_context
+    )
+    pid = next(p.id for p in all_p.players if p.name == "LinkedGamer")
+
+    await player_api.link_player_user(
+        LinkPlayerUserRequest(player_id=pid, user_id=user_id),
+        app_context=app_context,
+    )
+
+    # Track first-join callbacks
+    seen_first_joins: list[dict] = []
+
+    async def _capture_first_joins(items: list[dict]) -> None:
+        seen_first_joins.extend(items)
+
+    app_context.storage.on_player_first_joins = _capture_first_joins
+
+    now = datetime.now(timezone.utc)
+    # First join on srv1 -> triggers first-join
+    await app_context.storage.record_player_activity_batch(
+        players_data=[
+            {
+                "name": "LinkedGamer",
+                "xuid": "2535400000005001",
+                "last_server": "srv1",
+                "seen_at": now,
+            }
+        ],
+        server_timestamps={},
+        session_events=[
+            {
+                "xuid": "2535400000005001",
+                "name": "LinkedGamer",
+                "server_name": "srv1",
+                "action": "connected",
+                "timestamp": now - timedelta(minutes=15),
+            },
+            {
+                "xuid": "2535400000005001",
+                "name": "LinkedGamer",
+                "server_name": "srv1",
+                "action": "disconnected",
+                "timestamp": now - timedelta(minutes=5),
+            },
+        ],
+    )
+    assert len(seen_first_joins) == 1
+    assert seen_first_joins[0]["server_name"] == "srv1"
+    assert seen_first_joins[0]["player_id"] == pid
+
+    # Second join on srv1 -> does NOT trigger first-join again
+    await app_context.storage.record_player_activity_batch(
+        players_data=[],
+        server_timestamps={},
+        session_events=[
+            {
+                "xuid": "2535400000005001",
+                "name": "LinkedGamer",
+                "server_name": "srv1",
+                "action": "connected",
+                "timestamp": now - timedelta(minutes=2),
+            }
+        ],
+    )
+    assert len(seen_first_joins) == 1
+
+    # Self-service profile
+    me = await player_api.get_my_player_profile(
+        GetMyPlayerProfileRequest(user_id=user_id), app_context=app_context
+    )
+    assert len(me.players) == 1
+    prof = me.players[0]
+    assert prof.player.name == "LinkedGamer"
+    assert prof.total_sessions == 2
+    assert prof.total_playtime_seconds >= 600
+
+
+@pytest.mark.asyncio
+async def test_prune_player_moderation_events(app_context):
+    """Moderation pruning supports dry_run preview and voided_only filtering."""
+    await player_api.add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[{"name": "PruneTarget", "xuid": "2535400000005002"}]
+        ),
+        app_context=app_context,
+    )
+    all_p = await player_api.get_all_known_players(
+        GetAllKnownPlayersRequest(), app_context=app_context
+    )
+    pid = next(p.id for p in all_p.players if p.name == "PruneTarget")
+
+    w1 = await player_api.add_player_warning(
+        AddPlayerWarningRequest(
+            player_id=pid, reason="Active warning", actor_username="admin"
+        ),
+        app_context=app_context,
+    )
+    w2 = await player_api.add_player_warning(
+        AddPlayerWarningRequest(
+            player_id=pid, reason="Voided warning", actor_username="admin"
+        ),
+        app_context=app_context,
+    )
+    await player_api.update_player_moderation_event(
+        UpdatePlayerModerationRequest(
+            player_id=pid,
+            event_id=w2.event.id,
+            status="voided",
+            resolution_note="Mistake",
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+
+    preview = await player_api.prune_player_moderation_events(
+        PrunePlayerModerationRequest(voided_only=True, dry_run=True),
+        app_context=app_context,
+    )
+    assert preview.dry_run is True
+    assert preview.pruned_count == 1
+
+    executed = await player_api.prune_player_moderation_events(
+        PrunePlayerModerationRequest(voided_only=True, dry_run=False),
+        app_context=app_context,
+    )
+    assert executed.dry_run is False
+    assert executed.pruned_count == 1
+
+    remaining = await player_api.get_player_moderation(
+        GetPlayerModerationRequest(player_id=pid), app_context=app_context
+    )
+    remaining_ids = {e.id for e in remaining.events}
+    assert w1.event.id in remaining_ids
+    assert w2.event.id not in remaining_ids

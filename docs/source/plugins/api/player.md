@@ -223,6 +223,37 @@ result = await self.api.player.get_all_known_players(request)
 ---
 
 
+## `player.get_my_player_profile`
+```python
+await self.api.player.get_my_player_profile(request: bedrock_server_manager.models.player.GetMyPlayerProfileRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Return read-only linked player profile(s), stats, server access, and moderation summary for a user.
+
+- **Required Permission:** `players:read`
+
+- **Returns:** `GetMyPlayerProfileResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import GetMyPlayerProfileRequest
+request = GetMyPlayerProfileRequest(user_id=...)
+result = await self.api.player.get_my_player_profile(request)
+```
+- **Request schema:** [GetMyPlayerProfileRequest](models.md#getmyplayerprofilerequest)
+- **Response schema:** [GetMyPlayerProfileResponse](models.md#getmyplayerprofileresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.GetMyPlayerProfileRequest` | `REQUIRED` |
+
+---
+
+
 ## `player.get_player`
 ```python
 await self.api.player.get_player(request: bedrock_server_manager.models.player.GetPlayerRequest)
@@ -560,6 +591,37 @@ result = await self.api.player.message_players(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.MessagePlayersRequest` | `REQUIRED` |
+
+---
+
+
+## `player.prune_player_moderation_events`
+```python
+await self.api.player.prune_player_moderation_events(request: bedrock_server_manager.models.player.PrunePlayerModerationRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Count or delete old/voided player moderation log entries.
+
+- **Required Permission:** `bans:manage`
+
+- **Returns:** `PrunePlayerModerationResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import PrunePlayerModerationRequest
+request = PrunePlayerModerationRequest()
+result = await self.api.player.prune_player_moderation_events(request)
+```
+- **Request schema:** [PrunePlayerModerationRequest](models.md#pruneplayermoderationrequest)
+- **Response schema:** [PrunePlayerModerationResponse](models.md#pruneplayermoderationresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.PrunePlayerModerationRequest` | `REQUIRED` |
 
 ---
 

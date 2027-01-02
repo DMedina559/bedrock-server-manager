@@ -31,6 +31,8 @@ from ..models.player import (
     DeletePlayerGroupResponse,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    GetMyPlayerProfileRequest,
+    GetMyPlayerProfileResponse,
     GetPlayerAccessRequest,
     GetPlayerAccessResponse,
     GetPlayerActivityRequest,
@@ -56,10 +58,13 @@ from ..models.player import (
     MergePlayerResponse,
     MessagePlayersRequest,
     MessagePlayersResponse,
+    MyPlayerProfile,
     PlayerGroupApplyServerResult,
     PlayerGroupInfo,
     PlayerModerationEventInfo,
     PlayerServerAccessInfo,
+    PrunePlayerModerationRequest,
+    PrunePlayerModerationResponse,
     RemovePlayersRequest,
     RemovePlayersResponse,
     ScanAndUpdatePlayerDbRequest,
@@ -1624,4 +1629,70 @@ async def update_player_access(
         updated_servers=updated_servers,
         errors=errors,
         servers=refreshed_rows,
+    )
+
+
+@api_method("get_my_player_profile", required_scope=PluginScope.PLAYERS_READ)
+async def get_my_player_profile(
+    request: GetMyPlayerProfileRequest, *, app_context: AppContext
+) -> GetMyPlayerProfileResponse:
+    """Return read-only linked player profile(s), stats, server access, and moderation summary for a user."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    linked_records = await storage.get_players_by_user_id(request.user_id)
+    if not linked_records:
+        return GetMyPlayerProfileResponse(status="success", players=[])
+
+    by_xuid, by_name = _build_online_servers_index(app_context)
+    player_ids = [int(r["id"]) for r in linked_records if r.get("id") is not None]
+    groups_map = await storage.get_groups_by_player_ids(player_ids)
+    warnings_map = await storage.get_active_warning_counts(player_ids)
+
+    profiles: list[MyPlayerProfile] = []
+    for record in linked_records:
+        pid = int(record["id"])
+        enriched = _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
+        hist = await storage.get_player_history(pid, limit=20)
+        global_ban, access_rows = await _collect_player_access_matrix(
+            app_context, record
+        )
+        _, mod_events = await storage.get_player_moderation_events(pid, limit=50)
+        profiles.append(
+            MyPlayerProfile.model_validate(
+                {
+                    "player": enriched,
+                    "total_sessions": hist["total_sessions"],
+                    "total_playtime_seconds": hist["total_playtime_seconds"],
+                    "per_server": hist["per_server"],
+                    "recent_sessions": hist["sessions"],
+                    "name_history": hist["name_history"],
+                    "global_ban": global_ban,
+                    "server_access": access_rows,
+                    "moderation_events": mod_events,
+                }
+            )
+        )
+    return GetMyPlayerProfileResponse(status="success", players=profiles)
+
+
+@api_method("prune_player_moderation_events", required_scope=PluginScope.BANS_MANAGE)
+async def prune_player_moderation_events(
+    request: PrunePlayerModerationRequest, *, app_context: AppContext
+) -> PrunePlayerModerationResponse:
+    """Count or delete old/voided player moderation log entries."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    count = await storage.prune_moderation_events(
+        older_than_days=request.older_than_days,
+        voided_only=request.voided_only,
+        dry_run=request.dry_run,
+    )
+    verb = "Would prune" if request.dry_run else "Pruned"
+    return PrunePlayerModerationResponse(
+        status="success",
+        message=f"{verb} {count} moderation event(s).",
+        pruned_count=count,
+        dry_run=request.dry_run,
     )
