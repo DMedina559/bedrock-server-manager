@@ -70,6 +70,7 @@ class PlayerGroupBadge(APIResponse):
     id: int
     name: str
     color: str | None = None
+    is_public: bool = False
 
 
 class KnownPlayerInfo(APIResponse):
@@ -589,6 +590,7 @@ class PlayerGroupInfo(APIResponse):
     name: str
     color: str | None = None
     description: str | None = None
+    is_public: bool = False
     created_at: str
     member_count: int = Field(ge=0)
     member_ids: list[int] = Field(default_factory=list)
@@ -608,6 +610,7 @@ class CreatePlayerGroupPayload(APIRequest):
     name: PlayerGroupName
     color: PlayerGroupColor | None = None
     description: PlayerGroupDescription | None = None
+    is_public: bool = False
     player_ids: list[PlayerId] = Field(default_factory=list)
 
 
@@ -625,6 +628,7 @@ class UpdatePlayerGroupPayload(APIRequest):
     name: PlayerGroupName | None = None
     color: PlayerGroupColor | None = None
     description: PlayerGroupDescription | None = None
+    is_public: bool | None = None
 
 
 class UpdatePlayerGroupRequest(UpdatePlayerGroupPayload):
@@ -784,6 +788,104 @@ class UpdatePlayerAccessResponse(SuccessResponse):
     servers: list[PlayerServerAccessInfo] = Field(default_factory=list)
 
 
+class MyPlayerInfo(APIResponse):
+    """Player-facing profile summary excluding administrative alias, notes, and private plugin data."""
+
+    id: int
+    name: str
+    xuid: str | None = None
+    user_id: int | None = None
+    linked_username: str | None = None
+    is_online: bool = False
+    online_servers: list[str] = Field(default_factory=list)
+    last_server: str | None = None
+    last_seen_at: str | None = None
+    first_seen_at: str | None = None
+    public_custom: dict[str, JsonValue] = Field(default_factory=dict)
+    groups: list[PlayerGroupBadge] = Field(default_factory=list)
+    active_warnings: int = Field(default=0, ge=0)
+
+
+class MyPlayerBanInfo(APIResponse):
+    """Player-facing ban summary excluding staff identifiers and internal schedule IDs."""
+
+    is_global: bool = False
+    server_name: str | None = None
+    reason: str | None = None
+    banned_at: str | None = None
+    expires_at: str | None = None
+
+
+class MyPlayerServerAccessInfo(APIResponse):
+    """Player-facing per-server access summary excluding internal schedule IDs."""
+
+    server_name: str
+    allowlisted: bool = False
+    ignores_player_limit: bool = False
+    permission_level: str | None = None
+    banned: bool = False
+    ban_reason: str | None = None
+    ban_expires_at: str | None = None
+
+
+class MyPlayerModerationEventInfo(APIResponse):
+    """Player-facing moderation event excluding staff usernames and internal resolution notes."""
+
+    id: int
+    server_name: str | None = None
+    action: ModerationAction
+    reason: str | None = None
+    expires_at: str | None = None
+    status: ModerationStatus = "active"
+    resolved_at: str | None = None
+    created_at: str
+
+
+class MyPlayerProfile(APIResponse):
+    """Self-service player profile view for an authenticated user's linked player."""
+
+    player: MyPlayerInfo
+    total_sessions: int = Field(default=0, ge=0)
+    total_playtime_seconds: int = Field(default=0, ge=0)
+    per_server: list[PlayerServerPlaytime] = Field(default_factory=list)
+    recent_sessions: list[PlayerSessionInfo] = Field(default_factory=list)
+    name_history: list[PlayerNameHistoryEntry] = Field(default_factory=list)
+    global_ban: MyPlayerBanInfo | None = None
+    server_access: list[MyPlayerServerAccessInfo] = Field(default_factory=list)
+    moderation_events: list[MyPlayerModerationEventInfo] = Field(default_factory=list)
+
+
+class GetMyPlayerProfileRequest(APIRequest):
+    """Request model for reading the current user's linked player profile(s)."""
+
+    user_id: int = Field(..., ge=1)
+
+
+class GetMyPlayerProfileResponse(SuccessResponse):
+    """Response model for the authenticated user's linked player profile(s)."""
+
+    players: list[MyPlayerProfile] = Field(default_factory=list)
+
+
+class PrunePlayerModerationPayload(APIRequest):
+    """Request payload for pruning old or voided player moderation events."""
+
+    older_than_days: int = Field(default=0, ge=0, le=3650)
+    voided_only: bool = False
+    dry_run: bool = False
+
+
+class PrunePlayerModerationRequest(PrunePlayerModerationPayload):
+    pass
+
+
+class PrunePlayerModerationResponse(SuccessResponse):
+    """Response model for pruning player moderation events."""
+
+    pruned_count: int = Field(default=0, ge=0)
+    dry_run: bool = False
+
+
 __all__ = [
     "PlayerAlias",
     "PlayerNotes",
@@ -882,4 +984,14 @@ __all__ = [
     "UpdatePlayerAccessPayload",
     "UpdatePlayerAccessRequest",
     "UpdatePlayerAccessResponse",
+    "MyPlayerInfo",
+    "MyPlayerBanInfo",
+    "MyPlayerServerAccessInfo",
+    "MyPlayerModerationEventInfo",
+    "MyPlayerProfile",
+    "GetMyPlayerProfileRequest",
+    "GetMyPlayerProfileResponse",
+    "PrunePlayerModerationPayload",
+    "PrunePlayerModerationRequest",
+    "PrunePlayerModerationResponse",
 ]

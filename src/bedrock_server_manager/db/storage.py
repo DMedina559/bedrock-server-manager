@@ -125,6 +125,7 @@ class Storage:
         self.player_name_history_repo = PlayerNameHistoryRepository()
         self.player_name_history = _DBPlayerNameHistoryFacade(self)
         self.on_player_renames: Any = None
+        self.on_player_first_joins: Any = None
         self.audit_log_repo = AuditLogRepository()
         self._flush_lock = asyncio.Lock()
         self.diagnostics: StorageDiagnosticObserver | None = None
@@ -584,6 +585,7 @@ class Storage:
         """Persist player identity/activity updates, session transitions, and server activity."""
         updated_servers: dict[str, str] = {}
         renames: list[dict[str, Any]] = []
+        first_joins: list[dict[str, Any]] = []
         async with self.transaction() as session:
             if players_data:
                 await self.player_repo.save_players(
@@ -591,7 +593,7 @@ class Storage:
                 )
                 await session.flush()
             for event in session_events:
-                await self.player_repo.record_session_event(
+                fj = await self.player_repo.record_session_event(
                     session,
                     xuid=str(event["xuid"]),
                     name=str(event["name"]),
@@ -600,6 +602,8 @@ class Storage:
                     timestamp=event["timestamp"],
                     reason=event.get("reason"),
                 )
+                if fj is not None:
+                    first_joins.append(fj)
             for server_name, seen_at in server_timestamps.items():
                 recorded = await self.server_repo.record_player_activity(
                     session, server_name, seen_at
@@ -609,7 +613,41 @@ class Storage:
         if renames:
             await self.player_name_history.record_renames(renames)
             await self._dispatch_player_renames(renames)
+        if first_joins:
+            await self._dispatch_player_first_joins(first_joins)
         return updated_servers
+
+    async def _dispatch_player_first_joins(
+        self, first_joins: list[dict[str, Any]]
+    ) -> None:
+        callback = self.on_player_first_joins
+        if not callable(callback) or not first_joins:
+            return
+        try:
+            await callback(first_joins)
+        except Exception as error:
+            logger.warning("Player first-join callback failed: %s", error)
+
+    async def get_players_by_user_id(self, user_id: int) -> list[dict[str, Any]]:
+        """Return all player records linked to ``user_id``."""
+        async with self.transaction() as session:
+            return await self.player_repo.get_players_by_user_id(session, user_id)
+
+    async def prune_moderation_events(
+        self,
+        *,
+        older_than_days: int = 0,
+        voided_only: bool = False,
+        dry_run: bool = False,
+    ) -> int:
+        """Count or delete moderation events matching age/voided criteria."""
+        async with self.transaction() as session:
+            return await self.moderation_repo.prune_events(
+                session,
+                older_than_days=older_than_days,
+                voided_only=voided_only,
+                dry_run=dry_run,
+            )
 
     async def _dispatch_player_renames(self, renames: list[dict[str, Any]]) -> None:
         callback = getattr(self, "on_player_renames", None)
@@ -783,6 +821,7 @@ class Storage:
         name: str,
         color: str | None = None,
         description: str | None = None,
+        is_public: bool = False,
         player_ids: list[int] | None = None,
     ) -> dict[str, Any]:
         """Create a managed player group."""
@@ -792,6 +831,7 @@ class Storage:
                 name=name,
                 color=color,
                 description=description,
+                is_public=is_public,
                 player_ids=player_ids,
             )
 
@@ -802,6 +842,7 @@ class Storage:
         name: str | Unset = UNSET,
         color: str | None | Unset = UNSET,
         description: str | None | Unset = UNSET,
+        is_public: bool | Unset = UNSET,
     ) -> dict[str, Any]:
         """Update a managed player group."""
         async with self.transaction() as session:
@@ -811,6 +852,7 @@ class Storage:
                 name=name,
                 color=color,
                 description=description,
+                is_public=is_public,
             )
 
     async def delete_player_group(self, group_id: int) -> dict[str, Any]:
@@ -865,6 +907,7 @@ class Storage:
         player_sessions_days: int = 0,
         player_name_history_days: int = 0,
         player_name_history_max_entries: int = 50,
+        player_moderation_events_days: int = 0,
         audit_logs_days: int = 0,
         auth_events_days: int = 0,
     ) -> dict[str, int]:
@@ -883,6 +926,11 @@ class Storage:
                 older_than_days=int(player_sessions_days)
             )
 
+        if int(player_moderation_events_days) > 0:
+            pruned["player_moderation_events"] = await self.prune_moderation_events(
+                older_than_days=int(player_moderation_events_days)
+            )
+
         if (
             int(player_name_history_days) > 0
             or int(player_name_history_max_entries) > 0
@@ -890,7 +938,7 @@ class Storage:
             pruned["player_name_history"] = (
                 await self.player_name_history.prune_history(
                     max_age_days=max(0, int(player_name_history_days)),
-                    max_entries=max(1, int(player_name_history_max_entries)),
+                    max_entries=max(0, int(player_name_history_max_entries)),
                 )
             )
 

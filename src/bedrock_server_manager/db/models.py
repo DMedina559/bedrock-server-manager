@@ -499,6 +499,7 @@ class PlayerGroup(Base):
     :ivar name: Unique group name (e.g. ``Staff``, ``VIP``, ``Builders``).
     :ivar color: Optional hex color string (e.g. ``#3b82f6``).
     :ivar description: Optional plain-text description of the group.
+    :ivar is_public: Whether the group badge is visible on player self-service profiles.
     :ivar created_at: UTC timestamp when the group was created.
     """
 
@@ -512,6 +513,7 @@ class PlayerGroup(Base):
     )
     color: Mapped[str | None] = mapped_column(String(16), nullable=True)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

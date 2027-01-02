@@ -27,6 +27,7 @@ def _serialize_group(group: PlayerGroup, *, member_ids: list[int]) -> dict[str, 
         "name": str(group.name),
         "color": group.color,
         "description": group.description,
+        "is_public": bool(group.is_public),
         "created_at": _format_utc(group.created_at),
         "member_count": len(member_ids),
         "member_ids": member_ids,
@@ -104,6 +105,7 @@ class PlayerGroupRepository:
         name: str,
         color: str | None = None,
         description: str | None = None,
+        is_public: bool = False,
         player_ids: list[int] | None = None,
     ) -> dict[str, Any]:
         """Create a new player group with optional initial members."""
@@ -132,6 +134,7 @@ class PlayerGroupRepository:
             name=clean_name,
             color=clean_color,
             description=clean_desc,
+            is_public=bool(is_public),
             created_at=now,
         )
         session.add(group)
@@ -166,8 +169,9 @@ class PlayerGroupRepository:
         name: str | Unset = UNSET,
         color: str | None | Unset = UNSET,
         description: str | None | Unset = UNSET,
+        is_public: bool | Unset = UNSET,
     ) -> dict[str, Any]:
-        """Update a player group's name, color, and/or description."""
+        """Update a player group's name, color, description, and/or visibility."""
         res = await session.execute(
             select(PlayerGroup).where(PlayerGroup.id == group_id)
         )
@@ -200,6 +204,8 @@ class PlayerGroupRepository:
                 if isinstance(description, str) and description.strip()
                 else None
             )
+        if is_public is not UNSET:
+            group.is_public = bool(is_public)
 
         mem_res = await session.execute(
             select(PlayerGroupMember.player_id)
@@ -288,12 +294,13 @@ class PlayerGroupRepository:
     async def get_groups_by_player_ids(
         self, session: AsyncSession, player_ids: list[int] | None = None
     ) -> dict[int, list[dict[str, Any]]]:
-        """Return ``{player_id: [{"id", "name", "color"}]}`` for enriching player records."""
+        """Return ``{player_id: [{"id", "name", "color", "is_public"}]}`` for enriching player records."""
         stmt = select(
             PlayerGroupMember.player_id,
             PlayerGroup.id,
             PlayerGroup.name,
             PlayerGroup.color,
+            PlayerGroup.is_public,
         ).join(PlayerGroup, PlayerGroup.id == PlayerGroupMember.group_id)
         if player_ids is not None:
             if not player_ids:
@@ -302,8 +309,13 @@ class PlayerGroupRepository:
         stmt = stmt.order_by(func.lower(PlayerGroup.name).asc())
         res = await session.execute(stmt)
         mapping: dict[int, list[dict[str, Any]]] = {}
-        for pid, gid, gname, gcolor in res.all():
+        for pid, gid, gname, gcolor, gpublic in res.all():
             mapping.setdefault(int(pid), []).append(
-                {"id": int(gid), "name": str(gname), "color": gcolor}
+                {
+                    "id": int(gid),
+                    "name": str(gname),
+                    "color": gcolor,
+                    "is_public": bool(gpublic),
+                }
             )
         return mapping

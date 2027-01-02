@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...error import ResourceNotFoundError, UserInputError
@@ -305,3 +305,38 @@ class ModerationRepository:
             query = query.where(PlayerModerationEvent.player_id.in_(player_ids))
         res = await session.execute(query)
         return {int(pid): int(cnt) for pid, cnt in res.all() if pid is not None}
+
+    async def prune_events(
+        self,
+        session: AsyncSession,
+        *,
+        older_than_days: int,
+        voided_only: bool = False,
+        dry_run: bool = False,
+    ) -> int:
+        """Count or delete moderation events older than ``older_than_days``."""
+        if int(older_than_days) < 0:
+            raise UserInputError("older_than_days must be >= 0.")
+        conditions = []
+        if int(older_than_days) > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=int(older_than_days))
+            conditions.append(PlayerModerationEvent.created_at < cutoff)
+        if voided_only:
+            conditions.append(PlayerModerationEvent.status == "voided")
+        if not conditions:
+            raise UserInputError(
+                "Specify older_than_days > 0 or voided_only=True to prune moderation events."
+            )
+        count = int(
+            (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(PlayerModerationEvent)
+                    .where(*conditions)
+                )
+            )
+            or 0
+        )
+        if not dry_run and count > 0:
+            await session.execute(delete(PlayerModerationEvent).where(*conditions))
+        return count

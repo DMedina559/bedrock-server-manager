@@ -2422,6 +2422,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Description"
     },
+    "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
+    },
     "name": {
       "maxLength": 80,
       "minLength": 1,
@@ -7094,6 +7099,65 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## GetMyPlayerProfileRequest
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Request model for reading the current user's linked player profile(s).",
+  "properties": {
+    "user_id": {
+      "minimum": 1,
+      "title": "User Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "user_id"
+  ],
+  "title": "GetMyPlayerProfileRequest",
+  "type": "object"
+}
+```
+
+## GetMyPlayerProfileResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for the authenticated user's linked player profile(s).",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "players": {
+      "items": {
+        "$ref": "#/$defs/MyPlayerProfile"
+      },
+      "title": "Players",
+      "type": "array"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "title": "GetMyPlayerProfileResponse",
+  "type": "object"
+}
+```
+
 ## GetPacketLimitConfigRequest
 
 ```json
@@ -11119,6 +11183,446 @@ Schemas are listed once. Local `$defs` references identify other models on this 
 }
 ```
 
+## MyPlayerBanInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Player-facing ban summary excluding staff identifiers and internal schedule IDs.",
+  "properties": {
+    "banned_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Banned At"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "is_global": {
+      "default": false,
+      "title": "Is Global",
+      "type": "boolean"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    }
+  },
+  "title": "MyPlayerBanInfo",
+  "type": "object"
+}
+```
+
+## MyPlayerInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Player-facing profile summary excluding administrative alias, notes, and private plugin data.",
+  "properties": {
+    "active_warnings": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Active Warnings",
+      "type": "integer"
+    },
+    "first_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "First Seen At"
+    },
+    "groups": {
+      "items": {
+        "$ref": "#/$defs/PlayerGroupBadge"
+      },
+      "title": "Groups",
+      "type": "array"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "is_online": {
+      "default": false,
+      "title": "Is Online",
+      "type": "boolean"
+    },
+    "last_seen_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Seen At"
+    },
+    "last_server": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Server"
+    },
+    "linked_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Linked Username"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "online_servers": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Online Servers",
+      "type": "array"
+    },
+    "public_custom": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Public Custom",
+      "type": "object"
+    },
+    "user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "User Id"
+    },
+    "xuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Xuid"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "MyPlayerInfo",
+  "type": "object"
+}
+```
+
+## MyPlayerModerationEventInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Player-facing moderation event excluding staff usernames and internal resolution notes.",
+  "properties": {
+    "action": {
+      "enum": [
+        "ban",
+        "unban",
+        "kick",
+        "warn",
+        "dispute",
+        "void",
+        "restore"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "resolved_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved At"
+    },
+    "server_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Server Name"
+    },
+    "status": {
+      "default": "active",
+      "enum": [
+        "active",
+        "disputed",
+        "voided"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "action",
+    "created_at"
+  ],
+  "title": "MyPlayerModerationEventInfo",
+  "type": "object"
+}
+```
+
+## MyPlayerProfile
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Self-service player profile view for an authenticated user's linked player.",
+  "properties": {
+    "global_ban": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MyPlayerBanInfo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "moderation_events": {
+      "items": {
+        "$ref": "#/$defs/MyPlayerModerationEventInfo"
+      },
+      "title": "Moderation Events",
+      "type": "array"
+    },
+    "name_history": {
+      "items": {
+        "$ref": "#/$defs/PlayerNameHistoryEntry"
+      },
+      "title": "Name History",
+      "type": "array"
+    },
+    "per_server": {
+      "items": {
+        "$ref": "#/$defs/PlayerServerPlaytime"
+      },
+      "title": "Per Server",
+      "type": "array"
+    },
+    "player": {
+      "$ref": "#/$defs/MyPlayerInfo"
+    },
+    "recent_sessions": {
+      "items": {
+        "$ref": "#/$defs/PlayerSessionInfo"
+      },
+      "title": "Recent Sessions",
+      "type": "array"
+    },
+    "server_access": {
+      "items": {
+        "$ref": "#/$defs/MyPlayerServerAccessInfo"
+      },
+      "title": "Server Access",
+      "type": "array"
+    },
+    "total_playtime_seconds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Playtime Seconds",
+      "type": "integer"
+    },
+    "total_sessions": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Sessions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "player"
+  ],
+  "title": "MyPlayerProfile",
+  "type": "object"
+}
+```
+
+## MyPlayerServerAccessInfo
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Player-facing per-server access summary excluding internal schedule IDs.",
+  "properties": {
+    "allowlisted": {
+      "default": false,
+      "title": "Allowlisted",
+      "type": "boolean"
+    },
+    "ban_expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Expires At"
+    },
+    "ban_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ban Reason"
+    },
+    "banned": {
+      "default": false,
+      "title": "Banned",
+      "type": "boolean"
+    },
+    "ignores_player_limit": {
+      "default": false,
+      "title": "Ignores Player Limit",
+      "type": "boolean"
+    },
+    "permission_level": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Permission Level"
+    },
+    "server_name": {
+      "title": "Server Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_name"
+  ],
+  "title": "MyPlayerServerAccessInfo",
+  "type": "object"
+}
+```
+
 ## OperationActivity
 
 ```json
@@ -11700,6 +12204,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Id",
       "type": "integer"
     },
+    "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
+    },
     "name": {
       "title": "Name",
       "type": "string"
@@ -11752,6 +12261,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "id": {
       "title": "Id",
       "type": "integer"
+    },
+    "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
     },
     "member_count": {
       "minimum": 0,
@@ -13702,6 +14216,77 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "server_name"
   ],
   "title": "PruneOldBackupsResponse",
+  "type": "object"
+}
+```
+
+## PrunePlayerModerationRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+    },
+    "older_than_days": {
+      "default": 0,
+      "maximum": 3650,
+      "minimum": 0,
+      "title": "Older Than Days",
+      "type": "integer"
+    },
+    "voided_only": {
+      "default": false,
+      "title": "Voided Only",
+      "type": "boolean"
+    }
+  },
+  "title": "PrunePlayerModerationRequest",
+  "type": "object"
+}
+```
+
+## PrunePlayerModerationResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for pruning player moderation events.",
+  "properties": {
+    "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "pruned_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Pruned Count",
+      "type": "integer"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "title": "PrunePlayerModerationResponse",
   "type": "object"
 }
 ```
@@ -18851,6 +19436,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "minimum": 1,
       "title": "Group Id",
       "type": "integer"
+    },
+    "is_public": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Is Public"
     },
     "name": {
       "anyOf": [

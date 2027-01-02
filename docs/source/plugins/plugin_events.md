@@ -1093,6 +1093,30 @@ async def some_function(self, name, xuid, server_name, generation, sequence, act
 ---
 
 
+## `after_server_player_first_join`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `server_name, player_id`
+
+### Listener Signature:
+```python
+@app_event("after_server_player_first_join")
+async def some_function(self, server_name, player_id, player_name, xuid, connected_at, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `server_name` | `str` |
+| `player_id` | `int` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `connected_at` | `str` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_server_players_change`
 **Description:** Triggered after 'update_server_player_stats'. Internal API to trigger player stat updates for websockets/plugins.
 - **Cancellable:** No

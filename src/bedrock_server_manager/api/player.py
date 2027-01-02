@@ -31,6 +31,8 @@ from ..models.player import (
     DeletePlayerGroupResponse,
     GetAllKnownPlayersRequest,
     GetAllKnownPlayersResponse,
+    GetMyPlayerProfileRequest,
+    GetMyPlayerProfileResponse,
     GetPlayerAccessRequest,
     GetPlayerAccessResponse,
     GetPlayerActivityRequest,
@@ -56,10 +58,13 @@ from ..models.player import (
     MergePlayerResponse,
     MessagePlayersRequest,
     MessagePlayersResponse,
+    MyPlayerProfile,
     PlayerGroupApplyServerResult,
     PlayerGroupInfo,
     PlayerModerationEventInfo,
     PlayerServerAccessInfo,
+    PrunePlayerModerationRequest,
+    PrunePlayerModerationResponse,
     RemovePlayersRequest,
     RemovePlayersResponse,
     ScanAndUpdatePlayerDbRequest,
@@ -1034,6 +1039,7 @@ async def create_player_group(
         name=request.name,
         color=request.color,
         description=request.description,
+        is_public=request.is_public,
         player_ids=list(request.player_ids),
     )
     info = PlayerGroupInfo.model_validate(created)
@@ -1069,6 +1075,11 @@ async def update_player_group(
         color=request.color if "color" in request.model_fields_set else UNSET,
         description=(
             request.description if "description" in request.model_fields_set else UNSET
+        ),
+        is_public=(
+            request.is_public
+            if "is_public" in request.model_fields_set and request.is_public is not None
+            else UNSET
         ),
     )
     info = PlayerGroupInfo.model_validate(updated)
@@ -1624,4 +1635,126 @@ async def update_player_access(
         updated_servers=updated_servers,
         errors=errors,
         servers=refreshed_rows,
+    )
+
+
+@api_method("get_my_player_profile", required_scope=PluginScope.PLAYERS_READ)
+async def get_my_player_profile(
+    request: GetMyPlayerProfileRequest, *, app_context: AppContext
+) -> GetMyPlayerProfileResponse:
+    """Return read-only linked player profile(s), stats, server access, and moderation summary for a user."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    linked_records = await storage.get_players_by_user_id(request.user_id)
+    if not linked_records:
+        return GetMyPlayerProfileResponse(status="success", players=[])
+
+    by_xuid, by_name = _build_online_servers_index(app_context)
+    player_ids = [int(r["id"]) for r in linked_records if r.get("id") is not None]
+    groups_map = await storage.get_groups_by_player_ids(player_ids)
+    warnings_map = await storage.get_active_warning_counts(player_ids)
+
+    profiles: list[MyPlayerProfile] = []
+    internal_audit_actions = {"dispute", "void", "restore"}
+    for record in linked_records:
+        pid = int(record["id"])
+        enriched = _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
+        raw_custom = enriched.custom
+        raw_public = raw_custom.get("public") if isinstance(raw_custom, dict) else None
+        public_custom = dict(raw_public) if isinstance(raw_public, dict) else {}
+        safe_player = {
+            "id": enriched.id,
+            "name": enriched.name,
+            "xuid": enriched.xuid,
+            "user_id": enriched.user_id,
+            "linked_username": enriched.linked_username,
+            "is_online": enriched.is_online,
+            "online_servers": enriched.online_servers,
+            "last_server": enriched.last_server,
+            "last_seen_at": enriched.last_seen_at,
+            "first_seen_at": enriched.first_seen_at,
+            "public_custom": public_custom,
+            "groups": [grp for grp in enriched.groups if grp.is_public],
+            "active_warnings": enriched.active_warnings,
+        }
+        hist = await storage.get_player_history(pid, limit=20)
+        global_ban, access_rows = await _collect_player_access_matrix(
+            app_context, record
+        )
+        safe_global_ban = (
+            {
+                "is_global": global_ban.is_global,
+                "server_name": global_ban.server_name,
+                "reason": global_ban.reason,
+                "banned_at": global_ban.banned_at,
+                "expires_at": global_ban.expires_at,
+            }
+            if global_ban is not None
+            else None
+        )
+        safe_access_rows = [
+            {
+                "server_name": row.server_name,
+                "allowlisted": row.allowlisted,
+                "ignores_player_limit": row.ignores_player_limit,
+                "permission_level": row.permission_level,
+                "banned": row.banned,
+                "ban_reason": row.ban_reason,
+                "ban_expires_at": row.ban_expires_at,
+            }
+            for row in access_rows
+        ]
+        _, mod_events = await storage.get_player_moderation_events(pid, limit=50)
+        safe_mod_events = [
+            {
+                "id": ev["id"],
+                "server_name": ev.get("server_name"),
+                "action": ev["action"],
+                "reason": ev.get("reason"),
+                "expires_at": ev.get("expires_at"),
+                "status": ev.get("status", "active"),
+                "resolved_at": ev.get("resolved_at"),
+                "created_at": ev["created_at"],
+            }
+            for ev in mod_events
+            if ev.get("action") not in internal_audit_actions
+        ]
+        profiles.append(
+            MyPlayerProfile.model_validate(
+                {
+                    "player": safe_player,
+                    "total_sessions": hist["total_sessions"],
+                    "total_playtime_seconds": hist["total_playtime_seconds"],
+                    "per_server": hist["per_server"],
+                    "recent_sessions": hist["sessions"],
+                    "name_history": hist["name_history"],
+                    "global_ban": safe_global_ban,
+                    "server_access": safe_access_rows,
+                    "moderation_events": safe_mod_events,
+                }
+            )
+        )
+    return GetMyPlayerProfileResponse(status="success", players=profiles)
+
+
+@api_method("prune_player_moderation_events", required_scope=PluginScope.BANS_MANAGE)
+async def prune_player_moderation_events(
+    request: PrunePlayerModerationRequest, *, app_context: AppContext
+) -> PrunePlayerModerationResponse:
+    """Count or delete old/voided player moderation log entries."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    count = await storage.prune_moderation_events(
+        older_than_days=request.older_than_days,
+        voided_only=request.voided_only,
+        dry_run=request.dry_run,
+    )
+    verb = "Would prune" if request.dry_run else "Pruned"
+    return PrunePlayerModerationResponse(
+        status="success",
+        message=f"{verb} {count} moderation event(s).",
+        pruned_count=count,
+        dry_run=request.dry_run,
     )
