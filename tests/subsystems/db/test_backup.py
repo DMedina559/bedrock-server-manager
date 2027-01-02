@@ -172,6 +172,45 @@ async def test_restore_database_ignores_dropped_columns(db):
         assert user.role == "admin"
 
 
+async def test_restore_database_normalizes_naive_and_aware_iso_datetimes(db):
+    """Cross-dialect backups with naive (SQLite/MariaDB) or aware (PostgreSQL) ISO timestamps restore cleanly."""
+    from bedrock_server_manager.db.models import AuditLog
+
+    backup_data = {
+        "AuditLog": [
+            {
+                "id": 1,
+                "action": "from_sqlite_naive",
+                "timestamp": "2026-06-15T12:30:00",
+                "details": {"source": "sqlite"},
+            },
+            {
+                "id": 2,
+                "action": "from_postgres_aware",
+                "timestamp": "2026-06-15T14:30:00+02:00",
+                "details": {"source": "postgresql"},
+            },
+        ],
+    }
+
+    await restore_database(db, backup_data)
+
+    async with db.session_manager() as session:
+        rows = (
+            (await session.execute(select(AuditLog).order_by(AuditLog.id.asc())))
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 2
+        assert rows[0].action == "from_sqlite_naive"
+        assert rows[1].action == "from_postgres_aware"
+        assert rows[0].timestamp is not None
+        assert rows[1].timestamp is not None
+        assert rows[0].timestamp.replace(tzinfo=None) == rows[1].timestamp.replace(
+            tzinfo=None
+        )
+
+
 async def test_restore_database_handles_4_0_tokens_and_duplicate_bans(db):
     """Restoring a 4.0 JSON backup hashes legacy plaintext tokens and deduplicates bans."""
     import hashlib

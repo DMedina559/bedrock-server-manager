@@ -101,6 +101,8 @@ class Database:
         """Convert the standard database URL into an async-compatible URL."""
         if self.db_url.startswith("sqlite://"):
             return self.db_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        if self.db_url.startswith("postgres://"):
+            return self.db_url.replace("postgres://", "postgresql+asyncpg://", 1)
         if self.db_url.startswith("postgresql://"):
             return self.db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
         if self.db_url.startswith("mysql://") or self.db_url.startswith("mariadb://"):

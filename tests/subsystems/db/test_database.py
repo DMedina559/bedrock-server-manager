@@ -96,6 +96,7 @@ def test_migration_urls_select_declared_sync_drivers():
 
     cases = {
         "sqlite:///test.db": "sqlite:///test.db",
+        "postgres://localhost/test": "postgresql+psycopg://localhost/test",
         "postgresql://localhost/test": "postgresql+psycopg://localhost/test",
         "postgresql+asyncpg://localhost/test": "postgresql+psycopg://localhost/test",
         "mysql://localhost/test": "mysql+pymysql://localhost/test",
@@ -105,6 +106,11 @@ def test_migration_urls_select_declared_sync_drivers():
         actual = Database(source)._get_sync_db_url()
         assert actual == expected
         assert not make_url(actual).get_dialect().is_async
+
+    assert (
+        Database("postgres://localhost/test")._get_db_url()
+        == "postgresql+asyncpg://localhost/test"
+    )
 
 
 def test_access_migration_preserves_accounts_servers_and_identity(tmp_path):

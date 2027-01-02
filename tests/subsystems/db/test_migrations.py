@@ -701,6 +701,40 @@ def test_migration_scripts_and_models_dialect_safety_contracts() -> None:
                         "but is not declared DateTime(timezone=True)"
                     )
 
+    # 3. All UNIX epoch, uint32 WebAuthn sign_count, and lifetime playtime columns must be BigInteger
+    required_bigint_cols = (
+        ("registration_tokens", "expires"),
+        ("player_server_stats", "total_playtime_seconds"),
+        ("integration_tokens", "created_at"),
+        ("integration_tokens", "expires_at"),
+        ("integration_tokens", "last_used_at"),
+        ("integration_tokens", "revoked_at"),
+        ("login_sessions", "created_at"),
+        ("login_sessions", "last_seen_at"),
+        ("login_sessions", "expires_at"),
+        ("login_sessions", "verified_at"),
+        ("login_sessions", "revoked_at"),
+        ("account_security", "pending_until"),
+        ("auth_throttle", "window"),
+        ("auth_security_events", "timestamp"),
+        ("trusted_devices", "created_at"),
+        ("trusted_devices", "last_used_at"),
+        ("trusted_devices", "expires_at"),
+        ("trusted_devices", "revoked_at"),
+        ("passkey_credentials", "sign_count"),
+        ("passkey_credentials", "created_at"),
+        ("passkey_credentials", "last_used_at"),
+        ("passkey_credentials", "revoked_at"),
+        ("passkey_challenges", "created_at"),
+        ("passkey_challenges", "expires_at"),
+    )
+    for table_name, col_name in required_bigint_cols:
+        col = Base.metadata.tables[table_name].c[col_name]
+        assert isinstance(col.type, sa.BigInteger), (
+            f"{table_name}.{col_name} must use BigInteger to avoid int32/Year-2038 "
+            f"overflow on PostgreSQL and MariaDB (found {col.type!r})"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Part B: All 33 ORM Tables Multi-DB Coverage (SQLite / PostgreSQL / MariaDB)
@@ -1335,3 +1369,135 @@ async def test_unique_constraints_enforced_across_dialects(db: Database) -> None
             with pytest.raises(IntegrityError):
                 await session.commit()
             await session.rollback()
+
+
+async def test_bigint_post_2038_epochs_and_uint32_counters_across_dialects(
+    db: Database,
+) -> None:
+    """Verify values > 2^31-1 persist cleanly across SQLite, PostgreSQL, and MariaDB."""
+    post_2038 = 2_500_000_000  # Year 2049 (> signed int32 max 2,147,483,647)
+    uint32_sign_count = 3_500_000_000  # Valid WebAuthn uint32 (> signed int32 max)
+    large_playtime = 3_000_000_000
+
+    async with db.session_manager() as session:
+        player = Player(player_name="y2038_player", xuid="2535400000002038")
+        session.add(player)
+        await session.flush()
+
+        session.add_all(
+            [
+                RegistrationToken(
+                    token_digest="f" * 64, role="user", expires=post_2038
+                ),
+                PlayerServerStats(
+                    player_id=player.id,
+                    server_name="y2038_srv",
+                    total_sessions=10,
+                    total_playtime_seconds=large_playtime,
+                ),
+                IntegrationToken(
+                    id="1" * 32,
+                    owner_id="2" * 32,
+                    name="Future Token",
+                    digest="3" * 64,
+                    permissions=["servers:read"],
+                    created_at=post_2038,
+                    expires_at=post_2038 + 3600,
+                    last_used_at=post_2038 + 60,
+                    revoked_at=post_2038 + 120,
+                ),
+                LoginSession(
+                    id="4" * 32,
+                    owner_id="2" * 32,
+                    name="Future Session",
+                    user_agent="pytest",
+                    ip_address="127.0.0.1",
+                    created_at=post_2038,
+                    last_seen_at=post_2038 + 10,
+                    expires_at=post_2038 + 7200,
+                    verified_at=post_2038,
+                    revoked_at=post_2038 + 20,
+                ),
+                AccountSecurity(
+                    owner_id="2" * 32,
+                    pending_until=post_2038 + 600,
+                ),
+                AuthThrottle(key="future:127.0.0.1", window=post_2038, attempts=1),
+                AuthSecurityEvent(
+                    id="5" * 32,
+                    owner_id="2" * 32,
+                    action="login.succeeded",
+                    timestamp=post_2038,
+                    details={},
+                ),
+                TrustedDevice(
+                    id="6" * 32,
+                    owner_id="2" * 32,
+                    token_digest="7" * 64,
+                    auth_revision=0,
+                    name="Future Device",
+                    user_agent="pytest",
+                    ip_address="127.0.0.1",
+                    created_at=post_2038,
+                    last_used_at=post_2038 + 30,
+                    expires_at=post_2038 + 86400,
+                    revoked_at=post_2038 + 40,
+                ),
+                PasskeyCredential(
+                    id="8" * 32,
+                    owner_id="2" * 32,
+                    credential_id="future-passkey-cred",
+                    public_key="pub",
+                    sign_count=uint32_sign_count,
+                    name="Future Key",
+                    transports=["internal"],
+                    created_at=post_2038,
+                    last_used_at=post_2038 + 50,
+                    revoked_at=post_2038 + 60,
+                ),
+                PasskeyChallenge(
+                    id="9" * 32,
+                    owner_id="2" * 32,
+                    purpose="authentication",
+                    challenge="future-challenge-1",
+                    rp_id="localhost",
+                    created_at=post_2038,
+                    expires_at=post_2038 + 300,
+                ),
+            ]
+        )
+        await session.commit()
+        player_id = player.id
+
+    async with db.session_manager() as session:
+        reg = (
+            await session.execute(
+                select(RegistrationToken).where(
+                    RegistrationToken.token_digest == "f" * 64
+                )
+            )
+        ).scalar_one()
+        assert reg.expires == post_2038
+
+        stats = (
+            await session.execute(
+                select(PlayerServerStats).where(
+                    PlayerServerStats.player_id == player_id
+                )
+            )
+        ).scalar_one()
+        assert stats.total_playtime_seconds == large_playtime
+
+        pk = await session.get(PasskeyCredential, "8" * 32)
+        assert pk is not None
+        assert pk.sign_count == uint32_sign_count
+        assert pk.created_at == post_2038
+
+        ls = await session.get(LoginSession, "4" * 32)
+        assert ls is not None and ls.expires_at == post_2038 + 7200
+
+        td = await session.get(TrustedDevice, "6" * 32)
+        assert td is not None and td.expires_at == post_2038 + 86400
+
+        th = await session.get(AuthThrottle, "future:127.0.0.1")
+        assert th is not None and th.window == post_2038

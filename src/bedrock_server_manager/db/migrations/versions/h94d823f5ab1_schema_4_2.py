@@ -41,6 +41,62 @@ _TARGETLESS_TASKS = {
     "player:scan",
 }
 
+# 32-bit Integer UNIX epoch and uint32 counter columns widened to BigInteger
+# for Year-2038 / uint32 safety on PostgreSQL and MariaDB.
+# Format: (table_name, [(column_name, nullable, server_default), ...])
+_BIGINT_COLUMN_SPECS: tuple[
+    tuple[str, tuple[tuple[str, bool, str | None], ...]], ...
+] = (
+    ("registration_tokens", (("expires", True, None),)),
+    (
+        "integration_tokens",
+        (
+            ("created_at", False, None),
+            ("expires_at", True, None),
+            ("last_used_at", True, None),
+            ("revoked_at", True, None),
+        ),
+    ),
+    (
+        "login_sessions",
+        (
+            ("created_at", False, None),
+            ("last_seen_at", False, None),
+            ("expires_at", False, None),
+            ("verified_at", False, None),
+            ("revoked_at", True, None),
+        ),
+    ),
+    ("account_security", (("pending_until", True, None),)),
+    ("auth_throttle", (("window", False, None),)),
+    ("auth_security_events", (("timestamp", False, None),)),
+    (
+        "trusted_devices",
+        (
+            ("created_at", False, None),
+            ("last_used_at", False, None),
+            ("expires_at", False, None),
+            ("revoked_at", True, None),
+        ),
+    ),
+    (
+        "passkey_credentials",
+        (
+            ("sign_count", False, "0"),
+            ("created_at", False, None),
+            ("last_used_at", True, None),
+            ("revoked_at", True, None),
+        ),
+    ),
+    (
+        "passkey_challenges",
+        (
+            ("created_at", False, None),
+            ("expires_at", False, None),
+        ),
+    ),
+)
+
 
 def _default_execution() -> dict:
     return {
@@ -275,6 +331,18 @@ def upgrade():
         op.create_index("ix_audit_logs_timestamp", "audit_logs", ["timestamp"])
     if "ix_audit_logs_user_id" not in audit_indexes:
         op.create_index("ix_audit_logs_user_id", "audit_logs", ["user_id"])
+
+    # Widen 32-bit Integer UNIX epoch & uint32 sign_count columns to BigInteger.
+    for table_name, columns in _BIGINT_COLUMN_SPECS:
+        with op.batch_alter_table(table_name) as batch_op:
+            for col_name, nullable, srv_default in columns:
+                batch_op.alter_column(
+                    col_name,
+                    existing_type=sa.Integer(),
+                    type_=sa.BigInteger(),
+                    existing_nullable=nullable,
+                    existing_server_default=srv_default,
+                )
 
     # ------------------------------------------------------------------
     # 3. Account permissions, invitation permissions, & marketplace tables
@@ -656,7 +724,7 @@ def upgrade():
             ),
             sa.Column(
                 "total_playtime_seconds",
-                sa.Integer(),
+                sa.BigInteger(),
                 nullable=False,
                 server_default="0",
             ),
@@ -1295,8 +1363,19 @@ def downgrade():
         op.drop_table("account_permissions")
 
     # ------------------------------------------------------------------
-    # 4. Revert indexes, FKs, column types, & dropped legacy columns
+    # 4. Revert BigInteger widenings, indexes, FKs, column types, & legacy columns
     # ------------------------------------------------------------------
+    for table_name, columns in reversed(_BIGINT_COLUMN_SPECS):
+        with op.batch_alter_table(table_name) as batch_op:
+            for col_name, nullable, srv_default in columns:
+                batch_op.alter_column(
+                    col_name,
+                    existing_type=sa.BigInteger(),
+                    type_=sa.Integer(),
+                    existing_nullable=nullable,
+                    existing_server_default=srv_default,
+                )
+
     op.drop_index("ix_audit_logs_timestamp", table_name="audit_logs")
     op.drop_index(
         "ix_auth_security_events_timestamp", table_name="auth_security_events"
