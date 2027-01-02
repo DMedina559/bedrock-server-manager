@@ -5,15 +5,10 @@ import logging
 from fastapi import APIRouter, Depends, Query, Security
 
 from ...api.ban import add_global_ban as add_global_ban_api
-from ...api.ban import (
-    add_server_ban,
-)
+from ...api.ban import add_server_ban, remove_server_ban
 from ...api.ban import get_global_bans as get_global_bans_api
 from ...api.ban import get_server_bans as get_server_bans_api
 from ...api.ban import remove_global_ban as remove_global_ban_api
-from ...api.ban import (
-    remove_server_ban,
-)
 from ...context import AppContext
 from ...models import (
     AddGlobalBanRequest,
