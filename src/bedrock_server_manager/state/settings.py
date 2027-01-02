@@ -85,8 +85,18 @@ class PathsSettings(SettingsRecord):
 
 
 class RetentionSettings(SettingsRecord):
-    backups: int = Field(default=3, ge=0)
-    downloads: int = Field(default=3, ge=0)
+    backups: int = Field(
+        default=3,
+        ge=0,
+        title="Backups to keep",
+        description="Number of recent backups to retain per server during pruning. Set to 0 to disable pruning.",
+    )
+    downloads: int = Field(
+        default=3,
+        ge=0,
+        title="Downloads to keep",
+        description="Number of recent server downloads to retain in cache during pruning. Set to 0 to disable pruning.",
+    )
     player_sessions_days: int = Field(
         default=90,
         ge=0,
@@ -103,10 +113,10 @@ class RetentionSettings(SettingsRecord):
     )
     player_name_history_max_entries: int = Field(
         default=50,
-        ge=1,
+        ge=0,
         le=500,
         title="Max gamertag history entries per player",
-        description="Maximum number of previous gamertags retained per player XUID.",
+        description="Maximum number of previous gamertags retained per player. Set to 0 to keep indefinitely.",
     )
     player_moderation_events_days: int = Field(
         default=0,

@@ -934,7 +934,7 @@ class Storage:
             pruned["player_name_history"] = (
                 await self.player_name_history.prune_history(
                     max_age_days=max(0, int(player_name_history_days)),
-                    max_entries=max(1, int(player_name_history_max_entries)),
+                    max_entries=max(0, int(player_name_history_max_entries)),
                 )
             )
 

@@ -902,10 +902,10 @@ async def maintain_database_storage(
     if request.purge_player_name_history:
         history_store = getattr(app_context.storage, "player_name_history", None)
         if history_store is not None and hasattr(history_store, "prune_history"):
-            max_entries = int(
-                app_context.settings.get("retention.player_name_history_max_entries")
-                or 50
+            raw_max_entries = app_context.settings.get(
+                "retention.player_name_history_max_entries", 50
             )
+            max_entries = 50 if raw_max_entries is None else int(raw_max_entries)
             rows_affected["player_name_history"] = await history_store.prune_history(
                 max_age_days=request.older_than_days,
                 max_entries=max_entries,
