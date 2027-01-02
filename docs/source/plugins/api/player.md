@@ -715,3 +715,34 @@ result = await self.api.player.update_player_group(request)
 | Name | Type | Default |
 |------|------|---------|
 | `request` | `bedrock_server_manager.models.player.UpdatePlayerGroupRequest` | `REQUIRED` |
+
+---
+
+
+## `player.update_player_moderation_event`
+```python
+await self.api.player.update_player_moderation_event(request: bedrock_server_manager.models.player.UpdatePlayerModerationRequest)
+```
+- **Async (Requires await):** Yes
+
+- **Description:** Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event.
+
+- **Required Permission:** `bans:manage`
+
+- **Returns:** `UpdatePlayerModerationResponse`
+
+Runtime context and plugin identity are injected by the bridge. Failures raise application exceptions; plugin cancellation raises `APICancelledError`.
+
+```python
+from bedrock_server_manager.models import UpdatePlayerModerationRequest
+request = UpdatePlayerModerationRequest(status=..., player_id=..., event_id=...)
+result = await self.api.player.update_player_moderation_event(request)
+```
+- **Request schema:** [UpdatePlayerModerationRequest](models.md#updateplayermoderationrequest)
+- **Response schema:** [UpdatePlayerModerationResponse](models.md#updateplayermoderationresponse)
+- **Transport error schema:** [APIErrorResponse](models.md#apierrorresponse)
+**Parameters:**
+
+| Name | Type | Default |
+|------|------|---------|
+| `request` | `bedrock_server_manager.models.player.UpdatePlayerModerationRequest` | `REQUIRED` |

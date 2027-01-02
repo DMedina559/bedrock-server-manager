@@ -89,6 +89,7 @@ class KnownPlayerInfo(APIResponse):
     first_seen_at: str | None = None
     custom: dict[str, JsonValue] = Field(default_factory=dict)
     groups: list[PlayerGroupBadge] = Field(default_factory=list)
+    active_warnings: int = Field(default=0, ge=0)
 
 
 class PlayerPayload(APIRequest):
@@ -307,6 +308,7 @@ class DeletePlayerCustomValueResponse(SuccessResponse):
 
 
 ModerationAction = Literal["ban", "unban", "kick", "warn"]
+ModerationStatus = Literal["active", "disputed", "voided"]
 
 
 class PlayerModerationEventInfo(APIResponse):
@@ -322,6 +324,10 @@ class PlayerModerationEventInfo(APIResponse):
     expires_at: str | None = None
     actor_user_id: int | None = None
     actor_username: str | None = None
+    status: ModerationStatus = "active"
+    resolution_note: str | None = None
+    resolved_by: str | None = None
+    resolved_at: str | None = None
     created_at: str
 
 
@@ -340,6 +346,25 @@ class AddPlayerWarningRequest(AddPlayerWarningPayload):
 
 class AddPlayerWarningResponse(SuccessResponse):
     """Response model for issuing an administrative warning."""
+
+    event: PlayerModerationEventInfo
+
+
+class UpdatePlayerModerationPayload(APIRequest):
+    """Request payload for updating a moderation event's resolution status."""
+
+    status: ModerationStatus
+    resolution_note: Annotated[str, Field(strict=True, max_length=500)] | None = None
+
+
+class UpdatePlayerModerationRequest(UpdatePlayerModerationPayload):
+    player_id: PlayerId
+    event_id: Annotated[int, Field(strict=True, ge=1)]
+    actor_username: str | None = None
+
+
+class UpdatePlayerModerationResponse(SuccessResponse):
+    """Response model for updating a moderation event's resolution status."""
 
     event: PlayerModerationEventInfo
 

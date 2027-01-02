@@ -514,6 +514,15 @@ def upgrade():
             sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("actor_user_id", sa.Integer(), nullable=True),
             sa.Column("actor_username", sa.String(length=100), nullable=True),
+            sa.Column(
+                "status",
+                sa.String(length=20),
+                nullable=False,
+                server_default="active",
+            ),
+            sa.Column("resolution_note", sa.String(length=500), nullable=True),
+            sa.Column("resolved_by", sa.String(length=100), nullable=True),
+            sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.ForeignKeyConstraint(["player_id"], ["players.id"], ondelete="SET NULL"),
             sa.ForeignKeyConstraint(
@@ -564,6 +573,12 @@ def upgrade():
             unique=False,
         )
         op.create_index(
+            "ix_player_moderation_events_status",
+            "player_moderation_events",
+            ["status"],
+            unique=False,
+        )
+        op.create_index(
             "ix_player_moderation_events_created_at",
             "player_moderation_events",
             ["created_at"],
@@ -593,12 +608,8 @@ def upgrade():
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("name"),
         )
-        op.create_index(
-            "ix_player_groups_id", "player_groups", ["id"], unique=False
-        )
-        op.create_index(
-            "ix_player_groups_name", "player_groups", ["name"], unique=True
-        )
+        op.create_index("ix_player_groups_id", "player_groups", ["id"], unique=False)
+        op.create_index("ix_player_groups_name", "player_groups", ["name"], unique=True)
 
     if not inspector.has_table("player_group_members"):
         op.create_table(
@@ -609,9 +620,7 @@ def upgrade():
             sa.ForeignKeyConstraint(
                 ["group_id"], ["player_groups.id"], ondelete="CASCADE"
             ),
-            sa.ForeignKeyConstraint(
-                ["player_id"], ["players.id"], ondelete="CASCADE"
-            ),
+            sa.ForeignKeyConstraint(["player_id"], ["players.id"], ondelete="CASCADE"),
             sa.PrimaryKeyConstraint("group_id", "player_id"),
         )
         op.create_index(

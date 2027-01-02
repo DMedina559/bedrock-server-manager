@@ -272,6 +272,8 @@ from bedrock_server_manager.models import (
     UpdatePlayerAccessResponse,
     UpdatePlayerGroupRequest,
     UpdatePlayerGroupResponse,
+    UpdatePlayerModerationRequest,
+    UpdatePlayerModerationResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
     UpdatePluginCredentialsRequest,
@@ -664,6 +666,10 @@ class PlayerAPI(Protocol):
     async def update_player_group(
         self, request: UpdatePlayerGroupRequest | Mapping[str, object]
     ) -> UpdatePlayerGroupResponse: ...
+
+    async def update_player_moderation_event(
+        self, request: UpdatePlayerModerationRequest | Mapping[str, object]
+    ) -> UpdatePlayerModerationResponse: ...
 
 
 class PluginsAPI(Protocol):
@@ -1132,6 +1138,7 @@ API_METHODS: dict[str, dict[str, str]] = {
         "update_player": "update_player",
         "update_player_access": "update_player_access",
         "update_player_group": "update_player_group",
+        "update_player_moderation_event": "update_player_moderation_event",
     },
     "plugins": {
         "get_plugin_setting": "get_plugin_setting",

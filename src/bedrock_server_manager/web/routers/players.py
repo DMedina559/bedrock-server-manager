@@ -67,6 +67,9 @@ from ...models import (
     UpdatePlayerGroupPayload,
     UpdatePlayerGroupRequest,
     UpdatePlayerGroupResponse,
+    UpdatePlayerModerationPayload,
+    UpdatePlayerModerationRequest,
+    UpdatePlayerModerationResponse,
     UpdatePlayerPayload,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
@@ -393,6 +396,34 @@ async def post_add_player_warning(
             reason=payload.reason,
             server_name=payload.server_name,
             actor_user_id=current_user.id,
+            actor_username=current_user.username,
+        ),
+        app_context=app_context,
+    )
+
+
+@router.patch(
+    "/players/{player_id}/moderation/{event_id}",
+    operation_id="update_player_moderation_event",
+    tags=["Player Management"],
+    response_model=UpdatePlayerModerationResponse,
+)
+async def patch_update_player_moderation_event(
+    player_id: int,
+    event_id: int,
+    payload: UpdatePlayerModerationPayload,
+    current_user: UserResponse = Security(
+        require_permissions, scopes=[Permission.BANS_MANAGE]
+    ),
+    app_context: AppContext = Depends(get_app_context),
+) -> UpdatePlayerModerationResponse:
+    """Update the status (active, disputed, voided) of a player moderation event."""
+    return await player_api.update_player_moderation_event(
+        request=UpdatePlayerModerationRequest(
+            player_id=player_id,
+            event_id=event_id,
+            status=payload.status,
+            resolution_note=payload.resolution_note,
             actor_username=current_user.username,
         ),
         app_context=app_context,

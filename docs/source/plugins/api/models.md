@@ -9117,6 +9117,12 @@ Schemas are listed once. Local `$defs` references identify other models on this 
   "additionalProperties": false,
   "description": "Full known or pending player directory record.",
   "properties": {
+    "active_warnings": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Active Warnings",
+      "type": "integer"
+    },
     "alias": {
       "anyOf": [
         {
@@ -11292,6 +11298,42 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Reason"
     },
+    "resolution_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolution Note"
+    },
+    "resolved_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved At"
+    },
+    "resolved_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved By"
+    },
     "server_name": {
       "anyOf": [
         {
@@ -11303,6 +11345,16 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       ],
       "default": null,
       "title": "Server Name"
+    },
+    "status": {
+      "default": "active",
+      "enum": [
+        "active",
+        "disputed",
+        "voided"
+      ],
+      "title": "Status",
+      "type": "string"
     },
     "xuid": {
       "anyOf": [
@@ -18171,6 +18223,104 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "group"
   ],
   "title": "UpdatePlayerGroupResponse",
+  "type": "object"
+}
+```
+
+## UpdatePlayerModerationRequest
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "actor_username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Username"
+    },
+    "event_id": {
+      "minimum": 1,
+      "title": "Event Id",
+      "type": "integer"
+    },
+    "player_id": {
+      "minimum": 1,
+      "title": "Player Id",
+      "type": "integer"
+    },
+    "resolution_note": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolution Note"
+    },
+    "status": {
+      "enum": [
+        "active",
+        "disputed",
+        "voided"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "player_id",
+    "event_id"
+  ],
+  "title": "UpdatePlayerModerationRequest",
+  "type": "object"
+}
+```
+
+## UpdatePlayerModerationResponse
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Response model for updating a moderation event's resolution status.",
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/PlayerModerationEventInfo"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "status": {
+      "const": "success",
+      "default": "success",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event"
+  ],
+  "title": "UpdatePlayerModerationResponse",
   "type": "object"
 }
 ```

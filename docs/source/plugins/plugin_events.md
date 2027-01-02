@@ -471,6 +471,59 @@ async def some_function(self, action, player_name, xuid, player_id, server_name,
 ---
 
 
+## `after_player_moderation_update`
+**Description:** Triggered after 'update_player_moderation_event'. Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `player_id, event_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_moderation_update")
+async def some_function(self, request, status, resolution_note, player_id, event_id, actor_username, result, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `UpdatePlayerModerationRequest` |
+| `status` | `Literal['active', 'disputed', 'voided']` |
+| `resolution_note` | `str | None` |
+| `player_id` | `int` |
+| `event_id` | `int` |
+| `actor_username` | `str | None` |
+| `result` | `UpdatePlayerModerationResponse` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `after_player_moderation_updated`
+**Description:** Application lifecycle notification.
+- **Cancellable:** No
+- **Identity Keys (for re-entrancy):** `player_id, event_id`
+
+### Listener Signature:
+```python
+@app_event("after_player_moderation_updated")
+async def some_function(self, event_id, player_id, player_name, xuid, action, status, resolution_note, resolved_by, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `event_id` | `int` |
+| `player_id` | `int | None` |
+| `player_name` | `str` |
+| `xuid` | `str | None` |
+| `action` | `Literal['ban', 'unban', 'kick', 'warn']` |
+| `status` | `Literal['active', 'disputed', 'voided']` |
+| `resolution_note` | `str | None` |
+| `resolved_by` | `str | None` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
 ## `after_player_renamed`
 **Description:** Application lifecycle notification.
 - **Cancellable:** No
@@ -1744,6 +1797,32 @@ async def some_function(self, request, event, **kwargs):
 | Key Name | Type |
 |----------|------|
 | `request` | `ScanAndUpdatePlayerDbRequest` |
+| `event` | `CancellableEvent` |
+| `_triggering_plugin` | `str` (core, or plugin name) |
+
+---
+
+
+## `before_player_moderation_update`
+**Description:** Triggered before 'update_player_moderation_event'. Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event.
+- **Cancellable:** Yes (`event.cancel()`)
+- **Identity Keys (for re-entrancy):** `player_id, event_id`
+
+### Listener Signature:
+```python
+@app_event("before_player_moderation_update")
+async def some_function(self, request, status, resolution_note, player_id, event_id, actor_username, event, **kwargs):
+    pass
+```
+### Available `kwargs`:
+| Key Name | Type |
+|----------|------|
+| `request` | `UpdatePlayerModerationRequest` |
+| `status` | `Literal['active', 'disputed', 'voided']` |
+| `resolution_note` | `str | None` |
+| `player_id` | `int` |
+| `event_id` | `int` |
+| `actor_username` | `str | None` |
 | `event` | `CancellableEvent` |
 | `_triggering_plugin` | `str` (core, or plugin name) |
 

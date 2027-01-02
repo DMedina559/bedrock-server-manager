@@ -605,6 +605,35 @@ class Storage:
                 offset=offset,
             )
 
+    async def update_player_moderation_status(
+        self,
+        player_id: int,
+        event_id: int,
+        *,
+        status: str,
+        resolution_note: str | None = None,
+        resolved_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Update the resolution status of a player's moderation event."""
+        async with self.transaction() as session:
+            return await self.moderation_repo.update_event_status(
+                session,
+                player_id,
+                event_id,
+                status=status,
+                resolution_note=resolution_note,
+                resolved_by=resolved_by,
+            )
+
+    async def get_active_warning_counts(
+        self, player_ids: list[int] | None = None
+    ) -> dict[int, int]:
+        """Return ``{player_id: active_warning_count}`` across players."""
+        async with self.transaction() as session:
+            return await self.moderation_repo.get_active_warning_counts(
+                session, player_ids=player_ids
+            )
+
     async def list_player_groups(self) -> list[dict[str, Any]]:
         """Return all managed player groups with their member IDs."""
         async with self.transaction() as session:

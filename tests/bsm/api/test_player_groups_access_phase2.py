@@ -206,3 +206,106 @@ async def test_cross_server_player_access_matrix_and_rename_sync(
         GetAllowlistRequest(server_name=server_name), app_context=app_context
     )
     assert any(p.xuid == xuid and p.name == "NewTag" for p in al.players)
+
+
+@pytest.mark.asyncio
+async def test_warning_status_lifecycle_and_active_warning_counts(app_context):
+    """Warnings support active/disputed/voided statuses and only active warnings count."""
+    from bedrock_server_manager.api import player as player_api
+    from bedrock_server_manager.models.player import (
+        AddPlayerWarningRequest,
+        GetAllKnownPlayersRequest,
+        GetPlayerModerationRequest,
+        GetPlayerRequest,
+        UpdatePlayerModerationRequest,
+    )
+
+    p_res = await player_api.add_players_manually(
+        AddPlayersManuallyRequest(
+            players=[{"name": "WarnedOne", "xuid": "2535499999990001"}]
+        ),
+        app_context=app_context,
+    )
+    assert len(p_res.applied) == 1
+    all_before = await player_api.get_all_known_players(
+        GetAllKnownPlayersRequest(), app_context=app_context
+    )
+    player_id = next(p.id for p in all_before.players if p.name == "WarnedOne")
+
+    w1 = await player_api.add_player_warning(
+        AddPlayerWarningRequest(
+            player_id=player_id, reason="First strike", actor_username="admin"
+        ),
+        app_context=app_context,
+    )
+    w2 = await player_api.add_player_warning(
+        AddPlayerWarningRequest(
+            player_id=player_id, reason="Second strike", actor_username="admin"
+        ),
+        app_context=app_context,
+    )
+    assert w1.event.status == "active"
+    assert w2.event.status == "active"
+
+    one = await player_api.get_player(
+        GetPlayerRequest(player_id=player_id), app_context=app_context
+    )
+    assert one.player.active_warnings == 2
+
+    disputed = await player_api.update_player_moderation_event(
+        UpdatePlayerModerationRequest(
+            player_id=player_id,
+            event_id=w1.event.id,
+            status="disputed",
+            resolution_note="Under review",
+            actor_username="mod1",
+        ),
+        app_context=app_context,
+    )
+    assert disputed.event.status == "disputed"
+    assert disputed.event.resolution_note == "Under review"
+    assert disputed.event.resolved_by == "mod1"
+    assert disputed.event.resolved_at is not None
+
+    # Disputed warning no longer counts as active
+    one = await player_api.get_player(
+        GetPlayerRequest(player_id=player_id), app_context=app_context
+    )
+    assert one.player.active_warnings == 1
+
+    voided = await player_api.update_player_moderation_event(
+        UpdatePlayerModerationRequest(
+            player_id=player_id,
+            event_id=w2.event.id,
+            status="voided",
+            resolution_note="Issued in error",
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+    assert voided.event.status == "voided"
+
+    all_after = await player_api.get_all_known_players(
+        GetAllKnownPlayersRequest(), app_context=app_context
+    )
+    listed = next(p for p in all_after.players if p.id == player_id)
+    assert listed.active_warnings == 0
+
+    # Restore w1 back to active
+    restored = await player_api.update_player_moderation_event(
+        UpdatePlayerModerationRequest(
+            player_id=player_id,
+            event_id=w1.event.id,
+            status="active",
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+    assert restored.event.status == "active"
+
+    mod = await player_api.get_player_moderation(
+        GetPlayerModerationRequest(player_id=player_id), app_context=app_context
+    )
+    by_id = {e.id: e for e in mod.events}
+    assert by_id[w1.event.id].status == "active"
+    assert by_id[w2.event.id].status == "voided"

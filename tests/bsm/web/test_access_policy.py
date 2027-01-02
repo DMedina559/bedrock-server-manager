@@ -220,6 +220,7 @@ ROLE_BASELINE = {
     "apply_player_group": ["moderator", "admin"],
     "get_player_moderation": ["admin"],
     "add_player_warning": ["admin"],
+    "update_player_moderation_event": ["admin"],
     "add_players": ["moderator", "admin"],
     "update_player": ["moderator", "admin"],
     "link_player_user": ["admin"],

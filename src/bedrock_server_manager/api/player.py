@@ -67,6 +67,8 @@ from ..models.player import (
     UpdatePlayerAccessResponse,
     UpdatePlayerGroupRequest,
     UpdatePlayerGroupResponse,
+    UpdatePlayerModerationRequest,
+    UpdatePlayerModerationResponse,
     UpdatePlayerRequest,
     UpdatePlayerResponse,
 )
@@ -102,6 +104,7 @@ def _enrich_player(
     by_xuid: dict[str, list[str]],
     by_name: dict[str, list[str]],
     groups_by_player_id: dict[int, list[dict[str, Any]]] | None = None,
+    warning_counts_by_player_id: dict[int, int] | None = None,
 ) -> KnownPlayerInfo:
     xuid = record.get("xuid")
     name = str(record.get("name") or "")
@@ -116,6 +119,11 @@ def _enrich_player(
         if groups_by_player_id is not None and pid is not None
         else []
     )
+    active_warnings = (
+        warning_counts_by_player_id.get(int(pid), 0)
+        if warning_counts_by_player_id is not None and pid is not None
+        else 0
+    )
     return KnownPlayerInfo.model_validate(
         {
             **record,
@@ -123,6 +131,7 @@ def _enrich_player(
             "online_servers": unique_servers,
             "last_server": last_server,
             "groups": groups,
+            "active_warnings": active_warnings,
         }
     )
 
@@ -300,9 +309,10 @@ async def get_player(
     record = await storage.get_player_by_id(request.player_id)
     by_xuid, by_name = _build_online_servers_index(app_context)
     groups_map = await storage.get_groups_by_player_ids([request.player_id])
+    warnings_map = await storage.get_active_warning_counts([request.player_id])
     return GetPlayerResponse(
         status="success",
-        player=_enrich_player(record, by_xuid, by_name, groups_map),
+        player=_enrich_player(record, by_xuid, by_name, groups_map, warnings_map),
     )
 
 
@@ -330,8 +340,10 @@ async def get_all_known_players(
     raw_players = list(await storage.get_all_players())
     by_xuid, by_name = _build_online_servers_index(app_context)
     groups_map = await storage.get_groups_by_player_ids()
+    warnings_map = await storage.get_active_warning_counts()
     players = [
-        _enrich_player(record, by_xuid, by_name, groups_map) for record in raw_players
+        _enrich_player(record, by_xuid, by_name, groups_map, warnings_map)
+        for record in raw_players
     ]
     return GetAllKnownPlayersResponse(status="success", players=players)
 
@@ -473,6 +485,53 @@ async def add_player_warning(
         status="success",
         message=f"Recorded warning for player '{player['name']}'.",
         event=PlayerModerationEventInfo.model_validate(recorded),
+    )
+
+
+@api_method("update_player_moderation_event", required_scope=PluginScope.BANS_MANAGE)
+@trigger_event(
+    before="before_player_moderation_update",
+    after="after_player_moderation_update",
+    identity_keys=("player_id", "event_id"),
+)
+async def update_player_moderation_event(
+    request: UpdatePlayerModerationRequest, *, app_context: AppContext
+) -> UpdatePlayerModerationResponse:
+    """Update the resolution status (``active``, ``disputed``, ``voided``) of a player moderation event."""
+    storage = app_context.storage
+    if storage is None:
+        raise BSMError("Storage is not initialized.")
+    updated = await storage.update_player_moderation_status(
+        request.player_id,
+        request.event_id,
+        status=request.status,
+        resolution_note=request.resolution_note,
+        resolved_by=request.actor_username,
+    )
+    events = getattr(app_context, "_events", None)
+    if events is not None and events.accepting:
+        try:
+            await events.emit(
+                "after_player_moderation_updated",
+                {
+                    "event_id": int(updated["id"]),
+                    "player_id": updated.get("player_id"),
+                    "player_name": str(updated.get("player_name") or ""),
+                    "xuid": updated.get("xuid"),
+                    "action": str(updated.get("action") or "warn"),
+                    "status": str(updated.get("status") or request.status),
+                    "resolution_note": updated.get("resolution_note"),
+                    "resolved_by": updated.get("resolved_by"),
+                },
+            )
+        except Exception as error:
+            logger.warning(
+                "Failed to emit 'after_player_moderation_updated' event: %s", error
+            )
+    return UpdatePlayerModerationResponse(
+        status="success",
+        message=f"Updated moderation event #{updated['id']} status to '{updated['status']}'.",
+        event=PlayerModerationEventInfo.model_validate(updated),
     )
 
 

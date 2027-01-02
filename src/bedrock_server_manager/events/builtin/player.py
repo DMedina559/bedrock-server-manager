@@ -107,6 +107,29 @@ for name in (
     )
 
 
+class PlayerModerationUpdatedPayload(EventModel):
+    """Payload emitted when a moderation event status is changed (active/disputed/voided)."""
+
+    event_id: int
+    player_id: int | None = None
+    player_name: str = Field(min_length=1)
+    xuid: str | None = None
+    action: Literal["ban", "unban", "kick", "warn"]
+    status: Literal["active", "disputed", "voided"]
+    resolution_note: str | None = None
+    resolved_by: str | None = None
+
+
+builtin_events.register(
+    EventDefinition(
+        name="after_player_moderation_updated",
+        phase="after",
+        identity_keys=("player_id", "event_id"),
+    ),
+    PlayerModerationUpdatedPayload,
+)
+
+
 class PlayerGroupChangePayload(EventModel):
     """Payload emitted when a player group is created, updated, deleted, or has members changed."""
 
