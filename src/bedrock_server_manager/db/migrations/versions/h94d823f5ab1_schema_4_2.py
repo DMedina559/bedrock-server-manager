@@ -1252,6 +1252,9 @@ def downgrade():
         if fk.get("name")
     }
     with op.batch_alter_table("players", naming_convention=_NAMING_CONVENTION) as batch:
+        for fk_name, cols in player_fks.items():
+            if cols == ("user_id",):
+                batch.drop_constraint(fk_name, type_="foreignkey")
         for idx_name in (
             "ix_players_last_server",
             "ix_players_last_seen_at",
@@ -1260,9 +1263,6 @@ def downgrade():
         ):
             if idx_name in player_indexes:
                 batch.drop_index(idx_name)
-        for fk_name, cols in player_fks.items():
-            if cols == ("user_id",):
-                batch.drop_constraint(fk_name, type_="foreignkey")
         for col_name in (
             "custom",
             "last_server",
@@ -1297,13 +1297,13 @@ def downgrade():
     # ------------------------------------------------------------------
     # 4. Revert indexes, FKs, column types, & dropped legacy columns
     # ------------------------------------------------------------------
-    op.drop_index("ix_audit_logs_user_id", table_name="audit_logs")
     op.drop_index("ix_audit_logs_timestamp", table_name="audit_logs")
     op.drop_index(
         "ix_auth_security_events_timestamp", table_name="auth_security_events"
     )
     op.drop_index("ix_login_sessions_expires_at", table_name="login_sessions")
 
+    audit_indexes = {idx["name"] for idx in inspector.get_indexes("audit_logs")}
     audit_fk_names = [
         fk["name"] or "fk_audit_logs_user_id_users"
         for fk in inspector.get_foreign_keys("audit_logs")
@@ -1321,6 +1321,8 @@ def downgrade():
         )
         for fk_name in audit_fk_names:
             batch_op.drop_constraint(fk_name, type_="foreignkey")
+        if "ix_audit_logs_user_id" in audit_indexes:
+            batch_op.drop_index("ix_audit_logs_user_id")
         batch_op.create_foreign_key(
             "fk_audit_logs_user_id_users",
             "users",
@@ -1344,6 +1346,8 @@ def downgrade():
         "server_bans", naming_convention=_NAMING_CONVENTION
     ) as batch_op:
         batch_op.drop_constraint("uq_server_bans_server_xuid", type_="unique")
+        for fk_name in ban_actor_fk_names:
+            batch_op.drop_constraint(fk_name, type_="foreignkey")
         for idx_name in (
             "ix_server_bans_unban_schedule_id",
             "ix_server_bans_banned_by_user_id",
@@ -1351,8 +1355,6 @@ def downgrade():
         ):
             if idx_name in ban_indexes:
                 batch_op.drop_index(idx_name)
-        for fk_name in ban_actor_fk_names:
-            batch_op.drop_constraint(fk_name, type_="foreignkey")
         for col_name in ("unban_schedule_id", "banned_by_user_id", "expires_at"):
             if col_name in ban_cols:
                 batch_op.drop_column(col_name)
