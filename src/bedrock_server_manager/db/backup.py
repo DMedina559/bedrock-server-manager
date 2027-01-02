@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 
 import sqlalchemy as sa
@@ -338,7 +338,8 @@ async def restore_database(
                         ).hexdigest()
                     else:
                         continue
-                # Convert ISO datetime strings back to datetime objects
+                # Convert ISO datetime strings back to datetime objects, normalizing
+                # timezone-aware columns to UTC for cross-dialect backup/restore parity.
                 for col in table_cols:
                     col_name = col.name
                     if col_name in row_data and row_data[col_name] is not None:
@@ -349,9 +350,15 @@ async def restore_database(
 
                         if is_datetime and isinstance(row_data[col_name], str):
                             try:
-                                row_data[col_name] = datetime.fromisoformat(
-                                    row_data[col_name]
-                                )
+                                parsed_dt = datetime.fromisoformat(row_data[col_name])
+                                if getattr(col.type, "timezone", False):
+                                    if parsed_dt.tzinfo is None:
+                                        parsed_dt = parsed_dt.replace(
+                                            tzinfo=timezone.utc
+                                        )
+                                    else:
+                                        parsed_dt = parsed_dt.astimezone(timezone.utc)
+                                row_data[col_name] = parsed_dt
                             except ValueError:
                                 pass
 
