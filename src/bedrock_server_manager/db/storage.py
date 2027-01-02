@@ -821,6 +821,7 @@ class Storage:
         name: str,
         color: str | None = None,
         description: str | None = None,
+        is_public: bool = False,
         player_ids: list[int] | None = None,
     ) -> dict[str, Any]:
         """Create a managed player group."""
@@ -830,6 +831,7 @@ class Storage:
                 name=name,
                 color=color,
                 description=description,
+                is_public=is_public,
                 player_ids=player_ids,
             )
 
@@ -840,6 +842,7 @@ class Storage:
         name: str | Unset = UNSET,
         color: str | None | Unset = UNSET,
         description: str | None | Unset = UNSET,
+        is_public: bool | Unset = UNSET,
     ) -> dict[str, Any]:
         """Update a managed player group."""
         async with self.transaction() as session:
@@ -849,6 +852,7 @@ class Storage:
                 name=name,
                 color=color,
                 description=description,
+                is_public=is_public,
             )
 
     async def delete_player_group(self, group_id: int) -> dict[str, Any]:

@@ -8,6 +8,7 @@ from bedrock_server_manager.api import player as player_api
 from bedrock_server_manager.models.player import (
     AddPlayersManuallyRequest,
     AddPlayerWarningRequest,
+    CreatePlayerGroupRequest,
     GetAllKnownPlayersRequest,
     GetMyPlayerProfileRequest,
     GetPlayerModerationRequest,
@@ -61,6 +62,20 @@ async def test_get_my_player_profile_and_first_join_event(app_context):
     await player_api.set_player_custom_value(
         SetPlayerCustomValueRequest(
             player_id=pid, key="anticheat.internal_score", value=99
+        ),
+        app_context=app_context,
+    )
+
+    # Add player to one public group and one private (admin-only) group
+    await player_api.create_player_group(
+        CreatePlayerGroupRequest(
+            name="VIP", color="#22c55e", is_public=True, player_ids=[pid]
+        ),
+        app_context=app_context,
+    )
+    await player_api.create_player_group(
+        CreatePlayerGroupRequest(
+            name="StaffWatchlist", color="#ef4444", is_public=False, player_ids=[pid]
         ),
         app_context=app_context,
     )
@@ -162,6 +177,10 @@ async def test_get_my_player_profile_and_first_join_event(app_context):
     assert "custom" not in dumped["player"]
     assert dumped["player"]["public_custom"] == {"economy": {"coins": 250}}
     assert "anticheat" not in dumped["player"]["public_custom"]
+
+    # Only groups marked is_public=True are exposed on /players/me
+    group_names = [g["name"] for g in dumped["player"]["groups"]]
+    assert group_names == ["VIP"]
 
     # Moderation history excludes internal audit actions, staff usernames, and resolution notes
     assert len(dumped["moderation_events"]) == 1

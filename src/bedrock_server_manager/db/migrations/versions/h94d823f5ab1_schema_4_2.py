@@ -604,6 +604,12 @@ def upgrade():
             sa.Column("name", sa.String(length=80), nullable=False),
             sa.Column("color", sa.String(length=16), nullable=True),
             sa.Column("description", sa.String(length=500), nullable=True),
+            sa.Column(
+                "is_public",
+                sa.Boolean(),
+                nullable=False,
+                server_default=sa.text("false"),
+            ),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("name"),

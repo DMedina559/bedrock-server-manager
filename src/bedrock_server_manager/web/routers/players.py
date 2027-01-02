@@ -714,6 +714,7 @@ async def post_create_player_group(
             name=payload.name,
             color=payload.color,
             description=payload.description,
+            is_public=payload.is_public,
             player_ids=payload.player_ids,
         ),
         app_context=app_context,

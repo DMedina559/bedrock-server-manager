@@ -2422,6 +2422,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "default": null,
       "title": "Description"
     },
+    "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
+    },
     "name": {
       "maxLength": 80,
       "minLength": 1,
@@ -12199,6 +12204,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "title": "Id",
       "type": "integer"
     },
+    "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
+    },
     "name": {
       "title": "Name",
       "type": "string"
@@ -12251,6 +12261,11 @@ Schemas are listed once. Local `$defs` references identify other models on this 
     "id": {
       "title": "Id",
       "type": "integer"
+    },
+    "is_public": {
+      "default": false,
+      "title": "Is Public",
+      "type": "boolean"
     },
     "member_count": {
       "minimum": 0,
@@ -19421,6 +19436,18 @@ Schemas are listed once. Local `$defs` references identify other models on this 
       "minimum": 1,
       "title": "Group Id",
       "type": "integer"
+    },
+    "is_public": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Is Public"
     },
     "name": {
       "anyOf": [

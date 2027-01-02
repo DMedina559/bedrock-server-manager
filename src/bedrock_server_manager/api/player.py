@@ -1039,6 +1039,7 @@ async def create_player_group(
         name=request.name,
         color=request.color,
         description=request.description,
+        is_public=request.is_public,
         player_ids=list(request.player_ids),
     )
     info = PlayerGroupInfo.model_validate(created)
@@ -1074,6 +1075,11 @@ async def update_player_group(
         color=request.color if "color" in request.model_fields_set else UNSET,
         description=(
             request.description if "description" in request.model_fields_set else UNSET
+        ),
+        is_public=(
+            request.is_public
+            if "is_public" in request.model_fields_set and request.is_public is not None
+            else UNSET
         ),
     )
     info = PlayerGroupInfo.model_validate(updated)
@@ -1669,7 +1675,7 @@ async def get_my_player_profile(
             "last_seen_at": enriched.last_seen_at,
             "first_seen_at": enriched.first_seen_at,
             "public_custom": public_custom,
-            "groups": enriched.groups,
+            "groups": [grp for grp in enriched.groups if grp.is_public],
             "active_warnings": enriched.active_warnings,
         }
         hist = await storage.get_player_history(pid, limit=20)

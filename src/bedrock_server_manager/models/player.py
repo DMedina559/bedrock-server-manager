@@ -70,6 +70,7 @@ class PlayerGroupBadge(APIResponse):
     id: int
     name: str
     color: str | None = None
+    is_public: bool = False
 
 
 class KnownPlayerInfo(APIResponse):
@@ -589,6 +590,7 @@ class PlayerGroupInfo(APIResponse):
     name: str
     color: str | None = None
     description: str | None = None
+    is_public: bool = False
     created_at: str
     member_count: int = Field(ge=0)
     member_ids: list[int] = Field(default_factory=list)
@@ -608,6 +610,7 @@ class CreatePlayerGroupPayload(APIRequest):
     name: PlayerGroupName
     color: PlayerGroupColor | None = None
     description: PlayerGroupDescription | None = None
+    is_public: bool = False
     player_ids: list[PlayerId] = Field(default_factory=list)
 
 
@@ -625,6 +628,7 @@ class UpdatePlayerGroupPayload(APIRequest):
     name: PlayerGroupName | None = None
     color: PlayerGroupColor | None = None
     description: PlayerGroupDescription | None = None
+    is_public: bool | None = None
 
 
 class UpdatePlayerGroupRequest(UpdatePlayerGroupPayload):
