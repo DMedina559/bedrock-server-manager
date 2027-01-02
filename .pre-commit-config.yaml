@@ -24,7 +24,7 @@ repos:
       - id: black
 
   - repo: https://github.com/PyCQA/isort
-    rev: 10.0.0b3
+    rev: 10.0.0b4
     hooks:
       - id: isort
 
@@ -34,7 +34,7 @@ repos:
       - id: flake8
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v2.4.1
+    rev: v2.5.0
     hooks:
       - id: mypy
         additional_dependencies: [types-aiofiles, "pydantic>=2.9,<3"]
