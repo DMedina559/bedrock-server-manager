@@ -342,3 +342,49 @@ async def test_warning_status_lifecycle_and_active_warning_counts(app_context):
             ),
             app_context=app_context,
         )
+
+    # Voiding a global ban event also lifts the active global ban
+    from bedrock_server_manager.api import ban as ban_api
+    from bedrock_server_manager.models.ban import (
+        AddGlobalBanRequest,
+        BanPlayerPayload,
+        GetGlobalBansRequest,
+    )
+
+    await ban_api.add_global_ban(
+        AddGlobalBanRequest(
+            players=[
+                BanPlayerPayload(
+                    name="WarnedOne",
+                    xuid="2535499999990001",
+                    reason="Accidental ban",
+                )
+            ],
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+    bans_before = await ban_api.get_global_bans(
+        GetGlobalBansRequest(), app_context=app_context
+    )
+    assert any(b.xuid == "2535499999990001" for b in bans_before.bans)
+
+    mod_after_ban = await player_api.get_player_moderation(
+        GetPlayerModerationRequest(player_id=player_id, action="ban"),
+        app_context=app_context,
+    )
+    ban_event_id = mod_after_ban.events[0].id
+    await player_api.update_player_moderation_event(
+        UpdatePlayerModerationRequest(
+            player_id=player_id,
+            event_id=ban_event_id,
+            status="voided",
+            resolution_note="Overturned",
+            actor_username="admin",
+        ),
+        app_context=app_context,
+    )
+    bans_after = await ban_api.get_global_bans(
+        GetGlobalBansRequest(), app_context=app_context
+    )
+    assert not any(b.xuid == "2535499999990001" for b in bans_after.bans)

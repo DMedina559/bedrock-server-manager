@@ -510,6 +510,76 @@ async def update_player_moderation_event(
         resolved_by_user_id=request.actor_user_id,
     )
     events = getattr(app_context, "_events", None)
+
+    # Voiding a ban event also lifts the active global or per-server ban so the
+    # player is no longer banned while preserving the voided event & timeline.
+    if (
+        str(updated.get("action") or "") == "ban"
+        and str(updated.get("status") or "") == "voided"
+        and updated.get("xuid")
+    ):
+        ban_xuid = str(updated["xuid"])
+        ban_server = updated.get("server_name")
+        removed_details: list[dict[str, str | None]] = []
+        try:
+            if ban_server is None:
+                await app_context.server_service.remove_global_bans(
+                    xuids=[ban_xuid],
+                    removed_details_out=removed_details,
+                )
+            else:
+                await app_context.server_service.remove_server_bans(
+                    server_name=str(ban_server),
+                    xuids=[ban_xuid],
+                    removed_details_out=removed_details,
+                )
+            scheduler = getattr(app_context, "_scheduler", None)
+            if scheduler is not None:
+                for item in removed_details:
+                    sid = item.get("unban_schedule_id")
+                    if sid:
+                        try:
+                            await scheduler.delete(str(sid))
+                        except Exception as sched_err:
+                            logger.debug(
+                                "Ignoring schedule cleanup error for '%s': %s",
+                                sid,
+                                sched_err,
+                            )
+            if removed_details and events is not None and events.accepting:
+                for item in removed_details:
+                    try:
+                        await events.emit(
+                            "after_player_unbanned",
+                            {
+                                "action": "unban",
+                                "player_name": str(
+                                    item.get("player_name")
+                                    or updated.get("player_name")
+                                    or ban_xuid
+                                ),
+                                "xuid": ban_xuid,
+                                "player_id": updated.get("player_id"),
+                                "server_name": ban_server,
+                                "is_global": ban_server is None,
+                                "reason": updated.get("resolution_note")
+                                or f"Ban event #{updated['id']} voided",
+                                "expires_at": None,
+                                "actor_username": updated.get("resolved_by"),
+                            },
+                        )
+                    except Exception as emit_err:
+                        logger.warning(
+                            "Failed to emit 'after_player_unbanned' on ban void: %s",
+                            emit_err,
+                        )
+        except Exception as lift_err:
+            logger.warning(
+                "Failed to lift active ban while voiding moderation event #%s: %s",
+                updated["id"],
+                lift_err,
+            )
+
     if events is not None and events.accepting:
         try:
             await events.emit(
